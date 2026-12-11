@@ -84,7 +84,14 @@ fn synced(v: &serde_json::Value) -> Option<Vec<LyricLine>> {
 
 /// Words that mark a bracketed part of a video title as noise, as in
 /// "(Official Video)" or "[Lyrics]".
-const TITLE_NOISE: [&str; 9] = ["official", "video", "audio", "lyric", "visuali", "remaster", "hd", "4k", "mv"];
+const TITLE_NOISE: [&str; 12] = ["official", "video", "audio", "lyric", "visuali", "remaster", "hd", "4k", "mv", "live", "feat", "ft."];
+
+/// Words that mark a part after " - " as a version, not the song, as in
+/// "Yesterday - Remastered 2009".
+const VERSION_NOISE: [&str; 6] = ["remaster", "live", "version", "mono", "stereo", "edit"];
+
+/// Opening and closing quotes a video title may put around the song.
+const QUOTES: [(char, char); 3] = [('"', '"'), ('\u{201C}', '\u{201D}'), ('\u{2018}', '\u{2019}')];
 
 fn strip_noise(s: &str) -> String {
     let mut out = String::new();
@@ -107,14 +114,27 @@ fn strip_noise(s: &str) -> String {
 /// Video)" by channel "ArtistVEVO" becomes ("Song", "Artist"). Used for a
 /// second search when the plain title and artist find nothing.
 pub fn clean_terms(title: &str, artist: &str) -> (String, String) {
-    let mut t = strip_noise(title);
-    if let Some((left, _)) = t.split_once(" | ") {
-        t = left.trim().to_string();
-    }
     let mut a = artist.trim().trim_end_matches(" - Topic").to_string();
     if a.to_ascii_lowercase().ends_with("vevo") {
         a.truncate(a.len() - 4);
         a = a.trim().to_string();
+    }
+    // 'Band performs "Song" LIVE on …': the song is what is quoted.
+    if let Some((before, song)) = quoted(title) {
+        let lower = before.to_lowercase();
+        let by = ["performs", "perform", "sings", "covers"].iter().find_map(|w| lower.find(w).map(|i| before[..i].trim()));
+        let by = by.or_else(|| before.trim().strip_suffix(['-', '\u{2013}', ':']).map(str::trim));
+        return (song, by.filter(|b| !b.is_empty()).map_or(a, str::to_string));
+    }
+    let mut t = strip_noise(title);
+    if let Some((left, _)) = t.split_once(" | ") {
+        t = left.trim().to_string();
+    }
+    t = without_feature(&t);
+    if let Some((left, right)) = t.rsplit_once(" - ")
+        && VERSION_NOISE.iter().any(|w| right.to_lowercase().contains(w))
+    {
+        t = left.trim().to_string();
     }
     for sep in [" - ", " \u{2013} ", " \u{2014} "] {
         if let Some((l, r)) = t.split_once(sep) {
@@ -126,9 +146,35 @@ pub fn clean_terms(title: &str, artist: &str) -> (String, String) {
     (t, a)
 }
 
+/// The text before a quoted song in `title`, and the song.
+fn quoted(title: &str) -> Option<(&str, String)> {
+    QUOTES.iter().find_map(|&(open, close)| {
+        let i = title.find(open)?;
+        let rest = &title[i + open.len_utf8()..];
+        let j = rest.find(close)?;
+        let song = rest[..j].trim();
+        (!song.is_empty()).then(|| (&title[..i], song.to_string()))
+    })
+}
+
+/// "Song feat. Someone" is "Song": the search knows it by its main artist.
+fn without_feature(t: &str) -> String {
+    let lower = t.to_lowercase();
+    match [" feat. ", " ft. ", " featuring "].iter().filter_map(|w| lower.find(w)).min() {
+        Some(i) => t[..i].trim().to_string(),
+        None => t.to_string(),
+    }
+}
+
 fn search(net: &Net, title: &str, artist: &str, duration_ms: u64) -> windows::core::Result<Vec<LyricLine>> {
     let url = format!("https://lrclib.net/api/search?artist_name={}&track_name={}", url_encode(artist), url_encode(title));
-    let Some(serde_json::Value::Array(hits)) = net.json(&url)? else { return Ok(Vec::new()) };
+    pick(net.json(&url)?, duration_ms)
+}
+
+/// The first search hit with synced lyrics as long as the track (give or
+/// take `DURATION_SLACK_MS`): another version would be out of step.
+fn pick(answer: Option<serde_json::Value>, duration_ms: u64) -> windows::core::Result<Vec<LyricLine>> {
+    let Some(serde_json::Value::Array(hits)) = answer else { return Ok(Vec::new()) };
     let close = |h: &&serde_json::Value| {
         let d = h.get("duration").and_then(|d| d.as_f64()).unwrap_or(0.0) * 1000.0;
         duration_ms == 0 || (d - duration_ms as f64).abs() <= DURATION_SLACK_MS as f64
@@ -149,10 +195,18 @@ fn lookup(q: &TrackQuery) -> windows::core::Result<Vec<LyricLine>> {
         return Ok(found);
     }
     let (t, a) = clean_terms(title, artist);
-    if (t.as_str(), a.as_str()) == (title.as_str(), artist.as_str()) || t.is_empty() {
+    if t.is_empty() {
         return Ok(found);
     }
-    search(&net, &t, &a, q.duration_ms)
+    if (t.as_str(), a.as_str()) != (title.as_str(), artist.as_str()) {
+        let found = search(&net, &t, &a, q.duration_ms)?;
+        if !found.is_empty() {
+            return Ok(found);
+        }
+    }
+    // Last, the words alone, for an artist written another way.
+    let url = format!("{base}/search?q={}", url_encode(&format!("{t} {a}")));
+    pick(net.json(&url)?, q.duration_ms)
 }
 
 #[cfg(test)]
@@ -166,6 +220,19 @@ mod tests {
         assert_eq!(c("Blinding Lights [Official Audio]", "The Weeknd - Topic"), ("Blinding Lights".into(), "The Weeknd".into()));
         assert_eq!(c("Dark Romance | Playlist", "Beautii"), ("Dark Romance".into(), "Beautii".into()));
         assert_eq!(c("Yesterday", "The Beatles"), ("Yesterday".into(), "The Beatles".into()));
+    }
+
+    #[test]
+    fn quoted_songs_versions_and_features_are_found_in_titles() {
+        let c = |t: &str, a: &str| clean_terms(t, a);
+        let s = |t: &str, a: &str| (t.to_string(), a.to_string());
+        assert_eq!(c("Band X performs \"Lights\" LIVE on Radio 101.5 Bus", "Radio 101.5"), s("Lights", "Band X"));
+        assert_eq!(c("Band X - \u{201C}Lights\u{201D} (Live Session)", "Some Channel"), s("Lights", "Band X"));
+        assert_eq!(c("\"Lights\" by the sea", "Band X"), s("Lights", "Band X"));
+        assert_eq!(c("Yesterday - Remastered 2009", "The Beatles"), s("Yesterday", "The Beatles"));
+        assert_eq!(c("Song One (feat. Someone)", "Band X"), s("Song One", "Band X"));
+        assert_eq!(c("Band X - Song One ft. Someone [Official Video]", "BandXVEVO"), s("Song One", "Band X"));
+        assert_eq!(c("Song One (Live)", "Band X"), s("Song One", "Band X"));
     }
 
     fn l(at_ms: u32, text: &str) -> LyricLine {

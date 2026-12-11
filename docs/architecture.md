@@ -61,9 +61,11 @@ not a whole-crate dependency analyzer.
 2. **Island orchestration:** `app.rs` still combines startup, rendering,
    input routing and tab-transition policy. Extract one tested state machine
    at a time, starting with tab transitions; leave message wiring in the host.
-3. **Dock behavior:** `taskbar/buttons.rs` still handles input, activation,
-   and flyout orchestration. Separate by responsibility as those areas change.
-   Lock down focus and close-to-tray behavior before moving native handlers.
+3. **Dock behavior:** menus (`taskbar/menus.rs`), the Start flyout
+   (`start_host.rs`) and Quick Settings with the calendar (`panes.rs`) are out
+   of `taskbar/buttons.rs`, which keeps app buttons, the windows flyout and
+   the flyouts' shared input. Lock down focus and close-to-tray behavior
+   before moving native handlers.
 
 Prefer a small, verified migration over a rewrite. The current code has legacy
 cross-feature links; do not expand them merely to avoid touching an interface.

@@ -16,6 +16,9 @@ pub mod badges;
 pub mod bar;
 mod app_menu;
 mod buttons;
+mod menus;
+mod panes;
+mod start_host;
 mod card;
 pub mod cal_flyout;
 pub mod clock;
@@ -1190,7 +1193,7 @@ impl Host {
     fn on_start_key(&mut self, seq: usize, ext_seq: usize) {
         if !self.cfg.start_menu {
             // Switched off since the key was pressed.
-            return buttons::windows_start();
+            return start_host::windows_start();
         }
         if self.flyout.as_ref().is_some_and(|f| f.start.is_some()) {
             self.cancel_pending_start();
@@ -1200,7 +1203,7 @@ impl Host {
         if !should_open_start_key(self.cfg.start_menu, p, numkeys::start_seq(), numkeys::external_seq(), winwatch::foreground()) {
             return;
         }
-        let Some(b) = self.bars.first() else { return buttons::windows_start() };
+        let Some(b) = self.bars.first() else { return start_host::windows_start() };
         self.pending_start = Some(p);
         unsafe {
             SetTimer(Some(b.hwnd), TIMER_START_KEY, START_SETTLE_MS, None);
@@ -1228,7 +1231,7 @@ impl Host {
         if !should_open_start_key(self.cfg.start_menu, p, numkeys::start_seq(), numkeys::external_seq(), winwatch::foreground()) {
             return;
         }
-        let Some(i) = self.bar_at_pointer().or_else(|| self.tray_bar()) else { return buttons::windows_start() };
+        let Some(i) = self.bar_at_pointer().or_else(|| self.tray_bar()) else { return start_host::windows_start() };
         if self.bars[i].hiding.place() != Place::Out {
             self.call_out(i);
         }

@@ -1,0 +1,147 @@
+//! Where the island is and how big: its resting size, the content surface,
+//! moving the window, and shrinking back after closing.
+
+use super::*;
+
+impl App {
+    /// The size the island takes while closed.
+    pub(super) fn rest_size(&self) -> SizeClass {
+        let live = self.panels.iter().any(|p| p.live().is_some());
+        let island = &self.cfg.current.island;
+        rest_size(self.presence, live, island.idle, island.music_line)
+    }
+
+    /// Whether music started or ended while closed, for another size.
+    pub(super) fn rest_changed(&self) -> bool {
+        let closed = self.size != SizeClass::Expanded && !self.size.is_popup();
+        closed && !self.paused && self.presence != Presence::Hidden && self.size != self.rest_size()
+    }
+
+    /// The closed island takes its new size.
+    pub(super) fn refresh_rest(&mut self) {
+        if !self.rest_changed() {
+            return;
+        }
+        let _ = self.visual.set_bars(None);
+        self.begin_closed_transition(self.rest_size());
+    }
+
+    pub(super) fn kill_content_swap(&self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd()), TIMER_CONTENT);
+        }
+    }
+
+    /// Fades out old content, animates to `size`, and schedules the new closed
+    /// content to appear once the fade-out finishes.
+    pub(super) fn begin_closed_transition(&mut self, size: SizeClass) {
+        overlay::set_click_through(self.hwnd(), true);
+        self.content_shown = false;
+        self.hits.clear();
+        if !windows_animates() {
+            self.kill_content_swap();
+            self.content_shown = true;
+            let _ = self.place(size, false);
+            let _ = self.visual.set_content_opacity(1.0);
+            self.redraw();
+            self.update_bars();
+            return;
+        }
+        let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
+        if let Err(e) = self.place_with(size, true, true) {
+            log::debug(&format!("closed transition failed: {e}"));
+            self.content_shown = true;
+            let _ = self.visual.set_content_opacity(1.0);
+            if self.size == SizeClass::Expanded {
+                overlay::set_click_through(self.hwnd(), false);
+            }
+            self.redraw();
+            return;
+        }
+        unsafe {
+            SetTimer(Some(self.hwnd()), TIMER_CONTENT, CONTENT_SWAP_MS, None);
+        }
+    }
+
+    /// The content surface is always expanded-size; the island clip reveals part of it.
+    pub(super) fn resize_content(&mut self) -> Result<()> {
+        let (w, h) = self.content_px();
+        self.visual.resize_content(&self.dev, w, h)
+    }
+
+    /// The content surface's size (px).
+    pub(super) fn content_px(&self) -> (f32, f32) {
+        let (w, h) = island_size_dip(&self.cfg.current.island, SizeClass::Expanded);
+        let s = self.monitor.scale;
+        ((w * s).ceil(), (h * s).ceil())
+    }
+
+    /// Where the content is drawn (DIP): inside the body, as a hanging
+    /// notch's shoulders take the outer columns.
+    pub(super) fn body_rect(&self) -> RectF {
+        let (cw, ch) = island_size_dip(&self.cfg.current.island, self.size);
+        let sh = crate::layout::shoulder_snapped_dip(&self.cfg.current.island, self.size, self.monitor.scale);
+        RectF { x: sh, y: 0.0, w: cw - 2.0 * sh, h: ch }
+    }
+
+    /// Moves/resizes the island to `size` on the current monitor.
+    ///
+    /// The window stays where it is (`frame_rect`, room for every size) and
+    /// the island springs to its new size and place inside it. The window
+    /// moves only for another monitor or island settings.
+    pub fn place(&mut self, size: SizeClass, animate: bool) -> Result<()> {
+        self.place_with(size, animate, false)
+    }
+
+    fn place_with(&mut self, size: SizeClass, animate: bool, hold_content: bool) -> Result<()> {
+        let island = &self.cfg.current.island;
+        let scale = self.monitor.scale;
+        let target = island_rect(self.monitor.rect, scale, island, size);
+        let (radius, hang, shoulder) = shape_of(island, size, scale);
+        let tsize = Vector2 { x: target.width() as f32, y: target.height() as f32 };
+        let frame = frame_rect(self.monitor.rect, scale, island);
+        let moved = self.window_rect != frame;
+        if moved {
+            self.move_window(frame)?;
+        }
+        let offset = Vector2 { x: (target.left - frame.left) as f32, y: (target.top - frame.top) as f32 };
+        self.visual.set_shape_holding(tsize, offset, radius, hang, shoulder, animate && !moved && windows_animates(), hold_content)?;
+        self.size = size;
+        self.target_rect = target;
+        self.update_volume_keys();
+        Ok(())
+    }
+
+    fn move_window(&mut self, r: RectI) -> Result<()> {
+        unsafe {
+            SetWindowPos(self.hwnd(), Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE)?;
+        }
+        self.window_rect = r;
+        Ok(())
+    }
+
+    /// A shape animation finished (or the fade-out window closed): settle
+    /// content & retracting shoulders, and fade closed content back in once.
+    pub(super) fn finish_shrink(&mut self, from_anim: bool) {
+        if from_anim {
+            self.kill_content_swap();
+            if let Err(e) = self.visual.settle_content() {
+                log::debug(&format!("content settle failed: {e}"));
+            }
+        } else if let Err(e) = self.visual.settle_anchor() {
+            log::debug(&format!("content anchor settle failed: {e}"));
+        }
+        if self.size != SizeClass::Expanded && !self.size.is_popup() && !self.content_shown {
+            self.content_shown = true;
+            self.redraw();
+            let _ = self.visual.fade_content(1.0, FADE_IN_MS, 0);
+        }
+        self.update_bars();
+    }
+
+    /// Where the island's top-left is in the window (pixels): the window has
+    /// room for every size.
+    pub(super) fn island_origin(&self) -> (i32, i32) {
+        (self.target_rect.left - self.window_rect.left, self.target_rect.top - self.window_rect.top)
+    }
+}

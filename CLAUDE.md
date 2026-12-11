@@ -38,7 +38,8 @@ powershell -ExecutionPolicy Bypass -File scripts\store.ps1      # the Microsoft 
 
 **One UI thread, one `App`** (`src/app.rs`; its window messages in
 `app/messages.rs`, popups in `app/notices.rs`, applying the config in
-`app/reconfig.rs`). It owns the config, graphics,
+`app/reconfig.rs`, its size and place in `app/placement.rs`, what the closed
+island watches in `app/watching.rs`). It owns the config, graphics,
 panels and tray icon, and reacts to window messages. Everything slow runs on a
 thread from `net::spawn` (COM ready, multithreaded) and answers with an
 `AppEvent` through `EventSender` (`src/events.rs`). Never block the UI thread.

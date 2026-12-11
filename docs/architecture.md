@@ -60,7 +60,8 @@ not a whole-crate dependency analyzer.
    only split the worker protocol when these consumers need different lifecycles.
 2. **Island orchestration:** tab transitions (`app/switch.rs`), popups
    (`app/notices.rs`), applying the config (`app/reconfig.rs`) and the window
-   messages (`app/messages.rs`) are child modules of `app.rs`, which keeps
+   messages (`app/messages.rs`), size and place (`app/placement.rs`) and what
+   the closed island watches (`app/watching.rs`) are child modules of `app.rs`, which keeps
    startup, drawing and input routing. Next, make each a tested state machine
    of its own rather than methods on `App`.
 3. **Dock behavior:** menus (`taskbar/menus.rs`), the Start flyout

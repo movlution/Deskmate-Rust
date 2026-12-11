@@ -5,9 +5,10 @@
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use crate::config::Rgba;
-use crate::controls::panel::{
+use crate::controls::panel::draw_switch;
+use crate::controls::tiles::{
     CtlAction, DetailRow, RowControl, Slider, TILES_PER_PAGE, TileId, TileKind, TileSpec, TileState, battery_color, battery_glyph, detail_empty, detail_help, detail_kind_of,
-    detail_link, detail_rows, detail_title, draw_switch, flip, merged, pages, percent, should_send, tiles, volume_glyph,
+    detail_link, detail_rows, detail_title, flip, merged, pages, percent, should_send, tiles, volume_glyph,
 };
 use crate::controls::service::{ControlAction, ControlsState, DetailKind, PendingService, Service};
 use crate::controls::system::KEYS_CAST;

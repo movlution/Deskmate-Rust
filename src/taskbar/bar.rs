@@ -33,7 +33,7 @@ use super::layout::{BUTTON_W, Contents, DockParts, layout_dock};
 use super::lens::{GROWTH, Lens};
 use super::netwatch::NetIcon;
 use crate::config::{BarShape, Rgba, TaskbarCfg, Theme};
-use crate::controls::panel::{WIFI_BARS, battery_color, battery_glyph, volume_glyph};
+use crate::controls::tiles::{WIFI_BARS, battery_color, battery_glyph, volume_glyph};
 use crate::layout::{RectF, RectI, whole_px_dip};
 use crate::log;
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};

@@ -83,7 +83,7 @@ use windows::core::w;
 
 use crate::config::{BatteryOpens, Config, TaskbarCfg, Theme};
 use crate::controls::audio::Audio;
-use crate::controls::panel::volume_glyph;
+use crate::controls::tiles::volume_glyph;
 use crate::controls::service::ControlsState;
 use crate::controls::system::send_keys;
 use crate::events::{AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_NUMBER, WM_APP_START, WM_APP_TASKS};

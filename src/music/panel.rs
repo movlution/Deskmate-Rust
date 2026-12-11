@@ -361,7 +361,7 @@ impl MusicPanel {
         let theme = p.theme.clone();
         let y = r.y + r.h - 10.0;
         let icon = RectF { x: r.x + 4.0, y: y - 10.0, w: 20.0, h: 20.0 };
-        p.icon(crate::controls::panel::volume_glyph(level, muted), icon, 12.0, theme.subtext);
+        p.icon(crate::controls::tiles::volume_glyph(level, muted), icon, 12.0, theme.subtext);
         hits.push(HitRegion { rect: icon, action: Action::ToggleMute, drag: false });
         let x = icon.x + icon.w + 8.0;
         let bar = RectF { x, y: y - 6.0, w: r.x + r.w - 10.0 - x, h: 12.0 };

@@ -7,6 +7,7 @@ pub mod display;
 pub mod network;
 pub mod nightlight;
 pub mod panel;
+pub mod tiles;
 pub mod project;
 pub mod radios;
 pub(crate) mod registry;

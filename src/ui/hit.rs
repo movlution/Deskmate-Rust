@@ -15,7 +15,7 @@ pub enum Action {
     Task(crate::taskmgr::panel::TaskAction),
     Clip(crate::clipboard::panel::ClipAction),
     Notif(crate::notifications::panel::NotifAction),
-    Ctl(crate::controls::panel::CtlAction),
+    Ctl(crate::controls::tiles::CtlAction),
     Cal(crate::calendar::panel::CalAction),
     Note(crate::notes::panel::NoteAction),
     Widget(crate::widgets::panel::WidgetAction),
@@ -48,7 +48,7 @@ pub struct HitRegion {
 /// What a drag on a `drag` region reports at fraction `f` across it;
 /// `done` on release. A seek bar previews while moving and seeks on release.
 pub fn drag_action(base: &Action, f: f32, done: bool) -> Action {
-    use crate::controls::panel::CtlAction;
+    use crate::controls::tiles::CtlAction;
     match base {
         Action::VolumeBar => Action::SetVolume(f),
         Action::Ctl(CtlAction::Slider(s)) => Action::Ctl(CtlAction::Slide(*s, f, done)),
@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn dragging_a_control_slider_reports_that_slider_not_a_seek() {
-        use crate::controls::panel::{CtlAction, Slider};
+        use crate::controls::tiles::{CtlAction, Slider};
         let vol = Action::Ctl(CtlAction::Slider(Slider::Volume));
         assert_eq!(drag_action(&vol, 0.4, false), Action::Ctl(CtlAction::Slide(Slider::Volume, 0.4, false)));
         assert_eq!(drag_action(&vol, 0.7, true), Action::Ctl(CtlAction::Slide(Slider::Volume, 0.7, true)));

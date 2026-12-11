@@ -30,8 +30,6 @@ const SLIDER_BTN: f32 = 28.0;
 const FOOTER_H: f32 = 32.0;
 const HEAD_H: f32 = 32.0;
 const DETAIL_FOOT_H: f32 = 26.0;
-const DETAIL_H: f32 = 364.0;
-const OUTPUTS_H: f32 = 316.0;
 const DETAIL_ROW_H: f32 = 42.0;
 const OUTPUT_ROW_H: f32 = 36.0;
 const WHEEL_STEP: f32 = 42.0;
@@ -114,19 +112,10 @@ fn tick_ms() -> u64 {
     unsafe { GetTickCount64() }
 }
 
-/// Flyout size (DIP) for the active Quick Settings view.
-fn flyout_size(page: QuickPage) -> (f32, f32) {
-    match page {
-        QuickPage::Main => {
-            let tiles_h = 2.0 * TILE_CELL_H + GAP + DOTS_H + 4.0;
-            let sliders_h = 2.0 * SLIDER_ROW_H + 6.0;
-            let h = PAD + tiles_h + 10.0 + sliders_h + 12.0 + 1.0 + 6.0 + FOOTER_H + 10.0;
-            (WIDTH, h)
-        }
-        QuickPage::Detail(_) => (WIDTH, DETAIL_H),
-        QuickPage::Outputs => (WIDTH, OUTPUTS_H),
-    }
-}
+const TILES_H: f32 = 2.0 * TILE_CELL_H + GAP + DOTS_H + 4.0;
+const SLIDERS_H: f32 = 2.0 * SLIDER_ROW_H + 6.0;
+// Resizing a visible HWND can move it before the compositor shows its new content.
+const HEIGHT: f32 = PAD + TILES_H + 10.0 + SLIDERS_H + 12.0 + 1.0 + 6.0 + FOOTER_H + 10.0;
 
 /// Slider fraction 0..=1 at pointer `x` inside `track`.
 pub fn slider_frac(track: RectF, x: f32) -> f32 {
@@ -170,7 +159,7 @@ impl QuickState {
     }
 
     pub fn size_dip(&self) -> (f32, f32) {
-        flyout_size(self.page)
+        (WIDTH, HEIGHT)
     }
 
     pub fn on_controls(&mut self, incoming: ControlsState) -> bool {
@@ -368,39 +357,47 @@ impl QuickState {
         (self.on_wheel(delta), None)
     }
 
-    /// Handles a click on `action`. Returns `(needs_redraw, needs_resize, dock_volume_update)`.
-    pub fn click(&mut self, action: &QuickAction) -> (bool, bool, Option<(f32, bool)>) {
+    fn show_page(&mut self, page: QuickPage) {
+        self.reset_pointer();
+        self.page = page;
+        self.scroll = 0.0;
+        self.pending = None;
+        self.state.error = None;
+        if matches!(page, QuickPage::Detail(_)) {
+            self.state.list_ready = false;
+            self.state.list_slow = false;
+        }
+    }
+
+    pub fn click(&mut self, action: &QuickAction) -> (bool, Option<(f32, bool)>) {
         self.wheel_tiles = 0;
         self.wheel_slider = None;
         match action {
-            QuickAction::Slider(_, _) => (false, false, None),
+            QuickAction::Slider(_, _) => (false, None),
             QuickAction::Toggle(id) => {
-                let Some(a) = flip(&mut self.state, *id) else { return (false, false, None) };
+                let Some(a) = flip(&mut self.state, *id) else { return (false, None) };
                 self.service.act(a);
-                (true, false, None)
+                (true, None)
             }
             QuickAction::More(id) => match detail_kind_of(*id) {
                 Some(kind) => {
-                    self.page = QuickPage::Detail(kind);
-                    self.scroll = 0.0;
-                    self.pending = None;
+                    self.show_page(QuickPage::Detail(kind));
                     self.service.act(ControlAction::Detail(Some(kind)));
-                    (true, true, None)
+                    (true, None)
                 }
-                None => (false, false, None),
+                None => (false, None),
             },
-            QuickAction::Page(i) => (self.select_tile_page(*i), false, None),
+            QuickAction::Page(i) => (self.select_tile_page(*i), None),
             QuickAction::SpeakerMute => {
-                let Some(v) = self.state.volume.as_mut() else { return (false, false, None) };
+                let Some(v) = self.state.volume.as_mut() else { return (false, None) };
                 v.1 = !v.1;
                 let res = *v;
                 self.service.act(ControlAction::SpeakerMute(v.1));
-                (true, false, Some(res))
+                (true, Some(res))
             }
             QuickAction::ShowOutputs => {
-                self.page = QuickPage::Outputs;
-                self.scroll = 0.0;
-                (true, true, None)
+                self.show_page(QuickPage::Outputs);
+                (true, None)
             }
             QuickAction::PickOutput(i) => {
                 if let Some(id) = self.state.outputs.get(*i).map(|o| o.id.clone()) {
@@ -409,22 +406,20 @@ impl QuickState {
                     }
                     self.service.act(ControlAction::OutputDevice(id));
                 }
-                self.page = QuickPage::Main;
-                (true, true, None)
+                self.show_page(QuickPage::Main);
+                (true, None)
             }
             QuickAction::Back => {
                 let was_detail = matches!(self.page, QuickPage::Detail(_));
-                self.page = QuickPage::Main;
-                self.pending = None;
-                self.scroll = 0.0;
+                self.show_page(QuickPage::Main);
                 if was_detail {
                     self.service.act(ControlAction::Detail(None));
                 }
-                (true, true, None)
+                (true, None)
             }
             QuickAction::Rescan => {
                 self.service.act(ControlAction::Rescan);
-                (false, false, None)
+                (false, None)
             }
             QuickAction::MoreSettings => {
                 let url = match self.page {
@@ -433,7 +428,7 @@ impl QuickState {
                     QuickPage::Main => "ms-settings:",
                 };
                 self.service.act(ControlAction::Open(url));
-                (false, false, None)
+                (false, None)
             }
             QuickAction::Help => {
                 if let QuickPage::Detail(kind) = self.page
@@ -441,13 +436,13 @@ impl QuickState {
                 {
                     self.service.act(ControlAction::Open(page));
                 }
-                (false, false, None)
+                (false, None)
             }
             QuickAction::Settings => {
                 self.service.act(ControlAction::Open("ms-settings:"));
-                (false, false, None)
+                (false, None)
             }
-            QuickAction::DetailAction(a) => (self.apply_detail_action(a), false, None),
+            QuickAction::DetailAction(a) => (self.apply_detail_action(a), None),
         }
     }
 
@@ -645,12 +640,14 @@ impl QuickState {
 
         let foot = RectF { y: area.y + area.h - DETAIL_FOOT_H, h: DETAIL_FOOT_H, ..area };
         let (link, _) = detail_link(kind);
-        let lr = RectF { x: foot.x + 2.0, w: 200.0, ..foot };
+        let lr = RectF { x: foot.x + 2.0, w: if st.error.is_some() { 154.0 } else { 200.0 }, ..foot };
         p.text(link, lr, &TextStyle { size: 12.0, color: theme.text, ..TextStyle::default() });
         self.hits.push(QuickHit { rect: lr, hover: Some(lr), action: QuickAction::MoreSettings });
         if let Some(e) = &st.error {
             let et = TextStyle { size: 10.5, color: DANGER, align: Align::Right, ..TextStyle::default() };
-            p.text(e, RectF { x: foot.x + 170.0, w: foot.w - 202.0, ..foot }, &et);
+            let start = lr.x + lr.w + GAP;
+            let end = foot.x + foot.w - 34.0;
+            p.text(e, RectF { x: start, w: end - start, ..foot }, &et);
         }
         if matches!(kind, DetailKind::Wifi | DetailKind::Bluetooth | DetailKind::Cast) {
             let rr = RectF { x: foot.x + foot.w - 28.0, y: foot.y, w: 28.0, h: DETAIL_FOOT_H };
@@ -890,8 +887,6 @@ mod tests {
         assert_eq!(paint(&mut q), initial);
         assert!(q.hits.iter().any(|h| matches!(h.action, QuickAction::Slider(Slider::Brightness, _))));
         assert!(q.hits.iter().any(|h| matches!(h.action, QuickAction::ShowOutputs)));
-        assert_eq!(flyout_size(QuickPage::Detail(DetailKind::Wifi)), (WIDTH, DETAIL_H));
-        assert_eq!(flyout_size(QuickPage::Outputs), (WIDTH, OUTPUTS_H));
     }
 
     #[test]
@@ -910,7 +905,7 @@ mod tests {
             assert!(hit.w >= 32.0 && hit.h >= 24.0);
             let action = q.hit_at(hit.x + 3.0, hit.y + 3.0).unwrap().action.clone();
             assert_eq!(action, QuickAction::Page(index));
-            assert_eq!(q.click(&action), (true, false, None));
+            assert_eq!(q.click(&action), (true, None));
         };
         let first = render(&mut q);
         assert!(q.hits.iter().any(|h| h.action == QuickAction::More(TileId::Wifi)));
@@ -923,7 +918,7 @@ mod tests {
         assert_ne!(&first[..tile_pixels], &second[..tile_pixels]);
         assert!(q.hits.iter().any(|h| h.action == QuickAction::More(TileId::Cast)));
         assert!(!q.hits.iter().any(|h| h.action == QuickAction::More(TileId::Wifi)));
-        assert_eq!(q.click(&QuickAction::Page(99)), (false, false, None));
+        assert_eq!(q.click(&QuickAction::Page(99)), (false, None));
         assert_eq!(q.tile_page, 1);
         click_dot(&mut q, 0);
         assert_eq!(render(&mut q), first);
@@ -952,7 +947,7 @@ mod tests {
         let (x, y) = (more.x + more.w / 2.0, more.y + more.h / 2.0);
         assert_eq!(q.on_wheel_at(x, y, 0), (false, None));
         assert_eq!(q.on_wheel_at(-1.0, y, -120), (false, None));
-        assert_eq!(q.on_wheel_at(x, flyout_size(QuickPage::Main).1, -120), (false, None));
+        assert_eq!(q.on_wheel_at(x, HEIGHT, -120), (false, None));
         assert_eq!(q.tile_page, 0);
         assert_eq!(q.on_wheel_at(x, y, -40), (false, None));
         assert_eq!(q.on_wheel_at(x, y, -40), (false, None));
@@ -1045,15 +1040,22 @@ mod tests {
         assert!(q.hits.iter().any(|h| matches!(h.action, QuickAction::ShowOutputs)));
         assert!(q.hits.iter().any(|h| matches!(h.action, QuickAction::Settings)));
 
-        // Toggling Wi-Fi updates state immediately; More opens Detail(Wifi) & requests resize.
-        let (redraw, resize, _) = q.click(&QuickAction::Toggle(TileId::Wifi));
-        assert!(redraw && !resize && q.state.wifi == Some(false));
-        let (redraw, resize, _) = q.click(&QuickAction::More(TileId::Wifi));
-        assert!(redraw && resize && q.page == QuickPage::Detail(DetailKind::Wifi));
-        let (redraw, resize, _) = q.click(&QuickAction::Back);
-        assert!(redraw && resize && q.page == QuickPage::Main);
+        let (redraw, _) = q.click(&QuickAction::Toggle(TileId::Wifi));
+        assert!(redraw && q.state.wifi == Some(false));
+        q.state.list_ready = true;
+        q.state.list_slow = true;
+        q.state.error = Some("Previous page error".into());
+        let (redraw, _) = q.click(&QuickAction::More(TileId::Wifi));
+        assert!(redraw && q.page == QuickPage::Detail(DetailKind::Wifi));
+        assert!(!q.state.list_ready && !q.state.list_slow && q.state.error.is_none());
+        assert_eq!(q.size_dip(), (w, h));
+        let (redraw, _) = q.click(&QuickAction::Back);
+        assert!(redraw && q.page == QuickPage::Main);
+        assert!(q.click(&QuickAction::ShowOutputs).0);
+        assert_eq!(q.size_dip(), (w, h));
+        assert!(q.click(&QuickAction::Back).0);
         // Speaker mute updates dock volume immediately.
-        let (redraw, _, dock_vol) = q.click(&QuickAction::SpeakerMute);
+        let (redraw, dock_vol) = q.click(&QuickAction::SpeakerMute);
         assert!(redraw && dock_vol == Some((0.5, true)));
         assert_eq!(
             rx.try_iter().collect::<Vec<_>>(),

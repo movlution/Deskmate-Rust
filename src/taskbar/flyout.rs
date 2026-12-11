@@ -298,21 +298,6 @@ impl Flyout {
         }
     }
 
-    /// Resizes and repositions an open flyout beside `anchor` (DIP size).
-    pub fn resize(&mut self, dev: &RenderDevice, anchor: RectI, mon: &MonitorInfo, side: Side, size_dip: (f32, f32)) -> Result<()> {
-        let s = mon.scale;
-        self.scale = s;
-        let (w, h) = ((size_dip.0 * s).round() as i32, (size_dip.1 * s).round() as i32);
-        let r = place(&self.kind, anchor, w, h, mon, side);
-        let (ox, oy) = pop_origin(r, anchor);
-        self.origin = Vector2 { x: ox, y: oy };
-        unsafe {
-            SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, w, h, SWP_NOACTIVATE)?;
-        }
-        self.visual.resize_content(dev, w as f32, h as f32)?;
-        self.visual.set_shape(Vector2 { x: w as f32, y: h as f32 }, Vector2 { x: 0.0, y: 0.0 }, RADIUS * s, None, 0.0, false)
-    }
-
     /// Paints the content (DIP coordinates from the flyout's corner).
     pub fn draw(&self, dev: &RenderDevice, text: &TextCache, theme: &Theme, f: impl FnOnce(&mut Painter)) -> Result<()> {
         draw_on(self.visual.content_surface(), &dev.dwrite, text, theme, self.scale, f)
@@ -321,7 +306,7 @@ impl Flyout {
     /// Shows it, springing out of its button, and takes focus so a click
     /// elsewhere closes it.
     pub fn show(&self) {
-        let open = if self.kind == FlyoutKind::QuickSettings { self.visual.pop_quick(self.origin) } else { self.visual.pop(self.origin, true) };
+        let open = if self.kind == FlyoutKind::QuickSettings { self.visual.pop_quick() } else { self.visual.pop(self.origin, true) };
         if let Err(e) = open {
             crate::log::debug(&format!("taskbar flyout animation failed: {e}"));
         }

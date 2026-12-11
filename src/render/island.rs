@@ -559,17 +559,10 @@ impl IslandVisual {
         }
     }
 
-    /// Quick Settings is readable while the opening motion finishes.
-    pub fn pop_quick(&self, origin: Vector2) -> Result<()> {
-        let c = &self.dev_compositor;
-        self.root.SetCenterPoint(Vector3 { x: origin.x, y: origin.y, z: 0.0 })?;
-        self.root.SetScale(Vector3 { x: 0.98, y: 0.98, z: 1.0 })?;
+    /// Fade without scaling, so the painted and clickable areas agree from the first frame.
+    pub fn pop_quick(&self) -> Result<()> {
         self.root.SetOpacity(0.88)?;
-        let scale = c.CreateVector3KeyFrameAnimation()?;
-        scale.InsertKeyFrame(1.0, Vector3 { x: 1.0, y: 1.0, z: 1.0 })?;
-        scale.SetDuration(span(100))?;
-        self.root.StartAnimation(&HSTRING::from("Scale"), &scale)?;
-        self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, 1.0, 1.0, 100)?)
+        self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(&self.dev_compositor, 1.0, 1.0, 100)?)
     }
 
     /// Sets the content layer's opacity at once (stops any running fade).

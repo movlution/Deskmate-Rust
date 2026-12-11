@@ -1348,7 +1348,7 @@ impl Host {
                 }
                 f.quick.as_mut()?.start_refresh();
             }
-            WM_LBUTTONDOWN => {
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let f = self.flyout.as_mut()?;
                 let hwnd = f.flyout.hwnd;
                 let (px, py) = point(lp);
@@ -1430,7 +1430,7 @@ impl Host {
                     }
                     return Some(LRESULT(0));
                 }
-                let (redraw, resize, dock_vol, action) = {
+                let (redraw, dock_vol, action) = {
                     let f = self.flyout.as_mut()?;
                     let (px, py) = point(lp);
                     let (x, y) = f.flyout.to_dip(px, py);
@@ -1438,15 +1438,12 @@ impl Host {
                     let Some(act) = q.release_at(x, y) else {
                         return Some(LRESULT(0));
                     };
-                    let (r, rs, dv) = q.click(&act);
-                    (r, rs, dv, act)
+                    let (r, dv) = q.click(&act);
+                    (r, dv, act)
                 };
                 if matches!(action, QuickAction::Settings | QuickAction::MoreSettings | QuickAction::Help) {
                     self.close_flyout();
                     return Some(LRESULT(0));
-                }
-                if resize {
-                    self.resize_quick();
                 }
                 if redraw {
                     self.draw_quick();
@@ -1478,17 +1475,6 @@ impl Host {
             _ => return None,
         }
         Some(LRESULT(0))
-    }
-
-    pub(super) fn resize_quick(&mut self) {
-        let Some(f) = self.flyout.as_mut() else { return };
-        let Some(q) = f.quick.as_mut() else { return };
-        q.reset_pointer();
-        let size = q.size_dip();
-        let mon = self.bars[f.bar].monitor.clone();
-        if let Err(e) = f.flyout.resize(&self.dev, f.anchor, &mon, self.side, size) {
-            log::debug(&format!("taskbar quick resize failed: {e}"));
-        }
     }
 
     fn on_cal_flyout(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {

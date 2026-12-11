@@ -989,11 +989,7 @@ impl Host {
         if let Some(f) = self.flyout.as_mut()
             && let Some(q) = f.quick.as_mut()
         {
-            let before = q.size_dip();
             if q.on_brightness_event(b) {
-                if q.size_dip() != before {
-                    self.resize_quick();
-                }
                 self.draw_quick();
             }
         }
@@ -1003,12 +999,8 @@ impl Host {
         if let Some(f) = self.flyout.as_mut()
             && let Some(q) = f.quick.as_mut()
         {
-            let before = q.size_dip();
             if q.on_controls(s) {
                 self.quick_brightness = q.state.brightness;
-                if q.size_dip() != before {
-                    self.resize_quick();
-                }
                 self.draw_quick();
             }
         }

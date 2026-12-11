@@ -69,7 +69,8 @@ not a whole-crate dependency analyzer.
    of `taskbar/buttons.rs`, which keeps app buttons, the windows flyout and
    the flyouts' shared input. The host in `taskbar/mod.rs` keeps lifecycle
    and routing; its messages (`messages.rs`), the PC's state (`status.rs`),
-   standing in for Windows' bar (`shell_bar.rs`) and the lone Windows key
+   standing in for Windows' bar (`shell_bar.rs`), keeping app buttons current
+   (`task_watch.rs`) and the lone Windows key
    (`start_key.rs`) are beside it. Lock down focus and close-to-tray behavior
    before moving native handlers.
 4. **Quick Controls:** the tiles, detail rows and glyphs (`controls/tiles.rs`)

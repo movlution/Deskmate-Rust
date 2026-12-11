@@ -45,6 +45,7 @@ pub mod quick;
 pub mod start;
 mod start_context;
 pub mod tasks;
+mod task_watch;
 mod tip;
 pub mod tray;
 mod traybar;
@@ -816,51 +817,6 @@ impl Host {
         self.place_tray();
     }
 
-    /// Feeds the pins to the task list. The first time, they're imported
-    /// from Windows' own taskbar and saved to the config.
-    fn load_pins(&mut self) {
-        let entries = match &self.cfg.pinned {
-            Some(list) => list.clone(),
-            None => {
-                let list = pins::import_windows_pins();
-                log::debug(&format!("taskbar: imported {} pins from Windows", list.len()));
-                if let Err(e) = crate::settings::edit::save_key("taskbar", "pinned", &crate::settings::edit::toml_array(&list)) {
-                    log::debug(&format!("taskbar: {e}"));
-                }
-                self.cfg.pinned = Some(list.clone());
-                list
-            }
-        };
-        self.tasks.set_pins(entries.iter().map(|e| pins::keys_for(e)).collect());
-    }
-
-    /// Window events go to the first bar; moves them when it changes.
-    fn watch_tasks(&mut self) {
-        let first = self.bars.first().map(|b| b.hwnd.0 as isize);
-        if first == self.watching {
-            return;
-        }
-        if let Some(old) = self.watching.take() {
-            winwatch::stop(HWND(old as *mut _));
-            SHELL_MSG.set(0);
-        }
-        if let Some(f) = first {
-            SHELL_MSG.set(winwatch::start(HWND(f as *mut _)));
-            self.watching = first;
-        }
-        self.watch_numbers();
-    }
-
-    /// Win+1 to 9 and Win alone are reported to the first bar too.
-    fn watch_numbers(&mut self) {
-        let Some(b) = self.bars.first().filter(|_| self.mode == Mode::Real) else { return };
-        match &self.number_keys {
-            Some(k) => k.report_to(b.hwnd),
-            None => self.number_keys = numkeys::NumberKeys::start(b.hwnd).map_err(|e| log::debug(&format!("taskbar: {e}"))).ok(),
-        }
-        numkeys::set_start_key(self.cfg.start_menu);
-    }
-
     /// The dock on the screen the pointer is on.
     fn bar_at_pointer(&self) -> Option<usize> {
         let mut pt = POINT::default();
@@ -919,102 +875,6 @@ impl Host {
             None => unsafe {
                 let _ = KillTimer(Some(self.bars[i].hwnd), TIMER_LENS);
             },
-        }
-    }
-
-    /// Runs `f` on the task list and redraws when a button changed (a title
-    /// alone changes nothing on the dock).
-    fn update_tasks(&mut self, f: impl FnOnce(&mut TaskList) -> bool) {
-        let (groups, active) = (self.tasks.groups().to_vec(), self.tasks.active());
-        if f(&mut self.tasks) && (self.tasks.groups() != groups.as_slice() || self.tasks.active() != active) {
-            log::debug(&format!("taskbar: {} buttons", self.tasks.groups().len()));
-            self.redraw_all();
-            self.refresh_flyout();
-            self.refresh_peek();
-            self.refresh_hiding();
-        }
-    }
-
-    fn on_shell(&mut self, code: usize, lp: isize) {
-        match tasks::shell_event(code, lp) {
-            Some(ShellEvent::Created(w)) => {
-                self.on_window(w);
-                self.look_again();
-            }
-            Some(ShellEvent::Redraw(w)) => self.on_window(w),
-            Some(ShellEvent::Destroyed(w)) => self.update_tasks(|t| t.remove(w)),
-            // Our own dock, menus and flyouts coming forward change nothing.
-            Some(ShellEvent::Activated(Some(h))) if self.is_ours(h) => {}
-            Some(ShellEvent::Activated(w)) => {
-                // A window can gain focus before Windows reported it created.
-                if let Some(h) = w
-                    && self.tasks.window(h).is_none()
-                {
-                    self.on_window(h);
-                }
-                if let Some(activated) = w
-                    && self.tasks.window(activated).is_some()
-                {
-                    for task in self.tasks.handles().filter_map(|h| self.tasks.window(h)).filter(|t| winwatch::is_whatsapp_main(t)) {
-                        winwatch::normalize_whatsapp_order(task, activated);
-                    }
-                }
-                self.update_tasks(|t| t.set_active(w));
-                self.saw_active();
-                self.redraw_all();
-                self.look_again();
-            }
-            Some(ShellEvent::Flash(w)) => self.update_tasks(|t| t.flash(w)),
-            None => {}
-        }
-    }
-
-    /// Re-reads one window: it gains, keeps or loses its button.
-    fn on_window(&mut self, w: isize) {
-        let task = winwatch::task(HWND(w as *mut _));
-        self.update_tasks(|t| match task {
-            Some(tw) => t.upsert(tw),
-            None => t.remove(w),
-        });
-    }
-
-    /// Some apps (Discord, when opened from the tray) show a window first and
-    /// ask for its button a moment later, which nobody is told about.
-    fn look_again(&self) {
-        if let Some(b) = self.bars.first() {
-            unsafe {
-                SetTimer(Some(b.hwnd), TIMER_LOOK, LOOK_MS, None);
-            }
-        }
-    }
-
-    fn on_look_timer(&mut self, hwnd: HWND) {
-        unsafe {
-            let _ = KillTimer(Some(hwnd), TIMER_LOOK);
-        }
-        let (come, gone) = self.tasks.differences(&winwatch::task_handles());
-        for w in come.into_iter().chain(gone) {
-            self.on_window(w);
-        }
-    }
-
-    /// The window follows a dock that finished shrinking.
-    fn on_anim_done(&mut self, key: isize, seq: usize) {
-        let Some(i) = self.bars.iter().position(|b| b.hwnd.0 as isize == key) else { return };
-        if !self.bars[i].visual.is_current_anim(seq) {
-            return;
-        }
-        let was_tucking = self.bars[i].is_tucking();
-        match self.bars[i].finish_shrink() {
-            Ok(true) => self.redraw(i),
-            Ok(false) => {}
-            Err(e) => log::debug(&format!("taskbar resize failed: {e}")),
-        }
-        if was_tucking && !self.bars[i].is_tucking() {
-            unsafe {
-                let _ = KillTimer(Some(self.bars[i].hwnd), tuck::TIMER_TUCK);
-            }
-            self.wake_if_at_edge(i);
         }
     }
 

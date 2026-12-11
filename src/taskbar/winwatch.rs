@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, PROPERTYKEY, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, PROPERTYKEY, RECT, WPARAM};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
@@ -13,9 +13,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, IsWindowEn
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
     DeregisterShellHookWindow, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EnumWindows, FindWindowExW, GA_ROOT, GA_ROOTOWNER, GW_OWNER,
-    GWL_EXSTYLE, GetAncestor, GetClassNameW, GetForegroundWindow, GetLastActivePopup, GetPropW, GetWindow, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+    GWL_EXSTYLE, HWND_NOTOPMOST, GetAncestor, GetClassNameW, GetForegroundWindow, GetLastActivePopup, GetPropW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, OBJID_WINDOW, PostMessageW, RegisterShellHookWindow, RegisterWindowMessageW, SC_CLOSE, SW_MINIMIZE, SW_RESTORE,
-    SetForegroundWindow, ShowWindowAsync, SwitchToThisWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_SYSCOMMAND, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindowAsync, SwitchToThisWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_SYSCOMMAND, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{BOOL, PWSTR, w};
 
@@ -216,6 +216,77 @@ pub fn close(h: isize) {
     }
 }
 
+const WHATSAPP_AUMID: &str = "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App";
+
+pub fn is_whatsapp_main(task: &TaskWindow) -> bool {
+    task.title == "WhatsApp" && task.aumid.as_deref().is_some_and(|id| id.eq_ignore_ascii_case(WHATSAPP_AUMID))
+}
+
+fn overlaps(a: RECT, b: RECT) -> bool {
+    a.left.max(b.left) < a.right.min(b.right) && a.top.max(b.top) < a.bottom.min(b.bottom)
+}
+
+fn put_behind(window: HWND, foreground: HWND) -> windows::core::Result<()> {
+    unsafe { SetWindowPos(window, Some(foreground), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS) }
+}
+
+/// Clear WhatsApp's unexpected topmost flag when it takes focus or covers the next app.
+/// Calls, owned dialogs and intentionally pinned windows are left alone.
+pub fn normalize_whatsapp_order(task: &TaskWindow, activated: isize) {
+    let hwnd = HWND(task.hwnd as *mut _);
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.is_invalid() || (fg.0 as isize != activated && unsafe { GetAncestor(fg, GA_ROOTOWNER) }.0 as isize != activated) {
+        return;
+    }
+    unsafe {
+        let whatsapp_active = hwnd == fg;
+        let style = |h| GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+        if style(hwnd) & WS_EX_TOPMOST.0 == 0
+            || (!whatsapp_active && style(fg) & WS_EX_TOPMOST.0 != 0)
+            || !GetPropW(hwnd, w!("AlwaysOnTop_Pinned")).is_invalid()
+            || IsIconic(hwnd).as_bool()
+        {
+            return;
+        }
+        let state = facts(hwnd);
+        if !counts_as_task(&state) || state.owned || state.class != "WinUIDesktopWin32WindowClass" {
+            return;
+        }
+        let last_popup = GetLastActivePopup(hwnd);
+        if last_popup != hwnd && !last_popup.is_invalid() && IsWindowVisible(last_popup).as_bool() {
+            return;
+        }
+
+        let mut foreground_pid = 0;
+        let mut whatsapp_pid = 0;
+        GetWindowThreadProcessId(fg, Some(&mut foreground_pid));
+        GetWindowThreadProcessId(hwnd, Some(&mut whatsapp_pid));
+        if (!whatsapp_active && foreground_pid == whatsapp_pid)
+            || !process_aumid(whatsapp_pid).is_some_and(|id| id.eq_ignore_ascii_case(WHATSAPP_AUMID))
+            || title_of(hwnd) != "WhatsApp"
+        {
+            return;
+        }
+
+        let insert_after = if whatsapp_active {
+            HWND_NOTOPMOST
+        } else {
+            let mut a = RECT::default();
+            let mut b = RECT::default();
+            if GetWindowRect(hwnd, &mut a).is_err() || GetWindowRect(fg, &mut b).is_err() || !overlaps(a, b) {
+                return;
+            }
+            // Inserting after a normal window drops topmost without changing focus.
+            fg
+        };
+        if GetForegroundWindow() == fg
+            && let Err(e) = put_behind(hwnd, insert_after)
+        {
+            crate::log::debug(&format!("taskbar: could not normalize WhatsApp window order: {e}"));
+        }
+    }
+}
+
 /// The foreground window, as a raw handle.
 pub fn foreground() -> Option<isize> {
     let h = unsafe { GetForegroundWindow() };
@@ -278,6 +349,44 @@ pub fn stop(hwnd: HWND) {
 mod tests {
     use super::*;
     use crate::taskbar::tasks::TaskList;
+
+    #[test]
+    fn whatsapp_workaround_only_matches_the_official_main_window() {
+        let mut task = TaskWindow { hwnd: 1, title: "WhatsApp".into(), aumid: Some(WHATSAPP_AUMID.into()), exe: String::new() };
+        assert!(is_whatsapp_main(&task));
+        task.title = "WhatsApp Call".into();
+        assert!(!is_whatsapp_main(&task));
+        task.title = "WhatsApp".into();
+        task.aumid = Some("Another.App!App".into());
+        assert!(!is_whatsapp_main(&task));
+        let a = RECT { left: 0, top: 0, right: 100, bottom: 100 };
+        assert!(!overlaps(a, RECT { left: 100, right: 200, ..a }));
+        assert!(overlaps(a, RECT { left: 99, right: 200, ..a }));
+    }
+
+    #[test]
+    fn placing_a_topmost_window_after_a_normal_window_drops_the_pin() {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, GW_HWNDPREV, SW_SHOWNOACTIVATE, ShowWindow, WINDOW_EX_STYLE, WS_POPUP};
+        unsafe {
+            let normal = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!(""), WS_POPUP, -32000, -32000, 10, 10, None, None, None, None).unwrap();
+            let pinned = CreateWindowExW(WS_EX_TOPMOST, w!("STATIC"), w!(""), WS_POPUP, -32000, -32000, 10, 10, None, None, None, None).unwrap();
+            let _ = ShowWindow(normal, SW_SHOWNOACTIVATE);
+            let _ = ShowWindow(pinned, SW_SHOWNOACTIVATE);
+            let fg_before = GetForegroundWindow();
+            let before = GetWindowLongPtrW(pinned, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0;
+            let result = put_behind(pinned, normal);
+            let after = GetWindowLongPtrW(pinned, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0;
+            let previous = GetWindow(pinned, GW_HWNDPREV).ok();
+            let fg_after = GetForegroundWindow();
+            let _ = DestroyWindow(pinned);
+            let _ = DestroyWindow(normal);
+            assert_ne!(before, 0);
+            result.unwrap();
+            assert_eq!(after, 0);
+            assert_eq!(previous, Some(normal));
+            assert_eq!(fg_before, fg_after);
+        }
+    }
 
     #[test]
     fn only_an_interactive_visible_popup_can_take_a_tasks_focus() {

@@ -1320,6 +1320,13 @@ impl Host {
                 {
                     self.on_window(h);
                 }
+                if let Some(activated) = w
+                    && self.tasks.window(activated).is_some()
+                {
+                    for task in self.tasks.handles().filter_map(|h| self.tasks.window(h)).filter(|t| winwatch::is_whatsapp_main(t)) {
+                        winwatch::normalize_whatsapp_order(task, activated);
+                    }
+                }
                 self.update_tasks(|t| t.set_active(w));
                 self.saw_active();
                 self.redraw_all();

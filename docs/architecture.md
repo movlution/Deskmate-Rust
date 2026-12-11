@@ -58,9 +58,11 @@ not a whole-crate dependency analyzer.
    validation, and Explorer navigation now live outside dock and search.
    The existing Search worker is still shared with Start and Notifications;
    only split the worker protocol when these consumers need different lifecycles.
-2. **Island orchestration:** `app.rs` still combines startup, rendering,
-   input routing and tab-transition policy. Extract one tested state machine
-   at a time, starting with tab transitions; leave message wiring in the host.
+2. **Island orchestration:** tab transitions (`app/switch.rs`), popups
+   (`app/notices.rs`), applying the config (`app/reconfig.rs`) and the window
+   messages (`app/messages.rs`) are child modules of `app.rs`, which keeps
+   startup, drawing and input routing. Next, make each a tested state machine
+   of its own rather than methods on `App`.
 3. **Dock behavior:** menus (`taskbar/menus.rs`), the Start flyout
    (`start_host.rs`) and Quick Settings with the calendar (`panes.rs`) are out
    of `taskbar/buttons.rs`, which keeps app buttons, the windows flyout and

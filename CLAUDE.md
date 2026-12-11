@@ -36,7 +36,9 @@ powershell -ExecutionPolicy Bypass -File scripts\store.ps1      # the Microsoft 
 
 ## How it is put together
 
-**One UI thread, one `App`** (`src/app.rs`). It owns the config, graphics,
+**One UI thread, one `App`** (`src/app.rs`; its window messages in
+`app/messages.rs`, popups in `app/notices.rs`, applying the config in
+`app/reconfig.rs`). It owns the config, graphics,
 panels and tray icon, and reacts to window messages. Everything slow runs on a
 thread from `net::spawn` (COM ready, multithreaded) and answers with an
 `AppEvent` through `EventSender` (`src/events.rs`). Never block the UI thread.
@@ -55,7 +57,7 @@ while closed: what it needs starts in `on_open` and stops in `on_close`. Reminde
 Notifications share a lazy icon worker and cache between their tab and incoming
 popups. The worker waits without polling and ends when the panel is dropped.
 
-Switching tabs (`select_tab`, `Switch` in `app.rs`), the click shows at once:
+Switching tabs (`select_tab`, `Switch` in `app/switch.rs`), the click shows at once:
 only the tab row is drawn again (`draw_part`), and what is below it fades out
 on its own visual. The old tab closes and the next opens on a timer just
 after, so a slow `on_open` never makes the click seem ignored; the next tab

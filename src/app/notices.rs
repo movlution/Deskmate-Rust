@@ -1,0 +1,85 @@
+//! Popups on the island: which one shows, which wait, and opening the app a
+//! notification came from.
+
+use super::*;
+
+/// The app a click on `popup` opens: a notification's, when known.
+pub(super) fn app_of_popup(popup: Option<&PopupKind>) -> Option<&str> {
+    match popup {
+        Some(PopupKind::Notification { aumid, .. }) if !aumid.is_empty() => Some(aumid),
+        _ => None,
+    }
+}
+
+impl App {
+    /// Queues a popup and shows it unless the island is open, hidden or paused.
+    pub(super) fn push_popup(&mut self, k: PopupKind) {
+        if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
+            if k.can_wait() {
+                self.waiting.push(k);
+            }
+            return;
+        }
+        let dur = self.cfg.current.popups.duration_ms as u64;
+        if k.doubles_windows() {
+            popup::osd::keep_away(dur.max(OSD_AWAY_MS));
+        }
+        self.popups.push(k, Self::now_ms(), dur);
+        self.show_current_popup();
+    }
+
+    /// The island can be seen again, closed: what has waited for that.
+    pub(super) fn show_waiting(&mut self) {
+        for k in std::mem::take(&mut self.waiting) {
+            self.push_popup(k);
+        }
+    }
+
+    /// Shows the current popup (growing into popup size if needed) or, when
+    /// none is left, returns to the closed island (or opens it if hovered).
+    pub(super) fn show_current_popup(&mut self) {
+        let now = Self::now_ms();
+        let current = self.popups.current(now).cloned();
+        let Some(kind) = current else {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
+            }
+            if self.size.is_popup() {
+                if self.cursor_inside() {
+                    self.expand();
+                } else {
+                    self.begin_closed_transition(self.rest_size());
+                }
+            }
+            return;
+        };
+        let size = kind.size();
+        if self.size != size {
+            self.kill_content_swap();
+            self.content_shown = true;
+            self.clear_hover_highlight();
+            let _ = self.visual.set_content_opacity(0.0);
+            let _ = self.visual.set_bars(None);
+            if let Err(e) = self.place(size, true) {
+                log::debug(&format!("popup place failed: {e}"));
+                return;
+            }
+            self.redraw();
+            if windows_animates() {
+                let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
+            } else {
+                let _ = self.visual.set_content_opacity(1.0);
+            }
+        } else {
+            self.redraw();
+        }
+        let clickable = app_of_popup(Some(&kind)).is_some() && self.cursor_inside();
+        overlay::set_click_through(self.hwnd(), !clickable);
+        if let Some(deadline) = self.popups.deadline() {
+            let wait = deadline.saturating_sub(now).max(1) as u32;
+            unsafe {
+                SetTimer(Some(self.hwnd()), TIMER_POPUP, wait, None);
+            }
+        }
+    }
+}

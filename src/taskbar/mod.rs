@@ -17,8 +17,12 @@ pub mod bar;
 mod app_menu;
 mod buttons;
 mod menus;
+mod messages;
 mod panes;
+mod shell_bar;
 mod start_host;
+mod start_key;
+mod status;
 mod card;
 pub mod cal_flyout;
 pub mod clock;
@@ -203,12 +207,6 @@ struct PendingStart {
     seq: usize,
     ext_seq: usize,
     fg: Option<isize>,
-}
-
-/// Only opens our Start menu when it is on, no newer Win press arrived,
-/// no other app sent an input meanwhile, and the front window stayed put.
-fn should_open_start_key(start_menu: bool, p: PendingStart, now_seq: usize, now_ext_seq: usize, now_fg: Option<isize>) -> bool {
-    start_menu && p.seq == now_seq && p.ext_seq == now_ext_seq && p.fg == now_fg
 }
 
 thread_local! {
@@ -664,45 +662,6 @@ impl Host {
         Some(h)
     }
 
-    /// Starts receiving tray icons, then asks running apps to add theirs
-    /// again (as when Explorer restarts).
-    fn start_tray(&mut self) {
-        match tray::host::TrayHost::start(self.tx.clone()) {
-            Ok(t) => {
-                self.tray = Some(t);
-                self.place_tray();
-                unsafe {
-                    let _ = PostMessageW(Some(HWND_BROADCAST), CREATED_MSG.with(|m| *m), WPARAM(0), LPARAM(0));
-                }
-                if let Some(t) = &self.tray {
-                    t.adopt_missing_later();
-                }
-            }
-            Err(e) => log::debug(&format!("taskbar: no tray icons: {e}")),
-        }
-    }
-
-    /// Our tray window stands where the primary monitor's bar is.
-    fn place_tray(&self) {
-        let primary = self.bars.iter().find(|b| b.monitor.primary).or(self.bars.first());
-        if let (Some(t), Some(b)) = (&self.tray, primary) {
-            t.set_frame(b.rect);
-        }
-    }
-
-    fn on_tray_changed(&mut self) {
-        let was = self.mic_button();
-        self.refresh_tray();
-        self.refresh_overflow();
-        if self.mic_button() != was {
-            // On every screen's dock.
-            return self.redraw_all();
-        }
-        if let Some(i) = self.tray_bar() {
-            self.redraw(i);
-        }
-    }
-
     fn add_bars(&mut self, mons: Vec<MonitorInfo>) {
         for m in mons {
             match Bar::new(&self.dev, &m, &self.cfg, self.side) {
@@ -715,101 +674,6 @@ impl Host {
                 Err(e) => log::debug(&format!("taskbar bar for {} failed: {e}", m.id)),
             }
         }
-    }
-
-    /// Maximised windows get the space Windows' hidden taskbar held, except
-    /// the strip of a dock that stays. One that hides leaves them all of it.
-    fn keep_space(&mut self) {
-        if self.mode != Mode::Real {
-            return;
-        }
-        let stays = self.cfg.keeps_room();
-        // Windows keeps a staying dock's strip itself; only if it refuses
-        // do we set the work area for that dock (issue #11's flicker).
-        for b in &mut self.bars {
-            b.appbar = appbar::apply(b.hwnd, b.side, b.appbar, stays.then_some(b.area));
-        }
-        let ours: Vec<RectI> = self.bars.iter().filter_map(|b| b.appbar).collect();
-        let here: Vec<RectI> = self.bars.iter().filter(|b| stays && b.appbar.is_none()).map(|b| b.area).collect();
-        let mut gone = explorer::hidden_tray_rects();
-        gone.append(&mut self.held);
-        let now = buttons::now_ms();
-        let held_back = workarea::keep(&gone, &here, &ours, &mut self.work_guard, now);
-        self.held = here;
-        if held_back && let Some(b) = self.bars.first() {
-            let wait = self.work_guard.opens_in(now).max(1).min(u32::MAX as u64) as u32;
-            unsafe {
-                SetTimer(Some(b.hwnd), TIMER_SPACE, wait, None);
-            }
-        }
-    }
-
-    /// Hides Explorer's taskbar again when it restarted (it then made a new
-    /// one), and keeps the space it held free.
-    fn check_explorer(&mut self) {
-        let now = explorer::explorer_main_tray().map(|t| t.0 as isize);
-        if now.is_some() && now != self.explorer {
-            log::debug("taskbar: Explorer restarted");
-            self.explorer = now;
-            self.explorer_looks = EXPLORER_LOOKS;
-            // The app bars it kept went with the old one.
-            for b in &mut self.bars {
-                if b.appbar.take().is_some() {
-                    appbar::remove(b.hwnd);
-                }
-            }
-            // The marker on disk still says what to put back.
-            if self.mode == Mode::Real {
-                let hidden = explorer::hide().map_err(|e| log::debug(&format!("taskbar: {e}"))).ok();
-                self.keeper = hidden.and_then(|_| explorer::Keeper::start());
-            }
-            if let Some(t) = &self.tray {
-                t.ensure_first();
-                t.adopt_missing_later();
-            }
-            if let Some(b) = self.bars.first() {
-                unsafe {
-                    SetTimer(Some(b.hwnd), TIMER_EXPLORER, EXPLORER_MS, None);
-                }
-            }
-        }
-        self.keep_space();
-    }
-
-    /// Looks for the tray icons of an app End task ended, a few times.
-    fn sweep_tray_soon(&mut self, hwnd: HWND) {
-        self.dead_looks = DEAD_LOOKS;
-        unsafe {
-            SetTimer(Some(hwnd), TIMER_DEAD, DEAD_MS, None);
-        }
-    }
-
-    fn on_dead_timer(&mut self, hwnd: HWND) {
-        self.dead_looks = self.dead_looks.saturating_sub(1);
-        if self.dead_looks == 0 {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), TIMER_DEAD);
-            }
-        }
-        self.sweep_tray();
-    }
-
-    /// A restarted Explorer shows its taskbar at some point while starting.
-    fn on_explorer_timer(&mut self, hwnd: HWND) {
-        self.explorer_looks = self.explorer_looks.saturating_sub(1);
-        if self.explorer_looks == 0 {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), TIMER_EXPLORER);
-            }
-        }
-        if self.mode == Mode::Real {
-            explorer::rehide();
-        }
-        if let Some(t) = &self.tray {
-            t.ensure_first();
-        }
-        self.bars.iter().for_each(Bar::raise_strip);
-        self.keep_space();
     }
 
     fn set_theme(&mut self, t: &Theme) {
@@ -869,203 +733,12 @@ impl Host {
         }
     }
 
-    /// Battery and power source changes, reported to the first bar.
-    fn watch_power(&mut self) {
-        self.unwatch_power();
-        let Some(b) = self.bars.first() else { return };
-        for guid in [&GUID_BATTERY_PERCENTAGE_REMAINING, &GUID_ACDC_POWER_SOURCE] {
-            match unsafe { RegisterPowerSettingNotification(HANDLE(b.hwnd.0), guid, DEVICE_NOTIFY_WINDOW_HANDLE) } {
-                Ok(h) => self.power.push(h),
-                Err(e) => log::debug(&format!("taskbar battery watch failed: {e}")),
-            }
-        }
-    }
-
-    fn unwatch_power(&mut self) {
-        for h in self.power.drain(..) {
-            unsafe {
-                let _ = UnregisterPowerSettingNotification(h);
-            }
-        }
-    }
-
-    /// The microphone's button, when this PC has one and it is on.
-    fn mic_button(&self) -> Option<Mic> {
-        let muted = self.mic.filter(|_| self.cfg.mic)?;
-        Some(Mic { muted, in_use: self.tray_view.mic_use.is_some() })
-    }
-
-    fn refresh_mic(&mut self) {
-        let now = match &self.audio {
-            Some(a) => a.mic_muted(),
-            None => mic_muted(),
-        };
-        if now != self.mic {
-            self.mic = now;
-            self.refresh_tray();
-            self.redraw_all();
-        }
-        if let Some(f) = self.flyout.as_mut()
-            && let Some(q) = f.quick.as_mut()
-            && let Some(m) = now
-            && q.on_mic_event(m)
-        {
-            self.draw_quick();
-        }
-    }
-
-    fn on_volume(&mut self, level: f32, muted: bool) {
-        self.apply_dock_volume((level, muted));
-        if self.tip.is_shown()
-            && let Some((hwnd, BarHit::Volume)) = self.hover
-            && let Some(i) = self.bars.iter().position(|b| b.hwnd.0 as isize == hwnd)
-        {
-            self.on_bar_hover(i);
-        }
-        if let Some(f) = self.flyout.as_mut()
-            && let Some(q) = f.quick.as_mut()
-            && q.on_volume_event(level, muted)
-        {
-            self.draw_quick();
-        }
-    }
-
-    pub(super) fn apply_dock_volume(&mut self, v: (f32, bool)) {
-        let prev = self.volume;
-        self.volume = Some(v);
-        let glyph_changed = prev.is_none_or(|(pl, pm)| volume_glyph(pl, pm) != volume_glyph(v.0, v.1));
-        if glyph_changed && self.cfg.sound {
-            self.redraw_all();
-        }
-    }
-
-    fn on_audio_device_changed(&mut self) {
-        if self.audio.is_none() {
-            self.audio = Audio::new().ok();
-        }
-        self.refresh_mic();
-        self.volume = self.audio.as_ref().and_then(Audio::volume);
-        refresh_output_name(self.tx.clone());
-        if self.cfg.sound {
-            self.redraw_all();
-        }
-        if self.tip.is_shown()
-            && let Some((hwnd, BarHit::Volume)) = self.hover
-            && let Some(i) = self.bars.iter().position(|b| b.hwnd.0 as isize == hwnd)
-        {
-            self.on_bar_hover(i);
-        }
-        if let Some(f) = self.flyout.as_mut()
-            && let Some(q) = f.quick.as_mut()
-            && q.on_volume_state(self.volume)
-        {
-            self.draw_quick();
-        }
-    }
-
-    fn on_output_name(&mut self, name: Option<String>) {
-        if name == self.output_name {
-            return;
-        }
-        self.output_name = name;
-        if self.tip.is_shown()
-            && let Some((hwnd, BarHit::Volume)) = self.hover
-            && let Some(i) = self.bars.iter().position(|b| b.hwnd.0 as isize == hwnd)
-        {
-            self.on_bar_hover(i);
-        }
-    }
-
-    fn on_net_status(&mut self, s: netwatch::NetStatus) {
-        let visual_changed = (s.icon, s.internet) != (self.net_status.icon, self.net_status.internet);
-        let tip_changed = s != self.net_status;
-        self.net_status = s;
-        if visual_changed && self.cfg.wifi {
-            self.redraw_all();
-        }
-        if tip_changed
-            && self.tip.is_shown()
-            && let Some((hwnd, BarHit::Wifi)) = self.hover
-            && let Some(i) = self.bars.iter().position(|b| b.hwnd.0 as isize == hwnd)
-        {
-            self.on_bar_hover(i);
-        }
-    }
-
-    fn on_brightness(&mut self, b: u8) {
-        self.quick_brightness = Some(f32::from(b) / 100.0);
-        if let Some(f) = self.flyout.as_mut()
-            && let Some(q) = f.quick.as_mut()
-        {
-            if q.on_brightness_event(b) {
-                self.draw_quick();
-            }
-        }
-    }
-
-    fn on_controls_event(&mut self, s: ControlsState) {
-        if let Some(f) = self.flyout.as_mut()
-            && let Some(q) = f.quick.as_mut()
-        {
-            if q.on_controls(s) {
-                self.quick_brightness = q.state.brightness;
-                self.draw_quick();
-            }
-        }
-    }
-
     fn on_reminder_due(&mut self) {
         if let Some(f) = self.flyout.as_mut()
             && let Some(c) = f.cal.as_mut()
         {
             c.reload_reminders();
             self.draw_calendar();
-        }
-    }
-
-    pub(super) fn toggle_mute(&mut self) {
-        let Some(a) = &self.audio else { return };
-        let Some((level, muted)) = self.volume else { return };
-        let next = !muted;
-        if a.set_speaker_mute(next).is_ok() {
-            self.on_volume(level, next);
-        }
-    }
-
-    fn step_volume(&mut self, delta: i32) {
-        let Some(a) = &self.audio else { return };
-        let Some((level, muted)) = self.volume else { return };
-        self.wheel_vol += delta;
-        let steps = self.wheel_vol / 120;
-        self.wheel_vol -= steps * 120;
-        if steps == 0 {
-            return;
-        }
-        let mut next = level;
-        for _ in 0..steps.abs() {
-            next = next_level(next, steps > 0);
-        }
-        let next_muted = muted && next <= 0.0;
-        if a.set_volume(next).is_ok() {
-            self.on_volume(next, next_muted);
-        }
-    }
-
-    pub(super) fn volume_tip(&self) -> String {
-        let name = self.output_name.as_deref().unwrap_or("Speakers");
-        match self.volume {
-            Some((_level, true)) => format!("{name}: Muted"),
-            Some((level, false)) => format!("{name}: {}%", (level.clamp(0.0, 1.0) * 100.0).round() as i32),
-            None => "No audio output device".into(),
-        }
-    }
-
-    /// Redraws only when the battery changed (its cell can come or go).
-    fn refresh_battery(&mut self) {
-        let now = crate::controls::system::battery();
-        if now != self.battery {
-            self.battery = now;
-            self.redraw_all();
         }
     }
 
@@ -1186,56 +859,6 @@ impl Host {
             None => self.number_keys = numkeys::NumberKeys::start(b.hwnd).map_err(|e| log::debug(&format!("taskbar: {e}"))).ok(),
         }
         numkeys::set_start_key(self.cfg.start_menu);
-    }
-
-    /// The Windows key alone: waits briefly in case another app claims it,
-    /// then opens our Start menu on the screen of the pointer.
-    fn on_start_key(&mut self, seq: usize, ext_seq: usize) {
-        if !self.cfg.start_menu {
-            // Switched off since the key was pressed.
-            return start_host::windows_start();
-        }
-        if self.flyout.as_ref().is_some_and(|f| f.start.is_some()) {
-            self.cancel_pending_start();
-            return self.close_flyout();
-        }
-        let p = PendingStart { seq, ext_seq, fg: numkeys::fg_at_down() };
-        if !should_open_start_key(self.cfg.start_menu, p, numkeys::start_seq(), numkeys::external_seq(), winwatch::foreground()) {
-            return;
-        }
-        let Some(b) = self.bars.first() else { return start_host::windows_start() };
-        self.pending_start = Some(p);
-        unsafe {
-            SetTimer(Some(b.hwnd), TIMER_START_KEY, START_SETTLE_MS, None);
-        }
-    }
-
-    fn cancel_pending_start(&mut self) {
-        if self.pending_start.take().is_some()
-            && let Some(b) = self.bars.first()
-        {
-            unsafe {
-                let _ = KillTimer(Some(b.hwnd), TIMER_START_KEY);
-            }
-        }
-    }
-
-    fn on_start_timer(&mut self, hwnd: HWND) {
-        unsafe {
-            let _ = KillTimer(Some(hwnd), TIMER_START_KEY);
-        }
-        let Some(p) = self.pending_start.take() else { return };
-        if self.flyout.as_ref().is_some_and(|f| f.start.is_some()) {
-            return;
-        }
-        if !should_open_start_key(self.cfg.start_menu, p, numkeys::start_seq(), numkeys::external_seq(), winwatch::foreground()) {
-            return;
-        }
-        let Some(i) = self.bar_at_pointer().or_else(|| self.tray_bar()) else { return start_host::windows_start() };
-        if self.bars[i].hiding.place() != Place::Out {
-            self.call_out(i);
-        }
-        self.toggle_start(i);
     }
 
     /// The dock on the screen the pointer is on.
@@ -1412,175 +1035,6 @@ impl Host {
         }
     }
 
-    fn on_message(&mut self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-        if self.flyout.as_ref().is_some_and(|f| f.flyout.hwnd == hwnd) {
-            return self.on_flyout(msg, wp, lp);
-        }
-        if self.peek.as_ref().is_some_and(|p| p.hwnd == hwnd) {
-            return self.on_peek(msg, lp);
-        }
-        let i = self.bar_index(hwnd)?;
-        if msg != 0 && msg == SHELL_MSG.get() {
-            if wp.0 as u32 == HSHELL_GETMINRECT {
-                return Some(self.min_rect(lp.0));
-            }
-            self.on_shell(wp.0, lp.0);
-            return Some(LRESULT(0));
-        }
-        if is_explorer_news(msg, wp) {
-            self.check_explorer();
-            return Some(LRESULT(0));
-        }
-        // A click leaves the previews to what it opens; `WM_LBUTTONUP` handles
-        // multi-window dock clicks before closing its own preview.
-        if matches!(msg, WM_MBUTTONUP | WM_RBUTTONUP) {
-            self.close_peek();
-        }
-        match msg {
-            WM_SETTINGCHANGE => {
-                self.motion = crate::window::motion::enabled();
-                if !self.motion {
-                    self.cancel_card();
-                    for bar in &mut self.bars {
-                        unsafe {
-                            let _ = KillTimer(Some(bar.hwnd), TIMER_LENS);
-                        }
-                        bar.lens = lens::Lens::default();
-                    }
-                    self.redraw_all();
-                }
-            }
-            WM_TIMER if wp.0 == peekbar::TIMER_PEEK => self.on_peek_timer(i),
-            WM_TIMER if wp.0 == peekbar::TIMER_AIM => self.on_aim_timer(i),
-            WM_TIMER if wp.0 == card::TIMER => self.card_tick(hwnd),
-            WM_TIMER if wp.0 == TIMER_LENS => self.on_lens_timer(i),
-            WM_APP_NUMBER => self.on_number(wp.0, lp.0 != 0),
-            WM_APP_START => self.on_start_key(wp.0, lp.0 as usize),
-            // The end of a drag isn't a click.
-            WM_LBUTTONUP if self.end_press() => self.close_peek(),
-            WM_CAPTURECHANGED => {
-                self.end_press();
-            }
-            WM_TIMER if wp.0 == TIMER_LOOK => self.on_look_timer(hwnd),
-            WM_TIMER if wp.0 == TIMER_START_KEY => self.on_start_timer(hwnd),
-            WM_TIMER if wp.0 == TIMER_EXPLORER => self.on_explorer_timer(hwnd),
-            WM_TIMER if wp.0 == TIMER_DEAD => self.on_dead_timer(hwnd),
-            WM_TIMER if wp.0 == TIMER_SPACE => {
-                unsafe {
-                    let _ = KillTimer(Some(hwnd), TIMER_SPACE);
-                }
-                self.keep_space();
-            }
-            WM_TIMER if wp.0 == tuck::TIMER_EDGE => self.on_edge_timer(i),
-            WM_TIMER if wp.0 == tuck::TIMER_TUCK => self.on_tuck_timer(i),
-            WM_TIMER if wp.0 == tuck::TIMER_AWAY => self.on_away_timer(i),
-            WM_MOUSEMOVE if self.bars[i].hiding.place() != Place::Out => self.on_edge_touch(i),
-            WM_LBUTTONUP if self.bars[i].hiding.place() == Place::Tucked => self.call_out(i),
-            // Clicks and wheel on a tucked or gone dock aren't input on its buttons.
-            WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_MBUTTONUP | WM_RBUTTONUP | WM_MOUSEWHEEL if self.bars[i].hiding.place() != Place::Out => {}
-            WM_LBUTTONDOWN => {
-                let (x, y) = point(lp);
-                self.quick_was_open = self.bars[i].hit(x, y) == Some(BarHit::Battery) && self.cfg.battery == BatteryOpens::Windows && windows_quick::is_open();
-                self.on_press(i, x, y);
-            }
-            WM_MOUSEMOVE => {
-                let (x, y) = point(lp);
-                let hit = self.bars[i].hit(x, y);
-                let on_launcher = matches!(hit, Some(BarHit::Start | BarHit::Task(_)));
-                self.move_lens(i, on_launcher.then_some(if self.side.is_vertical() { y } else { x }));
-                if wp.0 & MK_LBUTTON.0 as usize == 0 {
-                    self.press = None;
-                } else if self.on_drag(i, x, y) {
-                    return Some(LRESULT(0));
-                }
-                self.set_hover(i, self.bars[i].hit(x, y));
-            }
-            WM_MOUSELEAVE => self.on_bar_left(i),
-            WM_MOUSEHOVER => self.on_bar_hover(i),
-            WM_LBUTTONDBLCLK => {
-                let (x, y) = point(lp);
-                if let Some(BarHit::Tray(k)) = self.bars[i].hit(x, y) {
-                    self.click_tray(k, msg);
-                }
-            }
-            WM_LBUTTONUP => {
-                self.tip.hide();
-                let (x, y) = point(lp);
-                let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
-                let hit = self.bars[i].hit(x, y);
-                if !matches!(hit, Some(BarHit::Task(_))) || shift {
-                    self.close_peek();
-                }
-                match hit {
-                    Some(BarHit::Tray(k)) => self.click_tray(k, msg),
-                    Some(BarHit::Chevron) => self.toggle_overflow(i),
-                    Some(h @ BarHit::Task(g)) => {
-                        let anchor = self.bars[i].part_on_screen(h);
-                        self.click_task(i, g, anchor, shift);
-                    }
-                    Some(BarHit::More) => self.more_menu(i),
-                    Some(BarHit::Battery) if self.cfg.battery == BatteryOpens::Windows => windows_quick::toggle(self.quick_was_open),
-                    Some(BarHit::Battery) if self.cfg.battery == BatteryOpens::Island => self.tx.send(AppEvent::OpenControls),
-                    Some(h @ (BarHit::Wifi | BarHit::Volume | BarHit::Battery)) => self.toggle_quick_settings(i, h),
-                    Some(BarHit::Clock) => self.toggle_calendar(i),
-                    Some(BarHit::Start) if self.cfg.start_menu => self.toggle_start(i),
-                    Some(h) => click(h),
-                    None => {}
-                }
-            }
-            WM_MBUTTONUP => {
-                let (x, y) = point(lp);
-                match self.bars[i].hit(x, y) {
-                    Some(BarHit::Task(g)) => {
-                        if let Some(group) = self.bar_groups(i).get(g).cloned() {
-                            self.launch_group(&group);
-                        }
-                    }
-                    Some(BarHit::Volume) => self.toggle_mute(),
-                    _ => {}
-                }
-            }
-            WM_MOUSEWHEEL => {
-                let (sx, sy) = point(lp);
-                let mut pt = POINT { x: sx, y: sy };
-                unsafe {
-                    let _ = ScreenToClient(hwnd, &mut pt);
-                }
-                if self.bars[i].hit(pt.x, pt.y) == Some(BarHit::Volume) {
-                    self.step_volume((wp.0 >> 16) as i16 as i32);
-                } else if self.cfg.wheel_volume {
-                    turn_volume((wp.0 >> 16) as i16);
-                }
-            }
-            WM_RBUTTONUP => {
-                self.tip.hide();
-                let (x, y) = point(lp);
-                match self.bars[i].hit(x, y) {
-                    Some(BarHit::Wifi) => self.wifi_menu(i),
-                    Some(BarHit::Volume) => self.volume_menu(i),
-                    Some(BarHit::Battery) => self.battery_menu(i),
-                    Some(BarHit::Clock) => self.clock_menu(i),
-                    hit => match right_menu(hit) {
-                        RightMenu::WinX if self.cfg.start_menu => self.start_menu(i),
-                        RightMenu::WinX => send_keys(&WIN_X),
-                        RightMenu::Task(g) => self.task_menu(i, g),
-                        RightMenu::Tray(k) => self.click_tray(k, msg),
-                        RightMenu::Nothing => {}
-                        RightMenu::Dock => self.dock_menu(i, x, y),
-                    },
-                }
-            }
-            WM_TIMER if wp.0 == TIMER_CLOCK => self.tick(),
-            WM_TIMER if wp.0 == TIMER_FADE => self.drop_faded(),
-            WM_APP_ANIM_DONE => self.on_anim_done(hwnd.0 as isize, wp.0),
-            WM_APP_TASKS => self.on_window(wp.0 as isize),
-            WM_POWERBROADCAST if wp.0 as u32 == PBT_POWERSETTINGCHANGE => self.refresh_battery(),
-
-            _ => return None,
-        }
-        Some(LRESULT(0))
-    }
-
     fn set_hover(&mut self, i: usize, part: Option<BarHit>) {
         let key = self.bars[i].hwnd.0 as isize;
         let new = part.map(|p| (key, p));
@@ -1722,16 +1176,5 @@ mod tests {
         assert!(!same_bars(&base, &TaskbarCfg { edge: crate::config::BarEdge::Left, ..base.clone() }));
         // Turning auto-hide on or off moves windows, not the docks.
         assert!(same_bars(&base, &TaskbarCfg { autohide: false, ..base.clone() }));
-    }
-
-    #[test]
-    fn start_menu_only_opens_when_nothing_else_reacted_to_the_windows_key() {
-        let p = PendingStart { seq: 3, ext_seq: 7, fg: Some(100) };
-        assert!(should_open_start_key(true, p, 3, 7, Some(100)));
-        assert!(!should_open_start_key(false, p, 3, 7, Some(100)));
-        assert!(!should_open_start_key(true, p, 4, 7, Some(100)), "newer Win press");
-        assert!(!should_open_start_key(true, p, 3, 8, Some(100)), "external shortcut input");
-        assert!(!should_open_start_key(true, p, 3, 7, Some(200)), "another window took the front");
-        assert!(!should_open_start_key(true, p, 3, 7, None), "foreground window closed");
     }
 }

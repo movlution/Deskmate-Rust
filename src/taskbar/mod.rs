@@ -15,6 +15,7 @@ mod appbar;
 mod windows_quick;
 pub mod badges;
 pub mod bar;
+mod app_menu;
 mod buttons;
 pub mod cal_flyout;
 pub mod clock;
@@ -35,6 +36,7 @@ pub mod pins;
 pub mod power;
 pub mod quick;
 pub mod start;
+mod start_context;
 pub mod tasks;
 mod tip;
 pub mod tray;
@@ -280,6 +282,7 @@ struct Host {
     held: Vec<RectI>,
     /// The bar (raw HWND) and part under the pointer.
     hover: Option<(isize, BarHit)>,
+    motion: bool,
     /// The microphone is muted; `None` without one.
     mic: Option<bool>,
     /// Core Audio handle for quick volume & mute changes from the dock.
@@ -591,6 +594,7 @@ impl Host {
             work_guard: workarea::Guard::default(),
             held: Vec::new(),
             hover: None,
+            motion: crate::window::motion::enabled(),
             mic,
             audio,
             volume,
@@ -822,6 +826,7 @@ impl Host {
             clock: self.cfg.clock.then(|| if self.side.is_vertical() { clock::clock_text_short() } else { clock::clock_text() }),
             accent: self.theme.accent,
             hover: self.hover.filter(|(h, _)| *h == hwnd.0 as isize).map(|(_, p)| p),
+            start_open: self.flyout.as_ref().is_some_and(|f| f.bar == i && f.start.is_some()),
             mic: self.mic_button(),
             wifi: self.cfg.wifi.then(|| NetLook { icon: self.net_status.icon, internet: self.net_status.internet }),
             volume: self.cfg.sound.then(|| self.volume.unwrap_or((0.0, true))),
@@ -1256,7 +1261,7 @@ impl Host {
             return;
         }
         let next = match at {
-            Some(px) if self.cfg.zoom => lens::Lens { at: px as f32 / b.monitor.scale, on: true, ..b.lens },
+            Some(px) if self.cfg.zoom && self.motion => lens::Lens { at: px as f32 / b.monitor.scale, on: true, ..b.lens },
             _ => lens::Lens { on: false, ..b.lens },
         };
         if next == b.lens {
@@ -1428,6 +1433,16 @@ impl Host {
             self.close_peek();
         }
         match msg {
+            WM_SETTINGCHANGE => {
+                self.motion = crate::window::motion::enabled();
+                if !self.motion {
+                    for bar in &mut self.bars {
+                        unsafe { let _ = KillTimer(Some(bar.hwnd), TIMER_LENS); }
+                        bar.lens = lens::Lens::default();
+                    }
+                    self.redraw_all();
+                }
+            }
             WM_TIMER if wp.0 == peekbar::TIMER_PEEK => self.on_peek_timer(i),
             WM_TIMER if wp.0 == peekbar::TIMER_AIM => self.on_aim_timer(i),
             WM_TIMER if wp.0 == TIMER_LENS => self.on_lens_timer(i),
@@ -1462,7 +1477,9 @@ impl Host {
             }
             WM_MOUSEMOVE => {
                 let (x, y) = point(lp);
-                self.move_lens(i, Some(if self.side.is_vertical() { y } else { x }));
+                let hit = self.bars[i].hit(x, y);
+                let on_launcher = matches!(hit, Some(BarHit::Start | BarHit::Task(_)));
+                self.move_lens(i, on_launcher.then_some(if self.side.is_vertical() { y } else { x }));
                 if wp.0 & MK_LBUTTON.0 as usize == 0 {
                     self.press = None;
                 } else if self.on_drag(i, x, y) {

@@ -82,11 +82,13 @@ const CHEVRON: f32 = 12.0;
 /// The running pill (DIP): thickness, and its length for a running app and
 /// for the one in front.
 const PILL_THICK: f32 = 3.0;
-const PILL_RUNNING: f32 = 6.0;
+const PILL_RUNNING: f32 = 5.0;
+const PILL_GROUP: f32 = 12.0;
+const PILL_GAP: f32 = 2.0;
 const PILL_ACTIVE: f32 = 16.0;
 /// Behind the app in front, and behind one asking for attention.
 const ACTIVE_ALPHA: u8 = 0x1E;
-const FLASH_ALPHA: u8 = 0x60;
+const FLASH_ALPHA: u8 = 0x42;
 /// An unread badge (DIP): its height, its text, and how far it hangs over
 /// the icon's corner.
 const BADGE_H: f32 = 13.0;
@@ -144,6 +146,7 @@ pub struct BarScene {
     pub clock: Option<(String, String)>,
     pub accent: Rgba,
     pub hover: Option<BarHit>,
+    pub start_open: bool,
     /// `None` on a PC without one, or when its button is off.
     pub mic: Option<Mic>,
     /// Network / Wi-Fi button, when enabled.
@@ -171,6 +174,7 @@ pub struct TaskCell {
     /// Unread notifications, as its badge says it.
     pub badge: Option<String>,
     pub running: bool,
+    pub grouped: bool,
     /// One of its windows is in front.
     pub active: bool,
     /// One of its windows asks for attention.
@@ -852,7 +856,14 @@ fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &BarScene, look
     // screen; the light follows the corners round and dies away there.
     let (lit, dark) = (rim_point(body, 0.0, 0.0, side), rim_point(body, DOCK_RADIUS, 0.0, side));
     p.fading_stroke(&rim_path(body, DOCK_RADIUS, hair / 2.0, side), hair, RIM, lit, dark);
-    windows_logo(p, parts.start, scene.accent, look.zoom(parts.start));
+    let start_zoom = look.zoom(parts.start);
+    if scene.start_open {
+        let back = Rgba(theme.text.0, theme.text.1, theme.text.2, ACTIVE_ALPHA);
+        p.round_rect(highlight_rect(parts.start, side, start_zoom), HIGHLIGHT_RADIUS, back);
+        let mark = pill_rect(parts.start, side, true, start_zoom);
+        p.round_rect(mark, PILL_THICK / 2.0, scene.accent);
+    }
+    windows_logo(p, parts.start, scene.accent, start_zoom);
     for (cell, t) in parts.tasks.iter().zip(&scene.tasks) {
         task(p, *cell, t, scene.accent, look);
     }
@@ -937,9 +948,12 @@ fn task(p: &mut Painter, cell: RectF, t: &TaskCell, accent: Rgba, look: &Look) {
         p.text(n, r, &st);
     }
     if t.running {
-        let c = if t.active { accent } else { theme.subtext };
-        let pill = pill_rect(cell, side, t.active, zoom);
-        p.round_rect(pill, PILL_THICK / 2.0, c);
+        let c = if t.active { accent } else { Rgba(theme.text.0, theme.text.1, theme.text.2, 0xAD) };
+        let (first, second) = indicators(cell, side, t.active, t.grouped, zoom);
+        p.round_rect(first, PILL_THICK / 2.0, c);
+        if let Some(second) = second {
+            p.round_rect(second, PILL_THICK / 2.0, c);
+        }
     }
 }
 
@@ -1040,6 +1054,22 @@ fn pill_rect(cell: RectF, side: Side, active: bool, zoom: f32) -> RectF {
     } else {
         let y = if side == Side::Top { cell.y + inset } else { cell.y + cell.h - inset - PILL_THICK };
         RectF { x: cell.x + (cell.w - len) / 2.0, y, w: len, h: PILL_THICK }
+    }
+}
+
+fn indicators(cell: RectF, side: Side, active: bool, grouped: bool, zoom: f32) -> (RectF, Option<RectF>) {
+    let mark = pill_rect(cell, side, active, zoom);
+    if !grouped {
+        return (mark, None);
+    }
+    let len = if active { PILL_ACTIVE } else { PILL_GROUP };
+    let n = (len - PILL_GAP) / 2.0;
+    if side.is_vertical() {
+        let y = cell.y + (cell.h - len) / 2.0;
+        (RectF { y, h: n, ..mark }, Some(RectF { y: y + n + PILL_GAP, h: n, ..mark }))
+    } else {
+        let x = cell.x + (cell.w - len) / 2.0;
+        (RectF { x, w: n, ..mark }, Some(RectF { x: x + n + PILL_GAP, w: n, ..mark }))
     }
 }
 
@@ -1256,9 +1286,9 @@ mod tests {
     fn the_running_pill_faces_the_screen_edge_and_grows_when_active() {
         let v = RectF { x: 0.0, y: 100.0, w: 40.0, h: 36.0 };
         assert_eq!(pill_rect(v, Side::Left, true, 1.0), RectF { x: 1.5, y: 110.0, w: 3.0, h: 16.0 });
-        assert_eq!(pill_rect(v, Side::Right, false, 1.0), RectF { x: 35.5, y: 115.0, w: 3.0, h: 6.0 });
+        assert_eq!(pill_rect(v, Side::Right, false, 1.0), RectF { x: 35.5, y: 115.5, w: 3.0, h: 5.0 });
         let h = RectF { x: 100.0, y: 0.0, w: 36.0, h: 40.0 };
-        assert_eq!(pill_rect(h, Side::Bottom, false, 1.0), RectF { x: 115.0, y: 35.5, w: 6.0, h: 3.0 });
+        assert_eq!(pill_rect(h, Side::Bottom, false, 1.0), RectF { x: 115.5, y: 35.5, w: 5.0, h: 3.0 });
         assert_eq!(pill_rect(h, Side::Top, true, 1.0), RectF { x: 110.0, y: 1.5, w: 16.0, h: 3.0 });
     }
 
@@ -1277,6 +1307,25 @@ mod tests {
         assert!(!settles_in(rest, window, Place::Out), "bigger: the window must grow");
         assert!(!settles_in(window, rest, Place::Tucked) && !settles_in(window, rest, Place::Gone));
         assert_eq!(region_in(rest, window), RectI { left: 60, top: 6, right: 460, bottom: 60 });
+    }
+
+    #[test]
+    fn grouped_markers_are_distinct_and_do_not_cross_the_dock_edge() {
+        for side in [Side::Top, Side::Bottom, Side::Left, Side::Right] {
+            let cell = RectF { x: 0.0, y: 0.0, w: 36.0, h: 36.0 };
+            for active in [false, true] {
+                let (a, b) = indicators(cell, side, active, true, 1.24);
+                let b = b.unwrap();
+                if side.is_vertical() {
+                    assert!(a.y + a.h < b.y && b.y + b.h <= cell.h);
+                    assert_eq!(a.x, b.x);
+                } else {
+                    assert!(a.x + a.w < b.x && b.x + b.w <= cell.w);
+                    assert_eq!(a.y, b.y);
+                }
+                assert!(indicators(cell, side, active, false, 1.0).1.is_none());
+            }
+        }
     }
 
     #[test]
@@ -1353,6 +1402,7 @@ mod tests {
             clock: Some(("00:23".into(), "11/12/2026".into())),
             accent: theme.accent,
             hover: Some(BarHit::Volume),
+            start_open: false,
             mic: Some(Mic { muted: false, in_use: true }),
             wifi: Some(NetLook { icon: NetIcon::Wifi(4), internet: true }),
             volume: Some((0.65, false)),
@@ -1379,7 +1429,7 @@ mod tests {
         let width = |lens| {
             let pix = shot::drawn(&dev, (64, 64), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
                 let icon = Some(shot::app_icon(p, 64, ' ', Rgba(220, 50, 30, 255)));
-                let cell_data = TaskCell { icon, badge: None, running: false, active: false, flashing: false };
+                let cell_data = TaskCell { icon, badge: None, running: false, grouped: false, active: false, flashing: false };
                 let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, icons: 1.0 };
                 task(p, cell, &cell_data, theme.text, &look);
             });
@@ -1397,10 +1447,11 @@ mod tests {
     /// The dock with made-up apps, at the bottom of `h` DIP.
     fn picture(name: &str, h: f32, lens: impl Fn(f32) -> Lens) {
         use crate::ui::painter::shot;
-        let app = |p: &mut Painter, glyph, c, (running, active), badge: Option<&str>| TaskCell {
+        let app = |p: &mut Painter, glyph, c, (running, active): (bool, bool), badge: Option<&str>| TaskCell {
             icon: Some(shot::app_icon(p, 40, glyph, c)),
             badge: badge.map(Into::into),
             running,
+            grouped: running && !active && badge.is_some(),
             active,
             flashing: false,
         };
@@ -1425,6 +1476,7 @@ mod tests {
                 clock: Some(super::super::clock::clock_text()),
                 accent: theme.accent,
                 hover: None,
+                start_open: true,
                 mic: Some(Mic { muted: false, in_use: false }),
                 wifi: Some(NetLook { icon: NetIcon::Wifi(4), internet: true }),
                 volume: Some((0.72, false)),

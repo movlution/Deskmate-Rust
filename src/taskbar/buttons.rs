@@ -4,14 +4,15 @@
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_DOWN, VK_LWIN, VK_RETURN, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, KillTimer, SHELLHOOKINFO, SetTimer, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    GetCursorPos, KillTimer, SHELLHOOKINFO, SetTimer, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 
+use super::app_menu::{self, Profile, Recent};
 use super::bar::{BarHit, ICON, TaskCell};
 use super::cal_flyout::{self, CalFlyoutAction, CalState};
 use super::flyout::{self, Flyout, FlyoutKind, MenuOf, RowHit};
@@ -21,6 +22,7 @@ use super::pins::{self, PinTarget};
 use super::power;
 use super::quick::{QuickAction, QuickSeed, QuickState};
 use super::start::{self, Keyed, StartAction, StartMenu};
+use super::start_context::{self, Choice as StartContextChoice};
 use super::tasks::{self, Group, TaskClick, TaskWindow, click_action};
 use super::tray::host::Icon;
 use super::{Host, NOTES, TIMER_FADE, WM_MOUSELEAVE, badges, icons, point, winwatch};
@@ -73,6 +75,9 @@ const GLYPH_BATTERY: char = '\u{E83F}';
 const GLYPH_CLOCK: char = '\u{E823}';
 const TIMER_CALENDAR: usize = 9;
 const TIMER_QUICK_REFRESH: usize = 14;
+const TIMER_RECENT: usize = 15;
+const GLYPH_RECENT: char = '\u{E81C}';
+const GLYPH_BACK: char = '\u{E72B}';
 const CALENDAR_TICK_MS: u32 = 1000;
 const KEYS_RUN: &[u16] = &[VK_LWIN.0, b'R' as u16];
 const KEYS_DESKTOP: &[u16] = &[VK_LWIN.0, b'D' as u16];
@@ -189,7 +194,14 @@ fn icon_order(pin: Option<String>, entry: Option<String>, exe: &str, own_exe: &s
 pub(super) enum MenuCmd {
     TogglePin(String),
     CloseAll(String),
+    CloseWindow(String, isize),
     Launch(String),
+    Browser(String, &'static str),
+    Windows(String, RectI),
+    Recent(String, String, RectI),
+    TaskMenu(String, RectI),
+    RecentItem(String),
+    Status,
     EndTask(String),
     Open(String),
     Run(TrayCommand),
@@ -237,6 +249,7 @@ pub(super) struct OpenFlyout {
     pub rows: Vec<isize>,
     /// A menu's lines.
     pub items: Vec<MenuItem>,
+    recent: Option<(std::sync::mpsc::Receiver<Vec<Recent>>, u64)>,
     pub hover: Option<RowHit>,
     /// Leave tracking is on.
     pub tracking: bool,
@@ -253,7 +266,7 @@ pub(super) struct OpenFlyout {
 impl OpenFlyout {
     /// A flyout with nothing of its own in it yet.
     fn plain(flyout: Flyout, bar: usize, anchor: RectI) -> OpenFlyout {
-        OpenFlyout { flyout, bar, anchor, rows: Vec::new(), items: Vec::new(), hover: None, tracking: false, tray: Vec::new(), quick: None, cal: None, start: None }
+        OpenFlyout { flyout, bar, anchor, rows: Vec::new(), items: Vec::new(), recent: None, hover: None, tracking: false, tray: Vec::new(), quick: None, cal: None, start: None }
     }
 
     /// The "^" flyout with `tray`'s icons.
@@ -284,7 +297,7 @@ impl OpenFlyout {
         if self.is_menu() {
             let (rows, _, _) = self.menu_layout();
             let i = flyout::menu_hit(&rows, x, y)?;
-            return Some((RowHit::Open(i), rows[i]));
+            return (self.items[i].cmd != MenuCmd::Status).then_some((RowHit::Open(i), rows[i]));
         }
         let rows = flyout::row_rects(self.rows.len(), flyout::LIST_W);
         let h = flyout::row_hit(&rows, x, y)?;
@@ -309,7 +322,7 @@ impl Host {
                 self.icons.get(&self.dev, &g.key, &sources, px)
             };
             let unread = if self.cfg.badges { self.badges.count(&self.app_ids(g)) } else { 0 };
-            out.push(TaskCell { icon, badge: badges::label(unread), running: !g.windows.is_empty(), active: active.is_some_and(|a| g.windows.contains(&a)), flashing: g.flashing });
+            out.push(TaskCell { icon, badge: badges::label(unread), running: !g.windows.is_empty(), grouped: g.windows.len() > 1, active: active.is_some_and(|a| g.windows.contains(&a)), flashing: g.flashing });
         }
         out
     }
@@ -466,35 +479,122 @@ impl Host {
         pins::launch_async(e, fallback);
     }
 
-    /// Right click on app `g`: launch/new window, pin or unpin, and close its windows.
     pub(super) fn task_menu(&mut self, i: usize, g: usize) {
         let Some(group) = self.bar_groups(i).get(g).cloned() else { return };
+        let Some(anchor) = self.bars[i].part_on_screen(BarHit::Task(g)) else { return };
+        self.close_peek();
+        self.tip.hide();
+        self.task_menu_for(i, &group, anchor);
+    }
+
+    fn task_menu_for(&mut self, i: usize, group: &Group, anchor: RectI) {
         let key = group.key.clone();
         let px = icons::native_icon_px(MENU_ICON, self.bars[i].monitor.scale);
-        let sources = self.icon_sources(&group);
-        let icon = self.icons.get(&self.dev, &group.key, &sources, px);
+        let icon = self.icons.get(&self.dev, &key, &self.icon_sources(group), px);
+        let first = self.first_window(group);
+        let pin = group.pin.and_then(|idx| self.tasks.pin_keys(idx));
+        let id = first.and_then(|w| w.aumid.as_deref()).or_else(|| pin.and_then(|p| p.aumid.as_deref()));
+        let exe = first.map(|w| w.exe.as_str()).filter(|s| !s.is_empty()).or_else(|| pin.and_then(|p| p.exe.as_deref()));
+        let profile = exe.and_then(|exe| Profile::for_app(exe, id));
+        let launchable = self.launch_entry(group).is_some();
         let mut items = Vec::new();
-        if self.launch_entry(&group).is_some() {
-            let label = if group.windows.is_empty() { self.group_name(&group) } else { format!("{} — New window", self.group_name(&group)) };
-            items.push(MenuItem { label, glyph: icon.is_none().then_some(GLYPH_OPEN), icon, bold: true, separator_before: false, cmd: MenuCmd::Launch(key.clone()) });
-        }
-        for (idx, l) in task_lines(group.pin.is_some(), group.windows.len(), windows_offers_end_task()).into_iter().enumerate() {
-            let mut item = MenuItem::item(
-                tr(l.label()),
-                Some(l.glyph()),
-                match l {
-                    TaskLine::Pin | TaskLine::Unpin => MenuCmd::TogglePin(key.clone()),
-                    TaskLine::CloseOne | TaskLine::CloseAll => MenuCmd::CloseAll(key.clone()),
-                    TaskLine::EndTask => MenuCmd::EndTask(key.clone()),
-                },
-            );
-            if idx == 0 && !items.is_empty() {
-                item = item.sep();
+        if let Some((exe, actions)) = exe.zip(profile.and_then(Profile::browser_actions)) {
+            for (label, args) in actions {
+                items.push(MenuItem::item(tr(label), Some(GLYPH_OPEN), MenuCmd::Browser(exe.to_owned(), args)));
             }
-            items.push(item);
         }
-        let anchor = self.bars[i].part_on_screen(BarHit::Task(g));
-        self.toggle_menu(i, MenuOf::Task(key), items, anchor);
+        if profile == Some(Profile::Explorer) {
+            items.push(MenuItem::item(tr("Downloads"), Some(GLYPH_FOLDER), MenuCmd::OpenTarget("shell:Downloads")));
+            items.push(MenuItem::item(tr("Documents"), Some(GLYPH_FOLDER), MenuCmd::OpenTarget("shell:Personal")));
+        }
+        if let Some(id) = id.filter(|id| pins::valid_app_id(id))
+            && profile.and_then(Profile::browser_actions).is_none()
+        {
+            items.push(MenuItem::item(tr("Recent items"), Some(GLYPH_RECENT), MenuCmd::Recent(key.clone(), id.to_owned(), anchor)));
+        }
+        if group.windows.len() > 1 {
+            items.push(MenuItem::item(tr("Show windows"), Some(GLYPH_APPS), MenuCmd::Windows(key.clone(), anchor)));
+        }
+        if launchable {
+            let label = profile.map(|p| tr(p.name()).to_owned()).unwrap_or_else(|| self.group_name(group));
+            items.push(MenuItem { label, glyph: icon.is_none().then_some(GLYPH_OPEN), icon, bold: true, separator_before: !items.is_empty(), cmd: MenuCmd::Launch(key.clone()) });
+        }
+        for line in task_lines(group.pin.is_some(), group.windows.len(), windows_offers_end_task()) {
+            if !launchable && line == TaskLine::Pin {
+                continue;
+            }
+            items.push(MenuItem::item(tr(line.label()), Some(line.glyph()), match line {
+                TaskLine::Pin | TaskLine::Unpin => MenuCmd::TogglePin(key.clone()),
+                TaskLine::CloseOne => MenuCmd::CloseWindow(key.clone(), group.windows[0]),
+                TaskLine::CloseAll => MenuCmd::CloseAll(key.clone()),
+                TaskLine::EndTask => MenuCmd::EndTask(key.clone()),
+            }));
+        }
+        self.toggle_menu(i, MenuOf::Task(key), items, Some(anchor));
+    }
+
+    fn recent_items(key: String, anchor: RectI, result: Option<Vec<Recent>>) -> Vec<MenuItem> {
+        let back = MenuItem::item(tr("Back"), Some(GLYPH_BACK), MenuCmd::TaskMenu(key, anchor));
+        let mut items = vec![back];
+        match result {
+            Some(rows) if !rows.is_empty() => {
+                items.extend(rows.into_iter().enumerate().map(|(i, r)| {
+                    let item = MenuItem::item(r.label, Some(GLYPH_FOLDER), MenuCmd::RecentItem(r.path));
+                    if i == 0 { item.sep() } else { item }
+                }));
+            }
+            other => {
+                let label = if other.is_none() { tr("Loading recent items...") } else { tr("No recent items") };
+                items.push(MenuItem::item(label, None, MenuCmd::Status).sep());
+            }
+        }
+        items
+    }
+
+    fn open_recent(&mut self, i: usize, key: String, id: String, anchor: RectI) {
+        let kind = FlyoutKind::Menu(MenuOf::Recent(key.clone()));
+        if self.show_menu(i, kind, Self::recent_items(key.clone(), anchor, None), anchor)
+            && let Some(f) = self.flyout.as_mut()
+        {
+            if unsafe { SetTimer(Some(f.flyout.hwnd), TIMER_RECENT, 60, None) } != 0 {
+                f.recent = Some((app_menu::recent_async(id), now_ms().saturating_add(2000)));
+            } else {
+                f.items = Self::recent_items(key, anchor, Some(Vec::new()));
+                self.redraw_menu();
+            }
+        }
+    }
+
+    fn redraw_menu(&self) {
+        if let Some(f) = self.flyout.as_ref() {
+            self.draw_menu(f);
+        }
+    }
+
+    fn poll_recent(&mut self) {
+        let Some(f) = self.flyout.as_mut() else { return };
+        let FlyoutKind::Menu(MenuOf::Recent(key)) = &f.flyout.kind else { return };
+        let Some((rx, deadline)) = &f.recent else { return };
+        if unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } != f.flyout.hwnd {
+            self.close_flyout();
+            return;
+        }
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(std::sync::mpsc::TryRecvError::Empty) if now_ms() < *deadline => return,
+            Err(_) => Vec::new(),
+        };
+        let (bar, anchor, key) = (f.bar, f.anchor, key.clone());
+        if result.is_empty() {
+            unsafe { let _ = KillTimer(Some(f.flyout.hwnd), TIMER_RECENT); }
+            f.recent = None;
+            f.items = Self::recent_items(key, anchor, Some(result));
+            self.redraw_menu();
+        } else {
+            self.close_flyout();
+            self.drop_faded();
+            self.show_menu(bar, FlyoutKind::Menu(MenuOf::Recent(key.clone())), Self::recent_items(key, anchor, Some(result)), anchor);
+        }
     }
 
     /// The apps that didn't fit, with their icons; picking one acts like a
@@ -626,6 +726,13 @@ impl Host {
         if !flyout::should_reopen(last, &kind, now_ms()) {
             return;
         }
+        self.show_menu(i, kind, items, anchor);
+    }
+
+    fn show_menu(&mut self, i: usize, kind: FlyoutKind, items: Vec<MenuItem>, anchor: RectI) -> bool {
+        if items.is_empty() {
+            return false;
+        }
         let seps: Vec<bool> = items.iter().map(|it| it.separator_before).collect();
         let (_, _, size) = flyout::menu_layout(&seps);
         match Flyout::open(&self.dev, &self.theme, kind, anchor, &self.bars[i].monitor, self.side, size) {
@@ -634,8 +741,12 @@ impl Host {
                 self.draw_menu(&open);
                 open.flyout.show();
                 self.replace_flyout(open);
+                true
             }
-            Err(e) => log::debug(&format!("taskbar menu failed: {e}")),
+            Err(e) => {
+                log::debug(&format!("taskbar menu failed: {e}"));
+                false
+            }
         }
     }
 
@@ -746,6 +857,7 @@ impl Host {
                 menu.field.focus(f.hwnd);
                 self.replace_flyout(OpenFlyout { start: Some(menu), ..OpenFlyout::plain(f, i, anchor) });
                 self.draw_start();
+                self.redraw(i);
             }
             Err(e) => {
                 log::debug(&format!("taskbar start menu failed: {e}"));
@@ -797,6 +909,15 @@ impl Host {
         let hwnd = self.flyout.as_ref().map(|f| f.flyout.hwnd);
         match a {
             StartAction::Focus => {}
+            StartAction::AllApps => {
+                if let Some(m) = self.flyout.as_mut().and_then(|o| o.start.as_mut()) {
+                    m.show_all_apps(&self.catalog);
+                }
+                self.draw_start();
+                if let Some(h) = hwnd {
+                    self.hover_start_again(h);
+                }
+            }
             StartAction::Open(f) => {
                 // Opened while the menu still has the focus: what opens may
                 // come to the front.
@@ -849,6 +970,39 @@ impl Host {
         }
     }
 
+    fn start_context_menu(&mut self, hwnd: HWND, pointer: Option<(i32, i32)>) -> Option<()> {
+        let f = self.flyout.as_mut()?;
+        let dip = pointer.map(|(x, y)| f.flyout.to_dip(x, y));
+        let (app, hit) = f.start.as_mut()?.context_app(dip, &self.catalog)?;
+        let search::Target::App(id) = &app.target else { return None };
+        let scale = self.bars.get(f.bar)?.monitor.scale;
+        let (x, y) = pointer.unwrap_or_else(|| (((hit.x + hit.w / 2.0) * scale).round() as i32, ((hit.y + hit.h) * scale).round() as i32));
+        let mut at = POINT { x, y };
+        if !unsafe { ClientToScreen(hwnd, &mut at) }.as_bool() {
+            return None;
+        }
+        let entry = format!(r"shell:AppsFolder\{id}");
+        let exe = (!id.contains('!')).then(|| pins::program_of_app(id)).flatten();
+        let candidate = self.cfg.pinned.as_ref().and_then(|list| list.iter().enumerate().find_map(|(i, pin)| {
+            let keys = self.tasks.pin_keys(i)?;
+            let identical = pin.eq_ignore_ascii_case(&entry) || keys.aumid.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(id));
+            let same_exe = keys.aumid.is_none() && exe.as_ref().zip(keys.exe.as_ref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+            (identical || same_exe).then_some(i)
+        }));
+        match start_context::show(hwnd, at, id, candidate.is_some()) {
+            StartContextChoice::Open => self.run_start(StartAction::Open(app)),
+            StartContextChoice::DockPin => {
+                let list = self.cfg.pinned.clone().unwrap_or_default();
+                let new = candidate.map_or_else(|| pins::pinned_with(&list, &entry), |i| pins::pinned_without(&list, i));
+                self.set_pinned(new);
+                self.hover_start_again(hwnd);
+            }
+            StartContextChoice::Native => self.close_flyout(),
+            StartContextChoice::Dismissed => self.hover_start_again(hwnd),
+        }
+        Some(())
+    }
+
     fn on_start_flyout(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         let hwnd = self.flyout.as_ref()?.flyout.hwnd;
         match msg {
@@ -864,19 +1018,40 @@ impl Host {
                     self.draw_start();
                 }
             }
-            WM_LBUTTONUP => {
-                let f = self.flyout.as_ref()?;
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                let f = self.flyout.as_mut()?;
                 let (px, py) = point(lp);
                 let (x, y) = f.flyout.to_dip(px, py);
-                if let Some(a) = f.start.as_ref()?.hit_at(x, y).map(|h| h.action.clone()) {
+                f.start.as_mut()?.press(x, y);
+            }
+            WM_LBUTTONUP => {
+                let f = self.flyout.as_mut()?;
+                let (px, py) = point(lp);
+                let (x, y) = f.flyout.to_dip(px, py);
+                if let Some(a) = f.start.as_mut()?.release(x, y) {
                     self.run_start(a);
                 }
             }
+            WM_CAPTURECHANGED => self.flyout.as_mut()?.start.as_mut()?.cancel_press(),
+            WM_RBUTTONUP => {
+                self.start_context_menu(hwnd, Some(point(lp)));
+            }
+            WM_CONTEXTMENU if lp.0 == -1 => {
+                self.start_context_menu(hwnd, None);
+            }
             WM_MOUSEWHEEL => {
                 let delta = (wp.0 >> 16) as i16 as i32;
-                if self.flyout.as_mut()?.start.as_mut()?.on_wheel(delta, &self.catalog) {
-                    self.draw_start();
-                    self.hover_start_again(hwnd);
+                let (sx, sy) = point(lp);
+                let mut pt = POINT { x: sx, y: sy };
+                if unsafe { ScreenToClient(hwnd, &mut pt) }.as_bool() {
+                    let f = self.flyout.as_mut()?;
+                    let (x, y) = f.flyout.to_dip(pt.x, pt.y);
+                    let m = f.start.as_mut()?;
+                    m.cancel_press();
+                    if m.wants_wheel(x, y) && m.on_wheel(delta, &self.catalog) {
+                        self.draw_start();
+                        self.hover_start_again(hwnd);
+                    }
                 }
             }
             WM_KEYDOWN => match self.flyout.as_mut()?.start.as_mut()?.on_key(VIRTUAL_KEY(wp.0 as u16), &self.catalog) {
@@ -956,7 +1131,7 @@ impl Host {
                 } else if let Some(g) = it.glyph {
                     p.icon(g, lead, MENU_GLYPH, theme.text);
                 }
-                let st = TextStyle { size: ROW_TEXT, weight: if it.bold { 600 } else { 400 }, color: theme.text, align: Align::Left, ..TextStyle::default() };
+                let st = TextStyle { size: ROW_TEXT, weight: if it.bold { 600 } else { 400 }, color: if it.cmd == MenuCmd::Status { theme.subtext } else { theme.text }, align: Align::Left, ..TextStyle::default() };
                 let tx = lead.x + MENU_ICON + MENU_GAP;
                 p.text(&it.label, RectF { x: tx, w: r.x + r.w - tx - ROW_INDENT, ..*r }, &st);
             }
@@ -988,6 +1163,11 @@ impl Host {
                     self.toggle_pin(&groups[g]);
                 }
             }
+            MenuCmd::CloseWindow(key, hwnd) => {
+                if find(&key).is_some_and(|g| groups[g].windows.contains(&hwnd)) {
+                    self.close_task(hwnd);
+                }
+            }
             MenuCmd::CloseAll(key) => {
                 if let Some(g) = find(&key) {
                     groups[g].windows.iter().for_each(|w| winwatch::close(*w));
@@ -999,6 +1179,16 @@ impl Host {
                     self.launch_group(&groups[g]);
                 }
             }
+            MenuCmd::Browser(exe, args) => app_menu::launch_browser(exe, args),
+            MenuCmd::Windows(key, anchor) => self.toggle_windows_flyout(i, &key, anchor),
+            MenuCmd::TaskMenu(key, anchor) => {
+                if let Some(g) = find(&key) {
+                    self.task_menu_for(i, &groups[g], anchor);
+                }
+            }
+            MenuCmd::Recent(key, id, anchor) => self.open_recent(i, key, id, anchor),
+            MenuCmd::RecentItem(path) => pins::launch_async(path, None),
+            MenuCmd::Status => {}
             MenuCmd::EndTask(key) => {
                 if let Some(g) = find(&key) {
                     self.end_task(&groups[g]);
@@ -1162,6 +1352,9 @@ impl Host {
             self.drop_faded();
         }
         if let Some(mut old) = self.flyout.replace(open) {
+            if old.recent.take().is_some() {
+                unsafe { let _ = KillTimer(Some(old.flyout.hwnd), TIMER_RECENT); }
+            }
             let closing_quick = old.quick.is_some();
             if old.cal.is_some() {
                 unsafe {
@@ -1178,6 +1371,7 @@ impl Host {
             }
             if old.start.is_some() && self.flyout.as_ref().is_some_and(|f| f.start.is_none()) {
                 self.catalog.on_close();
+                self.redraw(old.bar);
             }
             // An entering Quick Settings panel is translucent until its pop animation settles.
             if !opening_quick && !closing_quick {
@@ -1190,6 +1384,9 @@ impl Host {
     /// after doesn't reopen it.
     pub(super) fn close_flyout(&mut self) {
         if let Some(mut f) = self.flyout.take() {
+            if f.recent.take().is_some() {
+                unsafe { let _ = KillTimer(Some(f.flyout.hwnd), TIMER_RECENT); }
+            }
             if f.cal.is_some() {
                 unsafe {
                     let _ = KillTimer(Some(f.flyout.hwnd), TIMER_CALENDAR);
@@ -1205,6 +1402,7 @@ impl Host {
             }
             if f.start.is_some() {
                 self.catalog.on_close();
+                self.redraw(f.bar);
             }
             let was_tray = f.is_overflow();
             self.last_close = Some((f.flyout.kind.clone(), now_ms()));
@@ -1249,6 +1447,7 @@ impl Host {
             return self.on_cal_flyout(msg, wp, lp);
         }
         match msg {
+            WM_TIMER if wp.0 == TIMER_RECENT => self.poll_recent(),
             WM_MOUSEMOVE => {
                 let f = self.flyout.as_mut()?;
                 let (px, py) = point(lp);
@@ -1292,7 +1491,10 @@ impl Host {
                             }
                         }
                     };
-                    let next = if vk == VK_DOWN.0 { (cur + 1) % n } else { (cur + n - 1) % n };
+                    let Some(next) = (1..=n)
+                        .map(|step| if vk == VK_DOWN.0 { (cur + step) % n } else { (cur + n - step) % n })
+                        .find(|&i| f.items[i].cmd != MenuCmd::Status)
+                    else { return Some(LRESULT(0)) };
                     let (rows, _, _) = f.menu_layout();
                     f.hover = Some(RowHit::Open(next));
                     f.flyout.show_hover(rows.get(next).copied(), &self.theme);

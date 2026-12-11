@@ -15,6 +15,7 @@ use super::icons::native_icon_px;
 use super::power::{self, Power};
 use crate::config::{Rgba, Theme, data_dir};
 use crate::events::{AppEvent, EventSender};
+use crate::i18n::tr;
 use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
@@ -34,18 +35,19 @@ const LEAST_H: f32 = 400.0;
 const SPARE_ACROSS: f32 = 140.0;
 const SPARE_BESIDE: f32 = 48.0;
 const PAD: f32 = 16.0;
-const BOX_H: f32 = 38.0;
+const BOX_H: f32 = 36.0;
+const HEAD_TOP: f32 = 30.0;
 /// The list's margin from the sides, and its rows' own inside.
 const SIDE: f32 = 10.0;
 const INDENT: f32 = 10.0;
 const HEAD_H: f32 = 30.0;
 const COLUMNS: usize = 4;
-const TILE_H: f32 = 80.0;
+const TILE_H: f32 = 68.0;
 const ICON: f32 = 32.0;
 const ROW_H: f32 = 36.0;
 const ROW_ICON: f32 = 22.0;
 const LETTER_H: f32 = 28.0;
-const FOOT_H: f32 = 60.0;
+const FOOT_H: f32 = 52.0;
 const BUTTON_H: f32 = 36.0;
 /// Recent apps shown: two rows of tiles.
 const RECENT: usize = 2 * COLUMNS;
@@ -398,6 +400,7 @@ impl Catalog {
 pub enum StartAction {
     /// The search box (it has the keyboard already).
     Focus,
+    AllApps,
     Open(Found),
     Settings,
     Explorer,
@@ -456,11 +459,13 @@ pub struct StartMenu {
     /// The power choices while they show, and the one picked.
     power: Option<(Vec<Power>, Option<usize>)>,
     hits: Vec<StartHit>,
+    pressed: Option<StartAction>,
+    picked_result: bool,
 }
 
 impl StartMenu {
     pub fn new(height: f32) -> StartMenu {
-        StartMenu { field: Field::default(), height, files: Vec::new(), asked: 0, found: Vec::new(), sel: None, scroll: 0.0, failed: false, power: None, hits: Vec::new() }
+        StartMenu { field: Field::default(), height, files: Vec::new(), asked: 0, found: Vec::new(), sel: None, scroll: 0.0, failed: false, power: None, hits: Vec::new(), pressed: None, picked_result: false }
     }
 
     pub fn size(&self) -> (f32, f32) {
@@ -473,7 +478,7 @@ impl StartMenu {
 
     /// Below the search box, above the footer.
     fn list_rect(&self) -> RectF {
-        let top = PAD + BOX_H + 8.0;
+        let top = PAD + HEAD_TOP + BOX_H + 8.0;
         RectF { x: SIDE, y: top, w: WIDTH - 2.0 * SIDE, h: self.height - FOOT_H - top }
     }
 
@@ -520,7 +525,7 @@ impl StartMenu {
         // Until the new files are there, the old ones that still fit stay.
         let text = self.field.text.clone();
         self.files.retain(|p| score(split_path(p).0, &text).is_some());
-        (self.sel, self.scroll, self.power) = (None, 0.0, None);
+        (self.sel, self.scroll, self.power, self.picked_result) = (None, 0.0, None, false);
         self.refresh(cat);
     }
 
@@ -532,10 +537,18 @@ impl StartMenu {
             self.found.clear();
             return;
         }
-        let was = self.sel.filter(|s| *s > 0).and_then(|s| self.found.get(s).cloned());
+        let was = self.sel.filter(|s| *s > 0 || self.picked_result).and_then(|s| self.found.get(s).cloned());
         // Nothing here goes online.
         self.found = rank(&cat.apps, &self.files, &self.field.text).into_iter().filter(|f| !matches!(f.target, Target::Web(_))).collect();
-        self.sel = was.and_then(|w| self.found.iter().position(|f| *f == w)).or((!self.found.is_empty()).then_some(0));
+        let retained = was.and_then(|w| self.found.iter().position(|f| *f == w));
+        self.picked_result &= retained.is_some();
+        self.sel = retained.or((!self.found.is_empty()).then_some(0));
+        if let Some(sel) = retained {
+            let view = self.list_rect().h;
+            if let Some((r, top)) = self.lay(0, cat).items.get(sel) {
+                self.scroll = into_view(self.scroll, *top, r.y + r.h, view).max(0.0);
+            }
+        }
     }
 
     /// The list of apps changed.
@@ -593,7 +606,7 @@ impl StartMenu {
                 let view = self.list_rect().h;
                 let page = ((view / ROW_H).floor() as usize).max(1);
                 let Some(to) = step(self.sel, key, laid.tiles, laid.items.len() - laid.tiles, page) else { return Keyed::Ignored };
-                (self.sel, self.failed) = (Some(to), false);
+                (self.sel, self.failed, self.picked_result) = (Some(to), false, self.typed());
                 if let Some((r, top)) = laid.items.get(to) {
                     self.scroll = into_view(self.scroll, *top, r.y + r.h, view).max(0.0);
                 }
@@ -612,6 +625,52 @@ impl StartMenu {
         let moved = to != self.scroll;
         self.scroll = to;
         moved
+    }
+
+    pub fn wants_wheel(&self, x: f32, y: f32) -> bool {
+        self.power.is_none() && self.list_rect().contains(x, y)
+    }
+
+    pub fn context_app(&mut self, pointer: Option<(f32, f32)>, cat: &Catalog) -> Option<(Found, RectF)> {
+        self.cancel_press();
+        if self.power.is_some() {
+            return None;
+        }
+        let hit = if let Some((x, y)) = pointer {
+            self.hit_at(x, y)
+        } else {
+            let item = self.item(self.sel.unwrap_or(0), cat)?;
+            self.hits.iter().find(|h| h.action == StartAction::Open(item.clone()))
+        }?;
+        match &hit.action {
+            StartAction::Open(f) if matches!(f.target, Target::App(_)) => Some((f.clone(), hit.rect)),
+            _ => None,
+        }
+    }
+
+    pub fn press(&mut self, x: f32, y: f32) {
+        self.pressed = self.hit_at(x, y).map(|h| h.action.clone());
+    }
+
+    pub fn release(&mut self, x: f32, y: f32) -> Option<StartAction> {
+        let pressed = self.pressed.take()?;
+        self.hit_at(x, y).filter(|h| h.action == pressed).map(|_| pressed)
+    }
+
+    pub fn cancel_press(&mut self) {
+        self.pressed = None;
+    }
+
+    pub fn show_all_apps(&mut self, cat: &Catalog) {
+        if self.typed() {
+            self.field.text.clear();
+            self.look(cat);
+        }
+        let recent = cat.recent_apps().len();
+        let laid = self.lay(recent, cat);
+        let Some((_, top)) = laid.items.get(recent) else { return };
+        self.scroll = (*top - HEAD_H).clamp(0.0, (laid.height() - self.list_rect().h).max(0.0));
+        self.sel = Some(recent);
     }
 
     pub fn hit_at(&self, x: f32, y: f32) -> Option<&StartHit> {
@@ -660,15 +719,34 @@ impl StartMenu {
     pub fn draw(&mut self, p: &mut Painter, cat: &mut Catalog) {
         self.hits.clear();
         let theme = p.theme.clone();
+        self.draw_header(p, cat, &theme);
         self.draw_box(p, &theme);
         self.draw_list(p, cat, &theme);
         self.draw_foot(p, &theme);
         self.draw_power(p, &theme);
     }
 
+    fn draw_header(&mut self, p: &mut Painter, cat: &Catalog, theme: &Theme) {
+        let head = RectF { x: PAD + 2.0, y: PAD - 3.0, w: WIDTH - 2.0 * PAD, h: 26.0 };
+        let title = TextStyle { size: 18.0, weight: 600, color: theme.text, ..TextStyle::default() };
+        p.text(tr("Start"), RectF { w: head.w - 125.0, ..head }, &title);
+        if !cat.apps.is_empty() && (self.typed() || !cat.recent_apps().is_empty()) {
+            let st = TextStyle { size: 12.0, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+            let label = tr("All apps");
+            let w = (p.text_width(label, &st).ceil() + 18.0).clamp(64.0, 120.0);
+            let r = RectF { x: WIDTH - PAD - w, w, ..head };
+            p.round_rect(r, 8.0, fade(theme.text, 0x16));
+            p.text(label, r, &st);
+            self.hits.push(StartHit { rect: r, hover: Some(r), action: StartAction::AllApps });
+        }
+    }
+
     fn draw_box(&mut self, p: &mut Painter, theme: &Theme) {
-        let r = RectF { x: PAD, y: PAD, w: WIDTH - 2.0 * PAD, h: BOX_H };
-        p.round_rect(r, BOX_H / 2.0, fade(theme.text, if self.field.active() { 0x1E } else { 0x14 }));
+        let r = RectF { x: PAD, y: PAD + HEAD_TOP, w: WIDTH - 2.0 * PAD, h: BOX_H };
+        p.round_rect(r, 10.0, fade(theme.text, if self.field.active() { 0x20 } else { 0x15 }));
+        if self.field.active() {
+            p.round_rect(RectF { x: r.x + 10.0, y: r.y + r.h - 2.0, w: r.w - 20.0, h: 1.5 }, 0.75, theme.accent);
+        }
         p.icon(GLYPH_SEARCH, RectF { x: r.x + 8.0, w: 30.0, ..r }, 14.0, theme.subtext);
         let text = RectF { x: r.x + 42.0, w: r.w - 56.0, ..r };
         if self.field.text.is_empty() {
@@ -684,6 +762,7 @@ impl StartMenu {
         let laid = self.lay(recent.len(), cat);
         self.scroll = self.scroll.clamp(0.0, (laid.height() - list.h).max(0.0));
         let scroll = self.scroll;
+        p.round_rect(RectF { x: PAD, y: list.y - 2.0, w: WIDTH - 2.0 * PAD, h: 1.0 }, 0.5, fade(theme.text, 0x25));
         let shows = |r: &RectF| r.y + r.h > list.y && r.y < list.y + list.h;
         p.push_clip(list);
         for (y, line) in &laid.lines {
@@ -694,7 +773,7 @@ impl StartMenu {
             match line {
                 Line::Head(t) => {
                     let head = RectF { y: r.y + 4.0, h: r.h - 4.0, ..r };
-                    p.text(t, head, &TextStyle { size: 12.0, weight: 600, color: theme.subtext, ..TextStyle::default() });
+                    p.text(t, head, &TextStyle { size: 13.0, weight: 600, color: theme.text, ..TextStyle::default() });
                     if *t == RECENT_HEAD {
                         // As in the Search tab: what was opened can be forgotten.
                         let st = TextStyle { size: 12.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
@@ -723,8 +802,13 @@ impl StartMenu {
             };
             let Some(f) = found else { continue };
             let here = self.sel == Some(k);
+            let tile = k < laid.tiles;
+            if tile || here {
+                let back = if tile { RectF { x: r.x + 2.0, y: r.y + 3.0, w: r.w - 4.0, h: r.h - 6.0 } } else { r };
+                p.round_rect(back, 8.0, fade(theme.text, if here { 0x25 } else { 0x0D }));
+            }
             if here {
-                p.round_rect(r, 8.0, fade(theme.text, 0x1C));
+                p.round_rect(RectF { x: r.x + 3.0, y: r.y + (r.h - 14.0) / 2.0, w: 2.0, h: 14.0 }, 1.0, theme.accent);
             }
             let icon = cat.icon(&f.target);
             if k < laid.tiles {
@@ -736,6 +820,9 @@ impl StartMenu {
             self.hits.push(StartHit { rect: hit, hover: Some(hit), action: StartAction::Open(f) });
         }
         p.pop_clip();
+        if let Some((y, h)) = scroll_thumb(list.h, laid.height(), scroll) {
+            p.round_rect(RectF { x: WIDTH - 7.0, y: list.y + y, w: 2.5, h }, 1.25, fade(theme.text, 0x66));
+        }
     }
 
     fn power_button(&self) -> RectF {
@@ -749,17 +836,15 @@ impl StartMenu {
         let y = top + (FOOT_H - BUTTON_H) / 2.0;
         let st = TextStyle { size: 12.5, color: theme.text, ..TextStyle::default() };
         let mut x = PAD - 6.0;
-        for (glyph, label, action) in [(GLYPH_SETTINGS, "Settings", StartAction::Settings), (GLYPH_FOLDER, "File Explorer", StartAction::Explorer)] {
-            let b = RectF { x, y, w: 38.0 + p.text_width(label, &st).ceil() + 14.0, h: BUTTON_H };
+        for (glyph, label, action) in [(GLYPH_SETTINGS, tr("Settings"), StartAction::Settings), (GLYPH_FOLDER, tr("File Explorer"), StartAction::Explorer)] {
+            let b = RectF { x, y, w: (38.0 + p.text_width(label, &st).ceil() + 14.0).min(155.0), h: BUTTON_H };
             p.icon(glyph, RectF { x: b.x + 10.0, w: 20.0, ..b }, 14.0, theme.text);
             p.text(label, RectF { x: b.x + 38.0, w: b.w - 42.0, ..b }, &st);
             self.hits.push(StartHit { rect: b, hover: Some(b), action });
             x += b.w + 4.0;
         }
         let b = self.power_button();
-        if self.power.is_some() {
-            p.round_rect(b, 8.0, fade(theme.text, 0x1C));
-        }
+        p.round_rect(b, 8.0, fade(theme.text, if self.power.is_some() { 0x28 } else { 0x15 }));
         p.icon(GLYPH_POWER, b, 15.0, theme.text);
         self.hits.push(StartHit { rect: b, hover: Some(b), action: StartAction::Power });
     }
@@ -790,15 +875,24 @@ impl StartMenu {
     }
 }
 
+fn scroll_thumb(view: f32, content: f32, scroll: f32) -> Option<(f32, f32)> {
+    let track = (view - 6.0).max(0.0);
+    if track < 24.0 || content <= view {
+        return None;
+    }
+    let h = (track * view / content).clamp(24.0, track);
+    Some((3.0 + (track - h) * (scroll / (content - view)).clamp(0.0, 1.0), h))
+}
+
 fn draw_tile(p: &mut Painter, r: RectF, f: &Found, icon: Option<&ID2D1Bitmap1>, failed: bool, theme: &Theme) {
-    let i = RectF { x: r.x + (r.w - ICON) / 2.0, y: r.y + 12.0, w: ICON, h: ICON };
+    let i = RectF { x: r.x + (r.w - ICON) / 2.0, y: r.y + 8.0, w: ICON, h: ICON };
     match icon {
         Some(b) => p.scaled_image(b, i),
         None => p.icon(GLYPH_APP, i, 20.0, theme.subtext),
     }
     let name = if failed { "Couldn't open" } else { f.name.as_str() };
     let st = TextStyle { size: 11.5, color: theme.text, align: Align::Center, ..TextStyle::default() };
-    p.text(name, RectF { x: r.x + 6.0, y: r.y + 50.0, w: r.w - 12.0, h: 20.0 }, &st);
+    p.text(name, RectF { x: r.x + 6.0, y: r.y + 44.0, w: r.w - 12.0, h: 20.0 }, &st);
 }
 
 /// A row of the A to Z list, or a result with what it is (`detail`).
@@ -1019,6 +1113,55 @@ mod tests {
         let off = m.hits.iter().find(|h| h.action == StartAction::Do(Power::ShutDown)).expect("shut down").rect;
         assert!(inside(off) && m.point_power(off.x + 4.0, off.y + 4.0));
         assert_eq!(m.power.as_ref().map(|(_, k)| *k), Some(Some(4)));
+    }
+
+    #[test]
+    fn start_all_apps_jumps_without_discarding_recents_and_rejects_a_mismatched_release() {
+        let mut cat = catalog(&NAMES, &["Paint", "Notepad"]);
+        let mut m = StartMenu::new(400.0);
+        drawn(&mut m, &mut cat);
+        let jump = m.hits.iter().find(|h| h.action == StartAction::AllApps).unwrap().rect;
+        let power = m.hits.iter().find(|h| h.action == StartAction::Power).unwrap().rect;
+        m.press(jump.x + 2.0, jump.y + 2.0);
+        assert_eq!(m.release(power.x + 2.0, power.y + 2.0), None);
+        m.press(jump.x + 2.0, jump.y + 2.0);
+        assert_eq!(m.release(jump.x + 2.0, jump.y + 2.0), Some(StartAction::AllApps));
+        m.show_all_apps(&cat);
+        assert!(m.scroll > 0.0);
+        assert_eq!(m.item(m.sel.unwrap(), &cat), Some(app_found(&app("Calculator"))));
+        assert_eq!(cat.recent_apps().len(), 2);
+        assert!(!m.wants_wheel(jump.x + 2.0, jump.y + 2.0));
+        assert!(m.wants_wheel(40.0, 160.0));
+    }
+
+    #[test]
+    fn context_hit_is_an_app_in_recent_all_apps_and_search_but_not_settings() {
+        let mut cat = catalog(&NAMES, &["Paint"]);
+        let mut m = StartMenu::new(460.0);
+        drawn(&mut m, &mut cat);
+        let check = |m: &mut StartMenu, cat: &Catalog, name: &str| {
+            let hit = m.hits.iter().find(|h| h.action == StartAction::Open(app_found(&app(name)))).unwrap().rect;
+            assert_eq!(m.context_app(Some((hit.x + 3.0, hit.y + 3.0)), cat).map(|(f, _)| f.name), Some(name.to_owned()));
+        };
+        check(&mut m, &cat, "Paint");
+        m.show_all_apps(&cat);
+        drawn(&mut m, &mut cat);
+        check(&mut m, &cat, "Calculator");
+        m.field = Field::typed("paint");
+        m.refresh(&cat);
+        drawn(&mut m, &mut cat);
+        check(&mut m, &cat, "Paint");
+        assert_eq!(m.context_app(None, &cat).map(|(f, _)| f.name), Some("Paint".into()));
+        let r = m.hits.iter().find(|h| h.action == StartAction::Settings).unwrap().rect;
+        assert!(m.context_app(Some((r.x + 4.0, r.y + 4.0)), &cat).is_none());
+    }
+
+    #[test]
+    fn scrollbar_marker_exists_only_for_a_long_list() {
+        assert!(scroll_thumb(220.0, 220.0, 0.0).is_none());
+        let a = scroll_thumb(220.0, 620.0, 0.0).unwrap();
+        let b = scroll_thumb(220.0, 620.0, 400.0).unwrap();
+        assert!(a.0 < b.0 && a.1 == b.1 && b.0 + b.1 <= 220.0);
     }
 
     #[test]

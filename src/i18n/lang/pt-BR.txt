@@ -36,6 +36,7 @@ Apps, Windows settings and your files, by name	Aplicativos, configurações do W
 Area	Área
 Auto	Automático
 Auto-hide	Ocultar automaticamente
+Back	Voltar
 Background	Tela de fundo
 Battery opens	A bateria abre
 Behaviour	Comportamento
@@ -120,6 +121,8 @@ Delete settings and history too	Excluir também configurações e histórico
 Disconnect	Desconectar
 Display	Tela
 Dock	Dock
+Documents	Documentos
+Downloads	Downloads
 Drag all	Arrastar tudo
 Drag over an area, or click a window  ·  Enter takes everything  ·  Esc	Arraste sobre uma área ou clique em uma janela  ·  Enter captura tudo  ·  Esc
 Drive {}	Unidade {}
@@ -138,6 +141,7 @@ Events from the calendars you use	Eventos dos calendários que você usa
 Every screen	Todas as telas
 Extend	Estender
 Fetched from LRCLIB using only the song title and artist	Obtida do LRCLIB usando só o título e o artista da música
+File Explorer	Explorador de Arquivos
 File shelf	Prateleira de arquivos
 Files	Arquivos
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	Encontre “URL de assinatura do calendário” (ou o “Feed do calendário do projeto” de um projeto).
@@ -230,6 +234,7 @@ Line on Show desktop	Linha no Mostrar área de trabalho
 Links	Links
 Live captions	Legenda ao vivo
 Loading controls…	Carregando controles…
+Loading recent items...	Carregando itens recentes…
 Location	Localização
 Lock screen	Tela de bloqueio
 Look for updates	Procurar atualizações
@@ -273,10 +278,14 @@ Nearby sharing	Compartilhamento por proximidade
 Needs Office or LibreOffice (free)	Precisa do Office ou LibreOffice (gratuito)
 Needs a password: opening Windows' Wi-Fi list	Requer senha: abrindo a lista de Wi-Fi do Windows
 Network and internet	Rede e Internet
+New InPrivate window	Nova janela InPrivate
+New incognito window	Nova janela anônima
 New note	Nova nota
 New notifications drop down from the island	Novas notificações descem da ilha
 New notifications from your apps show up here	Novas notificações dos seus aplicativos aparecem aqui
+New private window	Nova janela privativa
 New wallpaper every day	Papel de parede novo todo dia
+New window	Nova janela
 Next to the original, which is unchanged	Ao lado do original, que não é alterado
 Next: {}	Próximo: {}
 Night light	Luz noturna
@@ -289,6 +298,7 @@ No networks found	Nenhuma rede encontrada
 No output device	Nenhum dispositivo de saída
 No paired devices	Nenhum dispositivo emparelhado
 No place by that name	Nenhum lugar com esse nome
+No recent items	Nenhum item recente
 No screenshot	Nenhuma captura
 No sound device	Nenhum dispositivo de som
 No wireless displays found	Nenhuma tela sem fio encontrada
@@ -388,6 +398,7 @@ RAM	RAM
 Rain	Chuva
 Ready to paste; each one is kept in the data folder too	Prontas para colar; cada uma também fica na pasta de dados
 Recent	Recentes
+Recent items	Itens recentes
 Recovery	Recuperação
 Reminder	Lembrete
 Remote Desktop	Área de Trabalho Remota
@@ -429,6 +440,7 @@ Show hidden icons	Mostrar ícones ocultos
 Show it	Mostrar
 Show notch	Mostrar notch
 Show notifications	Mostrar notificações
+Show windows	Mostrar janelas
 Showers	Pancadas de chuva
 Shows network status; click opens Quick Settings	Mostra o estado da rede. Clique para abrir as configurações rápidas.
 Shows time and date; click opens the calendar	Mostra a hora e a data. Clique para abrir o calendário.

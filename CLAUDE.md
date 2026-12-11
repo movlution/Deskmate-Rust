@@ -123,6 +123,11 @@ Every file starts with a `//!` comment saying what it is for. Read that first.
   the chevron, as Windows 11 does. Older apps can use this position to decide
   whether it is safe to hide to the tray. Icons hidden by their own app do
   not get an anchor.
+- **App context menus**: the app icon opens its launcher; recognized browsers
+  add native new/private window commands and Explorer adds common folders.
+  Recent destinations use per-AppUserModelID Shell APIs on a bounded STA
+  worker; app-defined or pinned Jump List sections are not scraped.
+  Close window sends the app its native close command.
 - **Dock icons**: use one bitmap at rest and on hover, scaled into the
   icon's slot. Windows can return different artwork at different sizes.
 - **Apps that leave the taskbar and come back** (`tray/host.rs`): an app that

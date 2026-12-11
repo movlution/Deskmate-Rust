@@ -36,6 +36,7 @@ Apps, Windows settings and your files, by name	Apps, Windows-Einstellungen und I
 Area	Bereich
 Auto	Auto
 Auto-hide	Automatisch ausblenden
+Back	Zurück
 Background	Hintergrund
 Battery opens	Akku öffnet
 Behaviour	Verhalten
@@ -120,6 +121,8 @@ Delete settings and history too	Auch Einstellungen und Verlauf löschen
 Disconnect	Trennen
 Display	Bildschirm
 Dock	Dock
+Documents	Dokumente
+Downloads	Downloads
 Drag all	Alle ziehen
 Drag over an area, or click a window  ·  Enter takes everything  ·  Esc	Bereich aufziehen oder Fenster anklicken  ·  Eingabe nimmt alles  ·  Esc
 Drive {}	Laufwerk {}
@@ -138,6 +141,7 @@ Events from the calendars you use	Termine aus Ihren Kalendern
 Every screen	Alle Bildschirme
 Extend	Erweitern
 Fetched from LRCLIB using only the song title and artist	Von LRCLIB, nur anhand von Titel und Interpret
+File Explorer	Datei-Explorer
 File shelf	Dateiablage
 Files	Dateien
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	Suchen Sie „Calendar Subscription URL“ (oder bei einem Projekt „Project calendar feed“).
@@ -230,6 +234,7 @@ Line on Show desktop	Linie bei Desktop anzeigen
 Links	Links
 Live captions	Liveuntertitel
 Loading controls…	Steuerelemente werden geladen…
+Loading recent items...	Zuletzt verwendete Elemente werden geladen…
 Location	Standort
 Lock screen	Sperrbildschirm
 Look for updates	Nach Updates suchen
@@ -273,10 +278,14 @@ Nearby sharing	Umgebungsfreigabe
 Needs Office or LibreOffice (free)	Erfordert Office oder LibreOffice (kostenlos)
 Needs a password: opening Windows' Wi-Fi list	Kennwort nötig: WLAN-Liste von Windows wird geöffnet
 Network and internet	Netzwerk und Internet
+New InPrivate window	Neues InPrivate-Fenster
+New incognito window	Neues Inkognitofenster
 New note	Neue Notiz
 New notifications drop down from the island	Neue Benachrichtigungen klappen aus der Insel herunter
 New notifications from your apps show up here	Neue Benachrichtigungen Ihrer Apps erscheinen hier
+New private window	Neues privates Fenster
 New wallpaper every day	Jeden Tag ein neuer Hintergrund
+New window	Neues Fenster
 Next to the original, which is unchanged	Neben dem Original, das unverändert bleibt
 Next: {}	Nächster: {}
 Night light	Nachtmodus
@@ -289,6 +298,7 @@ No networks found	Keine Netzwerke gefunden
 No output device	Kein Ausgabegerät
 No paired devices	Keine gekoppelten Geräte
 No place by that name	Kein Ort mit diesem Namen
+No recent items	Keine zuletzt verwendeten Elemente
 No screenshot	Kein Screenshot
 No sound device	Kein Audiogerät
 No wireless displays found	Keine Drahtlosanzeigen gefunden
@@ -388,6 +398,7 @@ RAM	RAM
 Rain	Regen
 Ready to paste; each one is kept in the data folder too	Bereit zum Einfügen; jeder wird auch im Datenordner gespeichert
 Recent	Zuletzt verwendet
+Recent items	Zuletzt verwendet
 Recovery	Wiederherstellung
 Reminder	Erinnerung
 Remote Desktop	Remotedesktop
@@ -429,6 +440,7 @@ Show hidden icons	Ausgeblendete Symbole anzeigen
 Show it	Anzeigen
 Show notch	Notch anzeigen
 Show notifications	Benachrichtigungen anzeigen
+Show windows	Fenster anzeigen
 Showers	Schauer
 Shows network status; click opens Quick Settings	Zeigt den Netzwerkstatus an. Klick öffnet die Schnelleinstellungen.
 Shows time and date; click opens the calendar	Zeigt Uhrzeit und Datum an. Klick öffnet den Kalender.

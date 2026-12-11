@@ -28,6 +28,7 @@ Apps, Windows settings and your files, by name
 Area
 Auto
 Auto-hide
+Back
 Background
 Battery opens
 Behaviour
@@ -112,6 +113,8 @@ Delete settings and history too
 Disconnect
 Display
 Dock
+Documents
+Downloads
 Drag all
 Drag over an area, or click a window  ·  Enter takes everything  ·  Esc
 Drive {}
@@ -130,6 +133,7 @@ Events from the calendars you use
 Every screen
 Extend
 Fetched from LRCLIB using only the song title and artist
+File Explorer
 File shelf
 Files
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).
@@ -222,6 +226,7 @@ Line on Show desktop
 Links
 Live captions
 Loading controls…
+Loading recent items...
 Location
 Lock screen
 Look for updates
@@ -265,10 +270,14 @@ Nearby sharing
 Needs Office or LibreOffice (free)
 Needs a password: opening Windows' Wi-Fi list
 Network and internet
+New InPrivate window
+New incognito window
 New note
 New notifications drop down from the island
 New notifications from your apps show up here
+New private window
 New wallpaper every day
+New window
 Next to the original, which is unchanged
 Next: {}
 Night light
@@ -281,6 +290,7 @@ No networks found
 No output device
 No paired devices
 No place by that name
+No recent items
 No screenshot
 No sound device
 No wireless displays found
@@ -380,6 +390,7 @@ RAM
 Rain
 Ready to paste; each one is kept in the data folder too
 Recent
+Recent items
 Recovery
 Reminder
 Remote Desktop
@@ -421,6 +432,7 @@ Show hidden icons
 Show it
 Show notch
 Show notifications
+Show windows
 Showers
 Shows network status; click opens Quick Settings
 Shows time and date; click opens the calendar

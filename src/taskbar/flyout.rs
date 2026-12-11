@@ -72,6 +72,7 @@ pub enum FlyoutKind {
 pub enum MenuOf {
     /// Right click on the app with this group key.
     Task(String),
+    Recent(String),
     /// The apps that didn't fit.
     More,
     /// Right click on the dock itself.
@@ -206,6 +207,9 @@ fn register_class() {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if let Some(result) = super::start_context::on_menu_message(hwnd, msg, wp, lp) {
+        return result;
+    }
     let close = match msg {
         WM_ACTIVATE => (wp.0 & 0xFFFF) as u32 == WA_INACTIVE,
         WM_KEYDOWN => wp.0 as u16 == VK_ESCAPE.0 && unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } != OWN_ESC,
@@ -306,7 +310,11 @@ impl Flyout {
     /// Shows it, springing out of its button, and takes focus so a click
     /// elsewhere closes it.
     pub fn show(&self) {
-        let open = if self.kind == FlyoutKind::QuickSettings { self.visual.pop_quick() } else { self.visual.pop(self.origin, true) };
+        let open = match self.kind {
+            FlyoutKind::Start => self.visual.fade_start(true, crate::window::motion::enabled()),
+            FlyoutKind::QuickSettings => self.visual.pop_quick(),
+            _ => self.visual.pop(self.origin, true),
+        };
         if let Err(e) = open {
             crate::log::debug(&format!("taskbar flyout animation failed: {e}"));
         }
@@ -331,7 +339,8 @@ impl Flyout {
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
-        if let Err(e) = self.visual.pop(self.origin, false) {
+        let out = if self.kind == FlyoutKind::Start { self.visual.fade_start(false, crate::window::motion::enabled()) } else { self.visual.pop(self.origin, false) };
+        if let Err(e) = out {
             crate::log::debug(&format!("taskbar flyout animation failed: {e}"));
         }
     }

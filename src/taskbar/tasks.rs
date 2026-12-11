@@ -166,6 +166,10 @@ impl TaskList {
         true
     }
 
+    pub fn pin_keys(&self, index: usize) -> Option<&PinKeys> {
+        self.pins.get(index)
+    }
+
     pub fn groups(&self) -> &[Group] {
         &self.groups
     }

@@ -1,7 +1,7 @@
 //! Icons growing under the pointer, the nearest most.
 
 /// How much larger the icon right under the pointer gets.
-pub const GROWTH: f32 = 0.35;
+pub const GROWTH: f32 = 0.24;
 /// How far the effect reaches, in buttons.
 const REACH: f32 = 2.0;
 /// One frame, and how much the effect comes or goes in it.
@@ -9,7 +9,7 @@ pub const FRAME_MS: u32 = 15;
 const STEP: f32 = 0.125;
 /// How much thicker the dock gets with the effect fully in (DIP), so the
 /// largest icon keeps its room.
-const SWELL: f32 = 10.0;
+const SWELL: f32 = 7.0;
 
 /// The effect on one dock: the pointer's place along it (DIP), and how far
 /// the effect has come in (0 to 1).

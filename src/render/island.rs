@@ -565,6 +565,20 @@ impl IslandVisual {
         self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(&self.dev_compositor, 1.0, 1.0, 100)?)
     }
 
+    pub fn fade_start(&self, open: bool, animate: bool) -> Result<()> {
+        self.root.StopAnimation(&HSTRING::from("Scale"))?;
+        self.root.SetScale(Vector3 { x: 1.0, y: 1.0, z: 1.0 })?;
+        let to = if open { 1.0 } else { 0.0 };
+        if !animate {
+            self.root.StopAnimation(&HSTRING::from("Opacity"))?;
+            return self.root.SetOpacity(to);
+        }
+        if open {
+            self.root.SetOpacity(0.82)?;
+        }
+        self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(&self.dev_compositor, 1.0, to, if open { 110 } else { 80 })?)
+    }
+
     /// Sets the content layer's opacity at once (stops any running fade).
     /// A tab switch it was in is over: the panel is whole again.
     pub fn set_content_opacity(&mut self, v: f32) -> Result<()> {

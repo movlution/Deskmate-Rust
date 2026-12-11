@@ -36,6 +36,7 @@ Apps, Windows settings and your files, by name	Applications, paramètres Windows
 Area	Zone
 Auto	Auto
 Auto-hide	Masquage auto
+Back	Retour
 Background	Arrière-plan
 Battery opens	La batterie ouvre
 Behaviour	Comportement
@@ -120,6 +121,8 @@ Delete settings and history too	Supprimer aussi les paramètres et l'historique
 Disconnect	Se déconnecter
 Display	Écran
 Dock	Dock
+Documents	Documents
+Downloads	Téléchargements
 Drag all	Tout glisser
 Drag over an area, or click a window  ·  Enter takes everything  ·  Esc	Faites glisser sur une zone ou cliquez sur une fenêtre  ·  Entrée prend tout  ·  Échap
 Drive {}	Lecteur {}
@@ -138,6 +141,7 @@ Events from the calendars you use	Événements de vos calendriers
 Every screen	Tous les écrans
 Extend	Étendre
 Fetched from LRCLIB using only the song title and artist	Récupérées sur LRCLIB à partir du titre et de l'artiste uniquement
+File Explorer	Explorateur de fichiers
 File shelf	Étagère à fichiers
 Files	Fichiers
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	Trouvez « Calendar Subscription URL » (ou « Project calendar feed » pour un projet).
@@ -230,6 +234,7 @@ Line on Show desktop	Ligne sur Afficher le Bureau
 Links	Liens
 Live captions	Sous-titres en direct
 Loading controls…	Chargement des contrôles…
+Loading recent items...	Chargement des éléments récents…
 Location	Localisation
 Lock screen	Écran de verrouillage
 Look for updates	Rechercher les mises à jour
@@ -273,10 +278,14 @@ Nearby sharing	Partage de proximité
 Needs Office or LibreOffice (free)	Nécessite Office ou LibreOffice (gratuit)
 Needs a password: opening Windows' Wi-Fi list	Mot de passe requis : ouverture de la liste Wi-Fi de Windows
 Network and internet	Réseau et Internet
+New InPrivate window	Nouvelle fenêtre InPrivate
+New incognito window	Nouvelle fenêtre de navigation privée
 New note	Nouvelle note
 New notifications drop down from the island	Les nouvelles notifications descendent de l'îlot
 New notifications from your apps show up here	Les nouvelles notifications de vos applications s'affichent ici
+New private window	Nouvelle fenêtre privée
 New wallpaper every day	Nouveau fond d'écran chaque jour
+New window	Nouvelle fenêtre
 Next to the original, which is unchanged	À côté de l'original, qui reste intact
 Next: {}	Prochain : {}
 Night light	Éclairage nocturne
@@ -289,6 +298,7 @@ No networks found	Aucun réseau trouvé
 No output device	Aucun périphérique de sortie
 No paired devices	Aucun appareil associé
 No place by that name	Aucun lieu de ce nom
+No recent items	Aucun élément récent
 No screenshot	Aucune capture
 No sound device	Aucun périphérique audio
 No wireless displays found	Aucun écran sans fil trouvé
@@ -388,6 +398,7 @@ RAM	RAM
 Rain	Pluie
 Ready to paste; each one is kept in the data folder too	Prêtes à coller ; chacune est aussi conservée dans le dossier de données
 Recent	Récents
+Recent items	Éléments récents
 Recovery	Récupération
 Reminder	Rappel
 Remote Desktop	Bureau à distance
@@ -429,6 +440,7 @@ Show hidden icons	Afficher les icônes cachées
 Show it	Afficher
 Show notch	Afficher l'encoche
 Show notifications	Afficher les notifications
+Show windows	Afficher les fenêtres
 Showers	Averses
 Shows network status; click opens Quick Settings	Affiche l’état du réseau. Un clic ouvre les paramètres rapides.
 Shows time and date; click opens the calendar	Affiche la date et l’heure. Un clic ouvre le calendrier.

@@ -36,6 +36,7 @@ Apps, Windows settings and your files, by name	アプリ、Windows の設定、�
 Area	範囲
 Auto	自動
 Auto-hide	自動的に隠す
+Back	戻る
 Background	背景
 Battery opens	バッテリーのクリックで開く
 Behaviour	動作
@@ -120,6 +121,8 @@ Delete settings and history too	設定と履歴も削除する
 Disconnect	切断
 Display	ディスプレイ
 Dock	ドック
+Documents	ドキュメント
+Downloads	ダウンロード
 Drag all	すべてドラッグ
 Drag over an area, or click a window  ·  Enter takes everything  ·  Esc	範囲をドラッグするか、ウィンドウをクリック  ·  Enter で全体  ·  Esc
 Drive {}	ドライブ {}
@@ -138,6 +141,7 @@ Events from the calendars you use	使っているカレンダーの予定
 Every screen	すべての画面
 Extend	拡張
 Fetched from LRCLIB using only the song title and artist	曲名とアーティスト名だけで LRCLIB から取得
+File Explorer	エクスプローラー
 File shelf	ファイル シェルフ
 Files	ファイル
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	「カレンダー購読 URL」（またはプロジェクトの「プロジェクト カレンダー フィード」）を探します。
@@ -230,6 +234,7 @@ Line on Show desktop	デスクトップの表示の線
 Links	リンク
 Live captions	ライブ キャプション
 Loading controls…	コントロールを読み込み中…
+Loading recent items...	最近使った項目を読み込み中…
 Location	位置情報
 Lock screen	ロック画面
 Look for updates	更新を自動確認
@@ -273,10 +278,14 @@ Nearby sharing	近距離共有
 Needs Office or LibreOffice (free)	Office または LibreOffice（無料）が必要です
 Needs a password: opening Windows' Wi-Fi list	パスワードが必要です：Windows の Wi-Fi 一覧を開きます
 Network and internet	ネットワークとインターネット
+New InPrivate window	新しい InPrivate ウィンドウ
+New incognito window	新しいシークレット ウィンドウ
 New note	新しいメモ
 New notifications drop down from the island	新しい通知がアイランドから表示されます
 New notifications from your apps show up here	アプリからの新しい通知がここに表示されます
+New private window	新しいプライベートウィンドウ
 New wallpaper every day	毎日新しい壁紙
+New window	新しいウィンドウ
 Next to the original, which is unchanged	元のファイルの隣に保存（元のファイルはそのまま）
 Next: {}	次：{}
 Night light	夜間モード
@@ -289,6 +298,7 @@ No networks found	ネットワークが見つかりません
 No output device	出力デバイスがありません
 No paired devices	ペアリングされたデバイスはありません
 No place by that name	その名前の場所は見つかりません
+No recent items	最近使った項目はありません
 No screenshot	スクリーンショットはありません
 No sound device	サウンド デバイスがありません
 No wireless displays found	ワイヤレス ディスプレイが見つかりません
@@ -388,6 +398,7 @@ RAM	RAM
 Rain	雨
 Ready to paste; each one is kept in the data folder too	すぐに貼り付け可能。データ フォルダーにも保存されます
 Recent	最近
+Recent items	最近使った項目
 Recovery	回復
 Reminder	リマインダー
 Remote Desktop	リモート デスクトップ
@@ -429,6 +440,7 @@ Show hidden icons	隠れているインジケーターを表示
 Show it	ファイルを表示
 Show notch	ノッチを表示
 Show notifications	通知を表示
+Show windows	ウィンドウを表示
 Showers	にわか雨
 Shows network status; click opens Quick Settings	ネットワークの状態を表示します。クリックでクイック設定を開きます。
 Shows time and date; click opens the calendar	時刻と日付を表示します。クリックでカレンダーを開きます。

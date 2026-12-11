@@ -36,6 +36,7 @@ Apps, Windows settings and your files, by name	Приложения, парам�
 Area	Область
 Auto	Авто
 Auto-hide	Автоскрытие
+Back	Назад
 Background	Фон
 Battery opens	Щелчок по батарее открывает
 Behaviour	Поведение
@@ -120,6 +121,8 @@ Delete settings and history too	Также удалить параметры и 
 Disconnect	Отключиться
 Display	Дисплей
 Dock	Док
+Documents	Документы
+Downloads	Загрузки
 Drag all	Перетащить все
 Drag over an area, or click a window  ·  Enter takes everything  ·  Esc	Выделите область или щелкните окно  ·  Enter — весь экран  ·  Esc
 Drive {}	Диск {}
@@ -138,6 +141,7 @@ Events from the calendars you use	События из ваших календа�
 Every screen	Все экраны
 Extend	Расширить
 Fetched from LRCLIB using only the song title and artist	Загружается из LRCLIB только по названию песни и исполнителю
+File Explorer	Проводник
 File shelf	Полка файлов
 Files	Файлы
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	Найдите «URL подписки на календарь» (или «Фид календаря проекта» у проекта).
@@ -230,6 +234,7 @@ Line on Show desktop	Линия на «Показать рабочий стол�
 Links	Ссылки
 Live captions	Динамические субтитры
 Loading controls…	Загрузка элементов управления…
+Loading recent items...	Загрузка недавних элементов…
 Location	Расположение
 Lock screen	Экран блокировки
 Look for updates	Искать обновления
@@ -273,10 +278,14 @@ Nearby sharing	Обмен с устройствами поблизости
 Needs Office or LibreOffice (free)	Нужен Office или LibreOffice (бесплатно)
 Needs a password: opening Windows' Wi-Fi list	Нужен пароль: открываем список Wi-Fi Windows
 Network and internet	Сеть и Интернет
+New InPrivate window	Новое окно InPrivate
+New incognito window	Новое окно в режиме инкогнито
 New note	Новая заметка
 New notifications drop down from the island	Новые уведомления выпадают из острова
 New notifications from your apps show up here	Здесь появляются новые уведомления от приложений
+New private window	Новое приватное окно
 New wallpaper every day	Новые обои каждый день
+New window	Новое окно
 Next to the original, which is unchanged	Рядом с оригиналом, который не изменяется
 Next: {}	Далее: {}
 Night light	Ночной свет
@@ -289,6 +298,7 @@ No networks found	Сети не найдены
 No output device	Нет устройства вывода
 No paired devices	Нет сопряженных устройств
 No place by that name	Место с таким названием не найдено
+No recent items	Нет недавних элементов
 No screenshot	Нет снимка экрана
 No sound device	Нет звукового устройства
 No wireless displays found	Беспроводные дисплеи не найдены
@@ -388,6 +398,7 @@ RAM	ОЗУ
 Rain	Дождь
 Ready to paste; each one is kept in the data folder too	Можно вставлять; каждый также сохраняется в папке данных
 Recent	Недавние
+Recent items	Недавние элементы
 Recovery	Восстановление
 Reminder	Напоминание
 Remote Desktop	Удаленный рабочий стол
@@ -429,6 +440,7 @@ Show hidden icons	Показать скрытые значки
 Show it	Показать
 Show notch	Показать вырез
 Show notifications	Показывать уведомления
+Show windows	Показать окна
 Showers	Ливни
 Shows network status; click opens Quick Settings	Показывает состояние сети. Щелчок открывает быстрые настройки.
 Shows time and date; click opens the calendar	Показывает время и дату. Щелчок открывает календарь.

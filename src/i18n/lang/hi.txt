@@ -36,6 +36,7 @@ Apps, Windows settings and your files, by name	ऐप्स, Windows सेट�
 Area	क्षेत्र
 Auto	स्वतः
 Auto-hide	स्वतः छिपाएँ
+Back	वापस
 Background	पृष्ठभूमि
 Battery opens	बैटरी क्लिक पर खुले
 Behaviour	व्यवहार
@@ -120,6 +121,8 @@ Delete settings and history too	सेटिंग्स और इतिहा�
 Disconnect	डिस्कनेक्ट करें
 Display	डिस्प्ले
 Dock	डॉक
+Documents	दस्तावेज़
+Downloads	डाउनलोड
 Drag all	सभी खींचें
 Drag over an area, or click a window  ·  Enter takes everything  ·  Esc	किसी क्षेत्र पर खींचें या विंडो क्लिक करें  ·  Enter: पूरी स्क्रीन  ·  Esc
 Drive {}	ड्राइव {}
@@ -138,6 +141,7 @@ Events from the calendars you use	आपके कैलेंडर के इ�
 Every screen	हर स्क्रीन
 Extend	विस्तारित करें
 Fetched from LRCLIB using only the song title and artist	केवल गाने के शीर्षक और कलाकार से LRCLIB से लाए गए
+File Explorer	फ़ाइल एक्सप्लोरर
 File shelf	फ़ाइल शेल्फ़
 Files	फ़ाइलें
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	“Calendar Subscription URL” (या किसी प्रोजेक्ट का “Project calendar feed”) ढूँढें।
@@ -230,6 +234,7 @@ Line on Show desktop	डेस्कटॉप दिखाएँ पर ला�
 Links	लिंक
 Live captions	लाइव कैप्शन
 Loading controls…	नियंत्रण लोड हो रहे हैं…
+Loading recent items...	हाल के आइटम लोड हो रहे हैं…
 Location	स्थान
 Lock screen	लॉक स्क्रीन
 Look for updates	अपडेट देखें
@@ -273,10 +278,14 @@ Nearby sharing	आस-पास साझाकरण
 Needs Office or LibreOffice (free)	Office या LibreOffice (निःशुल्क) चाहिए
 Needs a password: opening Windows' Wi-Fi list	पासवर्ड चाहिए: Windows की Wi-Fi सूची खोली जा रही है
 Network and internet	नेटवर्क और इंटरनेट
+New InPrivate window	नई InPrivate विंडो
+New incognito window	नई गुप्त विंडो
 New note	नया नोट
 New notifications drop down from the island	नई सूचनाएँ आइलैंड से नीचे आती हैं
 New notifications from your apps show up here	आपके ऐप्स की नई सूचनाएँ यहाँ दिखती हैं
+New private window	नई निजी विंडो
 New wallpaper every day	हर दिन नया वॉलपेपर
+New window	नई विंडो
 Next to the original, which is unchanged	मूल फ़ाइल के बगल में, जो अपरिवर्तित रहती है
 Next: {}	अगला: {}
 Night light	रात्रि प्रकाश
@@ -289,6 +298,7 @@ No networks found	कोई नेटवर्क नहीं मिला
 No output device	कोई आउटपुट डिवाइस नहीं
 No paired devices	कोई युग्मित डिवाइस नहीं
 No place by that name	इस नाम की कोई जगह नहीं
+No recent items	कोई हाल का आइटम नहीं
 No screenshot	कोई स्क्रीनशॉट नहीं
 No sound device	कोई ध्वनि डिवाइस नहीं
 No wireless displays found	कोई वायरलेस डिस्प्ले नहीं मिला
@@ -388,6 +398,7 @@ RAM	RAM
 Rain	बारिश
 Ready to paste; each one is kept in the data folder too	पेस्ट के लिए तैयार; हर एक डेटा फ़ोल्डर में भी रखा जाता है
 Recent	हाल के
+Recent items	हाल के आइटम
 Recovery	पुनर्प्राप्ति
 Reminder	रिमाइंडर
 Remote Desktop	रिमोट डेस्कटॉप
@@ -429,6 +440,7 @@ Show hidden icons	छिपे हुए आइकन दिखाएँ
 Show it	फ़ोल्डर में दिखाएँ
 Show notch	नॉच दिखाएँ
 Show notifications	सूचनाएँ दिखाएँ
+Show windows	विंडो दिखाएँ
 Showers	बौछारें
 Shows network status; click opens Quick Settings	नेटवर्क की स्थिति दिखाता है। क्लिक करने पर त्वरित सेटिंग खुलती हैं।
 Shows time and date; click opens the calendar	समय और तारीख दिखाता है। क्लिक करने पर कैलेंडर खुलता है।

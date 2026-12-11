@@ -168,6 +168,9 @@ pub struct App {
     touch: Option<TouchDrag>,
     /// The active panel follows the pointer until the button is up.
     pressed_in: bool,
+    /// A part lit only because it is held down (DIP); it goes dark again
+    /// when let go. Tabs are lit by hovering already.
+    press_lit: Option<RectF>,
     /// The first half of a character that comes in two.
     half_char: Option<u16>,
     popups: PopupQueue,
@@ -390,6 +393,7 @@ impl App {
             tab_wheel: TabWheel::default(),
             touch: None,
             pressed_in: false,
+            press_lit: None,
             half_char: None,
             popups: PopupQueue::default(),
             waiting: Vec::new(),
@@ -728,6 +732,7 @@ impl App {
         self.dragging = None;
         self.press = None;
         self.pressed_in = false;
+        self.release_part();
         if had_capture {
             unsafe {
                 let _ = ReleaseCapture();

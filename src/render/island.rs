@@ -70,6 +70,8 @@ pub struct IslandVisual {
     hl_on: bool,
     /// Where and how the first light was last put; kept while it fades out.
     hl_last: Option<(RectF, f32, Rgba)>,
+    /// The first light's part is held down (`press`).
+    pressed: bool,
     surface: CompositionDrawingSurface,
     /// Equaliser bars shown on the closed island while music plays; animated
     /// by the compositor so the app does no per-frame work.
@@ -106,6 +108,13 @@ const HIGHLIGHT_IN_MS: i64 = 80;
 /// The hover highlight going out, where it was: when the pointer leaves, and
 /// behind it as it goes from part to part (ms).
 const HIGHLIGHT_OUT_MS: i64 = 120;
+/// A held part: its light gives way to this scale and darkens, quickly so
+/// the press shows on the next frame; let go, it springs back (ms).
+const PRESS_SCALE: f32 = 0.94;
+const PRESS_IN_MS: i64 = 70;
+const PRESS_OUT_MS: i64 = 160;
+/// The spring back is livelier than the island's own: a small overshoot.
+const PRESS_DAMPING: f32 = 0.5;
 /// A popup's entrance: it grows from this scale while fading in, and leaves
 /// shrinking back to it while fading out (ms).
 const POP_SCALE: f32 = 0.92;
@@ -144,6 +153,11 @@ fn at_once1(c: &Compositor, v: f32) -> Result<ScalarKeyFrameAnimation> {
     a.InsertKeyFrame(1.0, v)?;
     a.SetDuration(AT_ONCE)?;
     Ok(a)
+}
+
+/// The shade of a held part: its hover light, about twice as strong.
+fn pressed_shade(c: Rgba) -> Rgba {
+    Rgba(c.0, c.1, c.2, c.3.saturating_mul(2).saturating_add(0x08))
 }
 
 fn span(ms: i64) -> TimeSpan {
@@ -203,12 +217,46 @@ impl Light {
     }
 
     /// Puts it on `r` at once. Nothing ever animates its place or size, so
-    /// setting them plainly is enough.
-    fn put(&self, r: RectF, radius: f32, col: Rgba) -> Result<()> {
-        self.brush.SetColor(color(col))?;
+    /// setting them plainly is enough. Its colour may be fading after a
+    /// press, so that is put in place by an animation.
+    fn put(&self, c: &Compositor, r: RectF, radius: f32, col: Rgba) -> Result<()> {
+        self.color_to(c, 1.0, col, 0)?;
         self.corners.SetCornerRadius(Vector2 { x: radius, y: radius })?;
         self.sprite.SetOffset(Vector3 { x: r.x, y: r.y, z: 0.0 })?;
-        self.sprite.SetSize(Vector2 { x: r.w, y: r.h })
+        self.sprite.SetSize(Vector2 { x: r.w, y: r.h })?;
+        // A press shrinks it around its middle.
+        self.sprite.SetCenterPoint(Vector3 { x: r.w / 2.0, y: r.h / 2.0, z: 0.0 })
+    }
+
+    /// Back to full size at once, as a light coming to a new part must be.
+    fn rest(&self, c: &Compositor) -> Result<()> {
+        let one = Vector3 { x: 1.0, y: 1.0, z: 1.0 };
+        self.sprite.SetScale(one)?;
+        self.sprite.StartAnimation(&HSTRING::from("Scale"), &at_once3(c, one)?)
+    }
+
+    /// Changes its colour over `ms` (0: at once).
+    fn color_to(&self, c: &Compositor, pace: f32, col: Rgba, ms: i64) -> Result<()> {
+        self.brush.SetColor(color(col))?;
+        let a = c.CreateColorKeyFrameAnimation()?;
+        a.InsertKeyFrame(1.0, color(col))?;
+        a.SetDuration(if ms == 0 { AT_ONCE } else { span((ms as f32 * pace) as i64) })?;
+        self.brush.StartAnimation(&HSTRING::from("Color"), &a)
+    }
+
+    /// Shrinks it to `scale` quickly, or springs it back to full size.
+    fn give(&self, c: &Compositor, pace: f32, down: bool) -> Result<()> {
+        if down {
+            let a = c.CreateVector3KeyFrameAnimation()?;
+            a.InsertKeyFrame(1.0, Vector3 { x: PRESS_SCALE, y: PRESS_SCALE, z: 1.0 })?;
+            a.SetDuration(span((PRESS_IN_MS as f32 * pace) as i64))?;
+            return self.sprite.StartAnimation(&HSTRING::from("Scale"), &a);
+        }
+        let a = c.CreateSpringVector3Animation()?;
+        a.SetFinalValue(&IReference::from(Vector3 { x: 1.0, y: 1.0, z: 1.0 }))?;
+        a.SetDampingRatio(PRESS_DAMPING)?;
+        a.SetPeriod(period(pace))?;
+        self.sprite.StartAnimation(&HSTRING::from("Scale"), &a)
     }
 
     /// Fades it to `to`, from wherever its fade has got to.
@@ -316,6 +364,7 @@ impl IslandVisual {
             lights,
             hl_on: false,
             hl_last: None,
+            pressed: false,
             surface,
             bars,
             bar_sprites: Vec::new(),
@@ -476,6 +525,8 @@ impl IslandVisual {
     pub fn set_highlight(&mut self, r: Option<RectF>, radius: f32, col: Rgba) -> Result<()> {
         let (c, pace) = (&self.dev_compositor, self.pace);
         let Some(r) = r else {
+            // Going dark, it is no longer held either.
+            self.pressed = false;
             if self.hl_on {
                 self.hl_on = false;
                 self.lights[0].fade_to(c, pace, 0.0, HIGHLIGHT_OUT_MS)?;
@@ -495,9 +546,11 @@ impl IslandVisual {
             }
             // The light that has been fading longest comes here.
             self.lights.rotate_right(1);
+            self.pressed = false;
+            self.lights[0].rest(c)?;
         }
         let light = &self.lights[0];
-        light.put(r, radius, col)?;
+        light.put(c, r, radius, if self.pressed { pressed_shade(col) } else { col })?;
         match (was_on, same) {
             (true, true) => Ok(()),
             (true, false) => light.light_up(c),
@@ -505,6 +558,26 @@ impl IslandVisual {
             (false, true) => light.fade_to(c, pace, 1.0, HIGHLIGHT_IN_MS),
             (false, false) => light.fade_in(c, pace),
         }
+    }
+
+    /// Holds down (`down`) or lets go of the lit part: its light darkens and
+    /// gives way a little, then springs back and settles to its hover shade.
+    /// With Windows' animations off (`motion` false) only the shade changes.
+    /// Nothing lit, nothing to press.
+    pub fn press(&mut self, down: bool, motion: bool) -> Result<()> {
+        if down == self.pressed || (down && !self.hl_on) {
+            return Ok(());
+        }
+        self.pressed = down;
+        let Some((_, _, col)) = self.hl_last else { return Ok(()) };
+        let (c, pace) = (&self.dev_compositor, self.pace);
+        let light = &self.lights[0];
+        if down {
+            light.color_to(c, pace, pressed_shade(col), PRESS_IN_MS)?;
+        } else {
+            light.color_to(c, pace, col, PRESS_OUT_MS)?;
+        }
+        if motion { light.give(c, pace, down) } else { light.rest(c) }
     }
 
     /// Springs the whole visual in, or glides it out quickly to `by` px from

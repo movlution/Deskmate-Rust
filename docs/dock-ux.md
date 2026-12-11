@@ -31,3 +31,14 @@ After a confirmed close or minimize, the cards turn face down in reverse order
 and return to the icon. The fronts show ace ranks and suits, not app logos.
 The deck is independent of the window outline, works on all four dock edges,
 and respects the Windows animation setting.
+
+## Press feedback
+
+Every part the dock, its menus, Start, Quick Settings and the window
+previews light on hover also answers a press, with either button: its light
+darkens to about twice its hover shade and gives way to 94% around its middle
+in 70 ms, then springs back with a small overshoot when let go, or fades if
+the pointer leaves. It is one effect of the shared glass highlight
+(`IslandVisual::press`), so every surface looks the same. With Windows'
+animation effects off, only the shade changes. A tucked dock shows no press.
+Keyboard activation keeps its selection highlight and has no press of its own.

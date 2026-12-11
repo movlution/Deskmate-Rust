@@ -4,13 +4,24 @@ use super::*;
 
 impl Host {
     pub(super) fn on_message(&mut self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
-        if self.flyout.as_ref().is_some_and(|f| f.flyout.hwnd == hwnd) {
+        let held = held_down(msg);
+        if let Some(f) = self.flyout.as_mut().filter(|f| f.flyout.hwnd == hwnd) {
+            if let Some(down) = held {
+                f.flyout.press(down, self.motion);
+            }
             return self.on_flyout(msg, wp, lp);
         }
-        if self.peek.as_ref().is_some_and(|p| p.hwnd == hwnd) {
+        if let Some(p) = self.peek.as_mut().filter(|p| p.hwnd == hwnd) {
+            if let Some(down) = held {
+                p.press(down, self.motion);
+            }
             return self.on_peek(msg, lp);
         }
         let i = self.bar_index(hwnd)?;
+        // A tucked or gone dock shows no buttons to press.
+        if let Some(down) = held.filter(|_| self.bars[i].hiding.place() == Place::Out) {
+            self.bars[i].press(down, self.motion);
+        }
         if msg != 0 && msg == SHELL_MSG.get() {
             if wp.0 as u32 == HSHELL_GETMINRECT {
                 return Some(self.min_rect(lp.0));
@@ -170,5 +181,32 @@ impl Host {
             _ => return None,
         }
         Some(LRESULT(0))
+    }
+}
+
+/// What a message means for the part under the pointer: held down (`true`),
+/// let go or left (`false`), or neither. The right button counts too: it
+/// opens a menu, and that is an action on the part as well.
+fn held_down(msg: u32) -> Option<bool> {
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN => Some(true),
+        WM_LBUTTONUP | WM_RBUTTONUP | WM_CAPTURECHANGED | WM_MOUSELEAVE => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_is_held_from_either_button_down_until_it_is_let_go_or_left() {
+        for msg in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_RBUTTONDOWN] {
+            assert_eq!(held_down(msg), Some(true), "{msg:#x}");
+        }
+        for msg in [WM_LBUTTONUP, WM_RBUTTONUP, WM_CAPTURECHANGED, WM_MOUSELEAVE] {
+            assert_eq!(held_down(msg), Some(false), "{msg:#x}");
+        }
+        assert_eq!(held_down(WM_MOUSEMOVE), None);
     }
 }

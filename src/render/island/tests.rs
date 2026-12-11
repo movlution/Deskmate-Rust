@@ -466,3 +466,58 @@ fn live_set_shape_holding_controls_content_anchor() {
     v.settle_content().unwrap();
     assert_eq!(anchor_at(&v), 0.0);
 }
+
+#[test]
+fn a_held_part_is_shaded_about_twice_as_strongly_as_its_hover() {
+    assert_eq!(pressed_shade(Rgba(0xFF, 0xFF, 0xFF, 0x1A)), Rgba(0xFF, 0xFF, 0xFF, 0x3C));
+    assert_eq!(pressed_shade(Rgba(1, 2, 3, 0xF0)), Rgba(1, 2, 3, 0xFF), "never past opaque");
+}
+
+/// The box around what is lit in the window, and how bright its red gets.
+fn lit(at: RectI) -> Option<((i32, i32, i32, i32), u8)> {
+    let shot = crate::tools::capture::grab(at).unwrap();
+    let mut b: Option<(i32, i32, i32, i32)> = None;
+    let mut most = 0;
+    for (k, p) in shot.px.chunks_exact(4).enumerate() {
+        if p[2] > 24 {
+            let (x, y) = (k as i32 % W, k as i32 / W);
+            b = Some(b.map_or((x, y, x + 1, y + 1), |b| (b.0.min(x), b.1.min(y), b.2.max(x + 1), b.3.max(y + 1))));
+            most = most.max(p[2]);
+        }
+    }
+    b.map(|b| (b, most))
+}
+
+#[test]
+#[ignore = "shows a window and reads its pixels"]
+fn live_a_held_part_darkens_and_gives_way_then_springs_back() {
+    let (stage, mut v) = Stage::new();
+    v.set_theme(&solid(Rgba(0, 0, 0, 255))).unwrap();
+    v.set_shape(Vector2 { x: W as f32, y: H as f32 }, Vector2 { x: 0.0, y: 0.0 }, 0.0, None, 0.0, false).unwrap();
+    v.set_highlight(Some(RectF { x: 100.0, y: 10.0, w: 100.0, h: 40.0 }), 8.0, Rgba(255, 0, 0, 0x50)).unwrap();
+    wait(300);
+    let (rest, shade) = lit(stage.at).expect("lit");
+    assert_eq!(rest, (100, 10, 200, 50));
+
+    v.press(true, true).unwrap();
+    wait(250);
+    let (held, held_shade) = lit(stage.at).expect("held");
+    assert!(held.0 > rest.0 && held.2 < rest.2 && held.1 > rest.1 && held.3 < rest.3, "gives way: {held:?}");
+    assert!(held_shade > shade + 40, "darker: {shade} -> {held_shade}");
+
+    v.press(false, true).unwrap();
+    wait(700);
+    let (back, back_shade) = lit(stage.at).expect("back");
+    assert_eq!(back, rest);
+    assert!(back_shade.abs_diff(shade) <= 3, "{shade} -> {back_shade}");
+
+    // Without Windows' animations only the shade changes.
+    v.press(true, false).unwrap();
+    wait(250);
+    let (still, still_shade) = lit(stage.at).expect("still");
+    assert_eq!(still, rest);
+    assert!(still_shade > shade + 40);
+    v.press(false, false).unwrap();
+    wait(400);
+    assert!(lit(stage.at).expect("after").1.abs_diff(shade) <= 3);
+}

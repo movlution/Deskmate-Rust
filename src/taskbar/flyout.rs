@@ -355,6 +355,13 @@ impl Flyout {
         }
     }
 
+    /// Holds down or lets go of the lit row (see `IslandVisual::press`).
+    pub fn press(&mut self, down: bool, motion: bool) {
+        if let Err(e) = self.visual.press(down, motion) {
+            crate::log::debug(&format!("taskbar flyout press failed: {e}"));
+        }
+    }
+
     /// Its monitor's scale.
     pub fn scale(&self) -> f32 {
         self.scale

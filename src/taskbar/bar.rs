@@ -711,6 +711,13 @@ impl Bar {
         }
     }
 
+    /// Holds down or lets go of the lit part (see `IslandVisual::press`).
+    pub fn press(&mut self, down: bool, motion: bool) {
+        if let Err(e) = self.visual.press(down, motion) {
+            log::debug(&format!("taskbar press failed: {e}"));
+        }
+    }
+
     /// Screen bounds of the Quick Settings cluster (Wi-Fi, Volume, Battery).
     pub fn quick_on_screen(&self) -> Option<RectI> {
         let cells: Vec<RectF> = [self.parts.wifi, self.parts.sound, self.parts.battery].into_iter().flatten().collect();

@@ -12,16 +12,50 @@ impl App {
         self.tracking_leave = unsafe { TrackMouseEvent(&mut tme).is_ok() };
     }
 
+    fn hover_colour(&self) -> Rgba {
+        let t = self.cfg.current.active_theme().text;
+        Rgba(t.0, t.1, t.2, TAB_HOVER_ALPHA)
+    }
+
+    /// Answers a press on the part under (`x`, `y`) at once: its light
+    /// darkens and gives way until it is let go (`release_part`). Parts that
+    /// are dragged or take text show their own state instead.
+    fn press_part(&mut self, x: f32, y: f32) {
+        let Some(h) = hit_test(&self.hits, x, y).filter(|h| !h.drag) else { return };
+        if !matches!(h.action, Action::SelectTab(_) | Action::Update) {
+            let (r, s) = (h.rect, self.monitor.scale);
+            let px = RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s };
+            let _ = self.visual.set_highlight(Some(px), press_radius(r) * s, self.hover_colour());
+            self.press_lit = Some(r);
+        }
+        if let Err(e) = self.visual.press(true, windows_animates()) {
+            log::debug(&format!("island press failed: {e}"));
+        }
+    }
+
+    /// Lets go of a held part; one lit only for the press fades out.
+    pub(super) fn release_part(&mut self) {
+        if let Err(e) = self.visual.press(false, windows_animates()) {
+            log::debug(&format!("island release failed: {e}"));
+        }
+        if self.press_lit.take().is_some() {
+            let _ = self.visual.set_highlight(None, 0.0, Rgba(0, 0, 0, 0));
+        }
+    }
+
     fn update_hover_highlight(&mut self, lparam: LPARAM) {
         if !can_interact_with_panel(self.size, self.content_shown) {
             return;
         }
         let (x, y) = self.dip_from_lparam(lparam);
+        // Held down, it stays lit while the pointer stays on it.
+        match self.press_lit {
+            Some(r) if r.contains(x, y) => return,
+            Some(_) => self.release_part(),
+            None => {}
+        }
         let s = self.monitor.scale;
-        let col = {
-            let t = self.cfg.current.active_theme().text;
-            Rgba(t.0, t.1, t.2, TAB_HOVER_ALPHA)
-        };
+        let col = self.hover_colour();
         let hit = hit_test(&self.hits, x, y).and_then(|h| match h.action {
             Action::SelectTab(_) => Some((h.rect, TAB_HOVER_RADIUS)),
             Action::Update => Some((h.rect, h.rect.h / 2.0)),
@@ -100,6 +134,11 @@ impl App {
             }
             WM_LBUTTONDOWN => {
                 if !can_interact_with_panel(self.size, self.content_shown) {
+                    // A notification's popup opens its app when clicked.
+                    if self.size == SizeClass::Popup {
+                        let (x, y) = self.dip_from_lparam(lparam);
+                        self.press_part(x, y);
+                    }
                     return Some(LRESULT(0));
                 }
                 let (x, y) = self.dip_from_lparam(lparam);
@@ -118,6 +157,9 @@ impl App {
                     }
                     self.pressed_in = true;
                     self.redraw();
+                }
+                if self.dragging.is_none() && !self.pressed_in && self.switch.is_none() {
+                    self.press_part(x, y);
                 }
                 self.touch = None;
                 // A finger may swipe or scroll: it doesn't drag items out.
@@ -281,6 +323,7 @@ impl App {
             }
             // Taken away (another window came up): no button-up follows.
             WM_CAPTURECHANGED => {
+                self.release_part();
                 self.dragging = None;
                 self.press = None;
                 self.pressed_in = false;
@@ -329,6 +372,7 @@ impl App {
             }
             WM_MOUSELEAVE => {
                 self.tracking_leave = false;
+                self.release_part();
                 self.clear_hover_highlight();
                 self.schedule_collapse();
                 Some(LRESULT(0))
@@ -368,6 +412,7 @@ impl App {
                 Some(LRESULT(1))
             }
             WM_LBUTTONUP => {
+                self.release_part();
                 if let Some(t) = self.touch.take() {
                     unsafe {
                         let _ = ReleaseCapture();
@@ -440,5 +485,22 @@ impl App {
             }
             _ => None,
         }
+    }
+}
+
+/// The corners of a part lit while held: round like a tab, and never more
+/// than half its height (DIP).
+fn press_radius(r: RectF) -> f32 {
+    TAB_HOVER_RADIUS.min(r.h / 2.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_part_is_rounded_like_a_tab_but_never_more_than_it_is_tall() {
+        assert_eq!(press_radius(RectF { x: 0.0, y: 0.0, w: 200.0, h: 40.0 }), TAB_HOVER_RADIUS);
+        assert_eq!(press_radius(RectF { x: 0.0, y: 0.0, w: 20.0, h: 6.0 }), 3.0);
     }
 }

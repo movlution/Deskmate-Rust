@@ -307,6 +307,13 @@ impl Peek {
             log::debug(&format!("taskbar preview hover failed: {e}"));
         }
     }
+
+    /// Holds down or lets go of the lit card (see `IslandVisual::press`).
+    pub fn press(&mut self, down: bool, motion: bool) {
+        if let Err(e) = self.visual.press(down, motion) {
+            log::debug(&format!("taskbar preview press failed: {e}"));
+        }
+    }
 }
 
 impl Drop for Peek {

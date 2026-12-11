@@ -19,3 +19,12 @@ The notch is peripheral until intentionally opened. Keep its existing silhouette
 - With the notch focused, Ctrl+Page Up/Down switches panels; its text fields still receive other keys.
 - Check 100%, 125%, 150%, and 200% scale. Check full tab order, a short order, and update availability.
 - Turn off Windows animation effects and confirm the notch switches without sliding or fading.
+
+## Press feedback
+
+A press on the open island shows at once. Tabs and the update button, lit by
+hovering, darken and give way as on the dock. Any other button lights up while
+held and fades when let go. That includes a notification's popup, which opens
+its app. The light stays while the pointer stays on the part. Parts that are
+dragged, such as sliders, and text being selected show their own
+state instead. With Windows' animation effects off, only the shade changes.

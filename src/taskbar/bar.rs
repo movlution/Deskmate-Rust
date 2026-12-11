@@ -468,10 +468,11 @@ impl Bar {
         Ok(())
     }
 
-    /// A tucked dock's strip goes above other topmost windows again: one of
-    /// them over it would take the pointer that calls the dock.
+    /// The dock, or a tucked dock's strip, goes above other topmost windows
+    /// again: one of them over it would hide the dock, or take the pointer
+    /// that calls it. Some apps keep their main window topmost.
     pub fn raise_strip(&self) {
-        if self.hiding.place() == Place::Tucked {
+        if self.hiding.place() != Place::Gone {
             unsafe {
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }

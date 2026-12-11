@@ -103,6 +103,8 @@ impl App {
         let moved = self.window_rect != frame;
         if moved {
             self.move_window(frame)?;
+        } else {
+            self.raise();
         }
         let offset = Vector2 { x: (target.left - frame.left) as f32, y: (target.top - frame.top) as f32 };
         self.visual.set_shape_holding(tsize, offset, radius, hang, shoulder, animate && !moved && windows_animates(), hold_content)?;
@@ -110,6 +112,15 @@ impl App {
         self.target_rect = target;
         self.update_volume_keys();
         Ok(())
+    }
+
+    /// Puts the island above other always-on-top windows again. Some apps
+    /// keep their main window so (BrowserOS does), and the one in front
+    /// last is on top: it would hide the island, even open.
+    pub(super) fn raise(&self) {
+        unsafe {
+            let _ = SetWindowPos(self.hwnd(), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
     }
 
     fn move_window(&mut self, r: RectI) -> Result<()> {

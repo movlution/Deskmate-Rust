@@ -656,3 +656,9 @@ under 1 min	unter 1 Min.
 {}h	{} Std.
 {}m	{} Min.
 Total: {}	Gesamt: {}
+App banners muted	App-Banner stummgeschaltet
+Could not mute app	App konnte nicht stummgeschaltet werden
+Removal not confirmed	Entfernen nicht bestätigt
+Removing notifications…	Benachrichtigungen werden entfernt…
+{} cleared	{} entfernt
+{} cleared; others remain	{} entfernt; weitere bleiben

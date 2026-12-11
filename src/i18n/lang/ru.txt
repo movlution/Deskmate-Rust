@@ -656,3 +656,9 @@ under 1 min	менее 1 мин
 {}h	{} ч
 {}m	{} мин
 Total: {}	Всего: {}
+App banners muted	Баннеры приложения отключены
+Could not mute app	Не удалось отключить баннеры
+Removal not confirmed	Удаление не подтверждено
+Removing notifications…	Удаление уведомлений…
+{} cleared	Удалено: {}
+{} cleared; others remain	Удалено: {}; остальные остались

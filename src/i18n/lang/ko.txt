@@ -656,3 +656,9 @@ under 1 min	1분 미만
 {}h	{}시간
 {}m	{}분
 Total: {}	합계: {}
+App banners muted	앱 배너를 음소거했습니다
+Could not mute app	앱을 음소거할 수 없습니다
+Removal not confirmed	삭제가 확인되지 않았습니다
+Removing notifications…	알림 삭제 중…
+{} cleared	{}개 삭제됨
+{} cleared; others remain	{}개 삭제됨. 다른 알림은 남아 있습니다

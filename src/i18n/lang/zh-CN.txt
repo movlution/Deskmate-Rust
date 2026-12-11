@@ -656,3 +656,9 @@ under 1 min	不到 1 分钟
 {}h	{}小时
 {}m	{}分钟
 Total: {}	总计：{}
+App banners muted	已静音应用横幅
+Could not mute app	无法静音此应用
+Removal not confirmed	未确认移除
+Removing notifications…	正在移除通知…
+{} cleared	已清除 {} 条
+{} cleared; others remain	已清除 {} 条；仍有其他通知

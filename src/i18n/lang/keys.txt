@@ -20,6 +20,7 @@ Always
 Animation speed
 Anime
 App
+App banners muted
 Appearance
 Apps
 Apps listed in the Task Manager tab
@@ -93,6 +94,7 @@ Copy text, links, pictures or files and they show up here
 Copy the ICS link, then press Paste link.
 Copy the link, then press Paste link.
 Copy “Secret address in iCal format”, then press Paste link.
+Could not mute app
 Couldn't be opened
 Couldn't keep a copy of your own wallpaper, so nothing was changed
 Couldn't save the picture
@@ -394,9 +396,11 @@ Recent items
 Recovery
 Reminder
 Remote Desktop
+Removal not confirmed
 Remove
 Remove PixelPerch
 Remove PixelPerch from this PC?
+Removing notifications…
 Removing. Windows may ask for your permission…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.
 Restart
@@ -624,6 +628,8 @@ under 1 min
 {} PDFs
 {} a day
 {} bytes
+{} cleared
+{} cleared; others remain
 {} days ago
 {} documents
 {} events

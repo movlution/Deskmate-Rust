@@ -182,6 +182,9 @@ pub trait Panel {
     fn take_popups(&mut self) -> Vec<crate::popups::PopupKind> {
         Vec::new()
     }
+    fn popup_icon(&self, _popup: &crate::popups::PopupKind) -> Option<&windows::Win32::Graphics::Direct2D::ID2D1Bitmap1> {
+        None
+    }
     /// A countdown to show on the closed island while nothing plays.
     fn countdown(&self) -> Option<String> {
         None

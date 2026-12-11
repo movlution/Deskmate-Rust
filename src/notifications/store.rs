@@ -32,33 +32,35 @@ impl NotifStore {
         }
     }
 
-    pub fn remove(&mut self, id: u32) {
-        self.items.retain(|i| i.id != id);
-    }
-
     /// Empties the list, returning the ids that were in it.
+    #[cfg(test)]
     pub fn clear(&mut self) -> Vec<u32> {
         self.items.drain(..).map(|i| i.id).collect()
     }
 
     /// Items per app, newest first; apps ordered by their newest item.
+    #[cfg(test)]
     pub fn grouped(&self) -> Vec<(String, Vec<&NotifItem>)> {
-        let mut sorted: Vec<&NotifItem> = self.items.iter().collect();
-        sorted.sort_by(|a, b| b.at_ms.cmp(&a.at_ms).then(b.id.cmp(&a.id)));
-        let mut out: Vec<(String, Vec<&NotifItem>)> = Vec::new();
-        for i in sorted {
-            match out.iter_mut().find(|(app, items)| *app == i.app && items[0].aumid.eq_ignore_ascii_case(&i.aumid)) {
-                Some((_, v)) => v.push(i),
-                None => out.push((i.app.clone(), vec![i])),
-            }
-        }
-        out
+        group_items(self.items.iter())
     }
 
     /// Drops items Windows no longer has (dismissed elsewhere).
     pub fn sync(&mut self, current_ids: &HashSet<u32>) {
         self.items.retain(|i| current_ids.contains(&i.id));
     }
+}
+
+pub(super) fn group_items<'a>(items: impl Iterator<Item = &'a NotifItem>) -> Vec<(String, Vec<&'a NotifItem>)> {
+    let mut sorted: Vec<&NotifItem> = items.collect();
+    sorted.sort_by(|a, b| b.at_ms.cmp(&a.at_ms).then(b.id.cmp(&a.id)));
+    let mut out: Vec<(String, Vec<&NotifItem>)> = Vec::new();
+    for i in sorted {
+        match out.iter_mut().find(|(app, items)| *app == i.app && items[0].aumid.eq_ignore_ascii_case(&i.aumid)) {
+            Some((_, v)) => v.push(i),
+            None => out.push((i.app.clone(), vec![i])),
+        }
+    }
+    out
 }
 
 /// The muted list with `app` added (unless it is already there).

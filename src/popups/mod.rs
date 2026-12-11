@@ -9,6 +9,8 @@ pub mod volume_keys;
 use std::collections::VecDeque;
 use std::mem::discriminant;
 
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+
 use crate::i18n::{tr, trf};
 use crate::config::Rgba;
 use crate::layout::{RectF, SizeClass};
@@ -42,6 +44,7 @@ pub enum PopupKind {
         aumid: String,
         app: String,
         title: String,
+        body: String,
     },
     /// Something the Tools tab has done (or couldn't do).
     Note {
@@ -157,6 +160,7 @@ pub struct PopupContent {
     pub glyph: char,
     pub title: String,
     pub detail: String,
+    pub message: Option<String>,
     /// 0..=1 for level popups (volume, brightness).
     pub level: Option<f32>,
     /// Muted: its level bar is dimmed.
@@ -168,6 +172,7 @@ fn on_off(b: bool) -> String {
 }
 
 pub fn popup_content(k: &PopupKind) -> PopupContent {
+    let mut message = None;
     let (glyph, title, detail, level) = match k {
         PopupKind::Volume { level, muted } => {
             let glyph = match (*muted, *level) {
@@ -196,11 +201,25 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
         PopupKind::Error(msg) => ('\u{E783}', tr("Settings error").into(), msg.clone(), None),
         PopupKind::Timer { minutes } => ('\u{E916}', tr("Time's up").into(), trf("Your {} minute timer", &[minutes]), None),
         PopupKind::Reminder { what, when } => ('\u{E787}', what.clone(), when.clone(), None),
-        PopupKind::Notification { app, title, .. } => ('\u{EA8F}', app.clone(), title.clone(), None),
+        PopupKind::Notification { app, title, body, .. } => {
+            let app = app.trim();
+            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+            let body = body.split_whitespace().collect::<Vec<_>>().join(" ");
+            let (headline, detail) = if app.is_empty() {
+                let detail = if body == title { String::new() } else { body };
+                (title, detail)
+            } else if title.is_empty() || title.eq_ignore_ascii_case(app) {
+                (app.into(), if body.is_empty() { title } else { body })
+            } else {
+                message = (!body.is_empty() && body != title).then_some(body);
+                (app.into(), title)
+            };
+            ('\u{EA8F}', headline, detail, None)
+        },
         PopupKind::Note { glyph, title, detail } => (*glyph, title.clone(), detail.clone(), None),
     };
     let muted = matches!(k, PopupKind::Volume { muted: true, .. });
-    PopupContent { glyph, title, detail, level, muted }
+    PopupContent { glyph, title, detail, message, level, muted }
 }
 
 /// The small pill: an icon, then a bar and its number, or a name and a word.
@@ -224,7 +243,7 @@ fn draw_small(p: &mut Painter, r: RectF, c: &PopupContent) {
 }
 
 /// Draws a popup filling `r` (the island at the popup's size).
-pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind) {
+pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind, app_icon: Option<&ID2D1Bitmap1>) {
     let c = popup_content(k);
     if k.size() == SizeClass::Level {
         return draw_small(p, r, &c);
@@ -232,20 +251,87 @@ pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind) {
     let theme = p.theme.clone();
     let accent = if matches!(k, PopupKind::Error(_)) { Rgba(0xFF, 0x6B, 0x6B, 0xFF) } else { theme.accent };
     let tile = RectF { x: r.x + 12.0, y: r.y + (r.h - 40.0) / 2.0, w: 40.0, h: 40.0 };
-    p.round_rect(tile, 12.0, Rgba(accent.0, accent.1, accent.2, 0x2E));
-    p.icon(c.glyph, tile, 18.0, accent);
+    if let (PopupKind::Notification { .. }, Some(icon)) = (k, app_icon) {
+        p.round_rect(tile, 12.0, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14));
+        p.scaled_image(icon, tile.inset(6.0));
+    } else {
+        p.round_rect(tile, 12.0, Rgba(accent.0, accent.1, accent.2, 0x2E));
+        p.icon(c.glyph, tile, 18.0, accent);
+    }
 
     let text_x = tile.x + tile.w + 12.0;
     let text_w = r.x + r.w - 16.0 - text_x;
     let title = TextStyle { size: 13.0, weight: 600, color: theme.text, ..TextStyle::default() };
     let sub = TextStyle { size: 12.0, weight: 400, color: theme.subtext, ..TextStyle::default() };
-    p.text(&c.title, RectF { x: text_x, y: r.y + 10.0, w: text_w, h: 20.0 }, &title);
-    p.text(&c.detail, RectF { x: text_x, y: r.y + 30.0, w: text_w, h: 18.0 }, &sub);
+    if let Some(message) = &c.message {
+        let source = TextStyle { size: 11.5, ..sub };
+        p.text(&c.title, RectF { x: text_x, y: r.y + 4.0, w: text_w, h: 16.0 }, &source);
+        p.text(&c.detail, RectF { x: text_x, y: r.y + 20.0, w: text_w, h: 18.0 }, &title);
+        p.text(message, RectF { x: text_x, y: r.y + 38.0, w: text_w, h: 18.0 }, &sub);
+    } else if c.detail.is_empty() {
+        p.text(&c.title, RectF { x: text_x, y: r.y, w: text_w, h: r.h }, &title);
+    } else {
+        p.text(&c.title, RectF { x: text_x, y: r.y + 10.0, w: text_w, h: 20.0 }, &title);
+        p.text(&c.detail, RectF { x: text_x, y: r.y + 30.0, w: text_w, h: 18.0 }, &sub);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_keeps_the_sender_and_normalizes_the_message() {
+        let kind = PopupKind::Notification { id: 1, aumid: String::new(), app: "ChatGPT".into(), title: "Primus".into(), body: "Halo\n  Build sudah selesai.".into() };
+        let shown = popup_content(&kind);
+        assert_eq!(shown.title, "ChatGPT");
+        assert_eq!(shown.detail, "Primus");
+        assert_eq!(shown.message.as_deref(), Some("Halo Build sudah selesai."));
+    }
+
+    #[test]
+    fn notification_does_not_repeat_the_title_or_lose_body_only_messages() {
+        let render = |app: &str, title: &str, body: &str| {
+            popup_content(&PopupKind::Notification { id: 2, aumid: String::new(), app: app.into(), title: title.into(), body: body.into() })
+        };
+        for (app, title, body) in [("Mail", "", "Hi"), ("Mail", "Mail", "Hi"), ("Mail", "Hi", ""), ("Mail", "Hi", "Hi")] {
+            let shown = render(app, title, body);
+            assert_eq!((shown.title.as_str(), shown.detail.as_str(), shown.message), ("Mail", "Hi", None));
+        }
+        let shown = render("", "Primus", "Ready");
+        assert_eq!((shown.title.as_str(), shown.detail.as_str(), shown.message), ("Primus", "Ready", None));
+    }
+
+    #[test]
+    fn notification_icon_changes_only_the_popup_tile() {
+        use crate::ui::painter::shot;
+        let dev = shot::device();
+        let area = RectF { x: 0.0, y: 0.0, w: 340.0, h: 60.0 };
+        let kind = PopupKind::Notification { id: 1, aumid: "Sample.App".into(), app: "Mail".into(), title: "Ready".into(), body: "Build finished without errors.".into() };
+        let render = |with_icon: bool| {
+            shot::drawn(&dev, (340, 60), 1.0, (0, 0), Rgba(32, 32, 34, 255), |p| {
+                let icon = with_icon.then(|| shot::app_icon(p, 32, '\u{E715}', Rgba(30, 110, 210, 255)));
+                draw(p, area, &kind, icon.as_ref());
+            })
+        };
+        let fallback = render(false);
+        let known = render(true);
+        assert_ne!(fallback, known);
+        for (y, (before, after)) in fallback.chunks_exact(340 * 4).zip(known.chunks_exact(340 * 4)).enumerate() {
+            assert_eq!(&before[52 * 4..], &after[52 * 4..], "text area changed on row {y}");
+        }
+    }
+
+    #[test]
+    #[ignore = "draws the notch popup with fixture data"]
+    fn picture_notification_popup() {
+        let area = RectF { x: 0.0, y: 0.0, w: 340.0, h: 60.0 };
+        let kind = PopupKind::Notification { id: 1, aumid: "Sample.App".into(), app: "ChatGPT".into(), title: "Primus".into(), body: "Ikon notifikasi sudah dipasang. Pengaturan lama tetap utuh.".into() };
+        crate::ui::painter::shot::take("notification-popup", 340, 60, |p| {
+            let icon = crate::ui::painter::shot::app_icon(p, 32, '\u{E715}', Rgba(30, 110, 210, 255));
+            draw(p, area, &kind, Some(&icon));
+        });
+    }
 
     #[test]
     fn volume_content_shows_percent_and_mute_glyph() {
@@ -350,9 +436,9 @@ mod tests {
     fn peek_reads_showing_popup_without_advancing_expired_queue() {
         let mut q = PopupQueue::default();
         assert_eq!(q.peek(), None);
-        q.push(PopupKind::Notification { id: 7, aumid: "Discord".into(), app: "Discord".into(), title: "Hi".into() }, 0, 1000);
+        q.push(PopupKind::Notification { id: 7, aumid: "Discord".into(), app: "Discord".into(), title: "Hi".into(), body: "Ada pesan baru.".into() }, 0, 1000);
         q.push(PopupKind::Caps(true), 100, 1000);
-        assert_eq!(q.peek(), Some(&PopupKind::Notification { id: 7, aumid: "Discord".into(), app: "Discord".into(), title: "Hi".into() }));
+        assert_eq!(q.peek(), Some(&PopupKind::Notification { id: 7, aumid: "Discord".into(), app: "Discord".into(), title: "Hi".into(), body: "Ada pesan baru.".into() }));
         // Calling current() after expiry advances; peek() did not.
         assert_eq!(q.current(LONG_MS + 1), Some(&PopupKind::Caps(true)));
         assert_eq!(q.peek(), Some(&PopupKind::Caps(true)));

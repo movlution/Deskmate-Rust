@@ -656,3 +656,9 @@ under 1 min	1 मिनट से कम
 {}h	{}घं
 {}m	{}मि
 Total: {}	कुल: {}
+App banners muted	ऐप के बैनर म्यूट किए गए
+Could not mute app	ऐप को म्यूट नहीं किया जा सका
+Removal not confirmed	हटाने की पुष्टि नहीं हुई
+Removing notifications…	सूचनाएँ हटाई जा रही हैं…
+{} cleared	{} हटाई गईं
+{} cleared; others remain	{} हटाई गईं; अन्य बाकी हैं

@@ -51,9 +51,9 @@ panels push `HitRegion`s; clicks are matched against those.
 `on_open`, `on_close`, `on_action`, `on_event`, and more with defaults
 (`on_press` and `on_press_move` for selecting text, `on_hover` for what the
 wheel is over, `holds_open` while it has the keyboard). A tab costs nothing
-while closed: what it needs starts in `on_open` and stops in `on_close`. Two
-work from the start: reminders are waited for (only while there are any), and
-screen time is counted. Both end when their tab is switched off (`Drop`).
+while closed: what it needs starts in `on_open` and stops in `on_close`. Reminders and screen time also work while closed.
+Notifications share a lazy icon worker and cache between their tab and incoming
+popups. The worker waits without polling and ends when the panel is dropped.
 
 Switching tabs (`select_tab`, `Switch` in `app.rs`), the click shows at once:
 only the tab row is drawn again (`draw_part`), and what is below it fades out

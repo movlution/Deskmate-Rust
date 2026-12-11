@@ -656,3 +656,9 @@ under 1 min	menos de 1 min
 {}h	{}h
 {}m	{}min
 Total: {}	Total: {}
+App banners muted	Banners do app silenciados
+Could not mute app	Não foi possível silenciar o app
+Removal not confirmed	Remoção não confirmada
+Removing notifications…	Removendo notificações…
+{} cleared	{} removidas
+{} cleared; others remain	{} removidas; outras permanecem

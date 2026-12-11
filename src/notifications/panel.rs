@@ -2,6 +2,7 @@
 //! by app. Click opens the app, × dismisses (in Windows too).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::windows_settings::{self, Allowed};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,8 +10,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
+use super::dismiss::{Feedback, Outcome as DismissOutcome};
 use super::listener::{Listener, has_package_identity};
-use super::store::{NotifItem, NotifStore, is_muted, muted_with};
+use super::store::{NotifItem, NotifStore, group_items, is_muted, muted_with};
 use crate::clipboard::panel::relative_time;
 use crate::config::Rgba;
 use crate::events::AppEvent;
@@ -33,6 +35,7 @@ const ITEM_H: f32 = 54.0;
 const GAP: f32 = 6.0;
 const WHEEL_STEP: f32 = 48.0;
 const CLEAR_CONFIRM_MS: u64 = 3000;
+static NEXT_DISMISS: AtomicU64 = AtomicU64::new(1);
 const DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
 const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_CLOSE: char = '\u{E711}';
@@ -72,7 +75,8 @@ pub fn new_popups<'a>(known: &HashSet<u32>, items: &'a [NotifItem], muted: &[Str
 }
 
 /// Total height of the grouped list.
-pub fn list_height(groups: &[(String, Vec<&NotifItem>)]) -> f32 {
+#[cfg(test)]
+fn list_height(groups: &[(String, Vec<&NotifItem>)]) -> f32 {
     groups.iter().map(|(_, v)| GROUP_H + v.len() as f32 * (ITEM_H + GAP)).sum()
 }
 
@@ -89,11 +93,13 @@ pub struct NotifPanel {
     access: Access,
     listener: Option<Listener>,
     shell: Option<Shell>,
+    open: bool,
     requested_icons: HashSet<String>,
     app_icons: HashMap<String, ID2D1Bitmap1>,
     primed: bool,
     scroll: f32,
     clear_armed: Option<u64>,
+    feedback: Feedback,
     popups: Vec<PopupKind>,
 }
 
@@ -105,11 +111,13 @@ impl NotifPanel {
             access: if identity { Access::Waiting } else { Access::NoIdentity },
             listener: identity.then(|| Listener::start(ctx_tx.clone())),
             shell: None,
+            open: false,
             requested_icons: HashSet::new(),
             app_icons: HashMap::new(),
             primed: false,
             scroll: 0.0,
             clear_armed: None,
+            feedback: Feedback::default(),
             popups: Vec::new(),
         }
     }
@@ -123,9 +131,12 @@ impl NotifPanel {
         let items = &kept[..];
         let known: HashSet<u32> = self.store.items.iter().map(|i| i.id).collect();
         let fresh = new_popups(&known, items, &ctx.cfg.notifications.muted_apps, self.primed, &|i| banners.contains(&i.id));
-        if ctx.cfg.popups.notifications {
-            self.popups.extend(fresh.iter().map(|i| PopupKind::Notification { id: i.id, aumid: i.aumid.clone(), app: i.app.clone(), title: i.title.clone() }));
-        }
+        let popup_sources = if ctx.cfg.popups.notifications {
+            self.popups.extend(fresh.iter().map(|i| PopupKind::Notification { id: i.id, aumid: i.aumid.clone(), app: i.app.clone(), title: i.title.clone(), body: i.body.clone() }));
+            fresh.iter().filter_map(|i| icon_source(&i.aumid)).collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        };
         let ids: HashSet<u32> = items.iter().map(|i| i.id).collect();
         self.store.sync(&ids);
         for i in items {
@@ -135,16 +146,40 @@ impl NotifPanel {
         let current: HashSet<_> = self.store.items.iter().filter_map(|i| icon_source(&i.aumid)).collect();
         self.app_icons.retain(|source, _| current.contains(source));
         self.requested_icons.retain(|source| current.contains(source));
-        self.want_icons();
+        self.want_icons(popup_sources.into_iter(), ctx);
+        if self.open {
+            self.want_icons(current.into_iter(), ctx);
+        }
     }
 
-    fn want_icons(&mut self) {
-        let Some(shell) = &self.shell else { return };
-        for source in self.store.items.iter().filter_map(|i| icon_source(&i.aumid)) {
-            if !self.app_icons.contains_key(&source) && !self.requested_icons.contains(&source) {
+    fn want_icons(&mut self, sources: impl IntoIterator<Item = String>, ctx: &Ctx) {
+        for source in sources {
+            if !self.app_icons.contains_key(&source) && self.requested_icons.insert(source.clone()) {
+                let shell = self.shell.get_or_insert_with(|| Shell::start(ctx.tx.clone(), AppEvent::NotificationIcon));
                 shell.icon(&source, APP_ICON_PX);
-                self.requested_icons.insert(source);
             }
+        }
+    }
+
+    fn app_icon(&self, aumid: &str) -> Option<&ID2D1Bitmap1> {
+        self.app_icons.get(&icon_source(aumid)?)
+    }
+
+    fn begin_dismiss(&mut self, id: Option<u32>) {
+        if self.feedback.pending.is_some() {
+            return;
+        }
+        let now = tick_ms();
+        let items: Vec<_> = self.store.items.iter().filter(|i| id.is_none_or(|id| id == i.id)).cloned().collect();
+        if items.is_empty() {
+            return;
+        }
+        let request = NEXT_DISMISS.fetch_add(1, Ordering::Relaxed);
+        self.clear_armed = None;
+        if self.listener.as_ref().is_some_and(|l| l.dismiss(id, request)) {
+            self.feedback.begin(request, now, items);
+        } else {
+            self.feedback.report(DismissOutcome::Unconfirmed, now);
         }
     }
 
@@ -162,7 +197,22 @@ impl NotifPanel {
         let theme = p.theme.clone();
         let count_label = trf("Total: {}", &[&count]);
         let count_style = TextStyle { size: 12.0, weight: 600, color: theme.text, ..TextStyle::default() };
-        p.text(&count_label, RectF { w: r.w / 2.0, ..r }, &count_style);
+        let (status, bad) = match (self.feedback.pending.is_some(), self.feedback.result()) {
+            (true, _) => (Some(tr("Removing notifications…").into()), false),
+            (_, Some(DismissOutcome::Removed(n))) => (Some(trf("{} cleared", &[&n])), false),
+            (_, Some(DismissOutcome::Partial(n))) => (Some(trf("{} cleared; others remain", &[&n])), true),
+            (_, Some(DismissOutcome::Unconfirmed)) => (Some(tr("Removal not confirmed").into()), true),
+            (_, Some(DismissOutcome::Muted)) => (Some(tr("App banners muted").into()), false),
+            (_, Some(DismissOutcome::MuteFailed)) => (Some(tr("Could not mute app").into()), true),
+            _ => (None, false),
+        };
+        let label = status.map_or(count_label.clone(), |status| format!("{count_label}  ·  {status}"));
+        let count_w = if count == 0 { r.w } else { r.w * 0.65 };
+        let count_style = TextStyle { color: if bad { DANGER } else { count_style.color }, ..count_style };
+        p.text(&label, RectF { w: count_w, ..r }, &count_style);
+        if count == 0 {
+            return;
+        }
         let armed = self.clear_armed.is_some_and(|t| tick_ms().saturating_sub(t) <= CLEAR_CONFIRM_MS);
         let normal = tr("Clear all");
         let confirm = tr("Clear all?");
@@ -177,20 +227,30 @@ impl NotifPanel {
         let b = RectF { x: r.x + r.w - w, w, ..r };
         p.round_rect(b, r.h / 2.0, bg);
         p.text(label, b, &st);
-        hits.push(HitRegion { rect: b, action: Action::Notif(NotifAction::DismissAll), drag: false });
+        if self.feedback.pending.is_none() {
+            hits.push(HitRegion { rect: b, action: Action::Notif(NotifAction::DismissAll), drag: false });
+        }
     }
 
-    fn draw_item(&self, p: &mut Painter, r: RectF, it: &NotifItem, now: i64, hits: &mut Vec<HitRegion>) {
+    fn draw_item(&self, p: &mut Painter, r: RectF, it: &NotifItem, now: i64, exit: Option<f32>, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        p.round_rect(r, 12.0, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x12));
-        hits.push(HitRegion { rect: r, action: Action::Notif(NotifAction::Open(it.id)), drag: false });
+        let fade = |c: Rgba| Rgba(c.0, c.1, c.2, (c.3 as f32 * exit.unwrap_or(1.0)).round() as u8);
+        let pending = self.feedback.pending.as_ref().is_some_and(|p| p.items.iter().any(|item| item.id == it.id));
+        let base = if pending { Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x29) } else { Rgba(theme.text.0, theme.text.1, theme.text.2, 0x12) };
+        p.round_rect(r, 12.0, fade(base));
+        if exit.is_none() {
+            hits.push(HitRegion { rect: r, action: Action::Notif(NotifAction::Open(it.id)), drag: false });
+        }
         let x = r.x + 12.0;
         let w = r.w - 12.0 - 94.0;
-        let title = TextStyle { size: 12.5, weight: 700, color: theme.text, ..TextStyle::default() };
+        let title = TextStyle { size: 12.5, weight: 700, color: fade(theme.text), ..TextStyle::default() };
         p.text(&it.title, RectF { x, y: r.y + 8.0, w, h: 18.0 }, &title);
-        let body = TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() };
+        let body = TextStyle { size: 12.0, color: fade(theme.subtext), ..TextStyle::default() };
         let line = it.body.lines().next().unwrap_or("");
         p.text(line, RectF { x, y: r.y + 28.0, w: r.w - 24.0, h: 18.0 }, &body);
+        if exit.is_some() {
+            return;
+        }
         let age = TextStyle { size: 11.0, color: theme.subtext, align: Align::Right, ..TextStyle::default() };
         p.text(&relative_time(now, it.at_ms), RectF { x: r.x + r.w - 94.0, y: r.y + 8.0, w: 30.0, h: 18.0 }, &age);
         let mute = RectF { x: r.x + r.w - 58.0, y: r.y + 4.0, w: 26.0, h: 26.0 };
@@ -198,7 +258,9 @@ impl NotifPanel {
         hits.push(HitRegion { rect: mute, action: Action::Notif(NotifAction::Mute(it.id)), drag: false });
         let close = RectF { x: r.x + r.w - 30.0, y: r.y + 4.0, w: 26.0, h: 26.0 };
         p.icon(GLYPH_CLOSE, close, 10.0, theme.subtext);
-        hits.push(HitRegion { rect: close, action: Action::Notif(NotifAction::Dismiss(it.id)), drag: false });
+        if self.feedback.pending.is_none() {
+            hits.push(HitRegion { rect: close, action: Action::Notif(NotifAction::Dismiss(it.id)), drag: false });
+        }
     }
 }
 
@@ -208,14 +270,15 @@ impl Panel for NotifPanel {
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
-        self.shell.get_or_insert_with(|| Shell::start(ctx.tx.clone(), AppEvent::NotificationIcon));
-        self.want_icons();
+        self.open = true;
+        let sources: Vec<_> = self.store.items.iter().filter_map(|i| icon_source(&i.aumid)).collect();
+        self.want_icons(sources, ctx);
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.clear_armed = None;
-        self.shell = None;
-        self.requested_icons.clear();
+        self.open = false;
+        self.feedback.stop_motion();
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -241,36 +304,52 @@ impl Panel for NotifPanel {
             }
             Access::Waiting | Access::Allowed => {}
         }
-        let groups = self.store.grouped();
-        if groups.is_empty() {
+        let time = tick_ms();
+        self.feedback.settle(time);
+        let (ghosts, exit) = self.feedback.ghosts(time);
+        let gone: HashSet<_> = ghosts.iter().map(|i| i.id).collect();
+        let groups = group_items(self.store.items.iter().chain(ghosts.iter().filter(|g| !self.store.items.iter().any(|i| i.id == g.id))));
+        if groups.is_empty() && self.feedback.result().is_none() {
             return self.draw_message(p, area, tr("You're all caught up"), tr("New notifications from your apps show up here"));
         }
         self.draw_head(p, RectF { h: HEAD_H, ..area }, self.store.items.len(), hits);
         let list = RectF { y: area.y + HEAD_H + 4.0, h: area.h - HEAD_H - 4.0, ..area };
-        self.scroll = self.scroll.clamp(0.0, (list_height(&groups) - list.h).max(0.0));
+        if groups.is_empty() {
+            return self.draw_message(p, list, tr("You're all caught up"), tr("New notifications from your apps show up here"));
+        }
+        let factor = |id| if gone.contains(&id) { exit } else { 1.0 };
+        let group_factor = |items: &[&NotifItem]| if items.iter().all(|i| gone.contains(&i.id)) { exit } else { 1.0 };
+        let height: f32 = groups.iter().map(|(_, items)| GROUP_H * group_factor(items) + items.iter().map(|it| (ITEM_H + GAP) * factor(it.id)).sum::<f32>()).sum();
+        self.scroll = self.scroll.clamp(0.0, (height - list.h).max(0.0));
         let now = now_unix_ms();
         let theme = p.theme.clone();
         let row_hits = hits.len();
         p.push_clip(list);
         let mut y = list.y - self.scroll;
         for (app, items) in &groups {
+            let header_h = GROUP_H * group_factor(items);
+            p.push_clip(RectF { x: list.x, y, w: list.w, h: header_h });
             let st = TextStyle { size: 11.5, weight: 600, color: theme.subtext, ..TextStyle::default() };
             let icon = RectF { x: list.x + 4.0, y: y + (GROUP_H - APP_ICON_DIP) / 2.0, w: APP_ICON_DIP, h: APP_ICON_DIP };
-            let source = icon_source(&items[0].aumid);
-            if let Some(bitmap) = source.as_ref().and_then(|key| self.app_icons.get(key)) {
+            if let Some(bitmap) = self.app_icon(&items[0].aumid) {
                 p.scaled_image(bitmap, icon);
             } else {
                 p.icon(GLYPH_BELL, icon, 12.0, theme.subtext);
             }
             let name_x = 4.0 + APP_ICON_DIP + 8.0;
             p.text(app, RectF { x: list.x + name_x, y, w: list.w - name_x - 4.0, h: GROUP_H }, &st);
-            y += GROUP_H;
+            p.pop_clip();
+            y += header_h;
             for it in items {
+                let row_factor = factor(it.id);
+                let row_exit = gone.contains(&it.id).then_some(row_factor);
                 let r = RectF { x: list.x, y, w: list.w, h: ITEM_H };
-                if r.y + r.h >= list.y && r.y <= list.y + list.h {
-                    self.draw_item(p, r, it, now, hits);
+                if row_factor > 0.0 && r.y + r.h * row_factor > list.y && r.y < list.y + list.h {
+                    p.push_clip(RectF { h: r.h * row_factor, ..r });
+                    self.draw_item(p, r, it, now, row_exit, hits);
+                    p.pop_clip();
                 }
-                y += ITEM_H + GAP;
+                y += (ITEM_H + GAP) * row_factor;
             }
         }
         p.pop_clip();
@@ -290,18 +369,18 @@ impl Panel for NotifPanel {
                 ctx.tx.send(AppEvent::CloseIsland);
                 return false;
             }
-            NotifAction::Dismiss(id) => {
-                self.store.remove(id);
-                if let Some(l) = &self.listener {
-                    l.dismiss(id);
-                }
-            }
+            NotifAction::Dismiss(id) => self.begin_dismiss(Some(id)),
             NotifAction::Mute(id) => {
                 let Some(app) = self.store.items.iter().find(|i| i.id == id).map(|i| i.app.clone()) else { return false };
                 let list = muted_with(&ctx.cfg.notifications.muted_apps, &app);
-                if let Err(e) = crate::settings::edit::save_key("notifications", "muted_apps", &crate::settings::edit::toml_array(&list)) {
-                    crate::log::debug(&format!("mute failed: {e}"));
-                }
+                let result = match crate::settings::edit::save_key("notifications", "muted_apps", &crate::settings::edit::toml_array(&list)) {
+                    Ok(_) => DismissOutcome::Muted,
+                    Err(e) => {
+                        crate::log::debug(&format!("mute failed: {e}"));
+                        DismissOutcome::MuteFailed
+                    }
+                };
+                self.feedback.report(result, tick_ms());
             }
             NotifAction::SetUp => {
                 self.access = Access::SettingUp;
@@ -317,11 +396,7 @@ impl Panel for NotifPanel {
                     self.clear_armed = Some(tick_ms());
                     return true;
                 }
-                self.clear_armed = None;
-                self.store.clear();
-                if let Some(l) = &self.listener {
-                    l.dismiss_all();
-                }
+                self.begin_dismiss(None);
             }
         }
         true
@@ -347,23 +422,27 @@ impl Panel for NotifPanel {
                 self.app_icons.insert(of.clone(), bitmap);
                 true
             }
-            AppEvent::DismissNotif(Some(id)) => {
-                self.store.remove(*id);
-                if let Some(l) = &self.listener {
-                    l.dismiss(*id);
-                }
+            AppEvent::DismissNotif(id) => {
+                self.begin_dismiss(*id);
                 true
             }
-            AppEvent::DismissNotif(None) => {
-                self.clear_armed = None;
-                self.store.clear();
-                if let Some(l) = &self.listener {
-                    l.dismiss_all();
+            AppEvent::NotificationDismissed { request, remaining } => {
+                let matched = self.feedback.finish(*request, remaining.as_ref(), tick_ms(), self.open && crate::window::motion::enabled());
+                if matched && let Some(ids) = remaining {
+                    self.store.sync(ids);
                 }
-                true
+                matched
             }
             _ => false,
         }
+    }
+
+    fn tick_ms(&self) -> Option<u32> {
+        let now = tick_ms();
+        let confirmation = self.clear_armed
+            .filter(|t| now.saturating_sub(*t) <= CLEAR_CONFIRM_MS)
+            .map(|t| (t + CLEAR_CONFIRM_MS + 1).saturating_sub(now) as u32);
+        [confirmation, self.feedback.next_tick(now)].into_iter().flatten().min()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -374,6 +453,13 @@ impl Panel for NotifPanel {
     fn on_visibility(&mut self, visible: bool) {
         if let Some(l) = &self.listener {
             l.set_active(visible);
+        }
+    }
+
+    fn popup_icon(&self, popup: &PopupKind) -> Option<&ID2D1Bitmap1> {
+        match popup {
+            PopupKind::Notification { aumid, .. } => self.app_icon(aumid),
+            _ => None,
         }
     }
 

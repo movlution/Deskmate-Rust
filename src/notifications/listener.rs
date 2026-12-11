@@ -2,7 +2,7 @@
 //! setup/identity.rs). Runs on its own thread; the UI gets the
 //! full list as `AppEvent::Notifications` whenever it changes.
 
-use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashSet, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
@@ -46,8 +46,7 @@ enum Cmd {
     /// Island visible and not paused (poll) or not (sleep).
     Active(bool),
     Refresh,
-    Dismiss(u32),
-    DismissAll,
+    Dismiss { id: Option<u32>, request: u64 },
     /// The tab was switched off. Windows' change events hold a sender too, so
     /// the channel doesn't end by itself.
     Stop,
@@ -80,12 +79,8 @@ impl Listener {
         let _ = self.cmd.send(Cmd::Active(on));
     }
 
-    pub fn dismiss(&self, id: u32) {
-        let _ = self.cmd.send(Cmd::Dismiss(id));
-    }
-
-    pub fn dismiss_all(&self) {
-        let _ = self.cmd.send(Cmd::DismissAll);
+    pub fn dismiss(&self, id: Option<u32>, request: u64) -> bool {
+        self.cmd.send(Cmd::Dismiss { id, request }).is_ok()
     }
 }
 
@@ -122,17 +117,26 @@ fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, eve
     log::debug(&format!("notifications: change events {}", if events { "on" } else { "off, polling" }));
     let mut active = true;
     let mut last = 0u64;
-    let mut send = |l: &UserNotificationListener| match read_all(l) {
-        Ok(items) => {
+    let mut send = |l: &UserNotificationListener, request: Option<u64>| match read_all(l) {
+        Ok((items, ids)) => {
+            let remaining = request.map(|_| ids);
+            if let Some(request) = request {
+                tx.send(AppEvent::NotificationDismissed { request, remaining });
+            }
             let h = digest(&items);
             if h != last {
                 last = h;
                 tx.send(AppEvent::Notifications(items));
             }
         }
-        Err(e) => log::debug(&format!("notifications read failed: {e}")),
+        Err(e) => {
+            log::debug(&format!("notifications read failed: {e}"));
+            if let Some(request) = request {
+                tx.send(AppEvent::NotificationDismissed { request, remaining: None });
+            }
+        }
     };
-    send(l);
+    send(l, None);
     while let Some(cmd) = next(rx, (active && !events).then_some(Duration::from_millis(POLL_MS))) {
         match cmd {
             Cmd::Active(on) => {
@@ -141,19 +145,20 @@ fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, eve
                     continue;
                 }
             }
-            Cmd::Dismiss(id) => {
-                if let Err(e) = l.RemoveNotification(id) {
-                    log::debug(&format!("dismiss failed: {e}"));
+            Cmd::Dismiss { id, request } => {
+                let result = match id {
+                    Some(id) => l.RemoveNotification(id),
+                    None => l.ClearNotifications(),
+                };
+                if let Err(e) = result {
+                    log::debug(&format!("notification dismissal failed: {e}"));
                 }
-            }
-            Cmd::DismissAll => {
-                if let Err(e) = l.ClearNotifications() {
-                    log::debug(&format!("dismiss all failed: {e}"));
-                }
+                send(l, Some(request));
+                continue;
             }
             Cmd::Refresh | Cmd::Stop => {}
         }
-        send(l);
+        send(l, None);
     }
 }
 
@@ -170,16 +175,18 @@ fn next(rx: &Receiver<Cmd>, wait: Option<Duration>) -> Option<Cmd> {
     }
 }
 
-fn read_all(l: &UserNotificationListener) -> windows::core::Result<Vec<NotifItem>> {
+fn read_all(l: &UserNotificationListener) -> windows::core::Result<(Vec<NotifItem>, HashSet<u32>)> {
     let list = l.GetNotificationsAsync(NotificationKinds::Toast)?.join()?;
     let mut out = Vec::new();
+    let mut ids = HashSet::new();
     for n in list {
+        ids.insert(n.Id()?);
         match to_item(&n) {
             Ok(i) => out.push(i),
             Err(e) => log::debug(&format!("notification skipped: {e}")),
         }
     }
-    Ok(out)
+    Ok((out, ids))
 }
 
 fn to_item(n: &UserNotification) -> windows::core::Result<NotifItem> {
@@ -221,10 +228,10 @@ mod tests {
         let (cmd, rx) = channel();
         let windows = cmd.clone();
         let l = Listener { cmd };
-        l.dismiss(7);
+        assert!(l.dismiss(Some(7), 4));
         drop(l);
         let soon = Some(Duration::from_millis(1));
-        assert!(matches!(next(&rx, soon), Some(Cmd::Dismiss(7))));
+        assert!(matches!(next(&rx, soon), Some(Cmd::Dismiss { id: Some(7), request: 4 })));
         assert!(next(&rx, soon).is_none());
         drop(windows);
     }

@@ -934,6 +934,7 @@ impl App {
         let active = self.active;
         let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
         let popup_kind = self.popups.peek().cloned();
+        let popup_icon = popup_kind.as_ref().and_then(|kind| self.panels.iter().find_map(|panel| panel.popup_icon(kind))).cloned();
         let live = self.panels.iter().find_map(|p| p.live());
         // Without a picture there is no colour of its own to take.
         self.follow_music_colour(live.as_ref().filter(|l| l.art.is_some()).map(|l| l.color));
@@ -958,7 +959,7 @@ impl App {
                 }
                 SizeClass::Level | SizeClass::Popup if popup_kind.is_some() => {
                     if let Some(k) = &popup_kind {
-                        popup::draw(p, full, k);
+                        popup::draw(p, full, k, popup_icon.as_ref());
                         if let PopupKind::Notification { id, .. } = k {
                             hits.push(HitRegion { rect: full, action: Action::Notif(crate::notifications::panel::NotifAction::Open(*id)), drag: false });
                         }
@@ -1425,6 +1426,7 @@ impl App {
             | AppEvent::Notifications(_)
             | AppEvent::NotificationAccess(_)
             | AppEvent::NotificationIcon(_)
+            | AppEvent::NotificationDismissed { .. }
             | AppEvent::DismissNotif(_)
             | AppEvent::Controls(_) => self.route_to_panels(&e),
             AppEvent::Volume { .. }
@@ -2343,7 +2345,7 @@ mod tests {
     use crate::config::Rgba;
 
     fn notice(aumid: &str) -> PopupKind {
-        PopupKind::Notification { id: 1, app: "App".into(), title: "Hi".into(), aumid: aumid.into() }
+        PopupKind::Notification { id: 1, app: "App".into(), title: "Hi".into(), body: String::new(), aumid: aumid.into() }
     }
 
     #[test]

@@ -656,3 +656,9 @@ under 1 min	1 分未満
 {}h	{}時間
 {}m	{}分
 Total: {}	合計：{}
+App banners muted	アプリのバナーをミュートしました
+Could not mute app	アプリをミュートできませんでした
+Removal not confirmed	削除を確認できませんでした
+Removing notifications…	通知を削除中…
+{} cleared	{} 件を削除しました
+{} cleared; others remain	{} 件を削除しました（ほかの通知は残っています）

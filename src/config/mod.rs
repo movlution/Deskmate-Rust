@@ -4,7 +4,13 @@
 //! an empty file means "all defaults". Unknown keys are errors so typos are
 //! reported instead of silently ignored.
 
+mod taskbar;
+mod theme;
 pub mod watch;
+
+pub use taskbar::{BarApps, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, BatteryOpens, TaskbarCfg};
+pub use theme::{Theme, WALLPAPER_THEME, set_wallpaper_theme};
+use theme::builtin_themes;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -173,29 +179,6 @@ impl Default for IslandCfg {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Theme {
-    pub backdrop: Backdrop,
-    pub tint: Rgba,
-    pub text: Rgba,
-    pub subtext: Rgba,
-    pub accent: Rgba,
-}
-
-const ACCENT: Rgba = Rgba(0x2B, 0xE4, 0xEA, 0xFF);
-const WHITE: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0xFF);
-const WHITE_DIM: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0x99);
-const INK: Rgba = Rgba(0x1C, 0x1C, 0x1E, 0xFF);
-const INK_DIM: Rgba = Rgba(0x1C, 0x1C, 0x1E, 0x99);
-
-impl Default for Theme {
-    /// A dark glass theme; user themes fill missing fields from this.
-    fn default() -> Self {
-        Self { backdrop: Backdrop::Glass, tint: Rgba(0x1C, 0x1C, 0x1E, 0x80), text: WHITE, subtext: WHITE_DIM, accent: ACCENT }
-    }
-}
-
 /// Every tab, in the usual order.
 pub const PANELS: [&str; 14] =
     ["music", "search", "ai", "calendar", "notes", "widgets", "wallpapers", "tools", "shelf", "taskmgr", "screentime", "clipboard", "notifications", "controls"];
@@ -214,42 +197,6 @@ pub fn with_panel(list: &[String], name: &str) -> Vec<String> {
     let at = PANELS[..before].iter().rev().find_map(|b| out.iter().position(|p| p == b)).map_or(0, |i| i + 1);
     out.insert(at, name.to_string());
     out
-}
-
-/// The theme whose colours come from the desktop's picture.
-pub const WALLPAPER_THEME: &str = "wallpaper";
-
-/// Those colours, once the picture has been looked at.
-static FROM_WALLPAPER: Mutex<Option<Theme>> = Mutex::new(None);
-
-/// Keeps them for every config read from now on; whether they are new.
-pub fn set_wallpaper_theme(t: Theme) -> bool {
-    let mut kept = FROM_WALLPAPER.lock().unwrap_or_else(|e| e.into_inner());
-    let new = kept.as_ref() != Some(&t);
-    *kept = Some(t);
-    new
-}
-
-fn wallpaper_theme() -> Theme {
-    FROM_WALLPAPER.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
-}
-
-/// In the order Settings shows them.
-fn builtin_themes() -> [(&'static str, Theme); 10] {
-    let solid = |tint| Theme { backdrop: Backdrop::Solid, tint, ..Theme::default() };
-    let glass = |(r, g, b), accent| Theme { tint: Rgba(r, g, b, 0xB8), accent, ..Theme::default() };
-    [
-        (WALLPAPER_THEME, wallpaper_theme()),
-        ("glass", Theme::default()),
-        ("black", solid(Rgba(0x00, 0x00, 0x00, 0xFF))),
-        ("graphite", solid(Rgba(0x2B, 0x2B, 0x2E, 0xFF))),
-        ("light", Theme { backdrop: Backdrop::Glass, tint: Rgba(0xF2, 0xF2, 0xF7, 0xB3), text: INK, subtext: INK_DIM, accent: ACCENT }),
-        ("ocean", glass((0x0B, 0x25, 0x3B), Rgba(0x66, 0xCC, 0xFF, 0xFF))),
-        ("forest", glass((0x0F, 0x29, 0x1C), Rgba(0x83, 0xE3, 0xA2, 0xFF))),
-        ("sunset", glass((0x35, 0x18, 0x14), Rgba(0xFF, 0xA5, 0x6E, 0xFF))),
-        ("rose", glass((0x34, 0x13, 0x28), Rgba(0xFF, 0x98, 0xC8, 0xFF))),
-        ("violet", glass((0x22, 0x18, 0x3A), Rgba(0xBE, 0xA6, 0xFF, 0xFF))),
-    ]
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -323,64 +270,6 @@ impl Default for NotificationsCfg {
     }
 }
 
-/// Which monitors get a taskbar.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarMonitors {
-    #[default]
-    All,
-    Primary,
-}
-
-/// Which screen edge the taskbar sits on.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarEdge {
-    /// The same edge as Windows' own taskbar.
-    #[default]
-    Auto,
-    Bottom,
-    Top,
-    Left,
-    Right,
-}
-
-/// When the dock tucks itself into its edge. (It always makes way for a
-/// fullscreen app.)
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarHide {
-    /// Never: maximised windows stop beside it.
-    Off,
-    /// While a window is maximised, or snapped under the dock.
-    #[default]
-    Maximized,
-    /// Always, until the pointer calls it.
-    Always,
-}
-
-/// What a click on the dock's battery opens.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BatteryOpens {
-    #[default]
-    Dock,
-    /// The island's quick controls.
-    Island,
-    /// Windows' own quick settings.
-    Windows,
-}
-
-/// How fast the dock moves: its springs, fades and growing icons.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarSpeed {
-    Calm,
-    #[default]
-    Normal,
-    Quick,
-}
-
 impl BarSpeed {
     /// How long its animations take next to the usual ones.
     pub fn pace(self) -> f32 {
@@ -388,119 +277,6 @@ impl BarSpeed {
             BarSpeed::Calm => 1.5,
             BarSpeed::Normal => 1.0,
             BarSpeed::Quick => 0.6,
-        }
-    }
-}
-
-/// Which running apps each screen's dock shows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarApps {
-    #[default]
-    All,
-    /// Only those with a window on that screen (and the pinned ones).
-    Screen,
-}
-
-/// How the dock meets its screen edge.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BarShape {
-    /// Hangs flush from the edge with curved shoulders, like the island's notch.
-    #[default]
-    Notch,
-    /// A rounded pill floating `gap` away from the edge.
-    Island,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct TaskbarCfg {
-    /// Replace Windows' taskbar with ours (hides Windows' while on).
-    pub enabled: bool,
-    /// Draw our bars over Windows' taskbar without hiding it or taking over
-    /// its jobs: for checking the look only.
-    pub preview: bool,
-    pub monitors: BarMonitors,
-    pub shape: BarShape,
-    pub edge: BarEdge,
-    /// Off: the dock stays, and maximised windows stop beside it.
-    pub autohide: bool,
-    /// With `autohide` off: maximised windows fill the screen, and the dock
-    /// floats over them.
-    pub under: bool,
-    /// When it hides, with `autohide` on.
-    pub hide: BarHide,
-    pub apps: BarApps,
-    /// Unread notifications counted on the app icons.
-    pub badges: bool,
-    /// Our own Start menu, from the Start button and (when no other app
-    /// claims it) the Windows key. Off: Windows' own.
-    pub start_menu: bool,
-    /// Icons grow under the pointer.
-    pub zoom: bool,
-    /// How fast it moves.
-    pub speed: BarSpeed,
-    /// A thin strip at the end that shows the desktop.
-    pub desktop: bool,
-    /// The short line on the Show Desktop strip.
-    pub desktop_line: bool,
-    /// The dock's button for Windows' search was taken out. A config.toml
-    /// that still sets it must load, so the key is read and ignored.
-    #[serde(rename = "search")]
-    pub _search: IgnoredAny,
-    /// The microphone's button; a click opens its settings.
-    pub mic: bool,
-    /// Where the battery button opens Quick Settings.
-    pub battery: BatteryOpens,
-    /// Network / Wi-Fi status icon; a click opens Quick Settings.
-    pub wifi: bool,
-    /// Sound / volume icon; a click opens Quick Settings, scroll adjusts volume.
-    pub sound: bool,
-    /// The time and date on the dock too (click opens the calendar).
-    pub clock: bool,
-    /// The mouse wheel over the dock turns the volume.
-    pub wheel_volume: bool,
-    /// Dock thickness in DIPs (32..=72): its height, or its width on a side edge.
-    pub height: f32,
-    /// Gap between the dock and the screen edge in DIPs (0..=24).
-    pub gap: f32,
-    /// The app icons' size in percent (100..=150).
-    pub icons: f32,
-    /// Pinned apps: paths or `shell:AppsFolder\<id>`. Absent until imported
-    /// once from Windows' own pins.
-    pub pinned: Option<Vec<String>>,
-}
-
-impl Default for TaskbarCfg {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            preview: false,
-            monitors: BarMonitors::All,
-            shape: BarShape::Notch,
-            edge: BarEdge::Auto,
-            autohide: true,
-            under: false,
-            hide: BarHide::Maximized,
-            apps: BarApps::All,
-            badges: true,
-            start_menu: true,
-            zoom: true,
-            speed: BarSpeed::Normal,
-            desktop: false,
-            desktop_line: true,
-            _search: IgnoredAny,
-            mic: true,
-            battery: BatteryOpens::Dock,
-            wifi: true,
-            sound: true,
-            clock: true,
-            wheel_volume: false,
-            height: 48.0,
-            gap: 8.0,
-            icons: 100.0,
-            pinned: None,
         }
     }
 }

@@ -1,0 +1,175 @@
+//! The `[taskbar]` section: the dock's screens, edge, hiding, speed, size
+//! and what its buttons open.
+
+use super::*;
+
+/// Which monitors get a taskbar.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarMonitors {
+    #[default]
+    All,
+    Primary,
+}
+
+/// Which screen edge the taskbar sits on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarEdge {
+    /// The same edge as Windows' own taskbar.
+    #[default]
+    Auto,
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+/// When the dock tucks itself into its edge. (It always makes way for a
+/// fullscreen app.)
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarHide {
+    /// Never: maximised windows stop beside it.
+    Off,
+    /// While a window is maximised, or snapped under the dock.
+    #[default]
+    Maximized,
+    /// Always, until the pointer calls it.
+    Always,
+}
+
+/// What a click on the dock's battery opens.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BatteryOpens {
+    #[default]
+    Dock,
+    /// The island's quick controls.
+    Island,
+    /// Windows' own quick settings.
+    Windows,
+}
+
+/// How fast the dock moves: its springs, fades and growing icons.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarSpeed {
+    Calm,
+    #[default]
+    Normal,
+    Quick,
+}
+
+/// Which running apps each screen's dock shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarApps {
+    #[default]
+    All,
+    /// Only those with a window on that screen (and the pinned ones).
+    Screen,
+}
+
+/// How the dock meets its screen edge.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum BarShape {
+    /// Hangs flush from the edge with curved shoulders, like the island's notch.
+    #[default]
+    Notch,
+    /// A rounded pill floating `gap` away from the edge.
+    Island,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TaskbarCfg {
+    /// Replace Windows' taskbar with ours (hides Windows' while on).
+    pub enabled: bool,
+    /// Draw our bars over Windows' taskbar without hiding it or taking over
+    /// its jobs: for checking the look only.
+    pub preview: bool,
+    pub monitors: BarMonitors,
+    pub shape: BarShape,
+    pub edge: BarEdge,
+    /// Off: the dock stays, and maximised windows stop beside it.
+    pub autohide: bool,
+    /// With `autohide` off: maximised windows fill the screen, and the dock
+    /// floats over them.
+    pub under: bool,
+    /// When it hides, with `autohide` on.
+    pub hide: BarHide,
+    pub apps: BarApps,
+    /// Unread notifications counted on the app icons.
+    pub badges: bool,
+    /// Our own Start menu, from the Start button and (when no other app
+    /// claims it) the Windows key. Off: Windows' own.
+    pub start_menu: bool,
+    /// Icons grow under the pointer.
+    pub zoom: bool,
+    /// How fast it moves.
+    pub speed: BarSpeed,
+    /// A thin strip at the end that shows the desktop.
+    pub desktop: bool,
+    /// The short line on the Show Desktop strip.
+    pub desktop_line: bool,
+    /// The dock's button for Windows' search was taken out. A config.toml
+    /// that still sets it must load, so the key is read and ignored.
+    #[serde(rename = "search")]
+    pub _search: IgnoredAny,
+    /// The microphone's button; a click opens its settings.
+    pub mic: bool,
+    /// Where the battery button opens Quick Settings.
+    pub battery: BatteryOpens,
+    /// Network / Wi-Fi status icon; a click opens Quick Settings.
+    pub wifi: bool,
+    /// Sound / volume icon; a click opens Quick Settings, scroll adjusts volume.
+    pub sound: bool,
+    /// The time and date on the dock too (click opens the calendar).
+    pub clock: bool,
+    /// The mouse wheel over the dock turns the volume.
+    pub wheel_volume: bool,
+    /// Dock thickness in DIPs (32..=72): its height, or its width on a side edge.
+    pub height: f32,
+    /// Gap between the dock and the screen edge in DIPs (0..=24).
+    pub gap: f32,
+    /// The app icons' size in percent (100..=150).
+    pub icons: f32,
+    /// Pinned apps: paths or `shell:AppsFolder\<id>`. Absent until imported
+    /// once from Windows' own pins.
+    pub pinned: Option<Vec<String>>,
+}
+
+impl Default for TaskbarCfg {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            preview: false,
+            monitors: BarMonitors::All,
+            shape: BarShape::Notch,
+            edge: BarEdge::Auto,
+            autohide: true,
+            under: false,
+            hide: BarHide::Maximized,
+            apps: BarApps::All,
+            badges: true,
+            start_menu: true,
+            zoom: true,
+            speed: BarSpeed::Normal,
+            desktop: false,
+            desktop_line: true,
+            _search: IgnoredAny,
+            mic: true,
+            battery: BatteryOpens::Dock,
+            wifi: true,
+            sound: true,
+            clock: true,
+            wheel_volume: false,
+            height: 48.0,
+            gap: 8.0,
+            icons: 100.0,
+            pinned: None,
+        }
+    }
+}

@@ -20,7 +20,7 @@ use crate::panels::{Ctx, Panel, PanelId};
 use crate::popups::PopupKind;
 use crate::render::image::upload_pbgra;
 use crate::search::{News, shell::Shell};
-use crate::taskbar::pins::valid_app_id;
+use crate::platform::shell::valid_app_id;
 use crate::setup::identity::{self, Outcome};
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};

@@ -19,7 +19,7 @@ use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::popups::PopupKind;
 use crate::render::image::upload_pbgra;
-use crate::search::shell::show_in_folder;
+use crate::platform::shell::show_in_folder;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
 

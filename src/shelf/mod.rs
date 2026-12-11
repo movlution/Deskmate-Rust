@@ -14,7 +14,7 @@ use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 
 use crate::events::{AppEvent, EventSender};
 use crate::log;
-use crate::taskbar::icons::{icon_pixels, thumbnail_pixels};
+use crate::platform::shell::icons::{icon_pixels, thumbnail_pixels};
 
 pub const MOST: usize = 60;
 /// Pictures are kept at this size (px) and drawn smaller.

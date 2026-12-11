@@ -5,16 +5,15 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, IEnumShellItems, IShellItem, SHCreateItemFromParsingName, SHGetIDListFromObject, SHOpenFolderAndSelectItems, SIGDN, SIGDN_NORMALDISPLAY,
+    BHID_EnumItems, IEnumShellItems, IShellItem, SHCreateItemFromParsingName, SIGDN, SIGDN_NORMALDISPLAY,
     SIGDN_PARENTRELATIVEPARSING,
 };
-use windows::core::{HSTRING, Result, w};
+use windows::core::{Result, w};
 
 use super::{AppItem, News};
 use crate::events::{AppEvent, EventSender};
 use crate::log;
-use crate::taskbar::icons::icon_pixels;
-use crate::taskbar::pins::valid_app_id;
+use crate::platform::shell::{icons::icon_pixels, valid_app_id};
 
 enum Ask {
     Apps,
@@ -93,22 +92,6 @@ fn apps() -> Result<Vec<AppItem>> {
         }
     }
     Ok(out)
-}
-
-/// Opens the folder `path` is in, with it selected.
-pub fn show_in_folder(path: &str) {
-    let shown = || -> Result<()> {
-        unsafe {
-            let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
-            let list = SHGetIDListFromObject(&item)?;
-            let done = SHOpenFolderAndSelectItems(list, None, 0);
-            CoTaskMemFree(Some(list as *const _));
-            done
-        }
-    };
-    if let Err(e) = shown() {
-        log::debug(&format!("showing a file in its folder failed: {e}"));
-    }
 }
 
 #[cfg(test)]

@@ -25,13 +25,14 @@ use super::start::{self, Keyed, StartAction, StartMenu};
 use super::start_context::{self, Choice as StartContextChoice};
 use super::tasks::{self, Group, TaskClick, TaskWindow, click_action};
 use super::tray::host::Icon;
-use super::{Host, NOTES, TIMER_FADE, WM_MOUSELEAVE, badges, icons, point, winwatch};
+use super::{Host, NOTES, TIMER_FADE, WM_MOUSELEAVE, badges, point, winwatch};
 use crate::config::{BarApps, BarHide, Rgba};
 use crate::controls::system::{open, send_keys};
 use crate::events::AppEvent;
 use crate::layout::{RectF, RectI};
 use crate::log;
 use crate::net;
+use crate::platform::shell::{icons::native_icon_px, shell_name};
 use crate::panels::PanelId;
 use crate::search;
 use crate::settings::edit::{save_key, toml_array};
@@ -309,8 +310,8 @@ impl Host {
     /// One button per app, for a bar at `scale`.
     pub(super) fn task_cells(&mut self, i: usize) -> Vec<TaskCell> {
         let scale = self.bars[i].monitor.scale;
-        let px = icons::native_icon_px(ICON, scale);
-        let large_px = LARGE_PX.max(icons::native_icon_px(ICON * 2.0, scale));
+        let px = native_icon_px(ICON, scale);
+        let large_px = LARGE_PX.max(native_icon_px(ICON * 2.0, scale));
         let active = self.tasks.active();
         let groups = self.bar_groups(i);
         let mut out = Vec::with_capacity(groups.len());
@@ -415,10 +416,10 @@ impl Host {
             .into_iter()
             .chain(self.first_window(g).map(pins::entry_for_window))
             .filter(|e| matches!(pins::pin_target(e), PinTarget::App(_)) || e.to_lowercase().ends_with(".lnk"))
-            .find_map(|e| icons::shell_name(&e));
+            .find_map(|e| shell_name(&e));
         shell
             .or_else(|| self.first_window(g).map(|w| w.title.clone()).filter(|t| !t.is_empty()))
-            .or_else(|| self.pin_entry(g).and_then(|e| icons::shell_name(&e)))
+            .or_else(|| self.pin_entry(g).and_then(|e| shell_name(&e)))
             .or_else(|| self.first_window(g).and_then(|w| std::path::Path::new(&w.exe).file_stem().map(|s| s.to_string_lossy().into_owned())))
             .unwrap_or_else(|| g.key.clone())
     }
@@ -489,7 +490,7 @@ impl Host {
 
     fn task_menu_for(&mut self, i: usize, group: &Group, anchor: RectI) {
         let key = group.key.clone();
-        let px = icons::native_icon_px(MENU_ICON, self.bars[i].monitor.scale);
+        let px = native_icon_px(MENU_ICON, self.bars[i].monitor.scale);
         let icon = self.icons.get(&self.dev, &key, &self.icon_sources(group), px);
         let first = self.first_window(group);
         let pin = group.pin.and_then(|idx| self.tasks.pin_keys(idx));
@@ -605,7 +606,7 @@ impl Host {
         if hidden.is_empty() {
             return;
         }
-        let px = icons::native_icon_px(MENU_ICON, self.bars[i].monitor.scale);
+        let px = native_icon_px(MENU_ICON, self.bars[i].monitor.scale);
         let active = self.tasks.active();
         let mut items = Vec::with_capacity(hidden.len());
         for g in &hidden {

@@ -7,7 +7,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_LEFT,
 
 use super::index::Files;
 use super::recent::Recent;
-use super::shell::{Shell, show_in_folder};
+use super::shell::Shell;
+use crate::platform::shell::show_in_folder;
 use super::{AppItem, Found, News, Target, icon_source, open, rank};
 use crate::config::{Rgba, data_dir};
 use crate::events::AppEvent;

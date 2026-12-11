@@ -35,7 +35,7 @@ pub fn allowed(all: Option<u32>, app: Option<u32>, banner: Option<u32>) -> Allow
 /// changed; an app id that isn't sound reads as allowed.
 pub fn for_app(aumid: &str) -> Allowed {
     let all = number(&HSTRING::from(SETTINGS), w!("NOC_GLOBAL_SETTING_TOASTS_ENABLED"));
-    if !crate::taskbar::pins::valid_app_id(aumid) {
+    if !crate::platform::shell::valid_app_id(aumid) {
         return allowed(all, None, None);
     }
     let key = HSTRING::from(format!(r"{SETTINGS}\{aumid}"));

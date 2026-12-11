@@ -87,6 +87,7 @@ comments and order stay.
 | `popups/` | volume, brightness, Caps Lock and so on, and keeping Windows' own popups away |
 | `preview/` | Space on a file in Explorer |
 | `taskbar/` | the dock |
+| `platform/shell/` | shared Windows Shell lookup, icons and Explorer navigation |
 | `settings/` | the Settings window |
 | `setup/`, `update/` | installing, package identity, removing; updates |
 | `kept.rs`, `net.rs`, `log.rs`, `support.rs`, `autostart.rs`, `hex.rs` | small files in `data\`, web requests, debug output (never to disk), "this PC doesn't have that", starting with Windows, hex for sealed text and the update's signature |

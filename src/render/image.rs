@@ -18,6 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, HICON};
 use windows::core::Result;
 
 use crate::config::Rgba;
+use crate::platform::shell::icons::icon_pixels;
 use crate::render::device::RenderDevice;
 
 /// Below this average saturation the art counts as grey (no accent).
@@ -181,6 +182,13 @@ pub(crate) fn upload_pbgra(dev: &RenderDevice, w: u32, h: u32, px: &[u8]) -> Res
         };
         ctx.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(px.as_ptr() as *const _), w * 4, &props)
     }
+}
+
+/// The icon of a pin entry, program or `shell:AppsFolder\<id>`, at least
+/// `px` square.
+pub(crate) fn shell_icon(dev: &RenderDevice, source: &str, px: i32) -> Result<ID2D1Bitmap1> {
+    let (w, h, buf) = icon_pixels(source, px)?;
+    upload_pbgra(dev, w, h, &buf)
 }
 
 /// The exe's shell icon (32 px, so it stays sharp on high-DPI screens).

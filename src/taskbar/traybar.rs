@@ -16,7 +16,7 @@ use super::tray::host::Icon;
 use super::tray::parse::TrayId;
 use super::tray::settings::{self, IconSetting};
 use super::tray::{is_mic_sign, sign_page, split_icons};
-use super::{Host, NOTES, clock, icons, netwatch};
+use super::{Host, NOTES, clock, netwatch};
 use crate::layout::RectI;
 use crate::log;
 use crate::render::image::icon_bitmap;
@@ -141,7 +141,7 @@ impl Host {
 
     fn tray_bitmap(&mut self, icon: &Icon, scale: f32) -> Option<ID2D1Bitmap1> {
         let h = icon.icon.as_ref()?.handle();
-        let px = icons::native_icon_px(TRAY_ICON, scale);
+        let px = crate::platform::shell::icons::native_icon_px(TRAY_ICON, scale);
         let key = (icon.id, h.0 as isize, px);
         if let Some(b) = self.tray_view.bitmaps.get(&key) {
             return b.clone();

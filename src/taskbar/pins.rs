@@ -19,6 +19,7 @@ use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use super::tasks::{PinKeys, TaskWindow};
 use super::winwatch::PKEY_APP_USER_MODEL_ID;
+pub(super) use crate::platform::shell::valid_app_id;
 
 /// The Applications folder's parsing prefix (`shell:AppsFolder`).
 const APPS_FOLDER_PARSING: &str = "::{4234D49B-0245-4DF3-B780-3893943456E1}\\";
@@ -144,7 +145,7 @@ fn item_entry(list: &[u8]) -> Option<String> {
 /// Windows' own taskbar pins, in its order.
 /// Pins of apps that are no longer installed are left out.
 pub fn import_windows_pins() -> Vec<String> {
-    read_favorites().map(|blob| parse_favorites(&blob).into_iter().filter_map(item_entry).filter(|e| super::icons::opens(e)).collect()).unwrap_or_default()
+    read_favorites().map(|blob| parse_favorites(&blob).into_iter().filter_map(item_entry).filter(|e| crate::platform::shell::opens(e)).collect()).unwrap_or_default()
 }
 
 /// A shortcut's target program and app id.
@@ -187,17 +188,6 @@ pub fn program_of_app(id: &str) -> Option<String> {
         let item: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(format!("{APPS_FOLDER_SHELL}{id}")), None).ok()?;
         take_shell_string(item.GetString(&PKEY_LINK_TARGET).ok()?)
     }
-}
-
-/// The longest app id accepted (Windows allows 128 for packaged apps;
-/// desktop ids are paths).
-const MAX_APP_ID: usize = 512;
-
-/// Whether an app id is safe to look up and open. Any program can set its
-/// window's app id, so ids with quotes, control characters or the like are
-/// refused rather than passed on.
-pub fn valid_app_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= MAX_APP_ID && id.trim() == id && !id.chars().any(|c| c.is_control() || matches!(c, '"' | '<' | '>' | '|' | '*' | '?' | '/' | '%'))
 }
 
 /// Opens what the shell finds at `parsing` by invoking its item directly,
@@ -380,7 +370,7 @@ mod tests {
         );
         // An uninstalled app's pin can linger in Windows' list; it's skipped.
         assert!(list.len() <= lists);
-        let opens = list.iter().filter(|e| super::super::icons::opens(e)).count();
+        let opens = list.iter().filter(|e| crate::platform::shell::opens(e)).count();
         println!("pins that open something: {opens} of {}", list.len());
         assert_eq!(opens, list.len(), "every imported pin opens something");
         assert_eq!(none, 0);

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP};
 
-use super::icons::native_icon_px;
+use crate::platform::shell::icons::native_icon_px;
 use super::power::{self, Power};
 use crate::config::{Rgba, Theme, data_dir};
 use crate::events::{AppEvent, EventSender};

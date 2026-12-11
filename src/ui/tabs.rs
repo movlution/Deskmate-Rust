@@ -8,66 +8,86 @@ use crate::config::Rgba;
 use crate::ui::painter::{Align, Painter, TextStyle};
 
 pub const TAB_ROW_HEIGHT: f32 = 40.0;
-const TAB_SIZE: f32 = 32.0;
-const TAB_GAP: f32 = 4.0;
-
-/// Kept free on both sides of the tabs: an arrow to update with fits there.
-const SIDE: f32 = 44.0;
-
+const TAB_HEIGHT: f32 = 28.0;
+const TAB_MAX: f32 = 34.0;
+const TAB_MIN: f32 = 24.0;
+const TITLE_MAX: f32 = 132.0;
+const TITLE_MIN: f32 = 96.0;
+const EDGE: f32 = 16.0;
 const UPDATE_W: f32 = 64.0;
 const ARROW_W: f32 = 24.0;
-const INK: Rgba = Rgba(0x10, 0x10, 0x12, 0xFF);
+const UPDATE_CLEAR: f32 = EDGE + ARROW_W + 4.0;
 
-/// Where `tabs` tabs go: the first one's left edge, and how far it is from
-/// one to the next. Many move closer together.
 fn row(full: RectF, tabs: usize) -> (f32, f32) {
     let n = tabs.max(1) as f32;
-    let step = ((full.w - 2.0 * SIDE) / n).min(TAB_SIZE + TAB_GAP);
-    (full.x + (full.w - n * step) / 2.0, step)
+    let title = (full.w - UPDATE_CLEAR - n * TAB_MIN).clamp(TITLE_MIN, TITLE_MAX);
+    let step = ((full.w - title - UPDATE_CLEAR) / n).clamp(0.0, TAB_MAX);
+    (full.x + title, step)
 }
 
-/// The update button's place right of `tabs` tabs: a word, or only an arrow
-/// where there is little room.
 fn update_place(full: RectF, tabs: usize, word_w: f32) -> RectF {
-    let free = row(full, tabs).0 - full.x - 14.0;
+    let (start, step) = row(full, tabs);
+    let free = full.x + full.w - EDGE - start - step * tabs as f32;
     let wide = word_w.max(UPDATE_W);
     let w = if free >= wide + 4.0 { wide } else { ARROW_W };
-    RectF { x: full.x + full.w - 14.0 - w, y: full.y + 11.0, w, h: 24.0 }
+    RectF { x: full.x + full.w - EDGE - w, y: full.y + 6.0, w, h: 26.0 }
 }
 
-/// A new version can be put in place.
+fn tone(c: Rgba, alpha: u8) -> Rgba {
+    Rgba(c.0, c.1, c.2, alpha)
+}
+
+fn luma(c: Rgba) -> f64 {
+    let linear = |c: u8| {
+        let c = c as f64 / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * linear(c.0) + 0.7152 * linear(c.1) + 0.0722 * linear(c.2)
+}
+
+fn button_ink(bg: Rgba) -> Rgba {
+    if luma(bg) >= 0.179 { Rgba(0, 0, 0, 255) } else { Rgba(255, 255, 255, 255) }
+}
+
 pub fn draw_update(p: &mut Painter, full: RectF, tabs: usize, hits: &mut Vec<HitRegion>) {
-    let st = TextStyle { size: 11.5, weight: 700, color: INK, align: Align::Center, ..TextStyle::default() };
+    let accent = tone(p.theme.accent, 255);
+    let ink = button_ink(accent);
+    let st = TextStyle { size: 11.5, weight: 700, color: ink, align: Align::Center, ..TextStyle::default() };
     let word = tr("Update");
     let r = update_place(full, tabs, p.text_width(word, &st).ceil() + 20.0);
-    let accent = p.theme.accent;
-    p.round_rect(r, r.h / 2.0, accent);
+    p.round_rect(r, 8.0, accent);
     if r.w < UPDATE_W {
-        p.icon('\u{E896}', r, 11.0, INK);
+        p.icon('\u{E896}', r, 11.0, ink);
     } else {
         p.text(word, r, &st);
     }
     hits.push(HitRegion { rect: r, action: Action::Update, drag: false });
 }
 
-/// Draws tab icons centred in the top row (the active one bright with a dot
-/// under it) and returns the remaining area.
 pub fn draw_tabs(p: &mut Painter, full: RectF, order: &[PanelId], active: PanelId, hits: &mut Vec<HitRegion>) -> RectF {
     let (mut x, step) = row(full, order.len());
-    let y = full.y + (TAB_ROW_HEIGHT - TAB_SIZE) / 2.0 + 4.0;
-    let theme = p.theme.clone();
+    let y = full.y + 5.0;
+    let text = p.theme.text;
+    let accent = p.theme.accent;
+    let title = TextStyle { size: 13.5, weight: 600, color: text, align: Align::Left, ..TextStyle::default() };
+    let title_x = full.x + EDGE;
+    p.text(tr(active.title()), RectF { x: title_x, y, w: (x - title_x - 12.0).max(0.0), h: TAB_HEIGHT }, &title);
+    let rail_w = step * order.len() as f32;
+    if rail_w > 0.0 {
+        p.round_rect(RectF { x: x - 2.0, y, w: rail_w + 4.0, h: TAB_HEIGHT }, 9.0, tone(text, 0x0B));
+    }
     for &id in order {
-        let r = RectF { x, y, w: step, h: TAB_SIZE };
-        let selected = id == active;
-        let color = if selected { theme.text } else { theme.subtext };
-        p.icon(id.glyph(), RectF { h: TAB_SIZE - 6.0, ..r }, 15.0, color);
-        if selected {
-            p.round_rect(RectF { x: r.x + step / 2.0 - 2.0, y: r.y + TAB_SIZE - 6.0, w: 4.0, h: 4.0 }, 1.0, theme.text);
+        let r = RectF { x, y, w: step, h: TAB_HEIGHT };
+        if id == active {
+            p.round_rect(RectF { x: x + 2.0, y: y + 1.0, w: (step - 4.0).max(0.0), h: TAB_HEIGHT - 2.0 }, 7.0, tone(text, 0x24));
+            p.round_rect(RectF { x: x + (step - 10.0) / 2.0, y: y + 22.0, w: 10.0, h: 2.0 }, 1.0, accent);
         }
+        p.icon(id.glyph(), RectF { y: y - 1.0, h: 26.0, ..r }, 14.0, text);
         hits.push(HitRegion { rect: r, action: Action::SelectTab(id), drag: false });
         x += step;
     }
-    RectF { x: full.x + 16.0, y: full.y + TAB_ROW_HEIGHT + 6.0, w: full.w - 32.0, h: full.h - TAB_ROW_HEIGHT - 18.0 }
+    p.round_rect(RectF { x: title_x, y: full.y + 37.0, w: (full.w - 2.0 * EDGE).max(0.0), h: 1.0 }, 0.5, tone(text, 0x24));
+    RectF { x: full.x + EDGE, y: full.y + TAB_ROW_HEIGHT + 6.0, w: full.w - 2.0 * EDGE, h: full.h - TAB_ROW_HEIGHT - 18.0 }
 }
 
 /// One wheel notch (Windows' WHEEL_DELTA).
@@ -116,11 +136,24 @@ mod tests {
     }
 
     #[test]
-    fn many_tabs_move_together_and_few_dont_spread() {
-        let full = RectF { x: 10.0, y: 0.0, w: 520.0, h: 260.0 };
-        let (x, step) = row(full, 14);
-        assert!(step > 28.0 && step < TAB_SIZE && x >= 10.0 + SIDE);
-        assert_eq!(row(full, 4).1, TAB_SIZE + TAB_GAP);
+    fn dense_tabs_keep_24_dip_targets_and_few_dont_spread() {
+        let full = RectF { x: 12.0, y: 0.0, w: 496.0, h: 260.0 };
+        for n in 1..=14 {
+            let (x, step) = row(full, n);
+            let update = update_place(full, n, UPDATE_W);
+            assert!(step >= TAB_MIN && x >= full.x + TITLE_MIN);
+            assert!(x + step * n as f32 <= update.x);
+        }
+        assert_eq!(row(full, 4).1, TAB_MAX);
+    }
+
+    #[test]
+    fn update_text_contrasts_with_light_and_dark_accents() {
+        for u in 0..=255 {
+            let bg = Rgba(u, u, u, 255);
+            let (a,b) = (luma(bg), luma(button_ink(bg)));
+            assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5);
+        }
     }
 
     #[test]

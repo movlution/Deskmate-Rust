@@ -1,0 +1,21 @@
+# Notch UX: a quiet, recognizable surface
+
+The notch is peripheral until intentionally opened. Keep its existing silhouette, theme, panel order, size, and hover/click settings. In the open state, put the current panel’s name on the left, a stable row of icons in the center, and the optional update action at the far right. The selected icon has both a surface and a short marker. A divider keeps navigation separate from content without using another card.
+
+## Evidence and design decisions
+
+| Observation | Design decision | What it does not establish |
+|---|---|---|
+| Wiedenbeck’s icon/label study found better perceived ease of use for icon-plus-label in its test interface. [Study](https://doi.org/10.1080/014492999119129) | Always show the name of the selected panel alongside the persistent icon rail. | Labels on every icon would not necessarily fit or help in a compact notch. |
+| Fitts showed that target width and distance affect pointing time. [Study](https://pubmed.ncbi.nlm.nih.gov/13174710/) | Keep icon positions fixed across switches. Dense layout targets are at least 24 × 28 DIP at the supported minimum width. | This does not replace user testing or assert WCAG compliance for a desktop app. |
+| Bartram et al. found that motion can improve detection but also distract depending on the motion and task. [Study](https://scholars.unh.edu/ccom/979/) | Keep idle quiet and remove sideways travel when switching panel content; use a short fade after an intentional action. | No measured improvement in task time is claimed. |
+| Fluent recommends motion that explains UI changes; Windows exposes the user’s client animation preference. [Fluent motion](https://learn.microsoft.com/en-us/windows/apps/design/motion/) · [Win32 preference](https://learn.microsoft.com/en-us/windows/win32/winauto/client-area-animation) | Respect the OS animation setting for shape transitions and panel switches. | The dock and unrelated apps keep their own animation behavior. |
+
+## Interaction checks
+
+- The content viewport height is unchanged. Dock settings and user configuration are untouched.
+- Test hover open, click open, and pointer-leave close with existing settings.
+- Switch Calendar → Search → Clipboard in quick succession. The displayed name and selected icon should match the final panel; content-scrolling should not unexpectedly change panels.
+- With the notch focused, Ctrl+Page Up/Down switches panels; its text fields still receive other keys.
+- Check 100%, 125%, 150%, and 200% scale. Check full tab order, a short order, and update availability.
+- Turn off Windows animation effects and confirm the notch switches without sliding or fading.

@@ -702,7 +702,7 @@ impl IslandVisual {
     }
 
     /// The panel whole and in its place, at once.
-    fn panel_at_rest(&mut self) -> Result<()> {
+    pub fn panel_at_rest(&mut self) -> Result<()> {
         if !std::mem::take(&mut self.panel_moved) {
             return Ok(());
         }

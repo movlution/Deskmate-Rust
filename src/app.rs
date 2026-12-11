@@ -10,7 +10,7 @@ use std::sync::mpsc::Receiver;
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_LWIN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_NEXT, VK_PRIOR};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, HWND_TOPMOST, KillTimer, PostMessageW, RegisterWindowMessageW, SPI_SETDESKWALLPAPER, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetTimer, SetWindowPos,
     ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN,
@@ -48,7 +48,7 @@ use crate::ui::touch::{self, Lift, TouchDrag};
 use crate::update::{self, Finished, Status};
 use crate::window::tray::{Tray, TrayCommand};
 use crate::window::hotkeys::{Hotkeys, JOBS, Job, Refused};
-use crate::window::{foreground, overlay};
+use crate::window::{foreground, motion::enabled as windows_animates, overlay};
 
 const TIMER_COLLAPSE: usize = 1;
 const TIMER_POLL: usize = 2;
@@ -112,12 +112,9 @@ const FADE_IN_DELAY_MS: i64 = 50;
 /// Tab hover highlight on the open island.
 const TAB_HOVER_ALPHA: u8 = 0x1A;
 const TAB_HOVER_RADIUS: f32 = 8.0;
-/// Switching tabs: what is below the tab row fades out at once, and the next
-/// tab's comes in once it has gone (ms), each going this far aside (DIP), the
-/// way the tabs lie.
-const SWITCH_OUT_MS: i64 = 90;
-const SWITCH_IN_MS: i64 = 180;
-const SWITCH_SLIDE: f32 = 12.0;
+// Fade only: directional movement would compete with scanning the new panel.
+const SWITCH_OUT_MS: i64 = 55;
+const SWITCH_IN_MS: i64 = 120;
 
 pub struct App {
     pub cfg: ConfigHolder,
@@ -270,16 +267,6 @@ fn pick(active: usize, switch: Option<Switch>, idx: usize) -> Pick {
     }
 }
 
-/// Which way tab `to` lies from tab `from`: what leaves goes the other way,
-/// what comes in comes from there, as if the tabs lay side by side.
-fn way(from: usize, to: usize) -> f32 {
-    match to.cmp(&from) {
-        std::cmp::Ordering::Greater => 1.0,
-        std::cmp::Ordering::Less => -1.0,
-        std::cmp::Ordering::Equal => 0.0,
-    }
-}
-
 /// Where the open island's tab row ends on the surface (px): whole pixels,
 /// in the gap between its dots and the first thing a tab draws.
 fn tab_split(scale: f32) -> f32 {
@@ -330,7 +317,7 @@ fn draw_idle(p: &mut Painter, area: RectF, theme: &crate::config::Theme, dot: Op
     let time = clock::clock_text().0;
     let soft_color = if countdown.is_some() { theme.accent } else { theme.subtext };
     let day = countdown.unwrap_or_else(clock::day_text);
-    let bold = TextStyle { size: IDLE_TEXT, weight: 600, color: theme.text, ..TextStyle::default() };
+    let bold = TextStyle { size: IDLE_TEXT + 1.0, weight: 600, color: theme.text, ..TextStyle::default() };
     let soft = TextStyle { size: IDLE_TEXT, color: soft_color, ..TextStyle::default() };
     let mark = if dot.is_some() { 14.0 } else { 0.0 };
     let tw = (p.text_width(&time, &bold).ceil() + 1.0).min((area.w - 16.0 - mark).max(0.0));
@@ -766,7 +753,11 @@ impl App {
                 return;
             }
             self.redraw();
-            let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
+            if windows_animates() {
+                let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
+            } else {
+                let _ = self.visual.set_content_opacity(1.0);
+            }
         } else {
             self.redraw();
         }
@@ -818,6 +809,15 @@ impl App {
         overlay::set_click_through(self.hwnd(), true);
         self.content_shown = false;
         self.hits.clear();
+        if !windows_animates() {
+            self.kill_content_swap();
+            self.content_shown = true;
+            let _ = self.place(size, false);
+            let _ = self.visual.set_content_opacity(1.0);
+            self.redraw();
+            self.update_bars();
+            return;
+        }
         let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
         if let Err(e) = self.place_with(size, true, true) {
             log::debug(&format!("closed transition failed: {e}"));
@@ -876,7 +876,7 @@ impl App {
             self.move_window(frame)?;
         }
         let offset = Vector2 { x: (target.left - frame.left) as f32, y: (target.top - frame.top) as f32 };
-        self.visual.set_shape_holding(tsize, offset, radius, hang, shoulder, animate && !moved, hold_content)?;
+        self.visual.set_shape_holding(tsize, offset, radius, hang, shoulder, animate && !moved && windows_animates(), hold_content)?;
         self.size = size;
         self.target_rect = target;
         self.update_volume_keys();
@@ -1095,7 +1095,11 @@ impl App {
         self.with_active(|p, ctx| p.on_open(ctx));
         self.redraw();
         self.look_at_wallpaper(false);
-        let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
+        if windows_animates() {
+            let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
+        } else {
+            let _ = self.visual.set_content_opacity(1.0);
+        }
     }
 
     fn cancel_pointer_interaction(&mut self) {
@@ -1171,8 +1175,9 @@ impl App {
     /// Wheel steps towards the next tab (`delta` > 0) or the one before.
     fn turn_tabs(&mut self, delta: i32) {
         let step = self.tab_wheel.turn(delta);
-        let to = step_tab(self.active, self.panels.len(), step);
-        if to != self.active {
+        let shown = self.shown_tab();
+        let to = step_tab(shown, self.panels.len(), step);
+        if to != shown {
             self.select_tab(self.panels[to].id());
         }
     }
@@ -1187,11 +1192,13 @@ impl App {
             Pick::Go => {
                 self.cancel_pointer_interaction();
                 self.half_char = None;
-                let dx = -way(self.active, idx) * SWITCH_SLIDE * self.monitor.scale;
-                if let Err(e) = self.visual.panel_out(dx, SWITCH_OUT_MS) {
+                let delay = if windows_animates() { SWITCH_OUT_MS } else { 0 };
+                if delay > 0
+                    && let Err(e) = self.visual.panel_out(0.0, delay)
+                {
                     log::debug(&format!("tab switch failed: {e}"));
                 }
-                self.switch = Some(Switch { from: self.active, to: idx, gone_at: Self::now_ms() + SWITCH_OUT_MS as u64 });
+                self.switch = Some(Switch { from: self.active, to: idx, gone_at: Self::now_ms() + delay as u64 });
             }
             Pick::Instead => {
                 if let Some(s) = &mut self.switch {
@@ -1200,7 +1207,7 @@ impl App {
             }
             Pick::Back => {
                 self.drop_switch();
-                if let Err(e) = self.visual.panel_back(SWITCH_IN_MS) {
+                if let Err(e) = if windows_animates() { self.visual.panel_back(SWITCH_IN_MS) } else { self.visual.panel_at_rest() } {
                     log::debug(&format!("tab switch failed: {e}"));
                 }
                 self.redraw();
@@ -1232,8 +1239,7 @@ impl App {
             return;
         }
         self.switch = None;
-        let dx = way(s.from, s.to) * SWITCH_SLIDE * self.monitor.scale;
-        if let Err(e) = self.visual.panel_in(dx, SWITCH_IN_MS) {
+        if let Err(e) = if windows_animates() { self.visual.panel_in(0.0, SWITCH_IN_MS) } else { self.visual.panel_at_rest() } {
             log::debug(&format!("tab switch failed: {e}"));
         }
         self.redraw();
@@ -2012,7 +2018,13 @@ impl App {
             }
             WM_KEYDOWN if can_interact_with_panel(self.size, self.content_shown) => {
                 let key = VIRTUAL_KEY(wparam.0 as u16);
-                if self.with_active(|p, ctx| p.on_key(key, ctx)) {
+                if matches!(key, VK_PRIOR | VK_NEXT) && unsafe { GetKeyState(VK_CONTROL.0.into()) } < 0 {
+                    let step = if key == VK_PRIOR { -1 } else { 1 };
+                    let to = step_tab(self.shown_tab(), self.panels.len(), step);
+                    self.select_tab(self.panels[to].id());
+                    return Some(LRESULT(0));
+                }
+                if self.switch.is_none() && self.with_active(|p, ctx| p.on_key(key, ctx)) {
                     self.redraw();
                 }
                 Some(LRESULT(0))
@@ -2467,13 +2479,6 @@ mod tests {
         assert_eq!(pick(5, going(2, 5), 2), Pick::Instead, "5 has opened: 2 opens again");
         // On the way to 7 instead, with 5 open already.
         assert_eq!(pick(5, going(2, 7), 5), Pick::Instead);
-    }
-
-    #[test]
-    fn tabs_slide_the_way_they_lie() {
-        assert_eq!(way(1, 4), 1.0);
-        assert_eq!(way(4, 1), -1.0);
-        assert_eq!(way(3, 3), 0.0);
     }
 
     #[test]

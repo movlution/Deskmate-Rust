@@ -124,6 +124,11 @@ impl App {
             return;
         }
         taskbar::on_cursor(pt.x, pt.y);
+        let tick = unsafe { GetTickCount64() };
+        if tick >= self.next_top_check {
+            self.next_top_check = tick + TOP_CHECK_MS;
+            self.keep_on_top();
+        }
         if self.dragging.is_some() || self.pressed_in || self.picker.is_some() {
             return;
         }

@@ -123,6 +123,15 @@ impl App {
         }
     }
 
+    /// Raises the island, and the dock, when an app's always-on-top window has
+    /// come over them since: some re-assert their place on their own.
+    pub(super) fn keep_on_top(&self) {
+        if foreground::covered(self.hwnd(), self.window_rect) {
+            self.raise();
+        }
+        taskbar::keep_on_top();
+    }
+
     fn move_window(&mut self, r: RectI) -> Result<()> {
         unsafe {
             SetWindowPos(self.hwnd(), Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE)?;

@@ -112,6 +112,9 @@ const WM_INPUT: u32 = 0x00FF;
 const WM_POWERBROADCAST: u32 = 0x0218;
 /// Cursor poll while the island is visible: hover dwell and monitor follow.
 const POLL_MS: u32 = 50;
+/// How often the pointer check also looks whether an always-on-top window
+/// has come over the island or the dock.
+const TOP_CHECK_MS: u64 = 250;
 /// From Win32_UI_Controls; defined here to avoid pulling in that whole feature.
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// One wheel notch: a finger's swipe turns the tabs by this much.
@@ -147,6 +150,8 @@ pub struct App {
     target_rect: RectI,
     paused: bool,
     polling: bool,
+    /// When the pointer check next looks for windows over ours (tick ms).
+    next_top_check: u64,
     tracking_leave: bool,
     collapse_pending: bool,
     /// Whether the closed island's content has been drawn and faded in for the current state.
@@ -381,6 +386,7 @@ impl App {
             target_rect: RectI::default(),
             paused: false,
             polling: false,
+            next_top_check: 0,
             tracking_leave: false,
             collapse_pending: false,
             content_shown: true,

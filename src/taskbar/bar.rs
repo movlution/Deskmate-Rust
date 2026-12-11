@@ -479,6 +479,15 @@ impl Bar {
         }
     }
 
+    /// Back on top when an app's always-on-top window has come over it.
+    pub fn raise_if_covered(&self) {
+        if self.hiding.place() != Place::Gone && crate::window::foreground::covered(self.hwnd, self.rect) {
+            unsafe {
+                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+
     /// Where the dock is when out and the pointer elsewhere (physical px);
     /// `None` until drawn.
     pub fn dock(&self) -> Option<RectI> {

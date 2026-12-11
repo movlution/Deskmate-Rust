@@ -21,6 +21,10 @@ impl RectI {
     pub fn contains(&self, x: i32, y: i32) -> bool {
         x >= self.left && x < self.right && y >= self.top && y < self.bottom
     }
+    /// Whether the two share any pixel.
+    pub fn overlaps(&self, o: &RectI) -> bool {
+        self.left < o.right && o.left < self.right && self.top < o.bottom && o.top < self.bottom
+    }
     pub fn union(&self, o: &RectI) -> RectI {
         RectI { left: self.left.min(o.left), top: self.top.min(o.top), right: self.right.max(o.right), bottom: self.bottom.max(o.bottom) }
     }
@@ -160,6 +164,15 @@ pub fn corner_radius(cfg: &IslandCfg, size: SizeClass, scale: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rects_overlap_only_when_they_share_a_pixel() {
+        let a = RectI { left: 0, top: 0, right: 10, bottom: 10 };
+        assert!(a.overlaps(&RectI { left: 9, top: 9, right: 20, bottom: 20 }));
+        assert!(a.overlaps(&RectI { left: -8, top: -8, right: 1928, bottom: 1088 }));
+        assert!(!a.overlaps(&RectI { left: 10, top: 0, right: 20, bottom: 10 }));
+        assert!(!a.overlaps(&RectI { left: 0, top: -5, right: 10, bottom: 0 }));
+    }
     use crate::config::{IslandCfg, Shape};
 
     #[test]

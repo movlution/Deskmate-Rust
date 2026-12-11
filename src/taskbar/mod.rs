@@ -158,6 +158,8 @@ fn same_bars(a: &TaskbarCfg, b: &TaskbarCfg) -> bool {
 enum Deferred {
     Sync(Box<Config>, RenderDevice, EventSender),
     Foreground,
+    /// Whether an always-on-top window now covers a dock.
+    KeepOnTop,
     Displays,
     Shutdown,
     Clock,
@@ -367,6 +369,7 @@ fn run(job: Deferred) {
     enter(|slot| match job {
         Deferred::Sync(cfg, dev, tx) => sync_slot(slot, &cfg, &dev, &tx),
         Deferred::Foreground => slot.iter_mut().for_each(Host::on_foreground),
+        Deferred::KeepOnTop => slot.iter().for_each(|h| h.bars.iter().for_each(Bar::raise_if_covered)),
         Deferred::Displays => slot.iter_mut().for_each(Host::on_displays_changed),
         Deferred::Shutdown => drop(slot.take()),
         Deferred::Clock => slot.iter_mut().for_each(Host::tick),
@@ -501,6 +504,14 @@ pub fn on_foreground() {
 pub fn on_cursor(x: i32, y: i32) {
     if ANY_TUCKED.get() {
         run(Deferred::Cursor(x, y));
+    }
+}
+
+/// Looks whether an always-on-top window has come over a dock since; the
+/// island's pointer check calls this every so often.
+pub fn keep_on_top() {
+    if ENABLED.get() {
+        run(Deferred::KeepOnTop);
     }
 }
 

@@ -172,6 +172,13 @@ happens, the desktop briefly looks like a fullscreen window, so both look again
 once the windows have settled (`window/foreground.rs`, `TIMER_SETTLE` in
 `app.rs`, `taskbar/tuck.rs`).
 
+Both must also stay over other apps' always-on-top windows (BrowserOS keeps
+its main window so). Among topmost windows the one put in front last is on
+top, so the island raises itself whenever it changes size or another window
+comes to the front, and the pointer check looks every 250 ms whether an
+app's window covers the island or the dock (`foreground::covered`). Menus,
+tooltips and our own windows don't count.
+
 ## Setup, identity, updates
 
 There is **one exe with several jobs** (`src/setup/mod.rs`):
@@ -275,7 +282,7 @@ it.
 ## Decisions already made
 
 - **Light above all.** No background polling beyond the cursor check of the
-  closed island and, while screen time is on, one look every five seconds at
+  closed island (and, with it, the look for windows over ours) and, while screen time is on, one look every five seconds at
   which window is in front, with one in six also at what runs; no web view, few
   dependencies. `scripts\measure.ps1` measures; results go into
   `docs\footprint.md`.

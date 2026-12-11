@@ -14,10 +14,11 @@ use std::cell::Cell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MonitorFromWindow};
+use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GetForegroundWindow, GetWindowRect,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GW_HWNDPREV, GetForegroundWindow, GetWindow,
+    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 use windows::core::BOOL;
 
@@ -33,6 +34,46 @@ thread_local! {
     static MIN_HOOK: Cell<isize> = const { Cell::new(0) };
     static LOC_HOOK: Cell<isize> = const { Cell::new(0) };
     static LOC_PID: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Windows looked at above one of ours; all of them are topmost ones.
+const ABOVE_MOST: usize = 64;
+
+/// Whether another app's window is in front of `hwnd` and over `ours`
+/// (physical px). Some apps keep their main window always on top (BrowserOS
+/// does), and among such windows the one put in front last is on top, so
+/// it can cover the island or the dock even after they were raised.
+pub fn covered(hwnd: HWND, ours: RectI) -> bool {
+    let me = unsafe { GetCurrentProcessId() };
+    let mut above = unsafe { GetWindow(hwnd, GW_HWNDPREV) };
+    for _ in 0..ABOVE_MOST {
+        let Ok(w) = above else { break };
+        if w.is_invalid() {
+            break;
+        }
+        if covers(w, ours, me) {
+            return true;
+        }
+        above = unsafe { GetWindow(w, GW_HWNDPREV) };
+    }
+    false
+}
+
+/// Whether `w` is an app's window, not ours, shown over `ours`. Menus,
+/// tooltips and the like are no app's window and are left on top.
+fn covers(w: HWND, ours: RectI, me: u32) -> bool {
+    unsafe {
+        if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(w, Some(&mut pid));
+        let mut r = RECT::default();
+        if pid == me || GetWindowRect(w, &mut r).is_err() {
+            return false;
+        }
+        RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom }.overlaps(&ours) && counts_as_task(&facts(w))
+    }
 }
 
 /// An app's window on the island's screen.

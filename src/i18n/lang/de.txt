@@ -663,3 +663,5 @@ Removal not confirmed	Entfernen nicht bestätigt
 Removing notifications…	Benachrichtigungen werden entfernt…
 {} cleared	{} entfernt
 {} cleared; others remain	{} entfernt; weitere bleiben
+Backup lyrics source	Ersatzquelle für Songtexte
+When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	Hat LRCLIB keinen, wird NetEase Cloud Music mit Titel und Interpret gefragt

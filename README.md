@@ -238,6 +238,7 @@ files is sent.
 | Open-Meteo | in the Widgets tab, once you typed a place | that place |
 | Wallhaven, Picsum, Bing | in the Wallpapers tab, and once a day with "Daily" on | the section you look at |
 | LRCLIB | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
+| NetEase Cloud Music | when LRCLIB has no lyrics for a song, with "Synced lyrics" and "Backup lyrics source" on | the song's title and artist |
 | Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted its link in Settings, Calendar | a request for that calendar, by its link |
 | Google | only when you pick "Search the web for …" | the words you typed |
 

@@ -3,6 +3,7 @@
 
 pub mod empty;
 pub mod lyrics;
+mod netease;
 pub mod panel;
 pub mod session;
 pub mod timeline;

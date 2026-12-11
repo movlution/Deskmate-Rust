@@ -39,6 +39,7 @@ are ordinary files in both.
 | [Open-Meteo](https://open-meteo.com) | in the Widgets tab, once you typed a place | that place |
 | [Wallhaven](https://wallhaven.cc), [Picsum](https://picsum.photos), [Bing](https://www.bing.com) | in the Wallpapers tab, and once a day with "Daily" on | the section you look at |
 | [LRCLIB](https://lrclib.net) | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
+| [NetEase Cloud Music](https://music.163.com) | when LRCLIB has no lyrics for a song, with "Synced lyrics" and "Backup lyrics source" on | the song's title and artist |
 | Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted a calendar's link in Settings | a request for that calendar, by its link |
 | Google | only when you pick "Search the web for …", in your browser | the words you typed |
 | GitHub | only the copy from GitHub: every ten minutes, with "Look for updates" on | a request for the newest version |

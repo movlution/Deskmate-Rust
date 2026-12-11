@@ -663,3 +663,5 @@ Removal not confirmed	削除を確認できませんでした
 Removing notifications…	通知を削除中…
 {} cleared	{} 件を削除しました
 {} cleared; others remain	{} 件を削除しました（ほかの通知は残っています）
+Backup lyrics source	歌詞の予備ソース
+When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	LRCLIB にない場合、同じ曲名とアーティストで NetEase Cloud Music に問い合わせます

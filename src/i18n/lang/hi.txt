@@ -663,3 +663,5 @@ Removal not confirmed	हटाने की पुष्टि नहीं ह
 Removing notifications…	सूचनाएँ हटाई जा रही हैं…
 {} cleared	{} हटाई गईं
 {} cleared; others remain	{} हटाई गईं; अन्य बाकी हैं
+Backup lyrics source	बोल का बैकअप स्रोत
+When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	LRCLIB में न मिलें तो उसी शीर्षक और कलाकार से NetEase Cloud Music से पूछा जाता है

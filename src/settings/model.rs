@@ -437,6 +437,11 @@ pub fn pages() -> Vec<Page> {
             colour: Rgba(0xF0, 0x48, 0x7F, 0xFF),
             rows: vec![
                 row(k!("Synced lyrics"), k!("Fetched from LRCLIB using only the song title and artist"), toggle("music", "lyrics", |c| c.music.lyrics)),
+                row(
+                    k!("Backup lyrics source"),
+                    k!("When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist"),
+                    toggle("music", "lyrics_backup", |c| c.music.lyrics_backup),
+                ),
                 row(k!("Island in the music's colour"), k!("While something plays"), toggle("music", "tint", |c| c.music.tint)),
             ],
         },

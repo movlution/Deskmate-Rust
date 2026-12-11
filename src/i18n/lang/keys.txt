@@ -31,6 +31,7 @@ Auto
 Auto-hide
 Back
 Background
+Backup lyrics source
 Battery opens
 Behaviour
 Black
@@ -570,6 +571,7 @@ What drops down from the island
 What the closed island shows
 What you copy, kept for later
 Whatever you start shows up here
+When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist
 When nothing is playing
 Where PixelPerch goes
 Where things are kept, and the version

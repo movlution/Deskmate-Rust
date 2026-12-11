@@ -217,13 +217,21 @@ impl Default for PopupsCfg {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Default)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MusicCfg {
-    /// Synced lyrics from LRCLIB. The only network feature; off by default.
+    /// Synced lyrics from LRCLIB. Off by default.
     pub lyrics: bool,
+    /// With lyrics on, NetEase Cloud Music is asked when LRCLIB has none.
+    pub lyrics_backup: bool,
     /// The island takes on the music's colour while it plays.
     pub tint: bool,
+}
+
+impl Default for MusicCfg {
+    fn default() -> Self {
+        Self { lyrics: false, lyrics_backup: true, tint: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

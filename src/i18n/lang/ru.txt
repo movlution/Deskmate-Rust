@@ -663,3 +663,5 @@ Removal not confirmed	Удаление не подтверждено
 Removing notifications…	Удаление уведомлений…
 {} cleared	Удалено: {}
 {} cleared; others remain	Удалено: {}; остальные остались
+Backup lyrics source	Запасной источник текстов
+When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	Если в LRCLIB нет текста, спрашиваем NetEase Cloud Music по тому же названию и исполнителю

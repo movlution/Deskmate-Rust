@@ -501,7 +501,7 @@ impl MusicPanel {
             return;
         }
         self.lyrics_pending = Some(key.clone());
-        fetch(ctx.tx.clone(), TrackQuery { key, album: s.album.clone(), duration_ms: s.duration_ms });
+        fetch(ctx.tx.clone(), TrackQuery { key, album: s.album.clone(), duration_ms: s.duration_ms, backup: ctx.cfg.music.lyrics_backup });
     }
 
     /// What the lyrics part shows at `pos_ms`; none while lyrics are off or

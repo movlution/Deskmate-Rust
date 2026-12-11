@@ -1,4 +1,5 @@
-//! Synced lyrics from LRCLIB (opt-in: `[music] lyrics = true`).
+//! Synced lyrics from LRCLIB (opt-in: `[music] lyrics = true`), and from
+//! NetEase when it has none (`netease.rs`, `[music] lyrics_backup`).
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LyricLine {
@@ -63,6 +64,8 @@ pub struct TrackQuery {
     pub key: (String, String),
     pub album: String,
     pub duration_ms: u64,
+    /// Ask NetEase when LRCLIB has none.
+    pub backup: bool,
 }
 
 /// Fetches synced lyrics once in the background and sends
@@ -182,15 +185,29 @@ fn pick(answer: Option<serde_json::Value>, duration_ms: u64) -> windows::core::R
     Ok(hits.iter().filter(close).find_map(synced).unwrap_or_default())
 }
 
+/// LRCLIB first; when it has none, or can't be reached, the backup.
 fn lookup(q: &TrackQuery) -> windows::core::Result<Vec<LyricLine>> {
     let net = Net::new()?;
+    let found = lrclib(&net, q).unwrap_or_else(|e| {
+        log::debug(&format!("LRCLIB lookup failed: {e}"));
+        Vec::new()
+    });
+    if !found.is_empty() || !q.backup {
+        return Ok(found);
+    }
+    let (t, a) = clean_terms(&q.key.0, &q.key.1);
+    let (t, a) = if t.is_empty() { (q.key.0.clone(), q.key.1.clone()) } else { (t, a) };
+    super::netease::lookup(&net, &t, &a, q.duration_ms, DURATION_SLACK_MS)
+}
+
+fn lrclib(net: &Net, q: &TrackQuery) -> windows::core::Result<Vec<LyricLine>> {
     let (title, artist) = (&q.key.0, &q.key.1);
     let base = "https://lrclib.net/api";
     let exact = format!("{base}/get?artist_name={}&track_name={}&album_name={}&duration={}", url_encode(artist), url_encode(title), url_encode(&q.album), q.duration_ms / 1000);
     if let Some(lines) = net.json(&exact)?.as_ref().and_then(synced) {
         return Ok(lines);
     }
-    let found = search(&net, title, artist, q.duration_ms)?;
+    let found = search(net, title, artist, q.duration_ms)?;
     if !found.is_empty() {
         return Ok(found);
     }
@@ -199,7 +216,7 @@ fn lookup(q: &TrackQuery) -> windows::core::Result<Vec<LyricLine>> {
         return Ok(found);
     }
     if (t.as_str(), a.as_str()) != (title.as_str(), artist.as_str()) {
-        let found = search(&net, &t, &a, q.duration_ms)?;
+        let found = search(net, &t, &a, q.duration_ms)?;
         if !found.is_empty() {
             return Ok(found);
         }
@@ -283,7 +300,7 @@ mod live {
         unsafe {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         }
-        let q = TrackQuery { key: ("Bohemian Rhapsody".into(), "Queen".into()), album: "A Night at the Opera".into(), duration_ms: 354_000 };
+        let q = TrackQuery { key: ("Bohemian Rhapsody".into(), "Queen".into()), album: "A Night at the Opera".into(), duration_ms: 354_000, backup: false };
         let lines = lookup(&q).expect("request works");
         assert!(lines.len() > 20, "got {} lines", lines.len());
     }

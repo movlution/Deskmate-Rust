@@ -66,8 +66,15 @@ not a whole-crate dependency analyzer.
 3. **Dock behavior:** menus (`taskbar/menus.rs`), the Start flyout
    (`start_host.rs`) and Quick Settings with the calendar (`panes.rs`) are out
    of `taskbar/buttons.rs`, which keeps app buttons, the windows flyout and
-   the flyouts' shared input. Lock down focus and close-to-tray behavior
+   the flyouts' shared input. The host in `taskbar/mod.rs` keeps lifecycle
+   and routing; its messages (`messages.rs`), the PC's state (`status.rs`),
+   standing in for Windows' bar (`shell_bar.rs`) and the lone Windows key
+   (`start_key.rs`) are beside it. Lock down focus and close-to-tray behavior
    before moving native handlers.
+4. **Quick Controls:** the tiles, detail rows and glyphs (`controls/tiles.rs`)
+   are shared by the notch's tab and the dock's Quick Settings. The dock still
+   takes `draw_switch` from the tab's `controls/panel.rs`; move drawing that
+   both use beside the model only when it changes.
 
 Prefer a small, verified migration over a rewrite. The current code has legacy
 cross-feature links; do not expand them merely to avoid touching an interface.

@@ -126,6 +126,7 @@ impl App {
     /// Raises the island, and the dock, when an app's always-on-top window has
     /// come over them since: some re-assert their place on their own.
     pub(super) fn keep_on_top(&self) {
+        foreground::unstick_over_front();
         if foreground::covered(self.hwnd(), self.window_rect) {
             self.raise();
         }

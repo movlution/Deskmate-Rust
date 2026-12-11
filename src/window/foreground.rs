@@ -17,10 +17,11 @@ use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorF
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GW_HWNDPREV, GetForegroundWindow, GetWindow,
-    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GA_ROOT, GW_HWNDPREV, GWL_EXSTYLE, GetAncestor,
+    GetForegroundWindow, GetPropW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
-use windows::core::BOOL;
+use windows::core::{BOOL, w};
 
 use crate::events::WM_APP_FOREGROUND;
 use crate::layout::RectI;
@@ -73,6 +74,96 @@ fn covers(w: HWND, ours: RectI, me: u32) -> bool {
             return false;
         }
         RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom }.overlaps(&ours) && counts_as_task(&facts(w))
+    }
+}
+
+/// What decides whether a window above the front one is stuck on top.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Above {
+    ours: bool,
+    /// An app's own window, as the dock would list it.
+    task: bool,
+    topmost: bool,
+    zoomed: bool,
+    /// Pinned on top on purpose, with PowerToys' "Always On Top".
+    pinned: bool,
+    /// Of the same program as the front window.
+    same_app: bool,
+    overlaps: bool,
+}
+
+/// A maximised app window that stays always on top while another app is in
+/// front: a fault some Chromium browsers have (BrowserOS does). Nobody keeps
+/// a maximised window on top on purpose; small ones (picture in picture,
+/// mini players) and pinned ones may be, and are left alone.
+fn is_stuck_over(a: &Above) -> bool {
+    !a.ours && a.task && a.topmost && a.zoomed && !a.pinned && !a.same_app && a.overlaps
+}
+
+fn pid_of(h: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid
+}
+
+fn rect_of(h: HWND) -> Option<RectI> {
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(h, &mut r) }.ok()?;
+    Some(RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+}
+
+fn is_topmost(h: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+
+/// Puts a window stuck on top just behind the app in front, which also
+/// takes its always-on-top flag away, so the app the user went to shows.
+/// Nothing changes while the front window is on top itself (it may be the
+/// stuck one, in use) or is one of ours. Returns whether one was moved.
+pub fn unstick_over_front() -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_invalid() {
+            return false;
+        }
+        let front = GetAncestor(fg, GA_ROOT);
+        let me = GetCurrentProcessId();
+        let front_pid = pid_of(front);
+        if front.is_invalid() || front_pid == me || is_topmost(front) || !counts_as_task(&facts(front)) {
+            return false;
+        }
+        let Some(front_rect) = rect_of(front) else { return false };
+        let mut moved = false;
+        let mut above = GetWindow(front, GW_HWNDPREV);
+        for _ in 0..ABOVE_MOST {
+            let Ok(w) = above else { break };
+            if w.is_invalid() {
+                break;
+            }
+            above = GetWindow(w, GW_HWNDPREV);
+            if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || !is_topmost(w) {
+                continue;
+            }
+            let pid = pid_of(w);
+            let f = facts(w);
+            let a = Above {
+                ours: pid == me,
+                task: counts_as_task(&f) && !f.owned,
+                topmost: true,
+                zoomed: IsZoomed(w).as_bool(),
+                pinned: !GetPropW(w, w!("AlwaysOnTop_Pinned")).is_invalid(),
+                same_app: pid == front_pid,
+                overlaps: rect_of(w).is_some_and(|r| r.overlaps(&front_rect)),
+            };
+            if is_stuck_over(&a) {
+                // Inserting after a window that is not on top drops the flag.
+                match SetWindowPos(w, Some(front), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS) {
+                    Ok(()) => moved = true,
+                    Err(e) => crate::log::debug(&format!("could not unstick a window on top: {e}")),
+                }
+            }
+        }
+        moved
     }
 }
 
@@ -218,6 +309,19 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_maximised_app_window_stuck_on_top_of_another_app_is_moved() {
+        let stuck = Above { task: true, topmost: true, zoomed: true, overlaps: true, ..Default::default() };
+        assert!(is_stuck_over(&stuck));
+        assert!(!is_stuck_over(&Above { zoomed: false, ..stuck }), "picture in picture, mini players");
+        assert!(!is_stuck_over(&Above { pinned: true, ..stuck }), "pinned with PowerToys");
+        assert!(!is_stuck_over(&Above { ours: true, ..stuck }));
+        assert!(!is_stuck_over(&Above { task: false, ..stuck }), "menus, tooltips, owned windows");
+        assert!(!is_stuck_over(&Above { same_app: true, ..stuck }), "its own dialogs and windows");
+        assert!(!is_stuck_over(&Above { overlaps: false, ..stuck }), "on another screen");
+        assert!(!is_stuck_over(&Above { topmost: false, ..stuck }));
+    }
 
     const SCREEN: RectI = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
 

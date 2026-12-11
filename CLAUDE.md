@@ -147,7 +147,8 @@ Every file starts with a `//!` comment saying what it is for. Read that first.
   Some apps implement close-to-tray in the system-command handler. Show/hide
   events refresh the dock without waiting for a window to be destroyed.
 - **Foreground changes** close dock popups and previews. Fading flyouts
-  leave the topmost band; do not change topmost style on other apps.
+  leave the topmost band; do not change topmost style on other apps (but see
+  windows stuck on top, below).
 - **Re-entrancy**: menus and COM calls pump messages while `Host` is borrowed.
   Messages that come then are queued (`Deferred`). Keep to that pattern, or it
   panics, and a panic ends the app (`panic = "abort"`).
@@ -178,6 +179,12 @@ top, so the island raises itself whenever it changes size or another window
 comes to the front, and the pointer check looks every 250 ms whether an
 app's window covers the island or the dock (`foreground::covered`). Menus,
 tooltips and our own windows don't count.
+
+Other apps' windows keep their place, with one exception: a maximised app
+window stuck always on top over the app in front (a Chromium fault BrowserOS
+shows) is put just behind that app, which drops its flag
+(`foreground::unstick_over_front`), as WhatsApp's main window is in
+`winwatch.rs`. Small and PowerToys-pinned ones are left alone.
 
 ## Setup, identity, updates
 

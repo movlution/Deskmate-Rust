@@ -85,7 +85,9 @@ impl App {
 
     pub(super) fn on_foreground(&mut self) {
         let new = self.compute_presence();
-        // Another window in front may be an always-on-top one.
+        // Another window in front may be an always-on-top one, or be under
+        // one stuck there.
+        foreground::unstick_over_front();
         if new != Presence::Hidden && !self.paused {
             self.raise();
         }

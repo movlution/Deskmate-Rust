@@ -28,3 +28,17 @@ held and fades when let go. That includes a notification's popup, which opens
 its app. The light stays while the pointer stays on the part. Parts that are
 dragged, such as sliders, and text being selected show their own
 state instead. With Windows' animation effects off, only the shade changes.
+
+## Music
+
+With synced lyrics on, the words are the panel's centre: a short head (art,
+title, one quiet line of artist, app and "Paused", the buttons and volume),
+three lines of lyrics, and the seek line with its times beside it at the
+bottom. The line being sung is big and bright, the next dimmer, the last
+dimmer still; a long line gets smaller before it is cut. When the song moves
+on by one line, the lines slide up a line's height in 300 ms; a seek or a new
+track jumps, and with Windows' animation effects off nothing slides. While
+LRCLIB is asked, it says "Looking for lyrics…"; when it has none, "No lyrics
+for this track". With lyrics off, or a track without a title, the head is
+bigger and centred as before. App ids that end in a made-up hash
+("Browseros.4mmq…") are shown by their name only.

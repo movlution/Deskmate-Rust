@@ -23,7 +23,9 @@ use crate::ui::brand::Brands;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
 
+/// The art without lyrics, and smaller above them: the words come first.
 const ART: f32 = 88.0;
+const ART_SMALL: f32 = 64.0;
 const ART_RADIUS: f32 = 16.0;
 /// Decoded art size (px); big enough for the panel at 200 % scaling.
 const ART_DECODE_PX: u32 = 192;
@@ -39,7 +41,10 @@ const WAVE_LEN: f32 = 17.0;
 const WAVE_AMP: f32 = 3.2;
 const BUTTON_R: f32 = 22.0;
 
-const SEEK_GAP: f32 = 24.0;
+/// From the art's bottom to the seek line, without lyrics.
+const SEEK_GAP: f32 = 30.0;
+/// Between a time and the seek line beside it.
+const TIME_GAP: f32 = 12.0;
 /// The buttons' column, and their centres from its right edge.
 const CONTROLS_W: f32 = 156.0;
 const PREV_FROM_RIGHT: f32 = 128.0;
@@ -49,23 +54,98 @@ const NEXT_FROM_RIGHT: f32 = 22.0;
 const PLAY_R: f32 = 23.0;
 /// Clear space between the titles and the first button.
 const TEXT_GAP: f32 = 16.0;
-const CHIP_H: f32 = 18.0;
-const CHIP_PAD: f32 = 7.0;
 /// The badge's bars while paused.
 const EQ_REST: f32 = 0.55;
 /// The art's glow while playing.
 const GLOW_ALPHA: u8 = 0x48;
 /// How much the art darkens while paused.
 const PAUSED_SHADE: u8 = 0x5C;
-const LYRIC_H: f32 = 44.0;
-/// The play buttons' centre, from the top of the controls column; the
+/// The play buttons' centre at most this far down the controls column; the
 /// volume row sits under them.
 const CONTROLS_CY: f32 = 34.0;
 const NO_LYRICS: &str = k!("No lyrics for this track");
+const LOOKING: &str = k!("Looking for lyrics…");
+/// Shown for the intro and for empty lines between verses.
+const NOTE: &str = "♪";
+/// From one lyric line's centre to the next.
+const LYRIC_PITCH: f32 = 30.0;
+/// How long the lines take to move up by one.
+const LYRIC_SLIDE_MS: u64 = 300;
+/// The line being sung, smaller when it doesn't fit, and at least as big as
+/// its neighbours, cut with "…".
+const LYRIC_BIG: f32 = 19.0;
+const LYRIC_FIT: f32 = 16.0;
+const LYRIC_SIDE: f32 = 14.0;
+/// The accent's light behind the lyrics.
+const LYRIC_GLOW: u8 = 0x22;
 
-/// The note shown in place of lyrics once a lookup found none.
-fn lyric_note(on: bool, lines: Option<&Vec<LyricLine>>) -> Option<&'static str> {
-    (on && lines.is_some_and(|l| l.is_empty())).then_some(NO_LYRICS)
+/// What goes where the lyrics are, while lyrics are on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LyricState {
+    /// Asked LRCLIB, no answer yet.
+    Looking,
+    /// It has none for this track (or could not be reached).
+    Missing,
+    /// The line being sung; none yet during the intro.
+    Lines(Option<usize>),
+}
+
+/// The lyric line `j` places from the start; -1 is the intro.
+fn lyric_at(lines: &[LyricLine], j: isize) -> Option<&str> {
+    match j {
+        -1 => Some(NOTE),
+        j if j >= 0 => lines.get(j as usize).map(|l| if l.text.trim().is_empty() { NOTE } else { l.text.as_str() }),
+        _ => None,
+    }
+}
+
+/// The line after `at`; the first one after the intro.
+fn next_line(at: Option<usize>) -> Option<usize> {
+    Some(at.map_or(0, |i| i + 1))
+}
+
+/// How far below their place the lines still are, `age_ms` after moving on
+/// by one: a full line at first, easing out to nothing.
+fn slide_offset(age_ms: u64) -> f32 {
+    if age_ms >= LYRIC_SLIDE_MS {
+        return 0.0;
+    }
+    let t = age_ms as f32 / LYRIC_SLIDE_MS as f32;
+    LYRIC_PITCH * (1.0 - t).powi(3)
+}
+
+/// Where the parts of a playing track go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Layout {
+    /// Art, titles and buttons.
+    head: RectF,
+    lyrics: Option<RectF>,
+    /// The seek line's centre.
+    seek_y: f32,
+}
+
+/// With lyrics, a short head at the top, the seek line at the bottom and
+/// the words in between; without, the bigger head and the seek line centred.
+fn layout(area: RectF, lyrics: bool) -> Layout {
+    if lyrics {
+        let head = RectF { x: area.x, y: area.y + 2.0, w: area.w, h: ART_SMALL };
+        let seek_y = area.y + area.h - 12.0;
+        let top = head.y + head.h + 6.0;
+        let words = RectF { x: area.x, y: top, w: area.w, h: (seek_y - 16.0 - top).max(0.0) };
+        return Layout { head, lyrics: Some(words), seek_y };
+    }
+    let block = ART + SEEK_GAP + 12.0;
+    let top = (area.y + (area.h - block) / 2.0).max(area.y).round();
+    Layout { head: RectF { x: area.x, y: top, w: area.w, h: ART }, lyrics: None, seek_y: top + ART + SEEK_GAP }
+}
+
+/// Under the title: who sings, where it plays and whether it is paused.
+fn meta_line(artist: &str, app: &str, paused: bool) -> String {
+    let mut parts: Vec<&str> = [artist, app].into_iter().filter(|s| !s.is_empty()).collect();
+    if paused {
+        parts.push(tr("Paused"));
+    }
+    parts.join("  ·  ")
 }
 const ON_ACCENT: Rgba = Rgba(0x10, 0x10, 0x12, 0xFF);
 
@@ -139,14 +219,14 @@ fn local_update(s: &mut MediaSnapshot, a: MusicAction, now: u64) {
     }
 }
 
-/// Where the art, the titles and the buttons go in a row at `top`: the
+/// Where the art (as tall as `head`), the titles and the buttons go: the
 /// titles end `TEXT_GAP` before the first button, however long they are.
-fn row_boxes(area: RectF, top: f32) -> (RectF, RectF, RectF) {
-    let art = RectF { x: area.x, y: top, w: ART, h: ART };
-    let ctl = RectF { x: area.x + area.w - CONTROLS_W, y: top, w: CONTROLS_W, h: ART };
-    let tx = art.x + ART + 18.0;
+fn row_boxes(head: RectF) -> (RectF, RectF, RectF) {
+    let art = RectF { x: head.x, y: head.y, w: head.h, h: head.h };
+    let ctl = RectF { x: head.x + head.w - CONTROLS_W, y: head.y, w: CONTROLS_W, h: head.h };
+    let tx = art.x + art.w + 16.0;
     let first_button = ctl.x + ctl.w - PREV_FROM_RIGHT - BUTTON_R;
-    (art, RectF { x: tx, y: top, w: first_button - TEXT_GAP - tx, h: ART }, ctl)
+    (art, RectF { x: tx, y: head.y, w: first_button - TEXT_GAP - tx, h: head.h }, ctl)
 }
 
 /// The three bars on the art's badge (heights, 0.25 to 1): moving with the
@@ -163,39 +243,60 @@ fn ink_on(c: Rgba) -> Rgba {
     if lum >= 140.0 { ON_ACCENT } else { Rgba(0xFF, 0xFF, 0xFF, 0xFF) }
 }
 
-/// A small rounded label; returns how wide it is.
-fn chip(p: &mut Painter, x: f32, y: f32, label: &str, fg: Rgba, bg: Rgba) -> f32 {
-    let st = TextStyle { size: 10.5, weight: 600, color: fg, align: Align::Center, ..TextStyle::default() };
-    let w = p.text_width(label, &st).ceil() + 2.0 * CHIP_PAD;
-    let r = RectF { x, y, w, h: CHIP_H };
-    p.round_rect(r, CHIP_H / 2.0, bg);
-    p.text(label, r, &st);
-    w
-}
-
-/// Title, artist (in the accent colour), then the app it plays in and,
-/// while paused, a "Paused" label.
-fn draw_titles(p: &mut Painter, r: RectF, s: &MediaSnapshot, accent: Rgba, playing: bool) {
+/// The title, and under it one quiet line: artist, app, "Paused". Both end
+/// in "…" within `r`.
+fn draw_titles(p: &mut Painter, r: RectF, s: &MediaSnapshot) {
     let theme = p.theme.clone();
     let mid = r.y + r.h / 2.0;
-    let title = TextStyle { size: 18.0, weight: 700, color: theme.text, ..TextStyle::default() };
+    let size = if r.h >= ART { 18.0 } else { 16.5 };
+    let title = TextStyle { size, weight: 700, color: theme.text, ..TextStyle::default() };
     let name = if s.title.is_empty() { tr("Unknown title") } else { s.title.as_str() };
-    p.text(name, RectF { y: mid - 32.0, h: 26.0, ..r }, &title);
-    let artist = TextStyle { size: 13.5, weight: 600, color: accent, ..TextStyle::default() };
-    let app = app_name(&s.app_id);
-    // Browsers often send no artist: where it plays goes in its place, once.
-    let (second, app_chip) = if s.artist.is_empty() { (app.as_str(), None) } else { (s.artist.as_str(), Some(app.as_str())) };
-    p.text(second, RectF { y: mid - 5.0, h: 20.0, ..r }, &artist);
-    let Rgba(red, green, blue, _) = theme.text;
-    let faint = Rgba(red, green, blue, 0x16);
-    let mut x = r.x;
-    if let Some(app) = app_chip.filter(|a| !a.is_empty()) {
-        x += chip(p, x, mid + 19.0, app, theme.subtext, faint) + 6.0;
+    p.text(name, RectF { y: mid - 25.0, h: 26.0, ..r }, &title);
+    let meta = TextStyle { size: 12.5, weight: 600, color: theme.subtext, ..TextStyle::default() };
+    p.text(&meta_line(&s.artist, &app_name(&s.app_id), !s.playing), RectF { y: mid + 2.0, h: 20.0, ..r }, &meta);
+}
+
+/// The lyric line `d` places from the one being sung: that one big and
+/// bright (smaller when it doesn't fit `w`), the next one dimmer, the one
+/// before dimmer still.
+fn lyric_style(p: &Painter, text: &str, d: isize, w: f32) -> TextStyle {
+    let ink = p.theme.text;
+    let base = TextStyle { size: LYRIC_SIDE, weight: 600, color: ink, align: Align::Center, ..TextStyle::default() };
+    let fade = |a: u8| Rgba(ink.0, ink.1, ink.2, a);
+    match d {
+        0 => {
+            let big = TextStyle { size: LYRIC_BIG, weight: 700, ..base };
+            [LYRIC_BIG, LYRIC_FIT].into_iter().map(|size| TextStyle { size, ..big }).find(|st| p.text_width(text, st) <= w).unwrap_or(TextStyle { size: LYRIC_SIDE, ..big })
+        }
+        1 => TextStyle { color: fade(0x8C), ..base },
+        -1 => TextStyle { color: fade(0x52), ..base },
+        _ => TextStyle { color: fade(0x26), ..base },
     }
-    if !playing {
-        let Rgba(ar, ag, ab, _) = accent;
-        chip(p, x, mid + 19.0, tr("Paused"), accent, Rgba(ar, ag, ab, 0x26));
+}
+
+/// The lyrics: the line being sung in the middle with its neighbours,
+/// `shift` below their place while they move up; or why there are none.
+fn draw_lyrics(p: &mut Painter, r: RectF, state: LyricState, lines: &[LyricLine], shift: f32) {
+    let theme = p.theme.clone();
+    let mid = r.y + r.h / 2.0;
+    p.push_clip(r);
+    match state {
+        LyricState::Looking | LyricState::Missing => {
+            let label = tr(if state == LyricState::Looking { LOOKING } else { NO_LYRICS });
+            let st = TextStyle { size: 13.0, weight: 500, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
+            p.text(label, RectF { y: mid - 10.0, h: 20.0, ..r }, &st);
+        }
+        LyricState::Lines(at) => {
+            let c = at.map_or(-1, |i| i as isize);
+            for d in -2..=2 {
+                let Some(text) = lyric_at(lines, c + d) else { continue };
+                let y = mid + d as f32 * LYRIC_PITCH + shift;
+                let st = lyric_style(p, text, d, r.w);
+                p.text(text, RectF { y: (y - LYRIC_PITCH / 2.0).round(), h: LYRIC_PITCH, ..r }, &st);
+            }
+        }
     }
+    p.pop_clip();
 }
 
 /// Previous, play/pause (a filled circle in the accent) and next, at the
@@ -203,7 +304,8 @@ fn draw_titles(p: &mut Painter, r: RectF, s: &MediaSnapshot, accent: Rgba, playi
 fn draw_controls(p: &mut Painter, r: RectF, playing: bool, accent: Rgba, glow: Option<(MusicAction, f32)>, hits: &mut Vec<HitRegion>) {
     let theme = p.theme.clone();
     let c = theme.text;
-    let cy = r.y + CONTROLS_CY;
+    // In a short head the buttons go up to leave room for the volume row.
+    let cy = r.y + ((r.h - 20.0) / 2.0).min(CONTROLS_CY);
     let right = r.x + r.w;
     let (prev, play, next) = (right - PREV_FROM_RIGHT, right - PLAY_FROM_RIGHT, right - NEXT_FROM_RIGHT);
     if let Some((a, k)) = glow {
@@ -291,10 +393,19 @@ pub fn app_name(app_id: &str) -> String {
     }
     let last = app_id.rsplit(['!', '\\', '/']).next().unwrap_or(app_id);
     let stem = last.strip_suffix(".exe").or_else(|| last.strip_suffix(".EXE")).unwrap_or(last);
-    let mut c = stem.chars();
+    let mut c = without_hash(stem).chars();
     match c.next() {
         Some(f) => f.to_uppercase().chain(c.flat_map(|ch| ch.to_lowercase())).collect(),
         None => String::new(),
+    }
+}
+
+/// "Browseros.4mmqqn3eoumodq4zvqbqxr6xmi" is "Browseros": the part after the
+/// dot is an id made up for the app, not a name.
+fn without_hash(s: &str) -> &str {
+    match s.rsplit_once('.') {
+        Some((head, tail)) if !head.is_empty() && tail.len() >= 12 && tail.chars().all(|c| c.is_ascii_alphanumeric()) && tail.chars().any(|c| c.is_ascii_digit()) => head,
+        _ => s,
     }
 }
 
@@ -314,6 +425,9 @@ pub struct MusicPanel {
     /// Recent tracks' lyrics (empty = looked up, none found).
     lyrics: VecDeque<(TrackKey, Vec<LyricLine>)>,
     lyrics_pending: Option<TrackKey>,
+    /// The lyric line last shown, for its track, and when the lines moved
+    /// on to it by one (0: it came by a jump, no sliding).
+    lyric_step: Option<(TrackKey, Option<usize>, u64)>,
     /// The last button pressed and when, for its fading glow.
     pressed: Option<(MusicAction, u64)>,
     /// The position last shown, for the track it belongs to.
@@ -339,6 +453,7 @@ impl MusicPanel {
             lyrics_on: false,
             lyrics: VecDeque::new(),
             lyrics_pending: None,
+            lyric_step: None,
             pressed: None,
             shown_pos: None,
             audio: None,
@@ -389,15 +504,36 @@ impl MusicPanel {
         fetch(ctx.tx.clone(), TrackQuery { key, album: s.album.clone(), duration_ms: s.duration_ms });
     }
 
-    /// The current and next lyric lines, when lyrics are on and known.
-    fn lyric_pair(&self, s: &MediaSnapshot, pos_ms: u64) -> Option<(String, String)> {
+    /// What the lyrics part shows at `pos_ms`; none while lyrics are off or
+    /// the track was never looked up (it has no title).
+    fn lyric_state(&self, key: &TrackKey, pos_ms: u64) -> Option<LyricState> {
         if !self.lyrics_on {
             return None;
         }
-        let lines = self.lines_for(&(s.title.clone(), s.artist.clone()))?;
-        let i = current_line(lines, pos_ms)?;
-        let next = lines.get(i + 1).map(|l| l.text.clone()).unwrap_or_default();
-        Some((lines[i].text.clone(), next))
+        match self.lines_for(key) {
+            Some(l) if l.is_empty() => Some(LyricState::Missing),
+            Some(l) => Some(LyricState::Lines(current_line(l, pos_ms))),
+            None if self.lyrics_pending.as_ref() == Some(key) => Some(LyricState::Looking),
+            None => None,
+        }
+    }
+
+    /// Notes the line now shown; returns how far the lines are still below
+    /// their place. Only moving on by one line slides, and only while
+    /// Windows animates; a seek or a new track jumps.
+    fn lyric_shift(&mut self, key: &TrackKey, at: Option<Option<usize>>, now: u64) -> f32 {
+        let Some(at) = at else {
+            self.lyric_step = None;
+            return 0.0;
+        };
+        let started = match &self.lyric_step {
+            Some((k, i, t)) if k == key && *i == at => *t,
+            Some((k, i, _)) if k == key && next_line(*i) == at => now,
+            _ => 0,
+        };
+        self.lyric_step = Some((key.clone(), at, started));
+        let age = now.saturating_sub(started);
+        if age < LYRIC_SLIDE_MS && crate::window::motion::enabled() { slide_offset(age) } else { 0.0 }
     }
 
     fn accent(&self, theme_accent: Rgba) -> Rgba {
@@ -447,25 +583,29 @@ impl MusicPanel {
     /// with the music (`phase`).
     fn draw_art(&self, p: &mut Painter, art: RectF, accent: Rgba, phase: Option<f32>) {
         let theme = p.theme.clone();
+        // Everything scales with the art, from its full size.
+        let k = art.w / ART;
+        let radius = ART_RADIUS * k;
         if phase.is_some() {
             p.glow(art.x + art.w / 2.0, art.y + art.h / 2.0, art.w * 0.9, Rgba(accent.0, accent.1, accent.2, GLOW_ALPHA));
         }
         match &self.art {
-            Some(bmp) => p.image(bmp, art, ART_RADIUS),
+            Some(bmp) => p.image(bmp, art, radius),
             _ => {
-                p.round_rect(art, ART_RADIUS, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14));
-                p.icon(GLYPH_MUSIC, art, 28.0, theme.subtext);
+                p.round_rect(art, radius, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14));
+                p.icon(GLYPH_MUSIC, art, 28.0 * k, theme.subtext);
             }
         }
         if phase.is_none() {
-            p.round_rect(art, ART_RADIUS, Rgba(0, 0, 0, PAUSED_SHADE));
+            p.round_rect(art, radius, Rgba(0, 0, 0, PAUSED_SHADE));
         }
-        let ring = RectF { x: art.x + art.w - 22.0, y: art.y + art.h - 22.0, w: 30.0, h: 30.0 };
-        p.round_rect(ring, 10.0, Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xFF));
+        let (size, out) = ((30.0 * k).round(), (8.0 * k).round());
+        let ring = RectF { x: art.x + art.w - size + out, y: art.y + art.h - size + out, w: size, h: size };
+        p.round_rect(ring, 10.0 * k, Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xFF));
         let badge = ring.inset(3.0);
-        p.round_rect(badge, 8.0, accent);
+        p.round_rect(badge, 8.0 * k, accent);
         let ink = ink_on(accent);
-        let (bar_w, gap, tall) = (2.6, 2.4, badge.h * 0.56);
+        let (bar_w, gap, tall) = ((2.6 * k).max(2.0), (2.4 * k).max(1.8), badge.h * if k < 1.0 { 0.66 } else { 0.56 });
         let x0 = badge.x + (badge.w - 3.0 * bar_w - 2.0 * gap) / 2.0;
         let bottom = badge.y + (badge.h + tall) / 2.0;
         for (i, h) in eq_bars(phase).into_iter().enumerate() {
@@ -498,18 +638,29 @@ impl Panel for MusicPanel {
         let key = (s.title.clone(), s.artist.clone());
         let last = self.shown_pos.as_ref().filter(|(k, _)| *k == key).map(|(_, p)| *p);
         let pos = steady_position(last, estimate_position(&s, now), s.playing);
-        let lyric = self.lyric_pair(&s, pos);
-        let note = lyric_note(self.lyrics_on, self.lines_for(&key));
-        self.shown_pos = Some((key, pos));
-        let block = ART + SEEK_GAP + 26.0 + if lyric.is_some() || note.is_some() { LYRIC_H } else { 0.0 };
-        let top = (area.y + (area.h - block) / 2.0).max(area.y).round();
-        let (art, text, ctl) = row_boxes(area, top);
+        self.shown_pos = Some((key.clone(), pos));
+        let lyric = self.lyric_state(&key, pos);
+        let at = match lyric {
+            Some(LyricState::Lines(at)) => Some(at),
+            _ => None,
+        };
+        let shift = self.lyric_shift(&key, at, now);
+        let lay = layout(area, lyric.is_some());
         let phase = s.playing.then(|| wave_phase(now));
+        if let Some(r) = lay.lyrics {
+            // A soft light of the art's colour behind the words.
+            p.glow(r.x + r.w / 2.0, r.y + r.h / 2.0, r.w * 0.45, Rgba(accent.0, accent.1, accent.2, LYRIC_GLOW));
+        }
+        let (art, text, ctl) = row_boxes(lay.head);
         self.draw_art(p, art, accent, phase);
-        draw_titles(p, text, &s, accent, s.playing);
+        draw_titles(p, text, &s);
         let glow = self.pressed.and_then(|(a, at)| press_glow(now.saturating_sub(at)).map(|k| (a, k)));
         draw_controls(p, ctl, s.playing, accent, glow, hits);
         self.draw_volume(p, ctl, accent, hits);
+        if let (Some(r), Some(state)) = (lay.lyrics, lyric) {
+            let lines = self.lines_for(&key).map_or(&[][..], Vec::as_slice);
+            draw_lyrics(p, r, state, lines, shift);
+        }
 
         let duration = s.duration_ms;
         let frac = match (self.drag, duration) {
@@ -517,28 +668,19 @@ impl Panel for MusicPanel {
             (None, 0) => 0.0,
             (None, d) => pos as f32 / d as f32,
         };
-        let seek_y = art.y + ART + SEEK_GAP;
-        draw_seek(p, RectF { x: area.x, y: seek_y, w: area.w, h: 0.0 }, frac, phase, accent);
+        // The times beside the line, as wide as the longest they get.
+        let mono = TextStyle { size: 12.0, weight: 600, color: theme.subtext, mono: true, ..TextStyle::default() };
+        let time_w = p.text_width(&format!("-{}", fmt_time(duration)), &mono).ceil();
+        let bar = RectF { x: area.x + time_w + TIME_GAP, y: lay.seek_y, w: (area.w - 2.0 * (time_w + TIME_GAP)).max(0.0), h: 0.0 };
+        draw_seek(p, bar, frac, phase, accent);
         if duration > 0 {
-            hits.push(HitRegion { rect: RectF { x: area.x, y: seek_y - 12.0, w: area.w, h: 24.0 }, action: Action::Music(MusicAction::Seek(0.0)), drag: true });
+            hits.push(HitRegion { rect: RectF { y: bar.y - 12.0, h: 24.0, ..bar }, action: Action::Music(MusicAction::Seek(0.0)), drag: true });
         }
         let shown_ms = (frac.clamp(0.0, 1.0) as f64 * duration as f64) as u64;
-        let times = RectF { x: area.x, y: seek_y + 9.0, w: area.w, h: 18.0 };
-        let mono = TextStyle { size: 12.5, weight: 600, color: theme.subtext, mono: true, ..TextStyle::default() };
+        let times = RectF { x: area.x, y: lay.seek_y - 9.0, w: area.w, h: 18.0 };
         p.text(&fmt_time(shown_ms), times, &mono);
         let rem = format!("-{}", fmt_time(left_ms(duration, shown_ms)));
         p.text(&rem, times, &TextStyle { align: Align::Right, ..mono });
-
-        if let Some((cur, next)) = lyric {
-            let y = times.y + 24.0;
-            let st = TextStyle { size: 14.0, weight: 700, color: theme.text, align: Align::Center, ..TextStyle::default() };
-            p.text(&cur, RectF { x: area.x, y, w: area.w, h: 20.0 }, &st);
-            let nx = TextStyle { size: 12.0, weight: 400, color: theme.subtext, ..st };
-            p.text(&next, RectF { x: area.x, y: y + 20.0, w: area.w, h: 18.0 }, &nx);
-        } else if let Some(n) = note {
-            let st = TextStyle { size: 12.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
-            p.text(tr(n), RectF { x: area.x, y: times.y + 32.0, w: area.w, h: 18.0 }, &st);
-        }
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
@@ -618,8 +760,10 @@ impl Panel for MusicPanel {
     }
 
     fn tick_ms(&self) -> Option<u32> {
-        let moving = self.snap.as_ref().is_some_and(|s| s.playing && s.duration_ms > 0);
-        let age = self.pressed.map(|(_, at)| now_ms().saturating_sub(at));
+        let now = now_ms();
+        let sliding = self.lyric_step.as_ref().is_some_and(|(_, _, t)| now.saturating_sub(*t) < LYRIC_SLIDE_MS);
+        let moving = sliding || self.snap.as_ref().is_some_and(|s| s.playing && s.duration_ms > 0);
+        let age = self.pressed.map(|(_, at)| now.saturating_sub(at));
         frame_interval(moving, age)
     }
 
@@ -637,13 +781,70 @@ mod tests {
     use super::*;
     use crate::ui::painter::shot;
 
+    fn key() -> TrackKey {
+        ("Evening over the hills".into(), "The Paper Lanterns".into())
+    }
+
     #[test]
-    fn no_lyrics_note_shows_only_after_a_lookup_found_none() {
-        let line = LyricLine { at_ms: 0, text: "la".into() };
-        assert_eq!(lyric_note(true, Some(&Vec::new())), Some(NO_LYRICS));
-        assert_eq!(lyric_note(true, Some(&vec![line])), None);
-        assert_eq!(lyric_note(true, None), None);
-        assert_eq!(lyric_note(false, Some(&Vec::new())), None);
+    fn the_lyrics_part_says_what_it_knows() {
+        let mut m = playing();
+        assert_eq!(m.lyric_state(&key(), 85_000), Some(LyricState::Lines(Some(1))));
+        assert_eq!(m.lyric_state(&key(), 1_000), Some(LyricState::Lines(None)));
+        let other: TrackKey = ("Another".into(), String::new());
+        assert_eq!(m.lyric_state(&other, 0), None);
+        m.lyrics_pending = Some(other.clone());
+        assert_eq!(m.lyric_state(&other, 0), Some(LyricState::Looking));
+        m.lyrics.push_back((other.clone(), Vec::new()));
+        assert_eq!(m.lyric_state(&other, 0), Some(LyricState::Missing));
+        m.lyrics_on = false;
+        assert_eq!(m.lyric_state(&key(), 85_000), None);
+    }
+
+    #[test]
+    fn the_intro_and_empty_lines_show_a_note() {
+        let lines = vec![LyricLine { at_ms: 0, text: "  ".into() }, LyricLine { at_ms: 9, text: "la".into() }];
+        assert_eq!((lyric_at(&lines, -1), lyric_at(&lines, 0), lyric_at(&lines, 1)), (Some(NOTE), Some(NOTE), Some("la")));
+        assert_eq!((lyric_at(&lines, -2), lyric_at(&lines, 2)), (None, None));
+    }
+
+    #[test]
+    fn lines_slide_up_only_when_moving_on_by_one() {
+        let mut m = playing();
+        assert_eq!(m.lyric_shift(&key(), Some(Some(3)), 10_000), 0.0);
+        // The next line: it starts a line low and settles.
+        m.lyric_shift(&key(), Some(Some(4)), 20_000);
+        assert_eq!(m.lyric_step.as_ref().map(|s| s.2), Some(20_000));
+        // A seek further on jumps.
+        m.lyric_shift(&key(), Some(Some(9)), 21_000);
+        assert_eq!(m.lyric_step.as_ref().map(|s| s.2), Some(0));
+        // So does another track, even at its next line.
+        m.lyric_shift(&("x".into(), "y".into()), Some(Some(10)), 22_000);
+        assert_eq!(m.lyric_step.as_ref().map(|s| s.2), Some(0));
+        assert_eq!(slide_offset(0), LYRIC_PITCH);
+        assert!(slide_offset(LYRIC_SLIDE_MS / 2) < LYRIC_PITCH / 2.0);
+        assert_eq!(slide_offset(LYRIC_SLIDE_MS), 0.0);
+    }
+
+    #[test]
+    fn the_lyrics_fit_between_the_head_and_the_seek_line() {
+        for w in [464.0, 504.0, 760.0] {
+            let area = RectF { x: 16.0, y: 46.0, w, h: 202.0 };
+            let l = layout(area, true);
+            let words = l.lyrics.unwrap();
+            assert!(words.y >= l.head.y + l.head.h && words.y + words.h + 8.0 <= l.seek_y, "{w}");
+            // The line being sung and both neighbours.
+            assert!(words.h >= 2.0 * LYRIC_PITCH + 20.0, "{w}");
+            assert!(l.seek_y + 9.0 <= area.y + area.h);
+            let plain = layout(area, false);
+            assert!(plain.lyrics.is_none() && plain.head.h == ART && plain.seek_y + 9.0 <= area.y + area.h);
+        }
+    }
+
+    #[test]
+    fn the_line_under_the_title_leaves_out_what_is_missing() {
+        assert_eq!(meta_line("Band", "Spotify", false), "Band  ·  Spotify");
+        assert_eq!(meta_line("", "Chrome", true), "Chrome  ·  Paused");
+        assert_eq!(meta_line("", "", false), "");
     }
 
     #[test]
@@ -696,6 +897,8 @@ mod tests {
         assert_eq!(app_name("308046B0AF4A39CB"), "Firefox");
         assert_eq!(app_name("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
         assert_eq!(app_name("vlc.exe"), "Vlc");
+        assert_eq!(app_name("Browseros.4mmqqn3eoumodq4zvqbqxr6xmi"), "Browseros");
+        assert_eq!(app_name("Some.Player"), "Some.player");
     }
 
     fn playing() -> MusicPanel {
@@ -717,7 +920,15 @@ mod tests {
         m.volume = Some((0.62, false));
         m.lyrics_on = true;
         let line = |at_ms, text: &str| LyricLine { at_ms, text: text.into() };
-        m.lyrics.push_back((("Evening over the hills".into(), "The Paper Lanterns".into()), vec![line(80_000, "And the lights come on below"), line(88_000, "One by one by one")]));
+        m.lyrics.push_back((
+            ("Evening over the hills".into(), "The Paper Lanterns".into()),
+            vec![
+                line(70_000, "Down the road the river bends"),
+                line(80_000, "And the lights come on below"),
+                line(88_000, "One by one by one"),
+                line(95_000, "Till the valley is aglow"),
+            ],
+        ));
         m
     }
 
@@ -733,12 +944,15 @@ mod tests {
 
     #[test]
     fn the_title_ends_well_before_the_buttons_at_any_width() {
-        for w in [488.0, 504.0, 640.0, 760.0] {
-            let area = RectF { x: 16.0, y: 46.0, w, h: 200.0 };
-            let (art, text, ctl) = row_boxes(area, 60.0);
-            let first_button = ctl.x + ctl.w - PREV_FROM_RIGHT - BUTTON_R;
-            assert!(text.x + text.w + TEXT_GAP <= first_button, "{w}");
-            assert!(text.x >= art.x + art.w + 16.0 && ctl.x + ctl.w <= area.x + area.w, "{w}");
+        for w in [464.0, 504.0, 640.0, 760.0] {
+            for h in [ART_SMALL, ART] {
+                let head = RectF { x: 16.0, y: 60.0, w, h };
+                let (art, text, ctl) = row_boxes(head);
+                let first_button = ctl.x + ctl.w - PREV_FROM_RIGHT - BUTTON_R;
+                assert!(text.x + text.w + TEXT_GAP <= first_button, "{w}");
+                assert!(text.x >= art.x + art.w + 16.0 && ctl.x + ctl.w <= head.x + head.w, "{w}");
+                assert!(text.w >= 120.0, "{w}");
+            }
         }
     }
 
@@ -768,6 +982,23 @@ mod tests {
             s.app_id = "Spotify.exe".into();
         }
         shot::tab_as("tab-music-paused", PanelId::Music, |p, area, hits| {
+            m.art = Some(shot::landscape(p, 320, 320, 0));
+            m.draw(p, area, hits);
+        });
+    }
+
+    #[test]
+    #[ignore = "a picture to look at"]
+    fn picture_music_long_lyric_and_looking() {
+        let mut m = playing();
+        m.lyrics[0].1[1].text = "And the lights come on below, all along the river, all the way down to the sea".into();
+        shot::tab_as("tab-music-long-lyric", PanelId::Music, |p, area, hits| {
+            m.art = Some(shot::landscape(p, 320, 320, 0));
+            m.draw(p, area, hits);
+        });
+        m.lyrics.clear();
+        m.lyrics_pending = Some(key());
+        shot::tab_as("tab-music-looking", PanelId::Music, |p, area, hits| {
             m.art = Some(shot::landscape(p, 320, 320, 0));
             m.draw(p, area, hits);
         });

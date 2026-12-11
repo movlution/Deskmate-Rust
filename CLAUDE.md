@@ -6,6 +6,8 @@ Windows 11. One Rust program of about 2 MB, no framework, no web view. The
 and what to watch out for. Keep it true: when you change something described
 here, change it here too.
 
+@./AGENTS.md
+
 ## Commands
 
 ```powershell

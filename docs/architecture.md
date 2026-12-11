@@ -1,0 +1,69 @@
+# Deskmate-Rust architecture
+
+Deskmate-Rust is a single native Windows executable. Module boundaries enforce
+ownership without adding processes, frameworks, or a separate crate per feature.
+
+## Ownership and dependencies
+
+| Area | Owns | Must not own |
+| --- | --- | --- |
+| `main.rs`, `app.rs`, `events.rs` | Startup, lifecycle, composition and message routing | New feature-specific rules and storage formats |
+| Feature modules, e.g. `notifications/`, `controls/`, `search/` | Feature state, actions and policy; workers owned by the feature | Other features' private state |
+| `taskbar/` and panel views | Dock and notch interactions, layout and view state | General-purpose Windows integrations for other features |
+| `ui/`, `render/` | Geometry and drawing, UI-thread graphics resources | Background I/O or feature decisions |
+| `platform/shell/` | Windows Shell identity validation, lookup, icon/thumbnail pixels and Explorer navigation | Feature state, GPU textures or window orchestration |
+| `config/`, `kept.rs`, `settings/` | Config schema, persistence, and the Settings UI, respectively | Unrelated feature policy |
+| `setup/`, `update/` | Installation, package identity, and update mechanics | Application feature behavior |
+
+When extending a feature, use the narrowest existing seam:
+
+- **State and policy:** prefer plain Rust values and pure decisions for
+  ordering, selection, hit regions and transitions. Views consume those
+  decisions and emit typed actions; drawing does not own domain state.
+- **Adapters:** wrap Win32/COM in small functions; validate handles and input
+  at the boundary. Track ownership of registrations and native resources.
+  Document the thread or apartment requirement where callers need it.
+- **Workers:** do slow operations off the UI thread. Keep queues bounded, or
+  coalesce/deduplicate work by request key. Stop work when its owner closes
+  when feasible; otherwise drop late results before applying them. Send plain
+  data back via typed events and create graphics resources on the UI thread.
+- **Sharing:** share the capability, not the feature. For example, Shell
+  returns BGRA pixels, `render::image` uploads them, and the dock keeps its own
+  icon cache. A new consumer of Shell pixels does not import `taskbar::icons`.
+- **Compatibility:** keep settings keys, defaults, saved data and command-line
+  behavior stable. For Windows taskbar replacement, preserve the recovery
+  marker, shutdown ordering, and watchdog behavior documented in CLAUDE.md.
+
+The initial dependency guard, `platform::tests::shell_adapter_does_not_depend_on_ui_or_features`,
+checks direct crate paths in the Shell adapter. It is a smoke test of that seam,
+not a whole-crate dependency analyzer.
+
+## Checks before delivery
+
+- Add or update a test for a changed decision or a reported regression.
+- Run `cargo test --locked --offline --quiet` and
+  `cargo test --locked --offline --quiet --features store --target-dir target/store`
+  on the project's Windows environment when dependencies are cached. Follow
+  CLAUDE.md for the build location and toolchain.
+- For a Shell or UI change, verify the appropriate Windows entry point: e.g.
+  the Shell adapter integration test for actual icon retrieval, or the installed
+  dock/notch for input, focus and animation. A fixture render is not a desktop
+  interaction test. Record which checks used fixtures and which were live.
+- If a boundary or compatibility behavior intentionally changes, record why,
+  the affected consumers, and any migration or recovery plan.
+
+## Current refactoring priorities
+
+1. **Shell dependency direction:** icons, thumbnail pixels, app identity
+   validation, and Explorer navigation now live outside dock and search.
+   The existing Search worker is still shared with Start and Notifications;
+   only split the worker protocol when these consumers need different lifecycles.
+2. **Island orchestration:** `app.rs` still combines startup, rendering,
+   input routing and tab-transition policy. Extract one tested state machine
+   at a time, starting with tab transitions; leave message wiring in the host.
+3. **Dock behavior:** `taskbar/buttons.rs` still handles input, activation,
+   and flyout orchestration. Separate by responsibility as those areas change.
+   Lock down focus and close-to-tray behavior before moving native handlers.
+
+Prefer a small, verified migration over a rewrite. The current code has legacy
+cross-feature links; do not expand them merely to avoid touching an interface.

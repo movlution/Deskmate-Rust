@@ -1,0 +1,3 @@
+# Deskmate-Rust
+
+@./AGENTS.md

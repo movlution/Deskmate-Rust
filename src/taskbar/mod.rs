@@ -17,6 +17,7 @@ pub mod badges;
 pub mod bar;
 mod app_menu;
 mod buttons;
+mod card;
 pub mod cal_flyout;
 pub mod clock;
 mod drag;
@@ -310,6 +311,7 @@ struct Host {
     /// The bar (raw HWND) the shell hook reports to.
     watching: Option<isize>,
     icons: icons::IconCache,
+    card: card::Feedback,
     flyout: Option<buttons::OpenFlyout>,
     /// The last flyout to close, and when (ms since boot).
     last_close: Option<(flyout::FlyoutKind, u64)>,
@@ -610,6 +612,7 @@ impl Host {
             front: None,
             watching: None,
             icons: icons::IconCache::default(),
+            card: card::Feedback::default(),
             flyout: None,
             last_close: None,
             fading: Vec::new(),
@@ -1108,6 +1111,7 @@ impl Host {
     }
 
     fn on_displays_changed(&mut self) {
+        self.cancel_card();
         self.cancel_pending_start();
         let all = monitors::enumerate();
         let wanted = geometry::wanted_monitors(&all, self.cfg.monitors);
@@ -1436,6 +1440,7 @@ impl Host {
             WM_SETTINGCHANGE => {
                 self.motion = crate::window::motion::enabled();
                 if !self.motion {
+                    self.cancel_card();
                     for bar in &mut self.bars {
                         unsafe { let _ = KillTimer(Some(bar.hwnd), TIMER_LENS); }
                         bar.lens = lens::Lens::default();
@@ -1445,6 +1450,7 @@ impl Host {
             }
             WM_TIMER if wp.0 == peekbar::TIMER_PEEK => self.on_peek_timer(i),
             WM_TIMER if wp.0 == peekbar::TIMER_AIM => self.on_aim_timer(i),
+            WM_TIMER if wp.0 == card::TIMER => self.card_tick(hwnd),
             WM_TIMER if wp.0 == TIMER_LENS => self.on_lens_timer(i),
             WM_APP_NUMBER => self.on_number(wp.0, lp.0 != 0),
             WM_APP_START => self.on_start_key(wp.0, lp.0 as usize),

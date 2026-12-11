@@ -1,0 +1,548 @@
+//! Click-through dock feedback. Window outlines follow confirmed native state only.
+
+use std::sync::Once;
+use windows::Foundation::{TimeSpan, Numerics::{Vector2, Vector3}};
+use windows::UI::{Color, Composition::{CompositionColorBrush, CompositionRoundedRectangleGeometry, ContainerVisual, ShapeVisual, Desktop::DesktopWindowTarget}};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_TRANSITIONS_FORCEDISABLED};
+use windows::Win32::System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount64, WinRT::Composition::ICompositorDesktopInterop};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, HSTRING, Interface, Result, w};
+
+mod deck;
+
+use super::{Host, bar::BarHit, geometry::Side, tasks::Group, winwatch};
+use crate::{config::Rgba, layout::RectI, render::device::RenderDevice};
+
+pub(super) const TIMER: usize = 17;
+const WAIT_MS: u64 = 2_000;
+const LAUNCH_MS: u64 = 5_000;
+const CLOSE_MS: u64 = 1_350;
+const OPEN_MS: u32 = 320;
+const CLOSE_MOTION_MS: u32 = 280;
+const WINDOW_INK: Color = Color { A: 230, R: 79, G: 80, B: 83 };
+const HINT_MS: u32 = 850;
+const CLASS: windows::core::PCWSTR = w!("DeskmateDockCard");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Action {
+    Launch, Focus(isize), Minimize(isize), Close,
+}
+
+#[derive(Default)]
+pub(super) struct Feedback {
+    outline: Option<Outline>,
+    deck: Option<deck::Deck>,
+    pending: Option<Request>,
+}
+
+struct Request {
+    action: Action,
+    anchor: RectI,
+    bar: HWND,
+    key: String,
+    previous: Vec<isize>,
+    previous_front: Option<isize>,
+    closing: Vec<isize>,
+    frame: Option<RectI>,
+    cutoff: u64,
+}
+
+enum Resolution {
+    Waiting,
+    Confirmed(Option<RectI>, bool),
+    Unconfirmed,
+}
+
+impl Host {
+    pub(super) fn start_card(&mut self, bar: usize, group: &Group, action: Action, closing: Vec<isize>) {
+        self.cancel_card();
+        let Some(b) = self.bars.get(bar) else { return };
+        let Some(index) = self.bar_groups(bar).iter().position(|g| g.key == group.key) else { return };
+        let Some(anchor) = b.part_on_screen(BarHit::Task(index)).or_else(|| b.part_on_screen(BarHit::More)) else { return };
+        let frame = match action {
+            Action::Minimize(h) => frame_of(h),
+            Action::Close => closing.iter().find_map(|h| frame_of(*h)),
+            _ => None,
+        };
+        let now = unsafe { GetTickCount64() };
+        let hwnd = b.hwnd;
+        let request = Request {
+            action, anchor, bar: hwnd, key: group.key.clone(), previous: group.windows.clone(), closing, frame,
+            previous_front: winwatch::foreground(),
+            cutoff: now + match action { Action::Close => CLOSE_MS, Action::Launch => LAUNCH_MS, _ => WAIT_MS },
+        };
+        if self.motion && matches!(action, Action::Launch | Action::Focus(_)) {
+            self.play_deck(bar, anchor, true);
+        }
+        self.play_card(anchor, anchor, bar, true, Cue::Pending);
+        if unsafe { SetTimer(Some(hwnd), TIMER, 40, None) } != 0 {
+            self.card.pending = Some(request);
+        }
+    }
+
+    pub(super) fn close_pending(&self, windows: &[isize]) -> bool {
+        self.card.pending.as_ref().is_some_and(|p| p.action == Action::Close && windows.iter().any(|h| p.closing.contains(h)))
+    }
+
+    pub(super) fn cancel_card(&mut self) {
+        if let Some(p) = self.card.pending.take() {
+            unsafe { let _ = KillTimer(Some(p.bar), TIMER); }
+        }
+        if let Some(outline) = &self.card.outline {
+            outline.hide();
+        }
+        if let Some(deck) = &self.card.deck {
+            deck.hide();
+        }
+    }
+
+    pub(super) fn card_tick(&mut self, hwnd: HWND) {
+        let Some(p) = self.card.pending.as_ref().filter(|p| p.bar == hwnd) else {
+            unsafe { let _ = KillTimer(Some(hwnd), TIMER); }
+            return;
+        };
+        let front = winwatch::foreground();
+        let result = match p.action {
+            Action::Focus(h) if front.is_some_and(|f| f == h || owned_by(f, h)) && !winwatch::is_minimized(h) => Resolution::Confirmed(frame_of(h), true),
+            Action::Minimize(h) if winwatch::is_minimized(h) => Resolution::Confirmed(p.frame, false),
+            Action::Close if !p.closing.is_empty() && p.closing.iter().all(|h| !visible(*h)) => Resolution::Confirmed(p.frame, false),
+            Action::Launch => {
+                let group = self.tasks.groups().iter().find(|g| g.key == p.key);
+                match group.and_then(|g| g.windows.iter().copied().find(|h| (Some(*h) == front && front != p.previous_front) || !p.previous.contains(h))) {
+                    Some(h) => Resolution::Confirmed(frame_of(h), true),
+                    None => Resolution::Waiting,
+                }
+            }
+            _ => Resolution::Waiting,
+        };
+        let result = if matches!(result, Resolution::Waiting) && unsafe { GetTickCount64() } >= p.cutoff { Resolution::Unconfirmed } else { result };
+        if matches!(result, Resolution::Waiting) { return; }
+        let p = self.card.pending.take().unwrap();
+        unsafe { let _ = KillTimer(Some(hwnd), TIMER); }
+        let Some(bar) = self.bar_index(hwnd) else { return };
+        if self.motion && matches!(result, Resolution::Confirmed(_, false)) {
+            self.play_deck(bar, p.anchor, false);
+        }
+        match result {
+            Resolution::Confirmed(Some(frame), opening) if self.motion => self.play_card(frame, p.anchor, bar, opening, Cue::Window),
+            Resolution::Confirmed(_, opening) => self.play_card(p.anchor, p.anchor, bar, opening, Cue::Confirmed),
+            Resolution::Unconfirmed => self.play_card(p.anchor, p.anchor, bar, false, Cue::Unconfirmed),
+            Resolution::Waiting => {}
+        }
+    }
+
+    fn play_deck(&mut self, bar: usize, anchor: RectI, opening: bool) {
+        if self.card.deck.is_none() {
+            match deck::Deck::new(&self.dev) {
+                Ok(deck) => self.card.deck = Some(deck),
+                Err(e) => { crate::log::debug(&format!("dock deck creation failed: {e}")); return; }
+            }
+        }
+        let b = &self.bars[bar];
+        if let Some(deck) = &mut self.card.deck
+            && let Err(e) = deck.play(&self.dev, &self.text, &self.theme, anchor, b.monitor.rect, b.monitor.scale, b.side, opening)
+        {
+            crate::log::debug(&format!("dock deck rendering failed: {e}"));
+        }
+    }
+
+    fn play_card(&mut self, frame: RectI, anchor: RectI, bar: usize, opening: bool, cue: Cue) {
+        let b = &self.bars[bar];
+        if !allows_cue(b.hiding.place() == super::hide::Place::Out, cue) { return; }
+        if self.card.outline.is_none() {
+            match Outline::new(&self.dev) {
+                Ok(outline) => self.card.outline = Some(outline),
+                Err(e) => { crate::log::debug(&format!("dock card creation failed: {e}")); return; }
+            }
+        }
+        let monitor = if cue == Cue::Window {
+            let center = ((frame.left + frame.right) / 2, (frame.top + frame.bottom) / 2);
+            self.bars.iter().map(|bar| &bar.monitor).find(|mon| mon.rect.contains(center.0, center.1)).unwrap_or(&b.monitor)
+        } else {
+            &b.monitor
+        };
+        let (frame, monitor, cue) = if cue == Cue::Window {
+            let clipped = viewport(frame, monitor.rect, monitor.scale);
+            if clipped.width() <= 0 || clipped.height() <= 0 { (anchor, &b.monitor, Cue::Confirmed) } else { (frame, monitor, cue) }
+        } else {
+            (frame, monitor, cue)
+        };
+        if let Some(card) = &mut self.card.outline {
+            if let Err(e) = card.play(&self.dev, frame, anchor, monitor.rect, monitor.scale, self.theme.accent, opening, cue) {
+                crate::log::debug(&format!("dock card rendering failed: {e}"));
+            }
+        }
+    }
+
+    pub(super) fn focus_with_card(&mut self, h: isize) {
+        self.card_for_window(h, Action::Focus(h), Vec::new());
+        winwatch::activate(h);
+    }
+
+    pub(super) fn minimize_with_card(&mut self, h: isize) {
+        self.card_for_window(h, Action::Minimize(h), Vec::new());
+        winwatch::minimize(h);
+    }
+
+    pub(super) fn card_for_window(&mut self, h: isize, action: Action, closing: Vec<isize>) {
+        let Some(group) = self.tasks.group_of(h).map(|i| self.tasks.groups()[i].clone()) else { return };
+        let bar = self.bars.iter().enumerate().find(|(i, b)| {
+            b.hiding.place() == super::hide::Place::Out && self.bar_groups(*i).iter().any(|g| g.key == group.key)
+        }).map(|(i, _)| i);
+        if let Some(i) = bar {
+            self.start_card(i, &group, action, closing);
+        }
+    }
+}
+
+fn visible(h: isize) -> bool {
+    unsafe { IsWindowVisible(HWND(h as *mut _)).as_bool() }
+}
+
+fn owned_by(foreground: isize, owner: isize) -> bool {
+    unsafe { GetAncestor(HWND(foreground as *mut _), GA_ROOTOWNER).0 as isize == owner }
+}
+
+fn frame_of(h: isize) -> Option<RectI> {
+    if !visible(h) || winwatch::is_minimized(h) { return None; }
+    let mut r = RECT::default();
+    unsafe {
+        DwmGetWindowAttribute(HWND(h as *mut _), DWMWA_EXTENDED_FRAME_BOUNDS, (&mut r as *mut RECT).cast(), size_of::<RECT>() as u32).ok()?;
+    }
+    let r = RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    (r.width() >= 48 && r.height() >= 48).then_some(r)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cue { Pending, Confirmed, Unconfirmed, Window }
+
+fn allows_cue(dock_visible: bool, cue: Cue) -> bool {
+    dock_visible || cue == Cue::Window
+}
+
+struct Outline {
+    hwnd: HWND,
+    _target: DesktopWindowTarget,
+    root: ContainerVisual,
+    frame: ShapeVisual,
+    geometry: CompositionRoundedRectangleGeometry,
+    color: CompositionColorBrush,
+    corners: ShapeVisual,
+    segments: Vec<CompositionRoundedRectangleGeometry>,
+    cross: ShapeVisual,
+    timer: usize,
+}
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_TIMER => unsafe {
+            if wp.0 == GetWindowLongPtrW(hwnd, GWLP_USERDATA) as usize {
+                let _ = KillTimer(Some(hwnd), wp.0);
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+            LRESULT(0)
+        },
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
+fn make_overlay(dev: &RenderDevice) -> Result<(HWND, DesktopWindowTarget, ContainerVisual)> {
+        static CLASS_ONCE: Once = Once::new();
+        let instance = unsafe { GetModuleHandleW(None)? };
+        CLASS_ONCE.call_once(|| unsafe {
+            RegisterClassExW(&WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(wndproc), hInstance: instance.into(),
+                lpszClassName: CLASS, ..Default::default() });
+        });
+        let hwnd = unsafe {
+            CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP,
+                CLASS, w!("Deskmate dock card"), WS_POPUP, 0, 0, 1, 1, None, None, Some(instance.into()), None)?
+        };
+        let built = (|| {
+            unsafe {
+                SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA)?;
+                let on = BOOL(1);
+                let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
+            }
+            let c = &dev.compositor;
+            let interop: ICompositorDesktopInterop = c.cast()?;
+            let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
+            let root = c.CreateContainerVisual()?;
+            target.SetRoot(&root)?;
+            Ok((hwnd, target, root))
+        })();
+        if built.is_err() { unsafe { let _ = DestroyWindow(hwnd); } }
+        built
+}
+
+impl Outline {
+    fn new(dev: &RenderDevice) -> Result<Self> {
+        let (hwnd, target, root) = make_overlay(dev)?;
+        let c = &dev.compositor;
+        let built = (|| {
+            let frame = c.CreateShapeVisual()?;
+            let geometry = c.CreateRoundedRectangleGeometry()?;
+            let stroke = c.CreateSpriteShapeWithGeometry(&geometry)?;
+            let color = c.CreateColorBrush()?;
+            stroke.SetStrokeBrush(&color)?;
+            stroke.SetStrokeThickness(3.0)?;
+            frame.Shapes()?.Append(&stroke)?;
+            root.Children()?.InsertAtTop(&frame)?;
+
+            let corners = c.CreateShapeVisual()?;
+            let ink = c.CreateColorBrushWithColor(WINDOW_INK)?;
+            let mut segments = Vec::with_capacity(8);
+            for _ in 0..8 {
+                let segment = c.CreateRoundedRectangleGeometry()?;
+                let shape = c.CreateSpriteShapeWithGeometry(&segment)?;
+                shape.SetFillBrush(&ink)?;
+                corners.Shapes()?.Append(&shape)?;
+                segments.push(segment);
+            }
+            root.Children()?.InsertAtTop(&corners)?;
+
+            let cross = c.CreateShapeVisual()?;
+            let error_brush = c.CreateColorBrushWithColor(Color { A: 255, R: 255, G: 120, B: 122 })?;
+            for angle in [-45.0, 45.0] {
+                let line = c.CreateRoundedRectangleGeometry()?;
+                line.SetSize(Vector2 { x: 14.0, y: 2.5 })?;
+                line.SetOffset(Vector2 { x: 2.0, y: 8.0 })?;
+                line.SetCornerRadius(Vector2 { x: 1.0, y: 1.0 })?;
+                let shape = c.CreateSpriteShapeWithGeometry(&line)?;
+                shape.SetFillBrush(&error_brush)?;
+                shape.SetCenterPoint(Vector2 { x: 9.0, y: 9.0 })?;
+                shape.SetRotationAngleInDegrees(angle)?;
+                cross.Shapes()?.Append(&shape)?;
+            }
+            root.Children()?.InsertAtTop(&cross)?;
+            Ok(Self { hwnd, _target: target, root, frame, geometry, color, corners, segments, cross, timer: 0 })
+        })();
+        if built.is_err() { unsafe { let _ = DestroyWindow(hwnd); } }
+        built
+    }
+
+    fn hide(&self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), self.timer);
+            let _ = SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn play(&mut self, dev: &RenderDevice, frame: RectI, anchor: RectI, mon: RectI, dpi: f32, ink: Rgba, opening: bool, cue: Cue) -> Result<()> {
+        self.hide();
+        let bounds = viewport(frame, mon, dpi);
+        if bounds.width() <= 0 || bounds.height() <= 0 { return Ok(()); }
+        let size = Vector2 { x: bounds.width() as f32, y: bounds.height() as f32 };
+        self.root.SetSize(size)?;
+        self.frame.SetSize(size)?;
+        self.cross.SetSize(size)?;
+        let w0 = frame.width() as f32;
+        let h0 = frame.height() as f32;
+        let origin = Vector3 { x: (frame.left - bounds.left) as f32, y: (frame.top - bounds.top) as f32, z: 0.0 };
+        self.frame.SetOpacity(match cue { Cue::Window => 0.0, Cue::Pending => 0.70, _ => 1.0 })?;
+        self.frame.SetOffset(origin)?;
+        self.geometry.SetOffset(Vector2 { x: 2.0 * dpi, y: 2.0 * dpi })?;
+        self.geometry.SetSize(Vector2 { x: (w0 - 4.0 * dpi).max(1.0), y: (h0 - 4.0 * dpi).max(1.0) })?;
+        let radius = 9.0 * dpi;
+        self.geometry.SetCornerRadius(Vector2 { x: radius, y: radius })?;
+        let Rgba(r, g, b, _) = ink;
+        let color = if cue == Cue::Unconfirmed { Color { A: 255, R: 255, G: 120, B: 122 } } else { Color { A: 255, R: r, G: g, B: b } };
+        self.color.SetColor(color)?;
+        self.cross.SetOpacity(if cue == Cue::Unconfirmed { 1.0 } else { 0.0 })?;
+        self.cross.SetOffset(Vector3 { x: origin.x + w0 - 17.0, y: origin.y, z: 0.0 })?;
+        let ms = match cue { Cue::Window if opening => OPEN_MS, Cue::Window => CLOSE_MOTION_MS, Cue::Pending => LAUNCH_MS as u32, Cue::Unconfirmed => HINT_MS, Cue::Confirmed => 180 };
+        let opacity = HSTRING::from("Opacity");
+        let scale_key = HSTRING::from("Scale");
+        let offset = HSTRING::from("Offset");
+        for property in [&opacity, &scale_key, &offset] {
+            self.corners.StopAnimation(property)?;
+        }
+        self.corners.SetOpacity(0.0)?;
+        if cue == Cue::Window {
+            self.corners.SetSize(size)?;
+            self.corners.SetCenterPoint(Vector3 { x: w0 / 2.0, y: h0 / 2.0, z: 0.0 })?;
+            let width = 3.0 * dpi;
+            let leg = (26.0 * dpi).min(w0.min(h0) * 0.24);
+            let inset = 3.0 * dpi;
+            let radius = width * 0.5;
+            for (i, pair) in self.segments.chunks_exact(2).enumerate() {
+                let right = i % 2 != 0;
+                let bottom = i >= 2;
+                let x = if right { w0 - inset - width } else { inset };
+                let y = if bottom { h0 - inset - width } else { inset };
+                for (segment, position, size) in [
+                    (&pair[0], Vector2 { x: if right { x + width - leg } else { x }, y }, Vector2 { x: leg, y: width }),
+                    (&pair[1], Vector2 { x, y: if bottom { y + width - leg } else { y } }, Vector2 { x: width, y: leg }),
+                ] {
+                    segment.SetOffset(position)?;
+                    segment.SetSize(size)?;
+                    segment.SetCornerRadius(Vector2 { x: radius, y: radius })?;
+                }
+            }
+            let c = &dev.compositor;
+            let dur = TimeSpan { duration: i64::from(ms) * 10_000 };
+            let ease = c.CreateCubicBezierEasingFunction(Vector2 { x: 0.38, y: 0.0 }, Vector2 { x: 0.24, y: 1.0 })?;
+            let fade = c.CreateScalarKeyFrameAnimation()?;
+            fade.SetDuration(dur)?;
+            fade.InsertKeyFrame(0.0, 0.0)?;
+            fade.InsertKeyFrameWithEasingFunction(0.32, 0.94, &ease)?;
+            fade.InsertKeyFrameWithEasingFunction(1.0, 0.0, &ease)?;
+
+            let scale = c.CreateVector3KeyFrameAnimation()?;
+            scale.SetDuration(dur)?;
+            let pose = |s| Vector3 { x: s, y: s, z: 1.0 };
+            let (from, to) = if opening { (0.94, 1.0) } else { (1.0, 0.92) };
+            scale.InsertKeyFrame(0.0, pose(from))?;
+            scale.InsertKeyFrameWithEasingFunction(1.0, pose(to), &ease)?;
+
+            let slide = c.CreateVector3KeyFrameAnimation()?;
+            slide.SetDuration(dur)?;
+            let target = shift_toward(frame, anchor, dpi);
+            let displaced = Vector3 { x: origin.x + target.0, y: origin.y + target.1, z: 0.0 };
+            let (from, to) = if opening { (displaced, origin) } else { (origin, displaced) };
+            slide.InsertKeyFrame(0.0, from)?;
+            slide.InsertKeyFrameWithEasingFunction(1.0, to, &ease)?;
+            self.corners.StartAnimation(&opacity, &fade)?;
+            self.corners.StartAnimation(&scale_key, &scale)?;
+            self.corners.StartAnimation(&offset, &slide)?;
+        }
+        unsafe {
+            self.timer = self.timer.wrapping_add(1).max(1);
+            if SetTimer(Some(self.hwnd), self.timer, ms + 20, None) != 0 {
+                let _ = SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, self.timer as isize);
+                SetWindowPos(self.hwnd, Some(HWND_TOPMOST), bounds.left, bounds.top, bounds.width(), bounds.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Outline {
+    fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.hwnd); } }
+}
+
+fn viewport(frame: RectI, mon: RectI, dpi: f32) -> RectI {
+    let pad = (36.0 * dpi).ceil() as i32;
+    RectI { left: (frame.left - pad).max(mon.left), top: (frame.top - pad).max(mon.top),
+        right: (frame.right + pad).min(mon.right), bottom: (frame.bottom + pad).min(mon.bottom) }
+}
+
+fn shift_toward(frame: RectI, anchor: RectI, dpi: f32) -> (f32, f32) {
+    let delta = |a, b, c, d| ((a - c) + (b - d)) as f32 * 0.14;
+    let limit = 28.0 * dpi;
+    (delta(anchor.left, anchor.right, frame.left, frame.right).clamp(-limit, limit),
+     delta(anchor.top, anchor.bottom, frame.top, frame.bottom).clamp(-limit, limit))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+
+    #[test]
+    #[ignore = "draws a non-activating card over its own test-only surface"]
+    fn live_card_renders_and_cleans_up() {
+        use crate::config::{Backdrop, Theme};
+        use crate::taskbar::{flyout::{Flyout, FlyoutKind}, geometry::Side};
+        use crate::ui::painter::TextCache;
+        use std::time::{Duration, Instant};
+
+        let _queue = crate::ui_thread().unwrap();
+        let dev = RenderDevice::new().unwrap();
+        let monitor = crate::monitors::cursor_monitor().unwrap();
+        let x = (monitor.rect.left + monitor.rect.right) / 2;
+        let y = (monitor.rect.top + monitor.rect.bottom) / 2;
+        let anchor = RectI { left: x, top: y, right: x + 32, bottom: y + 24 };
+        let theme = Theme { backdrop: Backdrop::Solid, tint: Rgba(22, 25, 31, 255), ..Theme::default() };
+        let background = Flyout::open(&dev, &theme, FlyoutKind::QuickSettings, anchor, &monitor, Side::Bottom, (520.0, 300.0)).unwrap();
+        background.draw(&dev, &TextCache::default(), &theme, |_| {}).unwrap();
+        unsafe { SetWindowPos(background.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE).unwrap(); }
+        let mut raw = RECT::default();
+        unsafe { GetWindowRect(background.hwnd, &mut raw).unwrap(); }
+        let owned = RectI { left: raw.left + 22, top: raw.top + 22, right: raw.right - 22, bottom: raw.bottom - 22 };
+        let bracket = RectI { left: owned.left + 70, top: owned.top + 46, right: owned.right - 70, bottom: owned.bottom - 46 };
+        let pump = |ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < end {
+                unsafe {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&msg);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        pump(500);
+        let before = crate::tools::capture::grab(owned).unwrap().px;
+        println!("Windows client animations enabled: {}", crate::window::motion::enabled());
+        let mut card = Outline::new(&dev).expect("create card compositor window");
+        for opening in [true, false] {
+            card.play(&dev, bracket, anchor, monitor.rect, monitor.scale, Rgba(96, 204, 255, 255), opening, Cue::Window).expect("play animated card");
+            pump(132);
+            assert_ne!(winwatch::foreground(), Some(card.hwnd.0 as isize), "card must not take focus");
+            assert!(unsafe { IsWindowVisible(card.hwnd).as_bool() }, "card window must be visible");
+            let during = crate::tools::capture::grab(owned).unwrap().px;
+            let changed = before.chunks_exact(4).zip(during.chunks_exact(4)).filter(|(a,b)| a[..3] != b[..3]).count();
+            println!("Opening={opening}; changed fixture pixels={changed}");
+            assert!(changed > 100, "window corners did not produce visible pixels");
+            let brightest = before.chunks_exact(4).zip(during.chunks_exact(4))
+                .filter(|(a, b)| a[..3] != b[..3])
+                .flat_map(|(_, b)| b[..3].iter().copied()).max().unwrap();
+            assert!(brightest <= 85, "window motion must not brighten the frame: {brightest}");
+            let center = (owned.width() as usize * (owned.height() as usize / 2) + owned.width() as usize / 2) * 4;
+            assert_eq!(before[center..center + 3], during[center..center + 3], "no tint over content");
+            pump(650);
+            assert!(!unsafe { IsWindowVisible(card.hwnd).as_bool() }, "card must hide after animation");
+        }
+        let a = RectI { left: bracket.left + 92, top: bracket.bottom - 18, right: bracket.left + 124, bottom: bracket.bottom + 6 };
+        let mut mini = deck::Deck::new(&dev).expect("create the miniature card deck");
+        for opening in [true, false] {
+            mini.play(&dev, &TextCache::default(), &theme, a, monitor.rect, monitor.scale, Side::Bottom, opening).expect("show the deck");
+            if opening {
+                pump(105);
+                let early = crate::tools::capture::grab(owned).unwrap().px;
+                let (backs, fronts) = early.chunks_exact(4).zip(before.chunks_exact(4))
+                    .filter(|(a, b)| a[..3] != b[..3]).fold((0, 0), |(backs, fronts), (p, _)| {
+                        (backs + usize::from(p[0] > p[2].saturating_add(10) && p[1] >= 40),
+                         fronts + usize::from(p[2] >= 180 && p[1] >= 165 && p[0] >= 140))
+                    });
+                assert!(backs > 150 && fronts == 0, "early deck must show backs only: {backs}, {fronts}");
+                pump(365);
+            } else {
+                pump(165);
+            }
+            assert_ne!(winwatch::foreground(), Some(mini.hwnd().0 as isize), "deck must not take focus");
+            assert!(unsafe { IsWindowVisible(mini.hwnd()).as_bool() }, "miniature deck must be visible");
+            let during = crate::tools::capture::grab(owned).unwrap().px;
+            let changed = before.chunks_exact(4).zip(during.chunks_exact(4)).filter(|(a,b)| a[..3] != b[..3]).count();
+            println!("Deck opening={opening}; visible fixture pixels={changed}");
+            assert!(changed > 650, "miniature cards were not drawn");
+            let fronts = during.chunks_exact(4).zip(before.chunks_exact(4))
+                .filter(|(p, b)| p[..3] != b[..3] && p[2] >= 180 && p[1] >= 165 && p[0] >= 140).count();
+            assert!(fronts > 250, "aces must be visible during the fan: {fronts}");
+            pump(620);
+            assert!(!unsafe { IsWindowVisible(mini.hwnd()).as_bool() }, "deck must hide after animation");
+        }
+    }
+
+    #[test]
+    fn confirmed_window_feedback_outlives_a_tucked_dock() {
+        assert!(allows_cue(false, Cue::Window));
+        assert!(!allows_cue(false, Cue::Pending));
+        assert!(allows_cue(true, Cue::Pending));
+    }
+
+    #[test]
+    fn the_card_drifts_toward_the_dock_without_leaving_its_monitor_viewport() {
+        let mon = RectI { left: -1920, top: 0, right: 0, bottom: 1080 };
+        let frame = RectI { left: -1905, top: 10, right: -25, bottom: 980 };
+        let icon = RectI { left: -420, top: 1010, right: -380, bottom: 1050 };
+        assert_eq!(shift_toward(frame, icon, 1.0), (28.0, 28.0));
+        assert_eq!(viewport(frame, mon, 1.0), RectI { left: -1920, top: 0, right: 0, bottom: 1016 });
+    }
+}

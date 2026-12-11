@@ -7,7 +7,7 @@ use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, KillTimer, SetTimer,
 use super::bar::BarHit;
 use super::geometry::Side;
 use super::peek::{self, Peek, PeekHit, PeekOf};
-use super::{Host, WM_MOUSELEAVE, point, winwatch};
+use super::{Host, WM_MOUSELEAVE, point};
 use crate::layout::RectI;
 use crate::log;
 
@@ -213,7 +213,7 @@ impl Host {
                 Some(PeekHit::Open(k)) if msg == WM_LBUTTONUP => {
                     let h = p.windows[k];
                     self.close_peek();
-                    winwatch::activate(h);
+                    self.focus_with_card(h);
                 }
                 // The middle button closes a window, as in Windows.
                 Some(PeekHit::Open(k) | PeekHit::Close(k)) => close = Some(p.windows[k]),

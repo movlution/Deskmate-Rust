@@ -11,3 +11,23 @@ References: [Fluent content transitions](https://learn.microsoft.com/en-us/windo
 ## Start app context actions
 
 Right-click an app in Recent, All apps or search, or use the keyboard context-menu key on a selected app. The menu comes from the Windows AppsFolder item; commands vary by app and Windows version. The dock has its own pins, separate from the Windows Start pin list. Existing dock pins are recognized by app identity or a matching desktop program. If the Shell cannot supply commands, the fallback has Open and the dock pin action. File results and Settings results do not get app-only commands.
+
+## Window card feedback
+
+Four charcoal corner marks trace the confirmed window. They settle into its
+corners on open (320 ms) and draw inward toward the dock on close (280 ms).
+The center stays completely clear; no accent-colored fill, glow, or bright
+rim covers the window. The outline is click-through and survives the dock
+tucking away. Windows still owns focus and close-to-tray behavior.
+The dock acknowledges the request at the app icon first. It then animates
+the window outline only after it observes the native result. A timeout is
+unconfirmed, not a successful close, so the native running marker stays
+truthful. With Windows animation effects disabled, the dock uses static cues.
+
+The icon also gets its own three-card deck, based on the separate
+`DockWindowMotion` effect in Deskmate .NET. On launch or restore, the cards
+rise as a face-down stack, slide out, and flip one at a time into a fan.
+After a confirmed close or minimize, the cards turn face down in reverse order
+and return to the icon. The fronts show ace ranks and suits, not app logos.
+The deck is independent of the window outline, works on all four dock edges,
+and respects the Windows animation setting.

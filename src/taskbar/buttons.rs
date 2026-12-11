@@ -371,8 +371,8 @@ impl Host {
         match tasks::number_action(&g, active) {
             _ if new_window => self.launch_group(&g),
             TaskClick::Launch | TaskClick::Choose => self.launch_group(&g),
-            TaskClick::Activate(h) => winwatch::activate(h),
-            TaskClick::Minimize(h) => winwatch::minimize(h),
+            TaskClick::Activate(h) => self.focus_with_card(h),
+            TaskClick::Minimize(h) => self.minimize_with_card(h),
         }
     }
 
@@ -443,21 +443,21 @@ impl Host {
             }
             TaskClick::Activate(h) => {
                 self.close_peek();
-                winwatch::activate(h);
+                self.focus_with_card(h);
             }
             TaskClick::Minimize(h) => {
                 self.close_peek();
                 if winwatch::is_minimized(h) {
-                    winwatch::activate(h);
+                    self.focus_with_card(h);
                 } else {
-                    winwatch::minimize(h);
+                    self.minimize_with_card(h);
                 }
             }
             TaskClick::Choose => {
                 if self.peek.as_ref().is_some_and(|p| p.bar == i && p.key == group.key) {
                     if let TaskClick::Activate(h) = tasks::number_action(&group, active) {
                         self.close_peek();
-                        winwatch::activate(h);
+                        self.focus_with_card(h);
                     } else {
                         self.close_peek();
                     }
@@ -474,8 +474,11 @@ impl Host {
     }
 
     /// Opens the app (a new window when it's running) without blocking the UI thread.
-    pub(super) fn launch_group(&self, g: &Group) {
+    pub(super) fn launch_group(&mut self, g: &Group) {
         let Some(e) = self.launch_entry(g) else { return };
+        if let Some(i) = self.bars.iter().enumerate().find(|(i, b)| b.hiding.place() == super::hide::Place::Out && self.bar_groups(*i).iter().any(|shown| shown.key == g.key)).map(|(i, _)| i) {
+            self.start_card(i, g, super::card::Action::Launch, Vec::new());
+        }
         let fallback = self.first_window(g).map(|w| w.exe.clone()).filter(|exe| !exe.is_empty() && *exe != e);
         pins::launch_async(e, fallback);
     }
@@ -1149,7 +1152,9 @@ impl Host {
         }
     }
 
-    pub(super) fn close_task(&self, hwnd: isize) {
+    pub(super) fn close_task(&mut self, hwnd: isize) {
+        if self.close_pending(&[hwnd]) { return; }
+        self.card_for_window(hwnd, super::card::Action::Close, vec![hwnd]);
         winwatch::close(hwnd);
         self.look_again();
     }
@@ -1171,7 +1176,10 @@ impl Host {
             }
             MenuCmd::CloseAll(key) => {
                 if let Some(g) = find(&key) {
-                    groups[g].windows.iter().for_each(|w| winwatch::close(*w));
+                    let windows: Vec<_> = groups[g].windows.iter().copied().filter(|h| !self.close_pending(&[*h])).collect();
+                    if windows.is_empty() { return; }
+                    self.start_card(i, &groups[g], super::card::Action::Close, windows.clone());
+                    windows.iter().for_each(|w| winwatch::close(*w));
                     self.look_again();
                 }
             }
@@ -1529,7 +1537,7 @@ impl Host {
                 match hit {
                     Some(RowHit::Open(r)) => {
                         // Activate first, while the flyout still holds the focus.
-                        winwatch::activate(f.rows[r]);
+                        self.focus_with_card(f.rows[r]);
                         self.close_flyout();
                     }
                     Some(RowHit::Close(r)) => self.close_task(f.rows[r]),

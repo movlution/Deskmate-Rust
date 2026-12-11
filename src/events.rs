@@ -94,6 +94,7 @@ pub enum AppEvent {
     Notifications(Vec<crate::notifications::store::NotifItem>),
     /// Whether Windows allowed reading notifications.
     NotificationAccess(bool),
+    NotificationIcon(crate::search::News),
     /// Quick Controls state (only while that tab is open).
     Controls(crate::controls::service::ControlsState),
     /// A command picked from the dock's own menu (as from the tray icon's).

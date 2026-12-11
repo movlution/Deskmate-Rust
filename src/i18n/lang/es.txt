@@ -655,3 +655,4 @@ under 1 min	menos de 1 min
 {}d	{} d
 {}h	{} h
 {}m	{} min
+Total: {}	Total: {}

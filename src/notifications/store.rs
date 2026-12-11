@@ -47,7 +47,7 @@ impl NotifStore {
         sorted.sort_by(|a, b| b.at_ms.cmp(&a.at_ms).then(b.id.cmp(&a.id)));
         let mut out: Vec<(String, Vec<&NotifItem>)> = Vec::new();
         for i in sorted {
-            match out.iter_mut().find(|(app, _)| *app == i.app) {
+            match out.iter_mut().find(|(app, items)| *app == i.app && items[0].aumid.eq_ignore_ascii_case(&i.aumid)) {
                 Some((_, v)) => v.push(i),
                 None => out.push((i.app.clone(), vec![i])),
             }
@@ -100,6 +100,18 @@ mod tests {
         let g = s.grouped();
         assert_eq!(g.iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["Chat", "Mail"]);
         assert_eq!(g[1].1.iter().map(|i| i.id).collect::<Vec<_>>(), [3, 1]);
+    }
+
+    #[test]
+    fn same_app_name_does_not_merge_different_senders() {
+        let mut s = NotifStore::default();
+        s.upsert(NotifItem { aumid: "Browser.One".into(), ..n(1, "Browser", 1) });
+        s.upsert(NotifItem { aumid: "Browser.Two".into(), ..n(2, "Browser", 2) });
+        s.upsert(NotifItem { aumid: "browser.two".into(), ..n(3, "Browser", 3) });
+        let groups = s.grouped();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].1.iter().map(|i| i.id).collect::<Vec<_>>(), [3, 2]);
+        assert_eq!(groups[1].1[0].id, 1);
     }
 
     #[test]

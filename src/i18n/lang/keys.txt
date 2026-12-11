@@ -525,6 +525,7 @@ Today's
 Tomorrow
 Tools
 Top
+Total: {}
 Touchpad
 Town or city
 Troubleshoot

@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use super::windows_settings::{self, Allowed};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use super::listener::{Listener, has_package_identity};
@@ -13,16 +14,21 @@ use super::store::{NotifItem, NotifStore, is_muted, muted_with};
 use crate::clipboard::panel::relative_time;
 use crate::config::Rgba;
 use crate::events::AppEvent;
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::popups::PopupKind;
+use crate::render::image::upload_pbgra;
+use crate::search::{News, shell::Shell};
+use crate::taskbar::pins::valid_app_id;
 use crate::setup::identity::{self, Outcome};
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
 
 const HEAD_H: f32 = 24.0;
-const GROUP_H: f32 = 22.0;
+const GROUP_H: f32 = 24.0;
+const APP_ICON_DIP: f32 = 16.0;
+const APP_ICON_PX: i32 = 32;
 const ITEM_H: f32 = 54.0;
 const GAP: f32 = 6.0;
 const WHEEL_STEP: f32 = 48.0;
@@ -70,10 +76,21 @@ pub fn list_height(groups: &[(String, Vec<&NotifItem>)]) -> f32 {
     groups.iter().map(|(_, v)| GROUP_H + v.len() as f32 * (ITEM_H + GAP)).sum()
 }
 
+fn icon_source(aumid: &str) -> Option<String> {
+    if !valid_app_id(aumid) || aumid.contains(':') || aumid.split('\\').any(|part| matches!(part, "" | "." | "..")) {
+        return None;
+    }
+    let id = aumid.to_ascii_lowercase();
+    Some(format!("shell:AppsFolder\\{id}"))
+}
+
 pub struct NotifPanel {
     store: NotifStore,
     access: Access,
     listener: Option<Listener>,
+    shell: Option<Shell>,
+    requested_icons: HashSet<String>,
+    app_icons: HashMap<String, ID2D1Bitmap1>,
     primed: bool,
     scroll: f32,
     clear_armed: Option<u64>,
@@ -87,6 +104,9 @@ impl NotifPanel {
             store: NotifStore::default(),
             access: if identity { Access::Waiting } else { Access::NoIdentity },
             listener: identity.then(|| Listener::start(ctx_tx.clone())),
+            shell: None,
+            requested_icons: HashSet::new(),
+            app_icons: HashMap::new(),
             primed: false,
             scroll: 0.0,
             clear_armed: None,
@@ -112,6 +132,20 @@ impl NotifPanel {
             self.store.upsert(i.clone());
         }
         self.primed = true;
+        let current: HashSet<_> = self.store.items.iter().filter_map(|i| icon_source(&i.aumid)).collect();
+        self.app_icons.retain(|source, _| current.contains(source));
+        self.requested_icons.retain(|source| current.contains(source));
+        self.want_icons();
+    }
+
+    fn want_icons(&mut self) {
+        let Some(shell) = &self.shell else { return };
+        for source in self.store.items.iter().filter_map(|i| icon_source(&i.aumid)) {
+            if !self.app_icons.contains_key(&source) && !self.requested_icons.contains(&source) {
+                shell.icon(&source, APP_ICON_PX);
+                self.requested_icons.insert(source);
+            }
+        }
     }
 
     fn draw_message(&self, p: &mut Painter, r: RectF, title: &str, sub: &str) {
@@ -126,23 +160,20 @@ impl NotifPanel {
 
     fn draw_head(&self, p: &mut Painter, r: RectF, count: usize, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let t = TextStyle { size: 13.0, weight: 700, color: theme.text, ..TextStyle::default() };
-        let title = tr("Notifications");
-        let tw = p.text_width(title, &t).ceil().min(r.w * 0.5);
-        p.text(title, RectF { w: tw + 2.0, ..r }, &t);
-        let c = TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() };
-        p.text(&count.to_string(), RectF { x: r.x + (tw + 8.0).max(104.0), w: 40.0, ..r }, &c);
-        if count == 0 {
-            return;
-        }
+        let count_label = trf("Total: {}", &[&count]);
+        let count_style = TextStyle { size: 12.0, weight: 600, color: theme.text, ..TextStyle::default() };
+        p.text(&count_label, RectF { w: r.w / 2.0, ..r }, &count_style);
         let armed = self.clear_armed.is_some_and(|t| tick_ms().saturating_sub(t) <= CLEAR_CONFIRM_MS);
-        let (label, least, fg, bg) = if armed {
-            (tr("Clear all?"), 84.0, DANGER, Rgba(DANGER.0, DANGER.1, DANGER.2, 0x33))
+        let normal = tr("Clear all");
+        let confirm = tr("Clear all?");
+        let (label, fg, bg) = if armed {
+            (confirm, DANGER, Rgba(DANGER.0, DANGER.1, DANGER.2, 0x33))
         } else {
-            (tr("Clear all"), 72.0, theme.subtext, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14))
+            (normal, theme.text, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14))
         };
         let st = TextStyle { size: 11.5, weight: 600, color: fg, align: Align::Center, ..TextStyle::default() };
-        let w = (p.text_width(label, &st).ceil() + 22.0).max(least);
+        let label_w = p.text_width(normal, &st).max(p.text_width(confirm, &st));
+        let w = (label_w.ceil() + 22.0).max(84.0).min((r.w / 2.0 - 8.0).max(0.0));
         let b = RectF { x: r.x + r.w - w, w, ..r };
         p.round_rect(b, r.h / 2.0, bg);
         p.text(label, b, &st);
@@ -159,7 +190,7 @@ impl NotifPanel {
         p.text(&it.title, RectF { x, y: r.y + 8.0, w, h: 18.0 }, &title);
         let body = TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() };
         let line = it.body.lines().next().unwrap_or("");
-        p.text(line, RectF { x, y: r.y + 28.0, w, h: 18.0 }, &body);
+        p.text(line, RectF { x, y: r.y + 28.0, w: r.w - 24.0, h: 18.0 }, &body);
         let age = TextStyle { size: 11.0, color: theme.subtext, align: Align::Right, ..TextStyle::default() };
         p.text(&relative_time(now, it.at_ms), RectF { x: r.x + r.w - 94.0, y: r.y + 8.0, w: 30.0, h: 18.0 }, &age);
         let mute = RectF { x: r.x + r.w - 58.0, y: r.y + 4.0, w: 26.0, h: 26.0 };
@@ -176,10 +207,15 @@ impl Panel for NotifPanel {
         PanelId::Notifications
     }
 
-    fn on_open(&mut self, _ctx: &mut Ctx) {}
+    fn on_open(&mut self, ctx: &mut Ctx) {
+        self.shell.get_or_insert_with(|| Shell::start(ctx.tx.clone(), AppEvent::NotificationIcon));
+        self.want_icons();
+    }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.clear_armed = None;
+        self.shell = None;
+        self.requested_icons.clear();
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -206,19 +242,28 @@ impl Panel for NotifPanel {
             Access::Waiting | Access::Allowed => {}
         }
         let groups = self.store.grouped();
-        self.draw_head(p, RectF { h: HEAD_H, ..area }, self.store.items.len(), hits);
-        let list = RectF { y: area.y + HEAD_H + 8.0, h: area.h - HEAD_H - 8.0, ..area };
         if groups.is_empty() {
-            return self.draw_message(p, list, tr("You're all caught up"), tr("New notifications from your apps show up here"));
+            return self.draw_message(p, area, tr("You're all caught up"), tr("New notifications from your apps show up here"));
         }
+        self.draw_head(p, RectF { h: HEAD_H, ..area }, self.store.items.len(), hits);
+        let list = RectF { y: area.y + HEAD_H + 4.0, h: area.h - HEAD_H - 4.0, ..area };
         self.scroll = self.scroll.clamp(0.0, (list_height(&groups) - list.h).max(0.0));
         let now = now_unix_ms();
         let theme = p.theme.clone();
+        let row_hits = hits.len();
         p.push_clip(list);
         let mut y = list.y - self.scroll;
         for (app, items) in &groups {
             let st = TextStyle { size: 11.5, weight: 600, color: theme.subtext, ..TextStyle::default() };
-            p.text(app, RectF { x: list.x + 4.0, y, w: list.w - 8.0, h: GROUP_H }, &st);
+            let icon = RectF { x: list.x + 4.0, y: y + (GROUP_H - APP_ICON_DIP) / 2.0, w: APP_ICON_DIP, h: APP_ICON_DIP };
+            let source = icon_source(&items[0].aumid);
+            if let Some(bitmap) = source.as_ref().and_then(|key| self.app_icons.get(key)) {
+                p.scaled_image(bitmap, icon);
+            } else {
+                p.icon(GLYPH_BELL, icon, 12.0, theme.subtext);
+            }
+            let name_x = 4.0 + APP_ICON_DIP + 8.0;
+            p.text(app, RectF { x: list.x + name_x, y, w: list.w - name_x - 4.0, h: GROUP_H }, &st);
             y += GROUP_H;
             for it in items {
                 let r = RectF { x: list.x, y, w: list.w, h: ITEM_H };
@@ -229,11 +274,11 @@ impl Panel for NotifPanel {
             }
         }
         p.pop_clip();
-        // Rows scrolled out of view must not take clicks.
-        hits.retain(|h| {
-            !matches!(h.action, Action::Notif(NotifAction::Open(_) | NotifAction::Dismiss(_) | NotifAction::Mute(_)))
-                || (h.rect.y + h.rect.h > list.y && h.rect.y < list.y + list.h)
-        });
+        for hit in &mut hits[row_hits..] {
+            let bottom = (hit.rect.y + hit.rect.h).min(list.y + list.h);
+            hit.rect.y = hit.rect.y.max(list.y);
+            hit.rect.h = (bottom - hit.rect.y).max(0.0);
+        }
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
@@ -295,6 +340,11 @@ impl Panel for NotifPanel {
             AppEvent::Notifications(items) if ctx.cfg.notifications.enabled => {
                 self.access = Access::Allowed;
                 self.take_list(items, ctx);
+                true
+            }
+            AppEvent::NotificationIcon(News::Icon { of, size, pixels }) if self.requested_icons.contains(of) => {
+                let Ok(bitmap) = upload_pbgra(ctx.dev, size.0, size.1, pixels) else { return false };
+                self.app_icons.insert(of.clone(), bitmap);
                 true
             }
             AppEvent::DismissNotif(Some(id)) => {
@@ -369,10 +419,33 @@ mod tests {
     }
 
     #[test]
+    fn notification_icon_is_scoped_to_apps_folder() {
+        assert_eq!(icon_source("Microsoft.Windows.Explorer").as_deref(), Some(r"shell:AppsFolder\microsoft.windows.explorer"));
+        for id in ["", r"C:\x.exe", r"..\file", r"\\server\file", "https://example.com"] {
+            assert_eq!(icon_source(id), None);
+        }
+    }
+
+    #[test]
     fn list_height_counts_headers_and_rows() {
         let (a, b) = (n(1, "A"), n(2, "A"));
         let g = vec![("A".to_string(), vec![&a, &b])];
         assert_eq!(list_height(&g), GROUP_H + 2.0 * (ITEM_H + GAP));
+    }
+
+    #[test]
+    #[ignore = "queries an installed Windows app"]
+    fn live_notification_icon_comes_from_windows_shell() {
+        let (tx, rx) = crate::events::EventSender::new(Default::default());
+        let shell = Shell::start(tx, AppEvent::NotificationIcon);
+        let source = icon_source("Microsoft.Windows.Explorer").unwrap();
+        shell.icon(&source, APP_ICON_PX);
+        let event = rx.recv_timeout(std::time::Duration::from_secs(8)).expect("Explorer icon from AppsFolder");
+        let AppEvent::NotificationIcon(News::Icon { of, size, pixels }) = event else { panic!("unexpected event") };
+        assert_eq!(of, source);
+        assert_eq!(size, (32, 32));
+        assert_eq!(pixels.len(), 32 * 32 * 4);
+        assert!(pixels.chunks_exact(4).any(|px| px[3] != 0));
     }
 
     #[test]
@@ -384,10 +457,14 @@ mod tests {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
         let item = |id, app: &str, title: &str, body: &str| NotifItem { title: title.into(), body: body.into(), at_ms: now - id as i64 * 240_000, ..n(id, app) };
         panel.store.items = vec![
-            item(1, "Mail", "Your tickets for Saturday", "Two seats, row F. Doors open at 19:30."),
-            item(2, "Mail", "Book club", "Shall we take the one about the lighthouse next?"),
+            NotifItem { aumid: "sample.mail".into(), ..item(1, "Mail", "Your tickets for Saturday", "Two seats, row F. Doors open at 19:30.") },
+            NotifItem { aumid: "sample.mail".into(), ..item(2, "Mail", "Book club", "Shall we take the one about the lighthouse next?") },
             item(3, "Calendar", "Dentist", "Tomorrow at 10:15"),
         ];
-        crate::ui::painter::shot::tab(PanelId::Notifications, |p, area, hits| panel.draw(p, area, hits));
+        crate::ui::painter::shot::tab(PanelId::Notifications, |p, area, hits| {
+            let mail = crate::ui::painter::shot::app_icon(p, 32, '\u{E715}', Rgba(0x2A, 0x70, 0xCC, 0xFF));
+            panel.app_icons.insert(icon_source("sample.mail").unwrap(), mail);
+            panel.draw(p, area, hits);
+        });
     }
 }

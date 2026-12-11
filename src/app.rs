@@ -1424,6 +1424,7 @@ impl App {
             | AppEvent::ClipboardChanged
             | AppEvent::Notifications(_)
             | AppEvent::NotificationAccess(_)
+            | AppEvent::NotificationIcon(_)
             | AppEvent::DismissNotif(_)
             | AppEvent::Controls(_) => self.route_to_panels(&e),
             AppEvent::Volume { .. }

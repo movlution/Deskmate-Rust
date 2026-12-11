@@ -46,7 +46,10 @@ enum Cmd {
     /// Island visible and not paused (poll) or not (sleep).
     Active(bool),
     Refresh,
-    Dismiss { id: Option<u32>, request: u64 },
+    Dismiss {
+        id: Option<u32>,
+        request: u64,
+    },
     /// The tab was switched off. Windows' change events hold a sender too, so
     /// the channel doesn't end by itself.
     Stop,

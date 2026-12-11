@@ -465,7 +465,20 @@ pub struct StartMenu {
 
 impl StartMenu {
     pub fn new(height: f32) -> StartMenu {
-        StartMenu { field: Field::default(), height, files: Vec::new(), asked: 0, found: Vec::new(), sel: None, scroll: 0.0, failed: false, power: None, hits: Vec::new(), pressed: None, picked_result: false }
+        StartMenu {
+            field: Field::default(),
+            height,
+            files: Vec::new(),
+            asked: 0,
+            found: Vec::new(),
+            sel: None,
+            scroll: 0.0,
+            failed: false,
+            power: None,
+            hits: Vec::new(),
+            pressed: None,
+            picked_result: false,
+        }
     }
 
     pub fn size(&self) -> (f32, f32) {

@@ -147,7 +147,8 @@ pub fn pages() -> Vec<Page> {
                             _ => "follow",
                         },
                     },
-                ).apart(),
+                )
+                .apart(),
                 row(k!("Hide in fullscreen"), k!("Games and videos get the whole screen"), toggle("island", "hide_in_fullscreen", |c| c.island.hide_in_fullscreen)),
                 row(
                     k!("Over maximised windows"),
@@ -159,7 +160,11 @@ pub fn pages() -> Vec<Page> {
                         get: |c| if c.island.dodge == Dodge::Slim { "slim" } else { "off" },
                     },
                 ),
-                row(k!("Thin line thickness"), k!("How thick the line is over maximised windows"), slider("island", "slim_h", SLIM_H_MIN, SLIM_H_MAX, 1.0, "", |c| c.island.slim_h.clamp(SLIM_H_MIN, SLIM_H_MAX))),
+                row(
+                    k!("Thin line thickness"),
+                    k!("How thick the line is over maximised windows"),
+                    slider("island", "slim_h", SLIM_H_MIN, SLIM_H_MAX, 1.0, "", |c| c.island.slim_h.clamp(SLIM_H_MIN, SLIM_H_MAX)),
+                ),
                 row(
                     k!("When nothing is playing"),
                     k!("What the closed island shows"),
@@ -173,7 +178,8 @@ pub fn pages() -> Vec<Page> {
                             Idle::Pill => "pill",
                         },
                     },
-                ).apart(),
+                )
+                .apart(),
                 row(
                     k!("Thin line while music plays"),
                     k!("The closed island stays a thin line; hover it to see the music"),
@@ -215,7 +221,11 @@ pub fn pages() -> Vec<Page> {
             subtitle: k!("How quickly the island opens and closes"),
             colour: Rgba(0xF5, 0x82, 0x2A, 0xFF),
             rows: vec![
-                row(k!("Open after hovering"), k!("How long the pointer rests before it opens"), slider("island", "hover_delay_ms", 0.0, 1000.0, 50.0, " ms", |c| c.island.hover_delay_ms as f32)),
+                row(
+                    k!("Open after hovering"),
+                    k!("How long the pointer rests before it opens"),
+                    slider("island", "hover_delay_ms", 0.0, 1000.0, 50.0, " ms", |c| c.island.hover_delay_ms as f32),
+                ),
                 row(k!("Close after leaving"), "", slider("island", "collapse_delay_ms", 100.0, 1500.0, 50.0, " ms", |c| c.island.collapse_delay_ms as f32)),
                 row(k!("Popup time"), k!("How long volume, caps lock… popups stay"), slider("popups", "duration_ms", 800.0, 5000.0, 100.0, " ms", |c| c.popups.duration_ms as f32)),
             ],
@@ -257,7 +267,8 @@ pub fn pages() -> Vec<Page> {
                             BarShape::Island => "island",
                         },
                     },
-                ).apart(),
+                )
+                .apart(),
                 row(
                     k!("Side"),
                     k!("The dock sits in the middle of this edge"),
@@ -274,11 +285,7 @@ pub fn pages() -> Vec<Page> {
                         },
                     },
                 ),
-                row(
-                    k!("Auto-hide"),
-                    k!("Push the pointer against the edge to bring the dock back"),
-                    toggle("taskbar", "autohide", |c| c.taskbar.hiding() != BarHide::Off),
-                ).apart(),
+                row(k!("Auto-hide"), k!("Push the pointer against the edge to bring the dock back"), toggle("taskbar", "autohide", |c| c.taskbar.hiding() != BarHide::Off)).apart(),
                 row(
                     k!("Hide the dock"),
                     k!("With Auto-hide on"),
@@ -305,7 +312,8 @@ pub fn pages() -> Vec<Page> {
                             BarMonitors::Primary => "primary",
                         },
                     },
-                ).apart(),
+                )
+                .apart(),
                 row(
                     k!("Apps on each screen"),
                     k!("With more than one screen"),
@@ -320,7 +328,11 @@ pub fn pages() -> Vec<Page> {
                     },
                 ),
                 row(k!("Unread badges"), k!("Counts an app's new notifications on its icon"), toggle("taskbar", "badges", |c| c.taskbar.badges)).apart(),
-                row(k!("Own Start menu"), k!("From the Start button and the Windows key unless another app takes it; off opens Windows' own"), toggle("taskbar", "start_menu", |c| c.taskbar.start_menu)),
+                row(
+                    k!("Own Start menu"),
+                    k!("From the Start button and the Windows key unless another app takes it; off opens Windows' own"),
+                    toggle("taskbar", "start_menu", |c| c.taskbar.start_menu),
+                ),
                 row(k!("Microphone on the dock"), k!("Shows when it's muted or in use; a click opens its settings"), toggle("taskbar", "mic", |c| c.taskbar.mic)),
                 row(k!("Wi-Fi on the dock"), k!("Shows network status; click opens Quick Settings"), toggle("taskbar", "wifi", |c| c.taskbar.wifi)),
                 row(k!("Sound on the dock"), k!("Shows volume; click opens Quick Settings, scroll adjusts volume"), toggle("taskbar", "sound", |c| c.taskbar.sound)),
@@ -331,7 +343,11 @@ pub fn pages() -> Vec<Page> {
                         table: "taskbar",
                         key: "battery",
                         options: &[("dock", k!("Dock")), ("island", k!("Island")), ("windows", k!("Windows"))],
-                        get: |c| match c.taskbar.battery { BatteryOpens::Dock => "dock", BatteryOpens::Island => "island", BatteryOpens::Windows => "windows" },
+                        get: |c| match c.taskbar.battery {
+                            BatteryOpens::Dock => "dock",
+                            BatteryOpens::Island => "island",
+                            BatteryOpens::Windows => "windows",
+                        },
                     },
                 ),
                 row(k!("Clock on the dock"), k!("Shows time and date; click opens the calendar"), toggle("taskbar", "clock", |c| c.taskbar.clock)),
@@ -370,26 +386,26 @@ pub fn pages() -> Vec<Page> {
                     row(
                         k!("Search key"),
                         k!("Opens the Search tab from any app"),
-                        Control::Choice {
-                            table: "search",
-                            key: "key",
-                            options: SEARCH_KEYS,
-                            get: |c| chosen_key(SEARCH_KEYS, c.search.key),
-                        },
-                    ).apart(),
+                        Control::Choice { table: "search", key: "key", options: SEARCH_KEYS, get: |c| chosen_key(SEARCH_KEYS, c.search.key) },
+                    )
+                    .apart(),
                     row(
                         k!("Screenshot key"),
                         k!("Pick an area or a window, from any app"),
-                        Control::Choice {
-                            table: "screenshots",
-                            key: "key",
-                            options: SHOT_KEYS,
-                            get: |c| chosen_key(SHOT_KEYS, c.screenshots.key),
-                        },
+                        Control::Choice { table: "screenshots", key: "key", options: SHOT_KEYS, get: |c| chosen_key(SHOT_KEYS, c.screenshots.key) },
                     ),
                     row(k!("Copy screenshots"), k!("Ready to paste; each one is kept in the data folder too"), toggle("screenshots", "copy", |c| c.screenshots.copy)),
-                    row(k!("Preview files with Space"), k!("In Explorer and on the desktop; arrow keys go on, Space or Esc closes"), toggle("preview", "enabled", |c| c.preview.enabled)).apart(),
-                    row(k!("New wallpaper every day"), k!("From the section you switch \"Daily\" on for in the Wallpapers tab"), toggle("wallpapers", "daily", |c| c.wallpapers.daily)),
+                    row(
+                        k!("Preview files with Space"),
+                        k!("In Explorer and on the desktop; arrow keys go on, Space or Esc closes"),
+                        toggle("preview", "enabled", |c| c.preview.enabled),
+                    )
+                    .apart(),
+                    row(
+                        k!("New wallpaper every day"),
+                        k!("From the section you switch \"Daily\" on for in the Wallpapers tab"),
+                        toggle("wallpapers", "daily", |c| c.wallpapers.daily),
+                    ),
                     row(
                         k!("Temperature"),
                         k!("For the weather in the Widgets tab"),
@@ -420,11 +436,7 @@ pub fn pages() -> Vec<Page> {
             subtitle: k!("Lyrics and colours while something plays"),
             colour: Rgba(0xF0, 0x48, 0x7F, 0xFF),
             rows: vec![
-                row(
-                    k!("Synced lyrics"),
-                    k!("Fetched from LRCLIB using only the song title and artist"),
-                    toggle("music", "lyrics", |c| c.music.lyrics),
-                ),
+                row(k!("Synced lyrics"), k!("Fetched from LRCLIB using only the song title and artist"), toggle("music", "lyrics", |c| c.music.lyrics)),
                 row(k!("Island in the music's colour"), k!("While something plays"), toggle("music", "tint", |c| c.music.tint)),
             ],
         },
@@ -446,7 +458,11 @@ pub fn pages() -> Vec<Page> {
             rows: vec![
                 row(k!("Clipboard history"), k!("Keep what you copy"), toggle("clipboard", "enabled", |c| c.clipboard.enabled)),
                 row(k!("Paste on click"), k!("Clicking an item also pastes it where you were typing"), toggle("clipboard", "paste_on_click", |c| c.clipboard.paste_on_click)),
-                row(k!("Keep password copies"), k!("Hidden on screen and encrypted for your Windows account"), toggle("clipboard", "capture_private", |c| c.clipboard.capture_private)),
+                row(
+                    k!("Keep password copies"),
+                    k!("Hidden on screen and encrypted for your Windows account"),
+                    toggle("clipboard", "capture_private", |c| c.clipboard.capture_private),
+                ),
                 row(k!("Items to keep"), k!("Pinned items are always kept"), slider("clipboard", "max_items", 20.0, 500.0, 10.0, "", |c| c.clipboard.max_items as f32)),
             ],
         },
@@ -460,7 +476,13 @@ pub fn pages() -> Vec<Page> {
                 row(k!("Muted apps"), k!("These never pop up"), Control::Muted),
             ],
         },
-        Page { title: k!("Data & about"), glyph: '\u{E946}', subtitle: k!("Where things are kept, and the version"), colour: Rgba(0xA0, 0x71, 0x4F, 0xFF), rows: vec![row(k!("Data folder"), k!("Settings and clipboard history live here"), Control::DataFolder), row(k!("Updates"), "", Control::Updates)] },
+        Page {
+            title: k!("Data & about"),
+            glyph: '\u{E946}',
+            subtitle: k!("Where things are kept, and the version"),
+            colour: Rgba(0xA0, 0x71, 0x4F, 0xFF),
+            rows: vec![row(k!("Data folder"), k!("Settings and clipboard history live here"), Control::DataFolder), row(k!("Updates"), "", Control::Updates)],
+        },
     ]
 }
 
@@ -528,10 +550,34 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(keys, [
-            "enabled", "shape", "edge", "autohide", "hide", "under", "monitors", "apps", "badges", "start_menu", "mic", "wifi", "sound",
-            "battery", "clock", "wheel_volume", "desktop", "desktop_line", "zoom", "speed", "height", "icons", "gap"
-        ]);
+        assert_eq!(
+            keys,
+            [
+                "enabled",
+                "shape",
+                "edge",
+                "autohide",
+                "hide",
+                "under",
+                "monitors",
+                "apps",
+                "badges",
+                "start_menu",
+                "mic",
+                "wifi",
+                "sound",
+                "battery",
+                "clock",
+                "wheel_volume",
+                "desktop",
+                "desktop_line",
+                "zoom",
+                "speed",
+                "height",
+                "icons",
+                "gap"
+            ]
+        );
     }
 
     #[test]

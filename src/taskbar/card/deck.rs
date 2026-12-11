@@ -1,12 +1,22 @@
 //! Three miniature cards that fan out from, and return to, a dock app icon.
 
-use windows::Foundation::{TimeSpan, Numerics::{Vector2, Vector3}};
+use windows::Foundation::{
+    TimeSpan,
+    Numerics::{Vector2, Vector3},
+};
 use windows::UI::Composition::{CompositionDrawingSurface, ContainerVisual, SpriteVisual, Desktop::DesktopWindowTarget};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, GWLP_USERDATA, HWND_TOPMOST, KillTimer, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyWindow, GWLP_USERDATA, HWND_TOPMOST, KillTimer, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+};
 use windows::core::{HSTRING, Result};
 
-use crate::{config::{Rgba, Theme}, layout::{RectF, RectI}, render::device::RenderDevice, ui::painter::{Align, Painter, TextCache, TextStyle, draw_on}};
+use crate::{
+    config::{Rgba, Theme},
+    layout::{RectF, RectI},
+    render::device::RenderDevice,
+    ui::painter::{Align, Painter, TextCache, TextStyle, draw_on},
+};
 use super::{Side, make_overlay};
 
 const W: f32 = 34.0;
@@ -78,17 +88,10 @@ fn viewport(anchor: RectI, mon: RectI, dpi: f32) -> RectI {
     let x = (anchor.left + anchor.right) / 2;
     let y = (anchor.top + anchor.bottom) / 2;
     let extent = (108.0 * dpi).ceil() as i32;
-    RectI {
-        left: (x - extent).max(mon.left), top: (y - extent).max(mon.top),
-        right: (x + extent).min(mon.right), bottom: (y + extent).min(mon.bottom),
-    }
+    RectI { left: (x - extent).max(mon.left), top: (y - extent).max(mon.top), right: (x + extent).min(mon.right), bottom: (y + extent).min(mon.bottom) }
 }
 
-const SUITS: [(&str, Rgba); 3] = [
-    ("♠", Rgba(29, 35, 49, 255)),
-    ("♥", Rgba(157, 25, 51, 255)),
-    ("♦", Rgba(157, 25, 51, 255)),
-];
+const SUITS: [(&str, Rgba); 3] = [("♠", Rgba(29, 35, 49, 255)), ("♥", Rgba(157, 25, 51, 255)), ("♦", Rgba(157, 25, 51, 255))];
 
 fn paint(p: &mut Painter, suit: usize, x: f32, y: f32) {
     let (glyph, ink) = SUITS[suit];
@@ -153,7 +156,9 @@ impl Deck {
             Ok(Self { hwnd, _target: target, root, cards, timer: 0, textures: None })
         })();
         if made.is_err() {
-            unsafe { let _ = DestroyWindow(hwnd); }
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
         }
         made
     }
@@ -167,10 +172,7 @@ impl Deck {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn play(
-        &mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme, anchor: RectI, monitor: RectI, dpi: f32, side: Side,
-        opening: bool,
-    ) -> Result<()> {
+    pub(super) fn play(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme, anchor: RectI, monitor: RectI, dpi: f32, side: Side, opening: bool) -> Result<()> {
         self.hide();
         let view = viewport(anchor, monitor, dpi);
         if view.width() < 1 || view.height() < 1 {
@@ -210,10 +212,7 @@ impl Deck {
             group.SetCenterPoint(vec3(w * 0.5, h * 0.5, 0.0))?;
             group.SetOpacity(0.0)?;
             let flip = reveal(opening, i);
-            for (visual, surface, is_front) in [
-                (&card.front, &textures.fronts[i], true),
-                (&card.back, &textures.back, false),
-            ] {
+            for (visual, surface, is_front) in [(&card.front, &textures.fronts[i], true), (&card.back, &textures.back, false)] {
                 visual.StopAnimation(&opacity)?;
                 visual.SetBrush(&c.CreateSurfaceBrushWithSurface(surface)?)?;
                 visual.SetSize(vec2(w, h))?;
@@ -266,7 +265,9 @@ impl Deck {
 
 impl Drop for Deck {
     fn drop(&mut self) {
-        unsafe { let _ = DestroyWindow(self.hwnd); }
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
     }
 }
 

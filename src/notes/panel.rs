@@ -131,7 +131,11 @@ impl NotesPanel {
         p.round_rect(new, ROW_H / 2.0, faint(theme.text, 0x1C));
         p.icon(GLYPH_NEW, RectF { x: new.x + 10.0, w: 16.0, ..new }, 11.0, theme.accent);
         let full = self.notes.iter().filter(|n| !n.is_blank()).count() >= MOST;
-        p.text(if full { tr("No more fit") } else { tr("New note") }, RectF { x: new.x + 34.0, w: new.w - 40.0, ..new }, &TextStyle { size: 12.5, weight: 600, color: theme.text, ..TextStyle::default() });
+        p.text(
+            if full { tr("No more fit") } else { tr("New note") },
+            RectF { x: new.x + 34.0, w: new.w - 40.0, ..new },
+            &TextStyle { size: 12.5, weight: 600, color: theme.text, ..TextStyle::default() },
+        );
         hits.push(HitRegion { rect: new, action: Action::Note(NoteAction::New), drag: false });
 
         let list = RectF { y: r.y + ROW_H + 6.0, h: r.h - ROW_H - 6.0, ..r };

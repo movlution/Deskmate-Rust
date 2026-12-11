@@ -468,7 +468,6 @@ impl IslandVisual {
         Ok(())
     }
 
-
     /// Lights up `r` (physical px, window coordinates); `None` fades the
     /// highlight out. It never travels after the pointer: going to another
     /// part, that part is lit at once and the one left fades where it is.

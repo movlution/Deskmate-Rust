@@ -73,7 +73,9 @@ pub fn words(c: &Check) -> (String, Option<Rgba>) {
     match c {
         Check::Idle => (tr("Only read: PixelPerch never changes your calendar.").into(), None),
         Check::Checking => (tr("Checking the link\u{2026}").into(), None),
-        Check::Found { name, events } => (if *events == 1 { trf("Found 1 event in {} \u{2713}", &[name]) } else { trf("Found {} events in {} \u{2713}", &[events, name]) }, Some(GOOD)),
+        Check::Found { name, events } => {
+            (if *events == 1 { trf("Found 1 event in {} \u{2713}", &[name]) } else { trf("Found {} events in {} \u{2713}", &[events, name]) }, Some(GOOD))
+        }
         Check::NotALink => (tr("That isn't a calendar link: copy the link first, then press Paste link.").into(), Some(TROUBLE)),
         Check::NotCalendar => (tr("That link gives a web page, not a calendar: copy the secret (iCal) address.").into(), Some(TROUBLE)),
         Check::NoAnswer => (tr("The link didn't answer: check the internet connection, or copy it again.").into(), Some(TROUBLE)),

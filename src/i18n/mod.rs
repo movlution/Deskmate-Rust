@@ -212,11 +212,7 @@ fn windows_language() -> String {
 /// The entries of a language file: English key to translation. Lines that
 /// aren't `key<TAB>translation` are left out (the tests point them out).
 pub fn parse(text: &str) -> HashMap<&str, &str> {
-    text.strip_prefix('\u{FEFF}')
-        .unwrap_or(text)
-        .lines()
-        .filter_map(entry)
-        .collect()
+    text.strip_prefix('\u{FEFF}').unwrap_or(text).lines().filter_map(entry).collect()
 }
 
 /// One line of a language file as (key, translation).

@@ -174,15 +174,7 @@ impl Painter<'_> {
         unsafe {
             let f = self
                 .dwrite
-                .CreateTextFormat(
-                    family,
-                    None,
-                    DWRITE_FONT_WEIGHT(weight as i32),
-                    DWRITE_FONT_STYLE_NORMAL,
-                    DWRITE_FONT_STRETCH_NORMAL,
-                    size,
-                    &HSTRING::from(lang.locale()),
-                )
+                .CreateTextFormat(family, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from(lang.locale()))
                 .ok()?;
             let _ = f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,

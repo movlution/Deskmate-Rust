@@ -10,7 +10,6 @@
 //! that must not be lost (a sync, the clock tick) is queued and run once
 //! the outer call returns.
 
-
 mod appbar;
 mod windows_quick;
 pub mod badges;
@@ -251,9 +250,7 @@ fn right_menu(hit: Option<BarHit>) -> RightMenu {
 
 /// Explorer's taskbar may have changed: it is new, or the space it holds is.
 fn is_explorer_news(msg: u32, wp: WPARAM) -> bool {
-    (msg != 0 && msg == CREATED_MSG.with(|m| *m))
-        || (msg == WM_SETTINGCHANGE && wp.0 as u32 == SPI_SETWORKAREA.0)
-        || (msg == WM_APP_APPBAR && wp.0 as u32 == ABN_POSCHANGED)
+    (msg != 0 && msg == CREATED_MSG.with(|m| *m)) || (msg == WM_SETTINGCHANGE && wp.0 as u32 == SPI_SETWORKAREA.0) || (msg == WM_APP_APPBAR && wp.0 as u32 == ABN_POSCHANGED)
 }
 
 struct Host {
@@ -1442,7 +1439,9 @@ impl Host {
                 if !self.motion {
                     self.cancel_card();
                     for bar in &mut self.bars {
-                        unsafe { let _ = KillTimer(Some(bar.hwnd), TIMER_LENS); }
+                        unsafe {
+                            let _ = KillTimer(Some(bar.hwnd), TIMER_LENS);
+                        }
                         bar.lens = lens::Lens::default();
                     }
                     self.redraw_all();

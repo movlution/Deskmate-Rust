@@ -95,7 +95,10 @@ pub enum AppEvent {
     /// Whether Windows allowed reading notifications.
     NotificationAccess(bool),
     NotificationIcon(crate::search::News),
-    NotificationDismissed { request: u64, remaining: Option<std::collections::HashSet<u32>> },
+    NotificationDismissed {
+        request: u64,
+        remaining: Option<std::collections::HashSet<u32>>,
+    },
     /// Quick Controls state (only while that tab is open).
     Controls(crate::controls::service::ControlsState),
     /// A command picked from the dock's own menu (as from the tray icon's).

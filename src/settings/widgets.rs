@@ -34,7 +34,11 @@ impl Pointer {
     pub fn look(&self, r: RectF) -> Look {
         match self.at {
             Some((x, y)) if x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h => {
-                if self.down { Look::Pressed } else { Look::Hover }
+                if self.down {
+                    Look::Pressed
+                } else {
+                    Look::Hover
+                }
             }
             _ => Look::Idle,
         }
@@ -109,7 +113,13 @@ pub fn switch_as(p: &mut Painter, right: f32, cy: f32, on: bool, look: Look) -> 
         p.round_rect_stroke(t, r, 1.0, faint(if look == Look::Idle { 0x78 } else { 0xA0 }));
     }
     // The knob stretches toward the middle while pressed.
-    let kr = if on { 7.0 } else if look == Look::Idle { 5.0 } else { 5.5 };
+    let kr = if on {
+        7.0
+    } else if look == Look::Idle {
+        5.0
+    } else {
+        5.5
+    };
     let stretch = if look == Look::Pressed { 4.0 } else { 0.0 };
     let kx = if on { t.x + t.w - r - kr - stretch } else { t.x + r - kr };
     let knob = RectF { x: kx, y: cy - kr, w: 2.0 * kr + stretch, h: 2.0 * kr };

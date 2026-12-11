@@ -8,8 +8,8 @@ use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_DOWN, VK_LWIN, VK_RETURN, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, KillTimer, SHELLHOOKINFO, SetTimer, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    GetCursorPos, KillTimer, SHELLHOOKINFO, SetTimer, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 
 use super::app_menu::{self, Profile, Recent};
@@ -323,7 +323,14 @@ impl Host {
                 self.icons.get(&self.dev, &g.key, &sources, px)
             };
             let unread = if self.cfg.badges { self.badges.count(&self.app_ids(g)) } else { 0 };
-            out.push(TaskCell { icon, badge: badges::label(unread), running: !g.windows.is_empty(), grouped: g.windows.len() > 1, active: active.is_some_and(|a| g.windows.contains(&a)), flashing: g.flashing });
+            out.push(TaskCell {
+                icon,
+                badge: badges::label(unread),
+                running: !g.windows.is_empty(),
+                grouped: g.windows.len() > 1,
+                active: active.is_some_and(|a| g.windows.contains(&a)),
+                flashing: g.flashing,
+            });
         }
         out
     }
@@ -476,7 +483,9 @@ impl Host {
     /// Opens the app (a new window when it's running) without blocking the UI thread.
     pub(super) fn launch_group(&mut self, g: &Group) {
         let Some(e) = self.launch_entry(g) else { return };
-        if let Some(i) = self.bars.iter().enumerate().find(|(i, b)| b.hiding.place() == super::hide::Place::Out && self.bar_groups(*i).iter().any(|shown| shown.key == g.key)).map(|(i, _)| i) {
+        if let Some(i) =
+            self.bars.iter().enumerate().find(|(i, b)| b.hiding.place() == super::hide::Place::Out && self.bar_groups(*i).iter().any(|shown| shown.key == g.key)).map(|(i, _)| i)
+        {
             self.start_card(i, g, super::card::Action::Launch, Vec::new());
         }
         let fallback = self.first_window(g).map(|w| w.exe.clone()).filter(|exe| !exe.is_empty() && *exe != e);
@@ -527,12 +536,16 @@ impl Host {
             if !launchable && line == TaskLine::Pin {
                 continue;
             }
-            items.push(MenuItem::item(tr(line.label()), Some(line.glyph()), match line {
-                TaskLine::Pin | TaskLine::Unpin => MenuCmd::TogglePin(key.clone()),
-                TaskLine::CloseOne => MenuCmd::CloseWindow(key.clone(), group.windows[0]),
-                TaskLine::CloseAll => MenuCmd::CloseAll(key.clone()),
-                TaskLine::EndTask => MenuCmd::EndTask(key.clone()),
-            }));
+            items.push(MenuItem::item(
+                tr(line.label()),
+                Some(line.glyph()),
+                match line {
+                    TaskLine::Pin | TaskLine::Unpin => MenuCmd::TogglePin(key.clone()),
+                    TaskLine::CloseOne => MenuCmd::CloseWindow(key.clone(), group.windows[0]),
+                    TaskLine::CloseAll => MenuCmd::CloseAll(key.clone()),
+                    TaskLine::EndTask => MenuCmd::EndTask(key.clone()),
+                },
+            ));
         }
         self.toggle_menu(i, MenuOf::Task(key), items, Some(anchor));
     }
@@ -590,7 +603,9 @@ impl Host {
         };
         let (bar, anchor, key) = (f.bar, f.anchor, key.clone());
         if result.is_empty() {
-            unsafe { let _ = KillTimer(Some(f.flyout.hwnd), TIMER_RECENT); }
+            unsafe {
+                let _ = KillTimer(Some(f.flyout.hwnd), TIMER_RECENT);
+            }
             f.recent = None;
             f.items = Self::recent_items(key, anchor, Some(result));
             self.redraw_menu();
@@ -700,7 +715,8 @@ impl Host {
         let mut items = vec![
             MenuItem::item("Task Manager", Some(GLYPH_TASKMGR), MenuCmd::OpenTarget("taskmgr.exe")),
             MenuItem::item("Show desktop", Some(GLYPH_DESKTOP), MenuCmd::Keys(KEYS_DESKTOP)),
-            MenuItem::item(if hides { tr("Turn auto-hide off") } else { tr("Turn auto-hide on") }, Some(if hides { GLYPH_PIN } else { GLYPH_UNPIN }), MenuCmd::SetAutohide(!hides)).sep(),
+            MenuItem::item(if hides { tr("Turn auto-hide off") } else { tr("Turn auto-hide on") }, Some(if hides { GLYPH_PIN } else { GLYPH_UNPIN }), MenuCmd::SetAutohide(!hides))
+                .sep(),
             MenuItem::item("Taskbar settings", Some(GLYPH_SETTINGS), MenuCmd::Run(TrayCommand::OpenSettings)),
         ];
         if super::enabled() {
@@ -987,12 +1003,14 @@ impl Host {
         }
         let entry = format!(r"shell:AppsFolder\{id}");
         let exe = (!id.contains('!')).then(|| pins::program_of_app(id)).flatten();
-        let candidate = self.cfg.pinned.as_ref().and_then(|list| list.iter().enumerate().find_map(|(i, pin)| {
-            let keys = self.tasks.pin_keys(i)?;
-            let identical = pin.eq_ignore_ascii_case(&entry) || keys.aumid.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(id));
-            let same_exe = keys.aumid.is_none() && exe.as_ref().zip(keys.exe.as_ref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
-            (identical || same_exe).then_some(i)
-        }));
+        let candidate = self.cfg.pinned.as_ref().and_then(|list| {
+            list.iter().enumerate().find_map(|(i, pin)| {
+                let keys = self.tasks.pin_keys(i)?;
+                let identical = pin.eq_ignore_ascii_case(&entry) || keys.aumid.as_ref().is_some_and(|a| a.eq_ignore_ascii_case(id));
+                let same_exe = keys.aumid.is_none() && exe.as_ref().zip(keys.exe.as_ref()).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+                (identical || same_exe).then_some(i)
+            })
+        });
         match start_context::show(hwnd, at, id, candidate.is_some()) {
             StartContextChoice::Open => self.run_start(StartAction::Open(app)),
             StartContextChoice::DockPin => {
@@ -1135,7 +1153,13 @@ impl Host {
                 } else if let Some(g) = it.glyph {
                     p.icon(g, lead, MENU_GLYPH, theme.text);
                 }
-                let st = TextStyle { size: ROW_TEXT, weight: if it.bold { 600 } else { 400 }, color: if it.cmd == MenuCmd::Status { theme.subtext } else { theme.text }, align: Align::Left, ..TextStyle::default() };
+                let st = TextStyle {
+                    size: ROW_TEXT,
+                    weight: if it.bold { 600 } else { 400 },
+                    color: if it.cmd == MenuCmd::Status { theme.subtext } else { theme.text },
+                    align: Align::Left,
+                    ..TextStyle::default()
+                };
                 let tx = lead.x + MENU_ICON + MENU_GAP;
                 p.text(&it.label, RectF { x: tx, w: r.x + r.w - tx - ROW_INDENT, ..*r }, &st);
             }
@@ -1153,7 +1177,9 @@ impl Host {
     }
 
     pub(super) fn close_task(&mut self, hwnd: isize) {
-        if self.close_pending(&[hwnd]) { return; }
+        if self.close_pending(&[hwnd]) {
+            return;
+        }
         self.card_for_window(hwnd, super::card::Action::Close, vec![hwnd]);
         winwatch::close(hwnd);
         self.look_again();
@@ -1177,7 +1203,9 @@ impl Host {
             MenuCmd::CloseAll(key) => {
                 if let Some(g) = find(&key) {
                     let windows: Vec<_> = groups[g].windows.iter().copied().filter(|h| !self.close_pending(&[*h])).collect();
-                    if windows.is_empty() { return; }
+                    if windows.is_empty() {
+                        return;
+                    }
                     self.start_card(i, &groups[g], super::card::Action::Close, windows.clone());
                     windows.iter().for_each(|w| winwatch::close(*w));
                     self.look_again();
@@ -1362,7 +1390,9 @@ impl Host {
         }
         if let Some(mut old) = self.flyout.replace(open) {
             if old.recent.take().is_some() {
-                unsafe { let _ = KillTimer(Some(old.flyout.hwnd), TIMER_RECENT); }
+                unsafe {
+                    let _ = KillTimer(Some(old.flyout.hwnd), TIMER_RECENT);
+                }
             }
             let closing_quick = old.quick.is_some();
             if old.cal.is_some() {
@@ -1394,7 +1424,9 @@ impl Host {
     pub(super) fn close_flyout(&mut self) {
         if let Some(mut f) = self.flyout.take() {
             if f.recent.take().is_some() {
-                unsafe { let _ = KillTimer(Some(f.flyout.hwnd), TIMER_RECENT); }
+                unsafe {
+                    let _ = KillTimer(Some(f.flyout.hwnd), TIMER_RECENT);
+                }
             }
             if f.cal.is_some() {
                 unsafe {
@@ -1500,10 +1532,9 @@ impl Host {
                             }
                         }
                     };
-                    let Some(next) = (1..=n)
-                        .map(|step| if vk == VK_DOWN.0 { (cur + step) % n } else { (cur + n - step) % n })
-                        .find(|&i| f.items[i].cmd != MenuCmd::Status)
-                    else { return Some(LRESULT(0)) };
+                    let Some(next) = (1..=n).map(|step| if vk == VK_DOWN.0 { (cur + step) % n } else { (cur + n - step) % n }).find(|&i| f.items[i].cmd != MenuCmd::Status) else {
+                        return Some(LRESULT(0));
+                    };
                     let (rows, _, _) = f.menu_layout();
                     f.hover = Some(RowHit::Open(next));
                     f.flyout.show_hover(rows.get(next).copied(), &self.theme);
@@ -1590,11 +1621,7 @@ impl Host {
                         f.tracking = true;
                     }
                     let q = f.quick.as_mut()?;
-                    if q.dragging.is_some() {
-                        (true, q.drag_to(x, false))
-                    } else {
-                        (q.move_pointer(Some((x, y))), None)
-                    }
+                    if q.dragging.is_some() { (true, q.drag_to(x, false)) } else { (q.move_pointer(Some((x, y))), None) }
                 };
                 if redraw {
                     self.draw_quick();

@@ -132,7 +132,13 @@ impl NotifPanel {
         let known: HashSet<u32> = self.store.items.iter().map(|i| i.id).collect();
         let fresh = new_popups(&known, items, &ctx.cfg.notifications.muted_apps, self.primed, &|i| banners.contains(&i.id));
         let popup_sources = if ctx.cfg.popups.notifications {
-            self.popups.extend(fresh.iter().map(|i| PopupKind::Notification { id: i.id, aumid: i.aumid.clone(), app: i.app.clone(), title: i.title.clone(), body: i.body.clone() }));
+            self.popups.extend(fresh.iter().map(|i| PopupKind::Notification {
+                id: i.id,
+                aumid: i.aumid.clone(),
+                app: i.app.clone(),
+                title: i.title.clone(),
+                body: i.body.clone(),
+            }));
             fresh.iter().filter_map(|i| icon_source(&i.aumid)).collect::<Vec<_>>()
         } else {
             Vec::new()
@@ -216,11 +222,8 @@ impl NotifPanel {
         let armed = self.clear_armed.is_some_and(|t| tick_ms().saturating_sub(t) <= CLEAR_CONFIRM_MS);
         let normal = tr("Clear all");
         let confirm = tr("Clear all?");
-        let (label, fg, bg) = if armed {
-            (confirm, DANGER, Rgba(DANGER.0, DANGER.1, DANGER.2, 0x33))
-        } else {
-            (normal, theme.text, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14))
-        };
+        let (label, fg, bg) =
+            if armed { (confirm, DANGER, Rgba(DANGER.0, DANGER.1, DANGER.2, 0x33)) } else { (normal, theme.text, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14)) };
         let st = TextStyle { size: 11.5, weight: 600, color: fg, align: Align::Center, ..TextStyle::default() };
         let label_w = p.text_width(normal, &st).max(p.text_width(confirm, &st));
         let w = (label_w.ceil() + 22.0).max(84.0).min((r.w / 2.0 - 8.0).max(0.0));
@@ -439,9 +442,7 @@ impl Panel for NotifPanel {
 
     fn tick_ms(&self) -> Option<u32> {
         let now = tick_ms();
-        let confirmation = self.clear_armed
-            .filter(|t| now.saturating_sub(*t) <= CLEAR_CONFIRM_MS)
-            .map(|t| (t + CLEAR_CONFIRM_MS + 1).saturating_sub(now) as u32);
+        let confirmation = self.clear_armed.filter(|t| now.saturating_sub(*t) <= CLEAR_CONFIRM_MS).map(|t| (t + CLEAR_CONFIRM_MS + 1).saturating_sub(now) as u32);
         [confirmation, self.feedback.next_tick(now)].into_iter().flatten().min()
     }
 

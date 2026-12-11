@@ -215,7 +215,7 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
                 (app.into(), title)
             };
             ('\u{EA8F}', headline, detail, None)
-        },
+        }
         PopupKind::Note { glyph, title, detail } => (*glyph, title.clone(), detail.clone(), None),
     };
     let muted = matches!(k, PopupKind::Volume { muted: true, .. });
@@ -291,9 +291,8 @@ mod tests {
 
     #[test]
     fn notification_does_not_repeat_the_title_or_lose_body_only_messages() {
-        let render = |app: &str, title: &str, body: &str| {
-            popup_content(&PopupKind::Notification { id: 2, aumid: String::new(), app: app.into(), title: title.into(), body: body.into() })
-        };
+        let render =
+            |app: &str, title: &str, body: &str| popup_content(&PopupKind::Notification { id: 2, aumid: String::new(), app: app.into(), title: title.into(), body: body.into() });
         for (app, title, body) in [("Mail", "", "Hi"), ("Mail", "Mail", "Hi"), ("Mail", "Hi", ""), ("Mail", "Hi", "Hi")] {
             let shown = render(app, title, body);
             assert_eq!((shown.title.as_str(), shown.detail.as_str(), shown.message), ("Mail", "Hi", None));
@@ -326,7 +325,13 @@ mod tests {
     #[ignore = "draws the notch popup with fixture data"]
     fn picture_notification_popup() {
         let area = RectF { x: 0.0, y: 0.0, w: 340.0, h: 60.0 };
-        let kind = PopupKind::Notification { id: 1, aumid: "Sample.App".into(), app: "ChatGPT".into(), title: "Primus".into(), body: "Ikon notifikasi sudah dipasang. Pengaturan lama tetap utuh.".into() };
+        let kind = PopupKind::Notification {
+            id: 1,
+            aumid: "Sample.App".into(),
+            app: "ChatGPT".into(),
+            title: "Primus".into(),
+            body: "Ikon notifikasi sudah dipasang. Pengaturan lama tetap utuh.".into(),
+        };
         crate::ui::painter::shot::take("notification-popup", 340, 60, |p| {
             let icon = crate::ui::painter::shot::app_icon(p, 32, '\u{E715}', Rgba(30, 110, 210, 255));
             draw(p, area, &kind, Some(&icon));

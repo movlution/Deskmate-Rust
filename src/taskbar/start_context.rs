@@ -3,12 +3,10 @@
 use std::cell::RefCell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::UI::Shell::{
-    BHID_SFUIObject, CMF_NORMAL, CMINVOKECOMMANDINFO, GCS_VERBW, IContextMenu, IContextMenu2, IContextMenu3, IShellItem, SHCreateItemFromParsingName,
-};
+use windows::Win32::UI::Shell::{BHID_SFUIObject, CMF_NORMAL, CMINVOKECOMMANDINFO, GCS_VERBW, IContextMenu, IContextMenu2, IContextMenu3, IShellItem, SHCreateItemFromParsingName};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DeleteMenu, DestroyMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, HMENU, MF_BYPOSITION, MF_SEPARATOR, MF_STRING,
-    SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR,
+    AppendMenuW, CreatePopupMenu, DeleteMenu, DestroyMenu, GetMenuItemCount, GetMenuItemID, GetSubMenu, HMENU, MF_BYPOSITION, MF_SEPARATOR, MF_STRING, SW_SHOWNORMAL,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR,
 };
 use windows::core::{HSTRING, Interface, PCSTR, PSTR};
 
@@ -112,10 +110,13 @@ pub(super) fn show(hwnd: HWND, at: POINT, id: &str, pinned: bool) -> Choice {
     let Ok(h) = (unsafe { CreatePopupMenu() }) else { return Choice::Dismissed };
     let menu = Menu(h);
     let shell = shell_menu(id);
-    let count = shell.as_ref().and_then(|s| {
-        let hr = unsafe { s.QueryContextMenu(menu.0, 0, FIRST, LAST, CMF_NORMAL) };
-        hr.is_ok().then_some((hr.0 as u32 & 0xFFFF).min(LAST - FIRST + 1))
-    }).unwrap_or(0);
+    let count = shell
+        .as_ref()
+        .and_then(|s| {
+            let hr = unsafe { s.QueryContextMenu(menu.0, 0, FIRST, LAST, CMF_NORMAL) };
+            hr.is_ok().then_some((hr.0 as u32 & 0xFFFF).min(LAST - FIRST + 1))
+        })
+        .unwrap_or(0);
     if let Some(s) = shell.as_ref().filter(|_| count > 0) {
         strip_native_taskbar_pins(h, s, 0);
     } else {

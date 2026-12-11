@@ -345,7 +345,6 @@ impl Flyout {
         }
     }
 
-
     /// Lights up `r` (DIP), or fades the light out.
     pub fn show_hover(&mut self, r: Option<RectF>, theme: &Theme) {
         let s = self.scale;

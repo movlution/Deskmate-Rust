@@ -93,11 +93,7 @@ impl Feedback {
         if self.exit.is_some() {
             return Some(16);
         }
-        [self.pending.as_ref().map(|p| p.started + TIMEOUT_MS), self.result.map(|(_, until)| until)]
-            .into_iter()
-            .flatten()
-            .min()
-            .map(|when| when.saturating_sub(now).max(1) as u32)
+        [self.pending.as_ref().map(|p| p.started + TIMEOUT_MS), self.result.map(|(_, until)| until)].into_iter().flatten().min().map(|when| when.saturating_sub(now).max(1) as u32)
     }
 }
 

@@ -151,7 +151,7 @@ mod tests {
     fn update_text_contrasts_with_light_and_dark_accents() {
         for u in 0..=255 {
             let bg = Rgba(u, u, u, 255);
-            let (a,b) = (luma(bg), luma(button_ink(bg)));
+            let (a, b) = (luma(bg), luma(button_ink(bg)));
             assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5);
         }
     }

@@ -84,11 +84,15 @@ pub(super) fn recent_async(id: String) -> Receiver<Vec<Recent>> {
     if BUSY.swap(true, Ordering::AcqRel) {
         return rx;
     }
-    if std::thread::Builder::new().name("dock-recent".into()).spawn(move || {
-        let items = recent(&id).unwrap_or_default();
-        BUSY.store(false, Ordering::Release);
-        let _ = tx.send(items);
-    }).is_err() {
+    if std::thread::Builder::new()
+        .name("dock-recent".into())
+        .spawn(move || {
+            let items = recent(&id).unwrap_or_default();
+            BUSY.store(false, Ordering::Release);
+            let _ = tx.send(items);
+        })
+        .is_err()
+    {
         BUSY.store(false, Ordering::Release);
     }
     rx
@@ -116,10 +120,7 @@ fn recent(id: &str) -> Option<Vec<Recent>> {
     use crate::controls::registry::read_number;
     let explorer = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
     let policy = w!(r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer");
-    if !super::pins::valid_app_id(id)
-        || read_number(explorer, w!("Start_TrackDocs")) == Some(0)
-        || read_number(policy, w!("NoRecentDocsHistory")) == Some(1)
-    {
+    if !super::pins::valid_app_id(id) || read_number(explorer, w!("Start_TrackDocs")) == Some(0) || read_number(policy, w!("NoRecentDocsHistory")) == Some(1) {
         return None;
     }
     unsafe {

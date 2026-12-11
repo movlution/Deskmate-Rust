@@ -126,11 +126,8 @@ fn bt_rows(st: &ControlsState, pending: Option<&str>) -> Vec<DetailRow> {
                 tr("Paired")
             };
             let glyph = if d.audio { '\u{E7F6}' } else { '\u{E702}' };
-            let (control, action) = if d.audio {
-                (RowControl::Button(if d.connected { tr("Disconnect") } else { tr("Connect") }), Some(CtlAction::BtRow(i)))
-            } else {
-                (RowControl::None, None)
-            };
+            let (control, action) =
+                if d.audio { (RowControl::Button(if d.connected { tr("Disconnect") } else { tr("Connect") }), Some(CtlAction::BtRow(i))) } else { (RowControl::None, None) };
             row(glyph, &d.name, Some(sub.into()), d.connected, control, action)
         })
         .collect()

@@ -1,8 +1,14 @@
 //! Click-through dock feedback. Window outlines follow confirmed native state only.
 
 use std::sync::Once;
-use windows::Foundation::{TimeSpan, Numerics::{Vector2, Vector3}};
-use windows::UI::{Color, Composition::{CompositionColorBrush, CompositionRoundedRectangleGeometry, ContainerVisual, ShapeVisual, Desktop::DesktopWindowTarget}};
+use windows::Foundation::{
+    TimeSpan,
+    Numerics::{Vector2, Vector3},
+};
+use windows::UI::{
+    Color,
+    Composition::{CompositionColorBrush, CompositionRoundedRectangleGeometry, ContainerVisual, ShapeVisual, Desktop::DesktopWindowTarget},
+};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows::Win32::System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount64, WinRT::Composition::ICompositorDesktopInterop};
@@ -26,7 +32,10 @@ const CLASS: windows::core::PCWSTR = w!("DeskmateDockCard");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
-    Launch, Focus(isize), Minimize(isize), Close,
+    Launch,
+    Focus(isize),
+    Minimize(isize),
+    Close,
 }
 
 #[derive(Default)]
@@ -68,9 +77,20 @@ impl Host {
         let now = unsafe { GetTickCount64() };
         let hwnd = b.hwnd;
         let request = Request {
-            action, anchor, bar: hwnd, key: group.key.clone(), previous: group.windows.clone(), closing, frame,
+            action,
+            anchor,
+            bar: hwnd,
+            key: group.key.clone(),
+            previous: group.windows.clone(),
+            closing,
+            frame,
             previous_front: winwatch::foreground(),
-            cutoff: now + match action { Action::Close => CLOSE_MS, Action::Launch => LAUNCH_MS, _ => WAIT_MS },
+            cutoff: now
+                + match action {
+                    Action::Close => CLOSE_MS,
+                    Action::Launch => LAUNCH_MS,
+                    _ => WAIT_MS,
+                },
         };
         if self.motion && matches!(action, Action::Launch | Action::Focus(_)) {
             self.play_deck(bar, anchor, true);
@@ -87,7 +107,9 @@ impl Host {
 
     pub(super) fn cancel_card(&mut self) {
         if let Some(p) = self.card.pending.take() {
-            unsafe { let _ = KillTimer(Some(p.bar), TIMER); }
+            unsafe {
+                let _ = KillTimer(Some(p.bar), TIMER);
+            }
         }
         if let Some(outline) = &self.card.outline {
             outline.hide();
@@ -99,7 +121,9 @@ impl Host {
 
     pub(super) fn card_tick(&mut self, hwnd: HWND) {
         let Some(p) = self.card.pending.as_ref().filter(|p| p.bar == hwnd) else {
-            unsafe { let _ = KillTimer(Some(hwnd), TIMER); }
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER);
+            }
             return;
         };
         let front = winwatch::foreground();
@@ -117,9 +141,13 @@ impl Host {
             _ => Resolution::Waiting,
         };
         let result = if matches!(result, Resolution::Waiting) && unsafe { GetTickCount64() } >= p.cutoff { Resolution::Unconfirmed } else { result };
-        if matches!(result, Resolution::Waiting) { return; }
+        if matches!(result, Resolution::Waiting) {
+            return;
+        }
         let p = self.card.pending.take().unwrap();
-        unsafe { let _ = KillTimer(Some(hwnd), TIMER); }
+        unsafe {
+            let _ = KillTimer(Some(hwnd), TIMER);
+        }
         let Some(bar) = self.bar_index(hwnd) else { return };
         if self.motion && matches!(result, Resolution::Confirmed(_, false)) {
             self.play_deck(bar, p.anchor, false);
@@ -136,7 +164,10 @@ impl Host {
         if self.card.deck.is_none() {
             match deck::Deck::new(&self.dev) {
                 Ok(deck) => self.card.deck = Some(deck),
-                Err(e) => { crate::log::debug(&format!("dock deck creation failed: {e}")); return; }
+                Err(e) => {
+                    crate::log::debug(&format!("dock deck creation failed: {e}"));
+                    return;
+                }
             }
         }
         let b = &self.bars[bar];
@@ -149,11 +180,16 @@ impl Host {
 
     fn play_card(&mut self, frame: RectI, anchor: RectI, bar: usize, opening: bool, cue: Cue) {
         let b = &self.bars[bar];
-        if !allows_cue(b.hiding.place() == super::hide::Place::Out, cue) { return; }
+        if !allows_cue(b.hiding.place() == super::hide::Place::Out, cue) {
+            return;
+        }
         if self.card.outline.is_none() {
             match Outline::new(&self.dev) {
                 Ok(outline) => self.card.outline = Some(outline),
-                Err(e) => { crate::log::debug(&format!("dock card creation failed: {e}")); return; }
+                Err(e) => {
+                    crate::log::debug(&format!("dock card creation failed: {e}"));
+                    return;
+                }
             }
         }
         let monitor = if cue == Cue::Window {
@@ -187,9 +223,7 @@ impl Host {
 
     pub(super) fn card_for_window(&mut self, h: isize, action: Action, closing: Vec<isize>) {
         let Some(group) = self.tasks.group_of(h).map(|i| self.tasks.groups()[i].clone()) else { return };
-        let bar = self.bars.iter().enumerate().find(|(i, b)| {
-            b.hiding.place() == super::hide::Place::Out && self.bar_groups(*i).iter().any(|g| g.key == group.key)
-        }).map(|(i, _)| i);
+        let bar = self.bars.iter().enumerate().find(|(i, b)| b.hiding.place() == super::hide::Place::Out && self.bar_groups(*i).iter().any(|g| g.key == group.key)).map(|(i, _)| i);
         if let Some(i) = bar {
             self.start_card(i, &group, action, closing);
         }
@@ -205,7 +239,9 @@ fn owned_by(foreground: isize, owner: isize) -> bool {
 }
 
 fn frame_of(h: isize) -> Option<RectI> {
-    if !visible(h) || winwatch::is_minimized(h) { return None; }
+    if !visible(h) || winwatch::is_minimized(h) {
+        return None;
+    }
     let mut r = RECT::default();
     unsafe {
         DwmGetWindowAttribute(HWND(h as *mut _), DWMWA_EXTENDED_FRAME_BOUNDS, (&mut r as *mut RECT).cast(), size_of::<RECT>() as u32).ok()?;
@@ -215,7 +251,12 @@ fn frame_of(h: isize) -> Option<RectI> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Cue { Pending, Confirmed, Unconfirmed, Window }
+enum Cue {
+    Pending,
+    Confirmed,
+    Unconfirmed,
+    Window,
+}
 
 fn allows_cue(dock_visible: bool, cue: Cue) -> bool {
     dock_visible || cue == Cue::Window
@@ -250,31 +291,52 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 fn make_overlay(dev: &RenderDevice) -> Result<(HWND, DesktopWindowTarget, ContainerVisual)> {
-        static CLASS_ONCE: Once = Once::new();
-        let instance = unsafe { GetModuleHandleW(None)? };
-        CLASS_ONCE.call_once(|| unsafe {
-            RegisterClassExW(&WNDCLASSEXW { cbSize: size_of::<WNDCLASSEXW>() as u32, lpfnWndProc: Some(wndproc), hInstance: instance.into(),
-                lpszClassName: CLASS, ..Default::default() });
+    static CLASS_ONCE: Once = Once::new();
+    let instance = unsafe { GetModuleHandleW(None)? };
+    CLASS_ONCE.call_once(|| unsafe {
+        RegisterClassExW(&WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(wndproc),
+            hInstance: instance.into(),
+            lpszClassName: CLASS,
+            ..Default::default()
         });
-        let hwnd = unsafe {
-            CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP,
-                CLASS, w!("Deskmate dock card"), WS_POPUP, 0, 0, 1, 1, None, None, Some(instance.into()), None)?
-        };
-        let built = (|| {
-            unsafe {
-                SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA)?;
-                let on = BOOL(1);
-                let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
-            }
-            let c = &dev.compositor;
-            let interop: ICompositorDesktopInterop = c.cast()?;
-            let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
-            let root = c.CreateContainerVisual()?;
-            target.SetRoot(&root)?;
-            Ok((hwnd, target, root))
-        })();
-        if built.is_err() { unsafe { let _ = DestroyWindow(hwnd); } }
-        built
+    });
+    let hwnd = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOREDIRECTIONBITMAP,
+            CLASS,
+            w!("Deskmate dock card"),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        )?
+    };
+    let built = (|| {
+        unsafe {
+            SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA)?;
+            let on = BOOL(1);
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
+        }
+        let c = &dev.compositor;
+        let interop: ICompositorDesktopInterop = c.cast()?;
+        let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
+        let root = c.CreateContainerVisual()?;
+        target.SetRoot(&root)?;
+        Ok((hwnd, target, root))
+    })();
+    if built.is_err() {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+    built
 }
 
 impl Outline {
@@ -319,7 +381,11 @@ impl Outline {
             root.Children()?.InsertAtTop(&cross)?;
             Ok(Self { hwnd, _target: target, root, frame, geometry, color, corners, segments, cross, timer: 0 })
         })();
-        if built.is_err() { unsafe { let _ = DestroyWindow(hwnd); } }
+        if built.is_err() {
+            unsafe {
+                let _ = DestroyWindow(hwnd);
+            }
+        }
         built
     }
 
@@ -335,7 +401,9 @@ impl Outline {
     fn play(&mut self, dev: &RenderDevice, frame: RectI, anchor: RectI, mon: RectI, dpi: f32, ink: Rgba, opening: bool, cue: Cue) -> Result<()> {
         self.hide();
         let bounds = viewport(frame, mon, dpi);
-        if bounds.width() <= 0 || bounds.height() <= 0 { return Ok(()); }
+        if bounds.width() <= 0 || bounds.height() <= 0 {
+            return Ok(());
+        }
         let size = Vector2 { x: bounds.width() as f32, y: bounds.height() as f32 };
         self.root.SetSize(size)?;
         self.frame.SetSize(size)?;
@@ -343,7 +411,11 @@ impl Outline {
         let w0 = frame.width() as f32;
         let h0 = frame.height() as f32;
         let origin = Vector3 { x: (frame.left - bounds.left) as f32, y: (frame.top - bounds.top) as f32, z: 0.0 };
-        self.frame.SetOpacity(match cue { Cue::Window => 0.0, Cue::Pending => 0.70, _ => 1.0 })?;
+        self.frame.SetOpacity(match cue {
+            Cue::Window => 0.0,
+            Cue::Pending => 0.70,
+            _ => 1.0,
+        })?;
         self.frame.SetOffset(origin)?;
         self.geometry.SetOffset(Vector2 { x: 2.0 * dpi, y: 2.0 * dpi })?;
         self.geometry.SetSize(Vector2 { x: (w0 - 4.0 * dpi).max(1.0), y: (h0 - 4.0 * dpi).max(1.0) })?;
@@ -354,7 +426,13 @@ impl Outline {
         self.color.SetColor(color)?;
         self.cross.SetOpacity(if cue == Cue::Unconfirmed { 1.0 } else { 0.0 })?;
         self.cross.SetOffset(Vector3 { x: origin.x + w0 - 17.0, y: origin.y, z: 0.0 })?;
-        let ms = match cue { Cue::Window if opening => OPEN_MS, Cue::Window => CLOSE_MOTION_MS, Cue::Pending => LAUNCH_MS as u32, Cue::Unconfirmed => HINT_MS, Cue::Confirmed => 180 };
+        let ms = match cue {
+            Cue::Window if opening => OPEN_MS,
+            Cue::Window => CLOSE_MOTION_MS,
+            Cue::Pending => LAUNCH_MS as u32,
+            Cue::Unconfirmed => HINT_MS,
+            Cue::Confirmed => 180,
+        };
         let opacity = HSTRING::from("Opacity");
         let scale_key = HSTRING::from("Scale");
         let offset = HSTRING::from("Offset");
@@ -422,32 +500,36 @@ impl Outline {
 }
 
 impl Drop for Outline {
-    fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.hwnd); } }
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
 }
 
 fn viewport(frame: RectI, mon: RectI, dpi: f32) -> RectI {
     let pad = (36.0 * dpi).ceil() as i32;
-    RectI { left: (frame.left - pad).max(mon.left), top: (frame.top - pad).max(mon.top),
-        right: (frame.right + pad).min(mon.right), bottom: (frame.bottom + pad).min(mon.bottom) }
+    RectI { left: (frame.left - pad).max(mon.left), top: (frame.top - pad).max(mon.top), right: (frame.right + pad).min(mon.right), bottom: (frame.bottom + pad).min(mon.bottom) }
 }
 
 fn shift_toward(frame: RectI, anchor: RectI, dpi: f32) -> (f32, f32) {
     let delta = |a, b, c, d| ((a - c) + (b - d)) as f32 * 0.14;
     let limit = 28.0 * dpi;
-    (delta(anchor.left, anchor.right, frame.left, frame.right).clamp(-limit, limit),
-     delta(anchor.top, anchor.bottom, frame.top, frame.bottom).clamp(-limit, limit))
+    (delta(anchor.left, anchor.right, frame.left, frame.right).clamp(-limit, limit), delta(anchor.top, anchor.bottom, frame.top, frame.bottom).clamp(-limit, limit))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-
     #[test]
     #[ignore = "draws a non-activating card over its own test-only surface"]
     fn live_card_renders_and_cleans_up() {
         use crate::config::{Backdrop, Theme};
-        use crate::taskbar::{flyout::{Flyout, FlyoutKind}, geometry::Side};
+        use crate::taskbar::{
+            flyout::{Flyout, FlyoutKind},
+            geometry::Side,
+        };
         use crate::ui::painter::TextCache;
         use std::time::{Duration, Instant};
 
@@ -460,9 +542,13 @@ mod tests {
         let theme = Theme { backdrop: Backdrop::Solid, tint: Rgba(22, 25, 31, 255), ..Theme::default() };
         let background = Flyout::open(&dev, &theme, FlyoutKind::QuickSettings, anchor, &monitor, Side::Bottom, (520.0, 300.0)).unwrap();
         background.draw(&dev, &TextCache::default(), &theme, |_| {}).unwrap();
-        unsafe { SetWindowPos(background.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE).unwrap(); }
+        unsafe {
+            SetWindowPos(background.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE).unwrap();
+        }
         let mut raw = RECT::default();
-        unsafe { GetWindowRect(background.hwnd, &mut raw).unwrap(); }
+        unsafe {
+            GetWindowRect(background.hwnd, &mut raw).unwrap();
+        }
         let owned = RectI { left: raw.left + 22, top: raw.top + 22, right: raw.right - 22, bottom: raw.bottom - 22 };
         let bracket = RectI { left: owned.left + 70, top: owned.top + 46, right: owned.right - 70, bottom: owned.bottom - 46 };
         let pump = |ms: u64| {
@@ -487,12 +573,10 @@ mod tests {
             assert_ne!(winwatch::foreground(), Some(card.hwnd.0 as isize), "card must not take focus");
             assert!(unsafe { IsWindowVisible(card.hwnd).as_bool() }, "card window must be visible");
             let during = crate::tools::capture::grab(owned).unwrap().px;
-            let changed = before.chunks_exact(4).zip(during.chunks_exact(4)).filter(|(a,b)| a[..3] != b[..3]).count();
+            let changed = before.chunks_exact(4).zip(during.chunks_exact(4)).filter(|(a, b)| a[..3] != b[..3]).count();
             println!("Opening={opening}; changed fixture pixels={changed}");
             assert!(changed > 100, "window corners did not produce visible pixels");
-            let brightest = before.chunks_exact(4).zip(during.chunks_exact(4))
-                .filter(|(a, b)| a[..3] != b[..3])
-                .flat_map(|(_, b)| b[..3].iter().copied()).max().unwrap();
+            let brightest = before.chunks_exact(4).zip(during.chunks_exact(4)).filter(|(a, b)| a[..3] != b[..3]).flat_map(|(_, b)| b[..3].iter().copied()).max().unwrap();
             assert!(brightest <= 85, "window motion must not brighten the frame: {brightest}");
             let center = (owned.width() as usize * (owned.height() as usize / 2) + owned.width() as usize / 2) * 4;
             assert_eq!(before[center..center + 3], during[center..center + 3], "no tint over content");
@@ -506,11 +590,9 @@ mod tests {
             if opening {
                 pump(105);
                 let early = crate::tools::capture::grab(owned).unwrap().px;
-                let (backs, fronts) = early.chunks_exact(4).zip(before.chunks_exact(4))
-                    .filter(|(a, b)| a[..3] != b[..3]).fold((0, 0), |(backs, fronts), (p, _)| {
-                        (backs + usize::from(p[0] > p[2].saturating_add(10) && p[1] >= 40),
-                         fronts + usize::from(p[2] >= 180 && p[1] >= 165 && p[0] >= 140))
-                    });
+                let (backs, fronts) = early.chunks_exact(4).zip(before.chunks_exact(4)).filter(|(a, b)| a[..3] != b[..3]).fold((0, 0), |(backs, fronts), (p, _)| {
+                    (backs + usize::from(p[0] > p[2].saturating_add(10) && p[1] >= 40), fronts + usize::from(p[2] >= 180 && p[1] >= 165 && p[0] >= 140))
+                });
                 assert!(backs > 150 && fronts == 0, "early deck must show backs only: {backs}, {fronts}");
                 pump(365);
             } else {
@@ -519,11 +601,10 @@ mod tests {
             assert_ne!(winwatch::foreground(), Some(mini.hwnd().0 as isize), "deck must not take focus");
             assert!(unsafe { IsWindowVisible(mini.hwnd()).as_bool() }, "miniature deck must be visible");
             let during = crate::tools::capture::grab(owned).unwrap().px;
-            let changed = before.chunks_exact(4).zip(during.chunks_exact(4)).filter(|(a,b)| a[..3] != b[..3]).count();
+            let changed = before.chunks_exact(4).zip(during.chunks_exact(4)).filter(|(a, b)| a[..3] != b[..3]).count();
             println!("Deck opening={opening}; visible fixture pixels={changed}");
             assert!(changed > 650, "miniature cards were not drawn");
-            let fronts = during.chunks_exact(4).zip(before.chunks_exact(4))
-                .filter(|(p, b)| p[..3] != b[..3] && p[2] >= 180 && p[1] >= 165 && p[0] >= 140).count();
+            let fronts = during.chunks_exact(4).zip(before.chunks_exact(4)).filter(|(p, b)| p[..3] != b[..3] && p[2] >= 180 && p[1] >= 165 && p[0] >= 140).count();
             assert!(fronts > 250, "aces must be visible during the fan: {fronts}");
             pump(620);
             assert!(!unsafe { IsWindowVisible(mini.hwnd()).as_bool() }, "deck must hide after animation");

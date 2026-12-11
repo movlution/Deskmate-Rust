@@ -53,13 +53,8 @@ const GLYPH_RECORD: char = '\u{E768}';
 const GLYPH_EMPTY: char = '\u{E77F}';
 const GLYPH_LOCK: char = '\u{E72E}';
 
-const TABS: [(&str, Option<ClipKind>); 5] = [
-    (k!("All"), None),
-    (k!("Text"), Some(ClipKind::Text)),
-    (k!("Links"), Some(ClipKind::Link)),
-    (k!("Images"), Some(ClipKind::Image)),
-    (k!("Files"), Some(ClipKind::Files)),
-];
+const TABS: [(&str, Option<ClipKind>); 5] =
+    [(k!("All"), None), (k!("Text"), Some(ClipKind::Text)), (k!("Links"), Some(ClipKind::Link)), (k!("Images"), Some(ClipKind::Image)), (k!("Files"), Some(ClipKind::Files))];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ClipAction {
@@ -310,13 +305,7 @@ impl ClipPanel {
         for (label, kind) in TABS {
             let label = tr(label);
             let on = self.tab == kind;
-            let st = TextStyle {
-                size: 11.5,
-                weight: 600,
-                color: if on { theme.text } else { theme.subtext },
-                align: Align::Center,
-                ..TextStyle::default()
-            };
+            let st = TextStyle { size: 11.5, weight: 600, color: if on { theme.text } else { theme.subtext }, align: Align::Center, ..TextStyle::default() };
             let w = 12.0 + p.text_width(label, &st).ceil();
             let pill = RectF { x, y: r.y, w, h: r.h };
             if on {

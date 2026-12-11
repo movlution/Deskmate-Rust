@@ -225,7 +225,10 @@ impl Raw {
         let first = |name: &str| find(name).and_then(|p| p.times().into_iter().next());
         Some(Raw {
             uid: find("UID").map(|p| p.value.clone()).unwrap_or_default(),
-            title: find("SUMMARY").map(|p| unescape(&p.value).chars().take(TITLE_MOST).collect::<String>()).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| crate::i18n::tr(NAMELESS).into()),
+            title: find("SUMMARY")
+                .map(|p| unescape(&p.value).chars().take(TITLE_MOST).collect::<String>())
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| crate::i18n::tr(NAMELESS).into()),
             start: first("DTSTART")?,
             end: first("DTEND"),
             duration: find("DURATION").and_then(|p| duration(&p.value)),

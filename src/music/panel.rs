@@ -200,14 +200,7 @@ fn draw_titles(p: &mut Painter, r: RectF, s: &MediaSnapshot, accent: Rgba, playi
 
 /// Previous, play/pause (a filled circle in the accent) and next, at the
 /// right of `r`.
-fn draw_controls(
-    p: &mut Painter,
-    r: RectF,
-    playing: bool,
-    accent: Rgba,
-    glow: Option<(MusicAction, f32)>,
-    hits: &mut Vec<HitRegion>,
-) {
+fn draw_controls(p: &mut Painter, r: RectF, playing: bool, accent: Rgba, glow: Option<(MusicAction, f32)>, hits: &mut Vec<HitRegion>) {
     let theme = p.theme.clone();
     let c = theme.text;
     let cy = r.y + CONTROLS_CY;

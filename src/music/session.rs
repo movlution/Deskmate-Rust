@@ -16,7 +16,7 @@ use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64};
 use windows::core::Result;
 
-use super::timeline::{ART_RETRIES, SessionState, art_retry_due, choose_art, pick_session};
+use super::timeline::{ART_RETRIES, SessionState, art_retry_due, choose_art, counting_from, pick_session};
 use super::{MediaSnapshot, MusicAction};
 use crate::events::{AppEvent, EventSender};
 use crate::log;
@@ -30,6 +30,9 @@ struct Tracked {
     id: String,
     playing: bool,
     last_active_ms: u64,
+    /// When we saw it start playing again after a pause (tick ms); 0 if it
+    /// was already playing when we first saw it.
+    resumed_ms: u64,
     tokens: [i64; 3],
 }
 
@@ -208,9 +211,10 @@ fn refresh(weak: &Weak<Shared>) {
             None => Tracked {
                 id: s.SourceAppUserModelId().map(|h| h.to_string_lossy()).unwrap_or_default(),
                 tokens: subscribe(&s, weak),
+                playing: is_playing(&s),
                 session: s,
-                playing: false,
                 last_active_ms: now,
+                resumed_ms: 0,
             },
         };
         kept.push(t);
@@ -222,6 +226,7 @@ fn refresh(weak: &Weak<Shared>) {
         let playing = is_playing(&t.session);
         if playing && !t.playing {
             t.last_active_ms = now;
+            t.resumed_ms = now;
         }
         t.playing = playing;
     }
@@ -300,7 +305,7 @@ fn snapshot(st: &mut State, i: usize) -> Option<MediaSnapshot> {
             let end = tl.EndTime().map(|d| d.duration).unwrap_or(0);
             let pos = tl.Position().map(|d| d.duration).unwrap_or(0);
             let upd = tl.LastUpdatedTime().map(|d| d.universal_time).unwrap_or(0);
-            (((pos - start).max(0) / TICKS_PER_MS) as u64, ((end - start).max(0) / TICKS_PER_MS) as u64, datetime_to_tick_ms(upd))
+            (((pos - start).max(0) / TICKS_PER_MS) as u64, ((end - start).max(0) / TICKS_PER_MS) as u64, counting_from(datetime_to_tick_ms(upd), t.resumed_ms))
         }
         Err(_) => (0, 0, now_ms()),
     };

@@ -24,6 +24,14 @@ pub fn estimate_position(s: &MediaSnapshot, now_ms: u64) -> u64 {
     if s.duration_ms > 0 { pos.min(s.duration_ms) } else { pos }
 }
 
+/// From when a reported position counts on while playing: not before the
+/// report, and not before playback started again. Many players don't report
+/// anew when they resume, and counting from the old report would add the
+/// whole pause and put the lyrics ahead.
+pub fn counting_from(reported_ms: u64, resumed_ms: u64) -> u64 {
+    reported_ms.max(resumed_ms)
+}
+
 /// How far back a late position report may pull the shown time before it
 /// counts as a real seek.
 pub const BACK_JITTER_MS: u64 = 1_500;
@@ -106,6 +114,18 @@ mod tests {
         // Paused, or nothing shown yet: the estimate as is.
         assert_eq!(steady_position(Some(69_100), 68_800, false), 68_800);
         assert_eq!(steady_position(None, 68_800, true), 68_800);
+    }
+
+    #[test]
+    fn a_pause_does_not_count_as_played_time() {
+        // Reported 10 s in at tick 1 000; paused, then playing again at tick
+        // 31 000 with no new report: at tick 32 000 it is 11 s in, not 41 s.
+        let s = snap(true, 10_000, 200_000, counting_from(1_000, 31_000), 1.0);
+        assert_eq!(estimate_position(&s, 32_000), 11_000);
+        // A fresh report after resuming counts from itself.
+        assert_eq!(counting_from(31_500, 31_000), 31_500);
+        // A session already playing when first seen keeps its report.
+        assert_eq!(counting_from(1_000, 0), 1_000);
     }
 
     #[test]

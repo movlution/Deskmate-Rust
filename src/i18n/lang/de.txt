@@ -577,7 +577,7 @@ When nothing is playing	Wenn nichts läuft
 Where PixelPerch goes	Installationsordner für PixelPerch
 Where things are kept, and the version	Speicherort und Version
 Which monitor shows the island	Welcher Bildschirm die Insel zeigt
-Which tabs the open island has, and their keys	Tabs der geöffneten Insel und ihre Tasten
+Which tabs the open island has, in what order, and their keys	Tabs der geöffneten Insel, ihre Reihenfolge und ihre Tasten
 While something plays	Während der Wiedergabe
 Wi-Fi	WLAN
 Wi-Fi is off	WLAN ist aus

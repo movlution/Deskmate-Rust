@@ -390,7 +390,7 @@ pub fn pages() -> Vec<Page> {
         Page {
             title: k!("Tabs"),
             glyph: '\u{E8A9}',
-            subtitle: k!("Which tabs the open island has, and their keys"),
+            subtitle: k!("Which tabs the open island has, in what order, and their keys"),
             colour: Rgba(0x13, 0xAF, 0xA8, 0xFF),
             rows: PANELS
                 .iter()
@@ -510,6 +510,31 @@ pub fn toggle_panel(current: &[String], name: &str, on: bool) -> Vec<String> {
     if on { with_panel(current, name) } else { current.iter().filter(|p| p.as_str() != name).cloned().collect() }
 }
 
+/// Puts the tab rows (`Control::Panel`, at the top of their page) in the
+/// order the island shows them: the switched-on ones as in `panels`, then
+/// the others in their usual order.
+pub fn order_tabs(rows: &mut [Row], panels: &[String]) {
+    let rank = |r: &Row| match r.control {
+        Control::Panel(name) => panels.iter().position(|p| p == name).unwrap_or_else(|| panels.len() + PANELS.iter().position(|p| *p == name).unwrap_or(PANELS.len())),
+        _ => usize::MAX,
+    };
+    let n = rows.iter().take_while(|r| matches!(r.control, Control::Panel(_))).count();
+    rows[..n].sort_by_key(rank);
+}
+
+/// The `panels` list with `name` moved one place earlier (`by` < 0) or
+/// later; at the end already, it stays.
+pub fn move_panel(current: &[String], name: &str, by: i32) -> Vec<String> {
+    let mut out = current.to_vec();
+    if let Some(i) = out.iter().position(|p| p == name) {
+        let j = i as i64 + by.signum() as i64;
+        if (0..out.len() as i64).contains(&j) {
+            out.swap(i, j as usize);
+        }
+    }
+    out
+}
+
 /// The slider value under `frac` (0..=1 along the track), snapped to `step`.
 pub fn slider_value(frac: f32, min: f32, max: f32, step: f32) -> f32 {
     let v = min + frac.clamp(0.0, 1.0) * (max - min);
@@ -617,6 +642,22 @@ mod tests {
         assert_eq!(toggle_panel(&cur, "taskmgr", true), ["music", "taskmgr", "clipboard"]);
         assert_eq!(toggle_panel(&cur, "music", false), ["clipboard"]);
         assert_eq!(toggle_panel(&cur, "music", true), ["music", "clipboard"]);
+    }
+
+    #[test]
+    fn tabs_move_one_place_and_their_rows_follow() {
+        let cur = ["music", "notes", "clipboard"].map(String::from);
+        assert_eq!(move_panel(&cur, "notes", -1), ["notes", "music", "clipboard"]);
+        assert_eq!(move_panel(&cur, "notes", 1), ["music", "clipboard", "notes"]);
+        assert_eq!(move_panel(&cur, "music", -1), cur, "the first stays first");
+        assert_eq!(move_panel(&cur, "clipboard", 1), cur, "the last stays last");
+        assert_eq!(move_panel(&cur, "tools", 1), cur, "a tab that is off doesn't move");
+        let mut page = pages().into_iter().find(|p| p.title == "Tabs").expect("Tabs page");
+        order_tabs(&mut page.rows, &["clipboard", "music"].map(String::from));
+        let names: Vec<&str> = page.rows.iter().filter_map(|r| if let Control::Panel(n) = r.control { Some(n) } else { None }).collect();
+        assert_eq!(&names[..2], ["clipboard", "music"]);
+        assert_eq!(names.len(), PANELS.len());
+        assert!(!matches!(page.rows.last().unwrap().control, Control::Panel(_)), "the other rows stay below");
     }
 
     fn cards_of(title: &str) -> Vec<std::ops::Range<usize>> {

@@ -577,7 +577,7 @@ When nothing is playing	재생 중이 아닐 때
 Where PixelPerch goes	PixelPerch 설치 위치
 Where things are kept, and the version	저장 위치 및 버전
 Which monitor shows the island	아일랜드를 표시할 모니터
-Which tabs the open island has, and their keys	열린 아일랜드의 탭과 단축키
+Which tabs the open island has, in what order, and their keys	열린 아일랜드의 탭, 순서와 단축키
 While something plays	재생 중일 때
 Wi-Fi	Wi-Fi
 Wi-Fi is off	Wi-Fi가 꺼져 있음

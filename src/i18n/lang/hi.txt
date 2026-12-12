@@ -577,7 +577,7 @@ When nothing is playing	जब कुछ नहीं चल रहा हो
 Where PixelPerch goes	PixelPerch कहाँ इंस्टॉल हो
 Where things are kept, and the version	चीज़ें कहाँ रखी हैं, और संस्करण
 Which monitor shows the island	आइलैंड किस मॉनिटर पर दिखे
-Which tabs the open island has, and their keys	खुले आइलैंड में कौन-से टैब हों, और उनकी कुंजियाँ
+Which tabs the open island has, in what order, and their keys	खुले आइलैंड में कौन-से टैब हों, किस क्रम में, और उनकी कुंजियाँ
 While something plays	कुछ चलने के दौरान
 Wi-Fi	Wi-Fi
 Wi-Fi is off	Wi-Fi बंद है

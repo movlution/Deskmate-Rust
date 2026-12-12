@@ -30,7 +30,7 @@ use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 use super::calendars::{self, CalHit, PROVIDERS};
 use super::edit::{toml_array, toml_string};
 use crate::calendar::feeds::{self, Check};
-use super::model::{Control, Page, Row, cards, chosen_language, languages, pages, slider_toml, slider_value, toggle_panel};
+use super::model::{Control, Page, Row, cards, chosen_language, languages, move_panel, order_tabs, pages, slider_toml, slider_value, toggle_panel};
 use super::widgets::{self, INSET, Look, Pointer, R_CARD, R_CONTROL, WHITE, faint, lit};
 use crate::config::{self, Config, Rgba, Theme};
 use crate::i18n::{tr, trf};
@@ -90,6 +90,8 @@ enum Hit {
     Language(&'static str),
     Slider(usize, RectF),
     Panel(&'static str, bool),
+    /// A tab one place up (-1) or down (1).
+    MoveTab(&'static str, i32),
     Theme(String),
     Unmute(String),
     OpenData,
@@ -148,7 +150,7 @@ pub fn refresh() {
 /// The settings themselves mean something else now.
 pub fn reread() {
     if let Some(w) = state(HWND(OPEN.get() as *mut _)) {
-        w.view.cfg = read_config();
+        w.view.set_cfg(read_config());
         w.retitle();
         w.redraw();
     }
@@ -290,7 +292,11 @@ impl Win {
             content,
             surface,
             text: TextCache::default(),
-            view: View { pages: pages(), page: 0, cfg: read_config(), scroll: 0.0, drag: None, provider: 0, ptr: Pointer::default(), size: (0.0, 0.0) },
+            view: {
+                let mut v = View { pages: pages(), page: 0, cfg: Default::default(), scroll: 0.0, drag: None, provider: 0, ptr: Pointer::default(), size: (0.0, 0.0) };
+                v.set_cfg(read_config());
+                v
+            },
             hits: Vec::new(),
             finger: None,
             tracking: false,
@@ -303,7 +309,7 @@ impl Win {
             WM_SIZE => self.layout(),
             WM_ACTIVATE => {
                 // Pick up edits made in the file or the island meanwhile.
-                self.view.cfg = read_config();
+                self.view.set_cfg(read_config());
                 self.redraw();
                 return None;
             }
@@ -489,6 +495,10 @@ impl Win {
                 }
                 self.write_all("", &[("panels", &toml_array(&list)), ("panels_version", &config::PANELS_VERSION.to_string())]);
             }
+            Hit::MoveTab(name, by) => {
+                let list = move_panel(&self.view.cfg.panels, name, by);
+                self.write_all("", &[("panels", &toml_array(&list)), ("panels_version", &config::PANELS_VERSION.to_string())]);
+            }
             Hit::Theme(name) => self.write("", "theme", &toml_string(&name)),
             Hit::Language(code) => self.write("general", "language", &toml_string(code)),
             Hit::Unmute(app) => {
@@ -571,7 +581,7 @@ impl Win {
                 if crate::i18n::apply(&c.general.language) {
                     self.retitle();
                 }
-                self.view.cfg = c;
+                self.view.set_cfg(c);
             }
             Err(e) => log::debug(&format!("settings: {e}")),
         }

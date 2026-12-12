@@ -19,7 +19,19 @@ pub(super) struct View {
     pub(super) size: (f32, f32),
 }
 
+/// The up and down buttons beside a tab's switch.
+const ARROW: f32 = 26.0;
+const ARROWS_W: f32 = 2.0 * ARROW + 4.0;
+
 impl View {
+    /// Takes the settings as they are now; the tab rows follow their order.
+    pub(super) fn set_cfg(&mut self, cfg: Config) {
+        self.cfg = cfg;
+        for page in &mut self.pages {
+            order_tabs(&mut page.rows, &self.cfg.panels);
+        }
+    }
+
     /// The whole window; `backdrop` when Windows paints no glass behind it.
     pub(super) fn draw(&self, p: &mut Painter, backdrop: bool, hits: &mut Vec<(RectF, Hit)>) {
         let (w, h) = self.size;
@@ -146,7 +158,8 @@ impl View {
     /// How wide a row's control is, so its words stop short of it.
     fn control_w(&self, p: &Painter, row: &Row) -> f32 {
         match &row.control {
-            Control::Toggle { .. } | Control::Panel(_) => widgets::SWITCH_W,
+            Control::Toggle { .. } => widgets::SWITCH_W,
+            Control::Panel(_) => widgets::SWITCH_W + 12.0 + ARROWS_W,
             Control::Choice { options, .. } => widgets::segments_width(p, &labels(options)),
             Control::Slider { .. } => SLIDER_W + VALUE_W,
             _ => 0.0,
@@ -170,9 +183,21 @@ impl View {
                 hits.push((r, Hit::Toggle(table, key, !on)));
             }
             Control::Panel(name) => {
-                let on = self.cfg.panels.iter().any(|p| p == name);
-                widgets::switch_as(p, right, cy, on, look);
-                hits.push((r, Hit::Panel(name, !on)));
+                let at = self.cfg.panels.iter().position(|p| p == name);
+                widgets::switch_as(p, right, cy, at.is_some(), look);
+                hits.push((r, Hit::Panel(name, at.is_none())));
+                // A tab that is on moves up or down among the others.
+                if let Some(at) = at {
+                    let x = right - widgets::SWITCH_W - 12.0 - ARROWS_W;
+                    let last = self.cfg.panels.len() - 1;
+                    for (k, (glyph, by, can)) in [('\u{E70E}', -1, at > 0), ('\u{E70D}', 1, at < last)].into_iter().enumerate() {
+                        let b = RectF { x: x + k as f32 * (ARROW + 4.0), y: cy - ARROW / 2.0, w: ARROW, h: ARROW };
+                        widgets::arrow(p, &self.ptr, b, glyph, can);
+                        if can {
+                            hits.push((b, Hit::MoveTab(name, by)));
+                        }
+                    }
+                }
             }
             Control::Choice { table, key, options, get } => {
                 let names = labels(options);
@@ -522,6 +547,19 @@ mod tests {
     /// Run with NP_SHOTS set to look at them.
     /// Long and non-Latin text in the Settings window. Run alone with NP_SHOTS
     /// set: it changes the app's language while it draws.
+    /// The Tabs page with a tab order of the user's own.
+    #[test]
+    #[ignore = "a picture of ordering the tabs"]
+    fn picture_settings_tab_order() {
+        let mut v = view("Tabs", Pointer::default());
+        let mut cfg = Config::default();
+        cfg.panels = ["clipboard", "music", "notes", "calendar"].map(String::from).to_vec();
+        v.set_cfg(cfg);
+        let hits = drawn("settings-tab-order", &v);
+        assert!(hits.iter().any(|(_, h)| matches!(h, Hit::MoveTab("clipboard", 1))));
+        assert!(!hits.iter().any(|(_, h)| matches!(h, Hit::MoveTab("clipboard", -1))), "the first can't go up");
+    }
+
     #[test]
     #[ignore]
     fn picture_settings_languages() {

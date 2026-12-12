@@ -261,6 +261,25 @@ pub fn chip(p: &mut Painter, ptr: &Pointer, r: RectF, name: &str, sub: Option<&s
     }
 }
 
+/// A small round button with `glyph` that lights up under the pointer;
+/// dim, and not lit, when it can't be used.
+pub fn arrow(p: &mut Painter, ptr: &Pointer, r: RectF, glyph: char, can: bool) {
+    let look = if can { ptr.look(r) } else { Look::Idle };
+    p.round_rect(r, R_CONTROL, lit(if can { 0x10 } else { 0x06 }, look));
+    p.icon(
+        glyph,
+        r,
+        11.0,
+        faint(if !can {
+            0x40
+        } else if look == Look::Idle {
+            0xC8
+        } else {
+            0xFF
+        }),
+    );
+}
+
 /// A small round × in `r` that lights up under the pointer.
 pub fn cross(p: &mut Painter, ptr: &Pointer, r: RectF, size: f32) {
     let look = ptr.look(r);

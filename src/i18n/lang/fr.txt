@@ -577,7 +577,7 @@ When nothing is playing	Quand rien n'est en lecture
 Where PixelPerch goes	Dossier d'installation de PixelPerch
 Where things are kept, and the version	Emplacement des données et version
 Which monitor shows the island	Écran qui affiche l'îlot
-Which tabs the open island has, and their keys	Onglets de l'îlot ouvert et leurs raccourcis
+Which tabs the open island has, in what order, and their keys	Onglets de l'îlot ouvert, leur ordre et leurs raccourcis
 While something plays	Pendant la lecture
 Wi-Fi	Wi-Fi
 Wi-Fi is off	Wi-Fi désactivé

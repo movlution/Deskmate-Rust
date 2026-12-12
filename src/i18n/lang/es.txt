@@ -577,7 +577,7 @@ When nothing is playing	Cuando no suena nada
 Where PixelPerch goes	Dónde se instala PixelPerch
 Where things are kept, and the version	Dónde se guardan las cosas y la versión
 Which monitor shows the island	Qué monitor muestra la isla
-Which tabs the open island has, and their keys	Qué pestañas tiene la isla abierta y sus teclas
+Which tabs the open island has, in what order, and their keys	Qué pestañas tiene la isla abierta, en qué orden y sus teclas
 While something plays	Mientras suena algo
 Wi-Fi	Wi-Fi
 Wi-Fi is off	Wi-Fi está desactivado

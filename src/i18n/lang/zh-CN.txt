@@ -577,7 +577,7 @@ When nothing is playing	未播放时
 Where PixelPerch goes	PixelPerch 的安装位置
 Where things are kept, and the version	数据存放位置和版本
 Which monitor shows the island	在哪个显示器上显示灵动岛
-Which tabs the open island has, and their keys	灵动岛展开后的标签页及其快捷键
+Which tabs the open island has, in what order, and their keys	灵动岛展开后的标签页、顺序及其快捷键
 While something plays	播放时
 Wi-Fi	WLAN
 Wi-Fi is off	WLAN 已关闭

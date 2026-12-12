@@ -84,7 +84,8 @@ altogether, as it does with most small unsigned apps.
 ## The island
 
 Point at the pill to open it. Right-click PixelPerch's icon near the clock for
-Settings. Every tab can be switched on or off there.
+Settings. Every tab can be switched on or off there, and moved up or down
+under **Tabs** to change its place in the island.
 
 | | |
 |---|---|

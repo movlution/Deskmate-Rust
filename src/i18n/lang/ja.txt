@@ -577,7 +577,7 @@ When nothing is playing	何も再生していないとき
 Where PixelPerch goes	PixelPerch のインストール先
 Where things are kept, and the version	データの保存場所とバージョン
 Which monitor shows the island	アイランドを表示するモニター
-Which tabs the open island has, and their keys	開いたアイランドのタブとそのキー
+Which tabs the open island has, in what order, and their keys	開いたアイランドのタブ、その順番とキー
 While something plays	再生中
 Wi-Fi	Wi-Fi
 Wi-Fi is off	Wi-Fi はオフです

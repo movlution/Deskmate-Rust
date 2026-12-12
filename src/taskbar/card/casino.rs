@@ -34,12 +34,20 @@ const GOLD: Rgba = Rgba(233, 196, 106, 255);
 const PALE_GOLD: Rgba = Rgba(255, 246, 213, 255);
 const COIN_RIM: Rgba = Rgba(184, 134, 43, 255);
 /// The ace on the window is this many times a dock card.
-const BIG: f32 = 2.0;
+/// The ace's size on the window, in card DIPs per DIP: big enough to read
+/// its corners and pip, whatever the dock's size.
+const SHOW: f32 = 3.0;
+/// At most these parts of the window's height and width are the ace's.
+const SHOW_TALL: f32 = 0.55;
+const SHOW_WIDE: f32 = 0.4;
 
 /// The open (ms): thrown, turned face up, then the frame.
 pub(super) const FLY_MS: f32 = 260.0;
 const REVEAL_MS: f32 = 380.0;
 const OPEN_MS: f32 = 950.0;
+/// How long the turned ace stays face up, for its face to be seen, while
+/// the frame springs out of it.
+const HOLD_MS: f32 = 240.0;
 /// The close: folded into the card, turned, drawn home by `HOME_MS`.
 const FOLD_MS: f32 = 160.0;
 const TURN_FROM: f32 = 200.0;
@@ -94,6 +102,15 @@ pub(super) fn fan_top(icon: (f32, f32), side: Side, k: f32) -> (f32, f32) {
     (icon.0 + ix * 61.0 * k, icon.1 + iy * 61.0 * k)
 }
 
+/// Pixels per card DIP of the ace on a `win_w` × `win_h` px window: `SHOW`
+/// times `dpi`, smaller on a small window, never smaller than the dealt
+/// card (`k`), in quarter steps so its pictures can be kept.
+pub(super) fn show_scale(dpi: f32, k: f32, win_w: f32, win_h: f32) -> f32 {
+    let fit = (win_h * SHOW_TALL / H).min(win_w * SHOW_WIDE / W);
+    let s = (SHOW * dpi).min(fit).max(k);
+    (s * 4.0).floor().max(1.0) / 4.0
+}
+
 /// A point to bend a throw through: off to one side, into the screen.
 fn bend(a: (f32, f32), b: (f32, f32), side: Side, across: f32, lift: f32) -> (f32, f32) {
     let (ix, iy) = inward(side);
@@ -103,7 +120,8 @@ fn bend(a: (f32, f32), b: (f32, f32), side: Side, across: f32, lift: f32) -> (f3
 
 /// The ace from `from` (face up when it comes off the fan) to the window's
 /// middle, where it turns face up with a little pop.
-pub(super) fn deal(from: (f32, f32), centre: (f32, f32), side: Side, face_up: bool, k: f32) -> Vec<(f32, Pose)> {
+/// `small` is the dealt card's size as a part of the ace's on the window.
+pub(super) fn deal(from: (f32, f32), centre: (f32, f32), side: Side, face_up: bool, k: f32, small: f32) -> Vec<(f32, Pose)> {
     let bent = bend(from, centre, side, -120.0 * k, 140.0 * k);
     let start = if face_up { 1.0 } else { 0.0 };
     let n = (OPEN_MS / STEP_MS) as usize;
@@ -114,11 +132,18 @@ pub(super) fn deal(from: (f32, f32), centre: (f32, f32), side: Side, face_up: bo
                 let e = out_cubic(ms / FLY_MS);
                 let (x, y) = bezier(from, bent, centre, e);
                 // Lands face down, whichever side it left with.
-                Pose { x, y, turn: 360.0 * e, scale: 1.0 + (BIG - 1.0) * e, flip: start + (2.0 - start) * e, opacity: 1.0 }
+                Pose { x, y, turn: 360.0 * e, scale: small + (1.0 - small) * e, flip: start + (2.0 - start) * e, opacity: 1.0 }
             } else {
                 let r = ((ms - FLY_MS) / (REVEAL_MS - FLY_MS)).clamp(0.0, 1.0);
                 let pop = 1.0 + 0.12 * (std::f32::consts::PI * r).sin();
-                Pose { x: centre.0, y: centre.1, turn: 0.0, scale: BIG * pop, flip: 2.0 + smooth(0.0, 1.0, r), opacity: 1.0 - smooth(REVEAL_MS, REVEAL_MS + 60.0, ms) }
+                Pose {
+                    x: centre.0,
+                    y: centre.1,
+                    turn: 0.0,
+                    scale: pop,
+                    flip: 2.0 + smooth(0.0, 1.0, r),
+                    opacity: 1.0 - smooth(REVEAL_MS + HOLD_MS, REVEAL_MS + HOLD_MS + 120.0, ms),
+                }
             };
             (ms, pose)
         })
@@ -127,18 +152,18 @@ pub(super) fn deal(from: (f32, f32), centre: (f32, f32), side: Side, face_up: bo
 
 /// The ace on the closing window: face up, turned face down, then drawn
 /// faster and faster into the icon, spinning back.
-pub(super) fn take_back(centre: (f32, f32), icon: (f32, f32), side: Side, k: f32) -> Vec<(f32, Pose)> {
+pub(super) fn take_back(centre: (f32, f32), icon: (f32, f32), side: Side, k: f32, small: f32) -> Vec<(f32, Pose)> {
     let bent = bend(centre, icon, side, 140.0 * k, 40.0 * k);
     let n = (HOME_MS / STEP_MS) as usize + 2;
     (0..=n)
         .map(|i| {
             let ms = i as f32 * STEP_MS;
             let mut pose =
-                Pose { x: centre.0, y: centre.1, turn: 0.0, scale: BIG, flip: 1.0 + smooth(TURN_FROM, TURN_TO, ms), opacity: smooth(FOLD_MS - 20.0, FOLD_MS + 30.0, ms) };
+                Pose { x: centre.0, y: centre.1, turn: 0.0, scale: 1.0, flip: 1.0 + smooth(TURN_FROM, TURN_TO, ms), opacity: smooth(FOLD_MS - 20.0, FOLD_MS + 30.0, ms) };
             if ms >= TURN_TO {
                 let v = in_cubic((ms - TURN_TO) / (HOME_MS - TURN_TO));
                 let (x, y) = bezier(centre, bent, icon, v);
-                pose = Pose { x, y, turn: -300.0 * v, scale: BIG + (0.45 - BIG) * v, flip: 2.0, opacity: 1.0 - smooth(0.96, 1.0, v) };
+                pose = Pose { x, y, turn: -300.0 * v, scale: 1.0 + (0.45 * small - 1.0) * v, flip: 2.0, opacity: 1.0 - smooth(0.96, 1.0, v) };
             }
             (ms, pose)
         })
@@ -305,17 +330,20 @@ impl Casino {
         let icon = Rect::of(cell, view).centre();
         let start = from.map(|(x, y)| ((x - view.left) as f32, (y - view.top) as f32));
 
-        // The card's two sides, drawn again only for a new scale or ink.
-        let (w, h) = ((W * k).ceil(), (H * k).ceil());
-        if self.faces.as_ref().is_none_or(|(s, i, _, _)| *s != k || *i != ink) {
+        // The card's two sides, drawn at the size it shows on the window so
+        // its detail stays sharp, and again only for a new size or ink.
+        let shown = show_scale(dpi, k, window.w, window.h);
+        let (w, h) = ((W * shown).ceil(), (H * shown).ceil());
+        if self.faces.as_ref().is_none_or(|(s, i, _, _)| *s != shown || *i != ink) {
             let front = dev.create_surface(w, h)?;
-            draw_on(&front, &dev.dwrite, text, theme, k, |p| paint_ace(p, ink))?;
+            draw_on(&front, &dev.dwrite, text, theme, shown, |p| paint_ace(p, ink))?;
             let back = dev.create_surface(w, h)?;
-            draw_on(&back, &dev.dwrite, text, theme, k, paint_back)?;
+            draw_on(&back, &dev.dwrite, text, theme, shown, paint_back)?;
             self.front.SetBrush(&c.CreateSurfaceBrushWithSurface(&front)?)?;
             self.back.SetBrush(&c.CreateSurfaceBrushWithSurface(&back)?)?;
-            self.faces = Some((k, ink, front, back));
+            self.faces = Some((shown, ink, front, back));
         }
+        let small = k / shown;
         for v in [&self.front, &self.back] {
             v.SetSize(v2(w, h))?;
         }
@@ -324,11 +352,11 @@ impl Casino {
 
         let total = if opening { OPEN_MS } else { CLOSE_MS };
         let keys = Keys { c, linear: c.CreateLinearEasingFunction()?.cast()?, total, pace };
-        let path = if opening { deal(start.unwrap_or(icon), centre, side, start.is_some(), k) } else { take_back(centre, icon, side, k) };
+        let path = if opening { deal(start.unwrap_or(icon), centre, side, start.is_some(), k, small) } else { take_back(centre, icon, side, k, small) };
         self.card_along(&keys, &path, (w, h))?;
 
-        let big = Rect { x: centre.0 - w * BIG / 2.0, y: centre.1 - h * BIG / 2.0, w: w * BIG, h: h * BIG };
-        let (round_win, round_card) = (8.0 * dpi, 6.0 * k * BIG);
+        let big = Rect { x: centre.0 - w / 2.0, y: centre.1 - h / 2.0, w, h };
+        let (round_win, round_card) = (8.0 * dpi, 6.0 * shown);
         if opening {
             keys.rect(&self.frame_shape, &frame_out(big, window))?;
             keys.vec2(
@@ -426,8 +454,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_thrown_ace_is_big_on_a_big_window_and_fits_a_small_one() {
+        // A 1600 × 1000 window at 150 %: the full size.
+        assert_eq!(show_scale(1.5, 1.0, 1600.0, 1000.0), SHOW * 1.5);
+        // A small window: the ace fits inside it.
+        let s = show_scale(1.0, 0.7, 300.0, 200.0);
+        assert!(H * s <= 200.0 * SHOW_TALL && W * s <= 300.0 * SHOW_WIDE);
+        // Never smaller than the card dealt at the icon.
+        assert_eq!(show_scale(1.0, 1.0, 60.0, 60.0), 1.0);
+    }
+
+    #[test]
     fn the_ace_is_thrown_lands_face_down_and_turns_face_up_with_a_pop() {
-        let path = deal((600.0, 1000.0), (600.0, 400.0), Side::Bottom, false, 1.0);
+        let path = deal((600.0, 1000.0), (600.0, 400.0), Side::Bottom, false, 1.0, 0.3);
         assert!(!path[0].1.face_up());
         let landed = path.iter().find(|(t, _)| *t >= FLY_MS).unwrap().1;
         assert_eq!((landed.x, landed.y), (600.0, 400.0));
@@ -435,7 +474,7 @@ mod tests {
         let shown = path.iter().find(|(t, _)| *t >= REVEAL_MS - 10.0).unwrap().1;
         assert!(shown.face_up());
         let peak = path.iter().map(|(_, p)| p.scale).fold(0.0, f32::max);
-        assert!(peak > BIG * 1.08);
+        assert!(peak > 1.08);
         // It curves: off the straight line half way.
         let mid = path.iter().find(|(t, _)| *t >= FLY_MS / 4.0).unwrap().1;
         assert!(mid.x < 590.0);
@@ -444,12 +483,12 @@ mod tests {
 
     #[test]
     fn off_a_fan_the_ace_starts_face_up() {
-        assert!(deal((0.0, 0.0), (100.0, 100.0), Side::Bottom, true, 1.0)[0].1.face_up());
+        assert!(deal((0.0, 0.0), (100.0, 100.0), Side::Bottom, true, 1.0, 0.3)[0].1.face_up());
     }
 
     #[test]
     fn the_ace_turns_face_down_and_goes_home_faster_and_faster() {
-        let path = take_back((600.0, 400.0), (600.0, 1000.0), Side::Bottom, 1.0);
+        let path = take_back((600.0, 400.0), (600.0, 1000.0), Side::Bottom, 1.0, 0.3);
         let before = path.iter().find(|(t, _)| *t >= FOLD_MS + 40.0).unwrap().1;
         assert!(before.face_up() && before.opacity > 0.9);
         let turned = path.iter().find(|(t, _)| *t >= TURN_TO).unwrap().1;

@@ -164,8 +164,12 @@ pub(super) fn paint_ace(p: &mut Painter, ink: Rgba) {
     p.round_rect_stroke(face, 6.0, 1.2, Rgba(201, 170, 96, 255));
     p.round_rect_stroke(face.inset(2.4), 4.2, 0.7, Rgba(224, 212, 192, 255));
     let rank = TextStyle { size: 8.0, weight: 700, color: ink, align: Align::Center, ..TextStyle::default() };
-    p.text("A", RectF { x: 4.0, y: 3.5, w: 8.0, h: 10.0 }, &rank);
-    p.text("A", RectF { x: W - 12.0, y: H - 16.0, w: 8.0, h: 10.0 }, &rank);
+    p.text("A", RectF { x: 3.5, y: 3.0, w: 8.0, h: 9.0 }, &rank);
+    p.text("A", RectF { x: W - 11.5, y: H - 20.5, w: 8.0, h: 9.0 }, &rank);
+    // A small suit under each corner's rank, as on a real card.
+    let suit = TextStyle { size: 5.5, color: ink, align: Align::Center, ..TextStyle::default() };
+    p.text("\u{2665}", RectF { x: 3.5, y: 10.5, w: 8.0, h: 6.0 }, &suit);
+    p.text("\u{2665}", RectF { x: W - 11.5, y: H - 13.0, w: 8.0, h: 6.0 }, &suit);
     let pip = TextStyle { size: 21.0, weight: 600, color: ink, align: Align::Center, ..TextStyle::default() };
     p.text("\u{2665}", RectF { x: 5.0, y: 7.0, w: W - 10.0, h: 31.0 }, &pip);
 }

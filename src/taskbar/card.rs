@@ -822,7 +822,7 @@ mod tests {
         let before = crate::tools::capture::grab(owned).unwrap().px;
         let shots = std::env::var("NP_SHOTS").ok();
         let mut casino = casino::Casino::new(&dev).expect("create the casino window");
-        for (opening, times) in [(true, [120u64, 150, 120, 150, 150]), (false, [120, 150, 150, 150, 150])] {
+        for (opening, times) in [(true, [120u64, 230, 150, 150, 150]), (false, [120, 150, 150, 150, 150])] {
             casino
                 .play(&dev, &TextCache::default(), &theme, frame, cell, None, monitor.rect, monitor.scale, 1.0, Side::Bottom, Rgba(24, 143, 70, 255), opening, 1.0)
                 .expect("play the casino");

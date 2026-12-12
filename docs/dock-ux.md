@@ -20,7 +20,7 @@ minimised: `casino` (the default), `glide`, or `off`.
 
 **Casino** (`taskbar/card/casino.rs`). An ace is thrown from the icon onto
 the window's middle on a curve, spinning, lands face down and turns face up
-with a little pop: the dealer's reveal. It becomes a thin gold frame that
+with a little pop: the dealer's reveal. On the window it is three times its size in DIPs (less on a small window), drawn at that size so its corners and pip are sharp, and stays face up for 240 ms. It becomes a thin gold frame that
 springs out to the window's edges, its corners glint one after another, and
 it is gone by 900 ms. If the app was started, the ace comes off the dealt fan
 and the other cards go home. A window that is already there (focus, or

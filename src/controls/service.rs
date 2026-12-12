@@ -77,7 +77,8 @@ pub struct ControlsState {
     pub bluetooth: Option<bool>,
     pub airplane: Option<bool>,
     pub energy_saver: Option<bool>,
-    pub live_captions: bool,
+    /// None where Windows has no Live captions (Windows 10, early 11).
+    pub live_captions: Option<bool>,
     pub night_light: Option<bool>,
     pub hotspot: Option<bool>,
     pub nearby: Option<bool>,

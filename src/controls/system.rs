@@ -143,8 +143,10 @@ fn pids_of(exe: &str, procs: &mut ProcReader) -> Vec<u32> {
     procs.read().into_iter().filter(|p| p.image.eq_ignore_ascii_case(exe)).map(|p| p.id.pid).collect()
 }
 
-pub fn live_captions(procs: &mut ProcReader) -> bool {
-    !pids_of(LIVE_CAPTIONS_EXE, procs).is_empty()
+/// Whether Live captions run; None when this Windows has none.
+pub fn live_captions(procs: &mut ProcReader) -> Option<bool> {
+    let there = system32(LIVE_CAPTIONS_EXE).is_some_and(|p| std::path::Path::new(&p).exists());
+    there.then(|| !pids_of(LIVE_CAPTIONS_EXE, procs).is_empty())
 }
 
 /// `name` inside the Windows System32 folder, as a full path, so a file of

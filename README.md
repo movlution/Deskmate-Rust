@@ -43,8 +43,9 @@ settings and more. If you like, it also replaces the taskbar with a glass dock.
 You need Windows 11, or Windows 10 version 2004 or later. It is free.
 Deskmate isn't in the Microsoft Store yet; install it with the setup file.
 
-On Windows 10, Settings and the setup draw a plain background instead of
-glass, and the dock's battery opens the Action Center. Windows 10 support is
+On Windows 10 the glass is a denser tint without blur, Settings and the
+setup have a plain background, Live captions and Voice access aren't there,
+and the dock's battery opens the Action Center. Windows 10 support is
 new and hasn't been tried on many PCs yet: tell us what doesn't work.
 
 ### With the setup file

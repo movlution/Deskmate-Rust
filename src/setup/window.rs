@@ -390,7 +390,7 @@ impl Win {
     fn redraw(&mut self) {
         let mut hits = Vec::new();
         // Windows 10 has no acrylic behind a whole window: the aurora stands in.
-        let blur = crate::render::transparency_enabled() && crate::support::system_backdrop();
+        let blur = crate::render::blur_available() && crate::support::system_backdrop();
         let res = draw_on(&self.surface, &self.dev.dwrite, &self.text, &theme(), self.scale, |p| {
             if !blur {
                 aurora(p, W, H);

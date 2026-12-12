@@ -435,7 +435,10 @@ suggestions: fix what is reported, and build something new only when asked.
   What differs is decided by `support::is_windows_11` and
   `support::system_backdrop`: Windows 10's fonts (`installed` in
   `painter.rs`), its volume popup (`popups/osd.rs`), its Action Center
-  (`taskbar/windows_quick.rs`), and an opaque Settings and setup. The dock's
+  (`taskbar/windows_quick.rs`), glass as a denser tint without blur
+  (`render::blur_available`: a desktop window can't have the blurred
+  backdrop before Windows 11), no Live captions tile, and an opaque Settings
+  and setup. The dock's
   hiding of Explorer's taskbar, the tray and the Windows key are written for
   Windows 11 and only assumed to work the same on Windows 10.
 - The dock's Start menu in the running app: the Windows key, the focus after

@@ -613,9 +613,10 @@ impl Host {
         Some(LRESULT(0))
     }
 
-    /// `HSHELL_GETMINRECT`: a window is minimising; it animates into its
-    /// app's button on the first dock (or into "more").
-    pub(super) fn min_rect(&self, lp: isize) -> LRESULT {
+    /// `HSHELL_GETMINRECT`: a window is minimising or coming back; it
+    /// animates into (or out of) its app's button on the first dock (or
+    /// "more").
+    pub(super) fn min_rect(&mut self, lp: isize) -> LRESULT {
         let info = lp as *mut SHELLHOOKINFO;
         if info.is_null() {
             return LRESULT(0);
@@ -623,6 +624,13 @@ impl Host {
         // SAFETY: for HSHELL_GETMINRECT, lParam is a SHELLHOOKINFO Windows
         // keeps alive for this call.
         let hwnd = unsafe { (*info).hwnd.0 as isize };
+        // A window coming back out of the casino's ace grows from the card.
+        if let Some(r) = self.card_min_rect(hwnd) {
+            unsafe {
+                (*info).rc = RECT { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+            }
+            return LRESULT(1);
+        }
         let Some(bar) = self.bars.first() else { return LRESULT(0) };
         let Some(g) = self.tasks.group_of(hwnd) else { return LRESULT(0) };
         let part = if g < bar.shown_tasks() { BarHit::Task(g) } else { BarHit::More };

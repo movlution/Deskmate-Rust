@@ -44,10 +44,12 @@ const SHOW_WIDE: f32 = 0.4;
 /// The open (ms): thrown, turned face up, then the frame.
 pub(super) const FLY_MS: f32 = 260.0;
 const REVEAL_MS: f32 = 380.0;
-const OPEN_MS: f32 = 950.0;
-/// How long the turned ace stays face up, for its face to be seen, while
-/// the frame springs out of it.
-const HOLD_MS: f32 = 240.0;
+/// When the turned ace starts to widen and fade into its window, which
+/// grows out of it, with the gold frame round it.
+pub(super) const GROW_AT: f32 = 470.0;
+/// How long the window takes to grow out of the card.
+pub(super) const GROW_MS: f32 = 260.0;
+const OPEN_MS: f32 = GROW_AT + 560.0;
 /// The close: folded into the card, turned, drawn home by `HOME_MS`.
 const FOLD_MS: f32 = 160.0;
 const TURN_FROM: f32 = 200.0;
@@ -121,7 +123,8 @@ fn bend(a: (f32, f32), b: (f32, f32), side: Side, across: f32, lift: f32) -> (f3
 /// The ace from `from` (face up when it comes off the fan) to the window's
 /// middle, where it turns face up with a little pop.
 /// `small` is the dealt card's size as a part of the ace's on the window.
-pub(super) fn deal(from: (f32, f32), centre: (f32, f32), side: Side, face_up: bool, k: f32, small: f32) -> Vec<(f32, Pose)> {
+/// It widens `grow` times as it fades into the window.
+pub(super) fn deal(from: (f32, f32), centre: (f32, f32), side: Side, face_up: bool, k: f32, small: f32, grow: f32) -> Vec<(f32, Pose)> {
     let bent = bend(from, centre, side, -120.0 * k, 140.0 * k);
     let start = if face_up { 1.0 } else { 0.0 };
     let n = (OPEN_MS / STEP_MS) as usize;
@@ -136,13 +139,14 @@ pub(super) fn deal(from: (f32, f32), centre: (f32, f32), side: Side, face_up: bo
             } else {
                 let r = ((ms - FLY_MS) / (REVEAL_MS - FLY_MS)).clamp(0.0, 1.0);
                 let pop = 1.0 + 0.12 * (std::f32::consts::PI * r).sin();
+                let g = ((ms - GROW_AT) / GROW_MS).clamp(0.0, 1.0);
                 Pose {
                     x: centre.0,
                     y: centre.1,
                     turn: 0.0,
-                    scale: pop,
+                    scale: pop * (1.0 + (grow - 1.0) * out_cubic(g)),
                     flip: 2.0 + smooth(0.0, 1.0, r),
-                    opacity: 1.0 - smooth(REVEAL_MS + HOLD_MS, REVEAL_MS + HOLD_MS + 120.0, ms),
+                    opacity: 1.0 - smooth(GROW_AT, GROW_AT + GROW_MS * 0.7, ms),
                 }
             };
             (ms, pose)
@@ -170,14 +174,16 @@ pub(super) fn take_back(centre: (f32, f32), icon: (f32, f32), side: Side, k: f32
         .collect()
 }
 
-/// The gold frame on opening: from the turned card out to the window, on a
-/// spring.
+/// Where a window growing out of `card` is `ms` after it started: on a
+/// soft spring, which the gold frame and the window share.
+pub(super) fn grown(card: Rect, window: Rect, ms: f32) -> Rect {
+    Rect::mix(card, window, spring(ms.max(0.0) / 1000.0, 0.8, 19.0))
+}
+
+/// The gold frame on opening: from the turned card out to the window.
 pub(super) fn frame_out(card: Rect, window: Rect) -> Vec<(f32, Rect)> {
-    let mut keys = vec![(0.0, card), (REVEAL_MS, card)];
-    keys.extend((1..=40).map(|i| {
-        let ms = REVEAL_MS + 10.0 * i as f32;
-        (ms, Rect::mix(card, window, spring((ms - REVEAL_MS) / 1000.0, 0.6, 22.0)))
-    }));
+    let mut keys = vec![(0.0, card), (GROW_AT, card)];
+    keys.extend((1..=40).map(|i| (GROW_AT + 10.0 * i as f32, grown(card, window, 10.0 * i as f32))));
     keys.push((OPEN_MS, window));
     keys
 }
@@ -229,9 +235,17 @@ pub(super) struct Casino {
     coin_shapes: Vec<CompositionSpriteShape>,
     timer: usize,
     last: u64,
+    /// Where the turned ace lies on the screen, and our window's handle.
+    landing: Option<(RectI, isize)>,
 }
 
 impl Casino {
+    /// Where the ace last landed (screen px), for the window to grow out
+    /// of it, and the window that shows it.
+    pub(super) fn landing(&self) -> Option<(RectI, isize)> {
+        self.landing
+    }
+
     pub(super) fn new(dev: &RenderDevice) -> Result<Self> {
         let (hwnd, target, root) = make_overlay(dev)?;
         let c = &dev.compositor;
@@ -283,7 +297,7 @@ impl Casino {
                 coin_shapes.push(s);
             }
             kids.InsertAtTop(&coins)?;
-            Ok(Self { hwnd, _target: target, root, frame, frame_shape, card, front, back, faces: None, glints, glint_shapes, coins, coin_shapes, timer: 0, last: 0 })
+            Ok(Self { hwnd, _target: target, root, frame, frame_shape, card, front, back, faces: None, glints, glint_shapes, coins, coin_shapes, timer: 0, last: 0, landing: None })
         })();
         if built.is_err() {
             unsafe {
@@ -368,6 +382,17 @@ impl Casino {
         self.card.SetSize(v2(w, h))?;
         self.card.SetCenterPoint(Vector3 { x: w / 2.0, y: h / 2.0, z: 0.0 })?;
 
+        // The ace widens into the window, not past half its size.
+        let grow = ((window.w / w).min(window.h / h) * 0.5).clamp(1.15, 2.5);
+        self.landing = Some((
+            RectI {
+                left: view.left + (centre.0 - w / 2.0) as i32,
+                top: view.top + (centre.1 - h / 2.0) as i32,
+                right: view.left + (centre.0 + w / 2.0) as i32,
+                bottom: view.top + (centre.1 + h / 2.0) as i32,
+            },
+            self.hwnd.0 as isize,
+        ));
         let total = if opening { OPEN_MS } else { CLOSE_MS };
         let span = match part {
             Part::Whole => (0.0, total),
@@ -375,7 +400,7 @@ impl Casino {
             Part::Reveal => (FLY_MS, total),
         };
         let keys = Keys { c, linear: c.CreateLinearEasingFunction()?.cast()?, total, pace, part: span };
-        let path = if opening { deal(start.unwrap_or(icon), centre, side, start.is_some(), k, small) } else { take_back(centre, icon, side, k, small) };
+        let path = if opening { deal(start.unwrap_or(icon), centre, side, start.is_some(), k, small, grow) } else { take_back(centre, icon, side, k, small) };
         self.card_along(&keys, &path, (w, h))?;
 
         let big = Rect { x: centre.0 - w / 2.0, y: centre.1 - h / 2.0, w, h };
@@ -385,13 +410,13 @@ impl Casino {
             keys.vec2(
                 &self.frame_shape,
                 "CornerRadius",
-                &[(0.0, v2(round_card, round_card)), (REVEAL_MS, v2(round_card, round_card)), (REVEAL_MS + 140.0, v2(round_win, round_win))],
+                &[(0.0, v2(round_card, round_card)), (GROW_AT, v2(round_card, round_card)), (GROW_AT + GROW_MS * 0.6, v2(round_win, round_win))],
             )?;
-            keys.scalar(&self.frame, "Opacity", &[(0.0, 0.0), (REVEAL_MS - 1.0, 0.0), (REVEAL_MS, 1.0), (620.0, 1.0), (900.0, 0.0), (total, 0.0)])?;
+            keys.scalar(&self.frame, "Opacity", &[(0.0, 0.0), (GROW_AT - 1.0, 0.0), (GROW_AT, 1.0), (GROW_AT + 260.0, 1.0), (GROW_AT + 520.0, 0.0), (total, 0.0)])?;
             // Its corners glint as it locks on, one after another.
             let corners = [(window.x, window.y), (window.x + window.w, window.y), (window.x + window.w, window.y + window.h), (window.x, window.y + window.h)];
             for (i, (shape, at)) in self.glint_shapes.iter().zip(corners).enumerate() {
-                let from = 500.0 + 30.0 * i as f32;
+                let from = GROW_AT + 200.0 + 30.0 * i as f32;
                 shape.SetOffset(v2(at.0, at.1))?;
                 let s = |u: f32| (0.4 + 1.6 * (std::f32::consts::PI * u).sin()) * dpi;
                 let mut grow: Vec<(f32, Vector2)> = vec![(0.0, v2(0.0, 0.0)), (from, v2(0.0, 0.0))];
@@ -400,7 +425,7 @@ impl Casino {
                 keys.vec2(shape, "Scale", &grow)?;
                 keys.scalar(shape, "RotationAngleInDegrees", &[(0.0, 0.0), (from, 0.0), (from + 300.0, 45.0), (total, 45.0)])?;
             }
-            keys.scalar(&self.glints, "Opacity", &[(0.0, 0.0), (499.0, 0.0), (500.0, 1.0), (760.0, 0.6), (900.0, 0.0), (total, 0.0)])?;
+            keys.scalar(&self.glints, "Opacity", &[(0.0, 0.0), (GROW_AT + 199.0, 0.0), (GROW_AT + 200.0, 1.0), (GROW_AT + 460.0, 0.6), (GROW_AT + 600.0, 0.0), (total, 0.0)])?;
             keys.scalar(&self.coins, "Opacity", &[(0.0, 0.0), (total, 0.0)])?;
         } else {
             keys.rect(&self.frame_shape, &frame_in(window, big))?;
@@ -490,7 +515,7 @@ mod tests {
 
     #[test]
     fn the_ace_is_thrown_lands_face_down_and_turns_face_up_with_a_pop() {
-        let path = deal((600.0, 1000.0), (600.0, 400.0), Side::Bottom, false, 1.0, 0.3);
+        let path = deal((600.0, 1000.0), (600.0, 400.0), Side::Bottom, false, 1.0, 0.3, 1.5);
         assert!(!path[0].1.face_up());
         let landed = path.iter().find(|(t, _)| *t >= FLY_MS).unwrap().1;
         assert_eq!((landed.x, landed.y), (600.0, 400.0));
@@ -507,7 +532,7 @@ mod tests {
 
     #[test]
     fn off_a_fan_the_ace_starts_face_up() {
-        assert!(deal((0.0, 0.0), (100.0, 100.0), Side::Bottom, true, 1.0, 0.3)[0].1.face_up());
+        assert!(deal((0.0, 0.0), (100.0, 100.0), Side::Bottom, true, 1.0, 0.3, 1.5)[0].1.face_up());
     }
 
     #[test]

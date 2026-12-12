@@ -26,12 +26,16 @@ it is gone by 900 ms. If the app was started, the ace comes off the dealt fan
 and the other cards go home. A window that is already there (focus, or
 restore from minimised) waits for the show: the cards are dealt at the
 click, the ace is thrown once the fan rests, onto where the window will be,
-and the window is asked forward on the way: at once when it comes back from
-minimised (Windows' own animation then runs with the flight), late in the
-flight otherwise. The ace lands face down and turns face up only once the
-window is in front and done animating, so a slow window never misses the
-reveal; it waits 1.5 s at most (`Throw`, `throw_step` in `card.rs`,
-`casino::Part`). A new click drops a waiting throw. A starting app's window can't
+where it lands face down and turns face up (`casino::Part::Throw`, then
+`Reveal`). Then it widens and fades and the window grows out of it, inside
+the gold frame, on the frame's spring (`casino::grown`):
+- a minimised window by Windows' own restore animation, which starts from
+  the card because the dock answers `HSHELL_GETMINRECT` with the card's place
+  for that one restore (`card_min_rect`);
+- any other as its live picture (`card/grow.rs`, a DWM thumbnail on a
+  click-through window just under the casino's); where the picture ends,
+  the window itself is brought in front, the same, and the picture goes.
+The app's window is never moved or resized. A new click drops a waiting throw. A starting app's window can't
 be held back, so its ace is thrown when the window appears. On close or minimise a gold line folds the
 window into the card, which turns face down and is drawn into the icon,
 faster and faster, spinning back. The icon swallows it (`motion::Kind::Gulp`)

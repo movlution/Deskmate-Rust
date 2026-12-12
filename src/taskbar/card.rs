@@ -19,6 +19,7 @@ use windows::core::{BOOL, HSTRING, Interface, Result, w};
 mod casino;
 mod deck;
 mod glide;
+mod grow;
 
 use super::{Host, bar::BarHit, geometry::Side, tasks::Group, winwatch};
 use crate::{
@@ -68,11 +69,14 @@ pub(super) struct Feedback {
     pending: Vec<Request>,
     /// A window brought forward only once the ace has been thrown onto it.
     throw: Option<Throw>,
+    /// A minimised window coming back out of the ace, the card's place
+    /// (screen px) and until when (tick ms): Windows animates it from there.
+    min_rect: Option<(isize, RectI, u64)>,
 }
 
 /// A casino focus: the cards are dealt at the click, the ace is thrown
-/// once they rest, the window is asked forward on the way, and the ace
-/// turns face up only once the window is really there.
+/// once they rest and turns face up on the window's place, and the window
+/// grows out of it as it widens and fades.
 struct Throw {
     h: isize,
     bar: HWND,
@@ -82,46 +86,31 @@ struct Throw {
     flight: Option<Flight>,
 }
 
-#[derive(Clone, Copy)]
 struct Flight {
     /// Where the ace lands: the window's place, or the one it comes back to.
     frame: RectI,
     /// When it was thrown (tick ms).
     at: u64,
-    /// When the window was asked forward.
-    asked: Option<u64>,
-    /// Whether the window came back from minimised, with Windows' own
-    /// animation, which takes a while.
-    restoring: bool,
+    revealed: bool,
+    /// Whether the window has been asked to come.
+    grown: bool,
+    /// The window's picture growing out of the card, since when, and when
+    /// the window itself was brought in front where it ended.
+    growth: Option<(grow::Growth, u64, Option<u64>)>,
 }
 
-/// How often a flying ace looks whether its window is there.
+/// How often a thrown ace's show is moved on.
 const FLIGHT_TICK_MS: u32 = 15;
-/// Part of the flight after which a window that is already there is asked
-/// forward: it comes at once, just before the ace lands.
-const ASK_AT: f32 = 0.75;
-/// How long Windows' animation of a window coming back from minimised takes.
-const RESTORE_MS: f32 = 250.0;
+/// How long a restored window asks for the card's place to grow out of.
+const MIN_RECT_MS: u64 = 1_000;
+/// How long the window's picture stays once the window has been asked in
+/// front: until the window is there, and at most this.
+const SWAP_MS: u64 = 600;
 
-#[derive(Debug, PartialEq, Eq)]
-enum Step {
-    Wait,
-    Ask,
-    Reveal,
-}
-
-/// What a thrown ace does `since` ms after it left: ask its window forward
-/// (at once when it comes back from minimised, whose animation then runs
-/// with the flight; else late in the flight), and turn face up once it has
-/// landed and the window is in front and done animating, or has waited
-/// long enough. `asked` is how long ago the window was asked.
-fn throw_step(since: f32, asked: Option<f32>, ready: bool, restoring: bool, pace: f32) -> Step {
-    let fly = casino::FLY_MS * pace;
-    let Some(asked) = asked else {
-        return if restoring || since >= fly * ASK_AT { Step::Ask } else { Step::Wait };
-    };
-    let settled = !restoring || asked >= RESTORE_MS;
-    if since >= fly && ((ready && settled) || since >= fly + casino::WAIT_MS) { Step::Reveal } else { Step::Wait }
+/// What of a thrown ace's show is due `since` ms after it left: its reveal,
+/// and the window growing out of it.
+fn throw_due(since: f32, pace: f32) -> (bool, bool) {
+    (since >= casino::FLY_MS * pace, since >= casino::GROW_AT * pace)
 }
 
 struct Request {
@@ -438,63 +427,112 @@ impl Host {
     }
 
     /// The next step of a casino focus: throw the ace once the fan rests,
-    /// ask the window forward on the way, and turn the ace face up once
-    /// the window is there.
+    /// turn it face up when it lands, then let the window grow out of it:
+    /// a minimised one by Windows' own animation from the card's place, any
+    /// other as its picture, until the window itself comes where it ends.
     pub(super) fn throw_tick(&mut self, hwnd: HWND) {
         let now = unsafe { GetTickCount64() };
-        let Some(t) = self.card.throw.as_ref().filter(|t| t.bar == hwnd) else {
+        let Some(mut t) = self.card.throw.take().filter(|t| t.bar == hwnd) else {
             unsafe {
                 let _ = KillTimer(Some(hwnd), TIMER_THROW);
             }
             return;
         };
-        let (h, anchor, key) = (t.h, t.anchor, t.key.clone());
         let bar = self.bar_index(hwnd);
-        let Some(mut f) = t.flight else {
+        let pace = super::pace();
+        let Some(f) = &mut t.flight else {
             // The fan rests: throw.
-            let restoring = winwatch::is_minimized(h);
-            let thrown = bar.and_then(|bar| target_of(h).filter(|frame| self.play_casino(*frame, anchor, &key, bar, true, casino::Part::Throw)));
+            let thrown = bar.and_then(|bar| target_of(t.h).filter(|frame| self.play_casino(*frame, t.anchor, &t.key, bar, true, casino::Part::Throw)));
             match thrown {
                 Some(frame) if unsafe { SetTimer(Some(hwnd), TIMER_THROW, FLIGHT_TICK_MS, None) } != 0 => {
-                    if let Some(t) = &mut self.card.throw {
-                        t.flight = Some(Flight { frame, at: now, asked: None, restoring });
-                    }
-                    self.throw_tick(hwnd);
+                    t.flight = Some(Flight { frame, at: now, revealed: false, grown: false, growth: None });
+                    self.card.throw = Some(t);
                 }
                 _ => {
                     // Nothing to throw onto: the cards go home and the window comes.
-                    self.drop_throw();
-                    if let Some(bar) = bar {
-                        self.play_deck(bar, anchor, false);
+                    unsafe {
+                        let _ = KillTimer(Some(hwnd), TIMER_THROW);
                     }
-                    winwatch::activate(h);
+                    if let Some(bar) = bar {
+                        self.play_deck(bar, t.anchor, false);
+                    }
+                    winwatch::activate(t.h);
                 }
             }
             return;
         };
-        let front = winwatch::foreground();
-        let ready = front.is_some_and(|w| w == h || owned_by(w, h)) && !winwatch::is_minimized(h);
         let since = now.saturating_sub(f.at) as f32;
-        let asked = f.asked.map(|a| now.saturating_sub(a) as f32);
-        match throw_step(since, asked, ready, f.restoring, super::pace()) {
-            Step::Wait => {}
-            Step::Ask => {
-                winwatch::activate(h);
-                f.asked = Some(now);
-                if let Some(t) = &mut self.card.throw {
-                    t.flight = Some(f);
-                }
+        let (reveal, grow) = throw_due(since, pace);
+        if reveal && !f.revealed {
+            f.revealed = true;
+            if let Some(bar) = bar {
+                self.play_casino(f.frame, t.anchor, &t.key, bar, true, casino::Part::Reveal);
             }
-            Step::Reveal => {
-                self.card.throw = None;
-                unsafe {
-                    let _ = KillTimer(Some(hwnd), TIMER_THROW);
+        }
+        let mut done = false;
+        if grow && !f.grown {
+            f.grown = true;
+            let landing = self.card.casino.as_ref().and_then(|c| c.landing());
+            if winwatch::is_minimized(t.h) {
+                if let Some((card, _)) = landing {
+                    self.card.min_rect = Some((t.h, card, now + MIN_RECT_MS));
                 }
-                if let Some(bar) = bar {
-                    self.play_casino(f.frame, anchor, &key, bar, true, casino::Part::Reveal);
+                winwatch::activate(t.h);
+                done = true;
+            } else {
+                match landing.and_then(|(card, above)| frame_of(t.h).and_then(|frame| grow::Growth::start(t.h, card, frame, above))) {
+                    Some(g) => f.growth = Some((g, now, None)),
+                    None => {
+                        winwatch::activate(t.h);
+                        done = true;
+                    }
                 }
             }
         }
+        if let Some((g, from, asked)) = &mut f.growth {
+            let ms = now.saturating_sub(*from) as f32 / pace;
+            g.step(ms);
+            match asked {
+                None if ms >= casino::GROW_MS => {
+                    winwatch::activate(t.h);
+                    *asked = Some(now);
+                }
+                Some(at) => {
+                    let front = winwatch::foreground().is_some_and(|w| w == t.h || owned_by(w, t.h));
+                    done = (front && now >= *at + 50) || now >= *at + SWAP_MS;
+                }
+                None => {}
+            }
+        }
+        // Whatever happens, the show ends.
+        if !done && since >= (casino::GROW_AT + casino::GROW_MS) * pace + 2_000.0 {
+            if !f.growth.as_ref().is_some_and(|g| g.2.is_some()) {
+                winwatch::activate(t.h);
+            }
+            done = true;
+        }
+        if done {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_THROW);
+            }
+        } else {
+            self.card.throw = Some(t);
+        }
+    }
+
+    /// Where minimised window `h` comes back from, when it comes out of the
+    /// ace (asked by Windows for its animation): once, and only shortly.
+    pub(super) fn card_min_rect(&mut self, h: isize) -> Option<RectI> {
+        let now = unsafe { GetTickCount64() };
+        let (w, r, until) = self.card.min_rect?;
+        if now > until {
+            self.card.min_rect = None;
+            return None;
+        }
+        (w == h).then(|| {
+            self.card.min_rect = None;
+            r
+        })
     }
 
     /// Forgets a casino focus that has not finished; an ace still waiting
@@ -628,6 +666,26 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 fn make_overlay(dev: &RenderDevice) -> Result<(HWND, DesktopWindowTarget, ContainerVisual)> {
+    let hwnd = overlay_window()?;
+    let built = (|| {
+        let c = &dev.compositor;
+        let interop: ICompositorDesktopInterop = c.cast()?;
+        let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
+        let root = c.CreateContainerVisual()?;
+        target.SetRoot(&root)?;
+        Ok((hwnd, target, root))
+    })();
+    if built.is_err() {
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+    built
+}
+
+/// A hidden, click-through, never-activated window above the others, with
+/// no animations of its own.
+fn overlay_window() -> Result<HWND> {
     static CLASS_ONCE: Once = Once::new();
     let instance = unsafe { GetModuleHandleW(None)? };
     CLASS_ONCE.call_once(|| unsafe {
@@ -655,25 +713,15 @@ fn make_overlay(dev: &RenderDevice) -> Result<(HWND, DesktopWindowTarget, Contai
             None,
         )?
     };
-    let built = (|| {
-        unsafe {
-            SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA)?;
-            let on = BOOL(1);
-            let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
-        }
-        let c = &dev.compositor;
-        let interop: ICompositorDesktopInterop = c.cast()?;
-        let target = unsafe { interop.CreateDesktopWindowTarget(hwnd, true)? };
-        let root = c.CreateContainerVisual()?;
-        target.SetRoot(&root)?;
-        Ok((hwnd, target, root))
-    })();
-    if built.is_err() {
-        unsafe {
+    unsafe {
+        if let Err(e) = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA) {
             let _ = DestroyWindow(hwnd);
+            return Err(e);
         }
+        let on = BOOL(1);
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
     }
-    built
+    Ok(hwnd)
 }
 
 impl Outline {
@@ -961,6 +1009,84 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "draws a non-activating card and a picture of its own window over its own test-only surface"]
+    fn live_window_grows_out_of_the_ace() {
+        use crate::config::{Backdrop, Theme};
+        use crate::taskbar::flyout::{Flyout, FlyoutKind};
+        use crate::ui::painter::TextCache;
+        use std::time::{Duration, Instant};
+
+        let _queue = crate::ui_thread().unwrap();
+        let dev = RenderDevice::new().unwrap();
+        let monitor = crate::monitors::cursor_monitor().unwrap();
+        let x = (monitor.rect.left + monitor.rect.right) / 2;
+        let y = (monitor.rect.top + monitor.rect.bottom) / 2;
+        let anchor = RectI { left: x, top: y, right: x + 32, bottom: y + 24 };
+        let pump = |ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < end {
+                unsafe {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&msg);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        // The "app": a light window of our own, covered by a dark one.
+        let light = Theme { backdrop: Backdrop::Solid, tint: Rgba(214, 226, 240, 255), ..Theme::default() };
+        let app = Flyout::open(&dev, &light, FlyoutKind::QuickSettings, anchor, &monitor, Side::Bottom, (420.0, 300.0)).unwrap();
+        app.draw(&dev, &TextCache::default(), &light, |_| {}).unwrap();
+        let dark = Theme { backdrop: Backdrop::Solid, tint: Rgba(22, 25, 31, 255), ..Theme::default() };
+        let cover = Flyout::open(&dev, &dark, FlyoutKind::QuickSettings, anchor, &monitor, Side::Bottom, (620.0, 420.0)).unwrap();
+        cover.draw(&dev, &TextCache::default(), &dark, |_| {}).unwrap();
+        unsafe {
+            SetWindowPos(app.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE).unwrap();
+            SetWindowPos(cover.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE).unwrap();
+        }
+        pump(400);
+        let mut raw = RECT::default();
+        unsafe {
+            GetWindowRect(cover.hwnd, &mut raw).unwrap();
+        }
+        let owned = RectI { left: raw.left + 22, top: raw.top + 22, right: raw.right - 22, bottom: raw.bottom - 22 };
+        let frame = frame_of(app.hwnd.0 as isize).expect("the app window has a frame");
+        let cx = (owned.left + owned.right) / 2;
+        let cell = RectI { left: cx - 20, top: owned.bottom - 70, right: cx + 20, bottom: owned.bottom - 30 };
+        let theme = dark;
+        let mut casino = casino::Casino::new(&dev).unwrap();
+        casino
+            .play(&dev, &TextCache::default(), &theme, frame, cell, None, monitor.rect, monitor.scale, 1.0, Side::Bottom, Rgba(24, 143, 70, 255), true, casino::Part::Throw, 1.0)
+            .unwrap();
+        pump(320);
+        casino
+            .play(&dev, &TextCache::default(), &theme, frame, cell, None, monitor.rect, monitor.scale, 1.0, Side::Bottom, Rgba(24, 143, 70, 255), true, casino::Part::Reveal, 1.0)
+            .unwrap();
+        pump(casino::GROW_AT as u64 - casino::FLY_MS as u64);
+        let (card, above) = casino.landing().expect("the ace landed");
+        let growth = grow::Growth::start(app.hwnd.0 as isize, card, frame, above).expect("a picture of our window");
+        let start = Instant::now();
+        let shots = std::env::var("NP_SHOTS").ok();
+        let mut light_px = Vec::new();
+        for (n, at) in [40u64, 110, 180, 300].into_iter().enumerate() {
+            while start.elapsed() < Duration::from_millis(at) {
+                growth.step(start.elapsed().as_millis() as f32);
+                pump(12);
+            }
+            let shot = crate::tools::capture::grab(owned).unwrap().px;
+            light_px.push(shot.chunks_exact(4).filter(|p| p[0] > 180 && p[1] > 180 && p[2] > 180).count());
+            if let Some(dir) = &shots {
+                let mut px = shot.clone();
+                px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                std::fs::write(format!("{dir}/grow-{n}-{}x{}.raw", owned.width(), owned.height()), px).unwrap();
+            }
+        }
+        println!("light pixels as it grows: {light_px:?}");
+        assert!(light_px[3] > light_px[0] * 3, "the window's picture grows: {light_px:?}");
+    }
+
+    #[test]
     #[ignore = "draws a non-activating card over its own test-only surface"]
     fn live_glide_flies_out_and_is_drawn_back() {
         use crate::config::{Backdrop, Theme};
@@ -1124,22 +1250,12 @@ mod tests {
     }
 
     #[test]
-    fn a_casino_focus_asks_the_window_on_the_way_and_reveals_once_it_is_there() {
-        let fly = casino::FLY_MS;
-        // A window behind others: asked late in the flight.
-        assert_eq!(throw_step(fly * 0.5, None, false, false, 1.0), Step::Wait);
-        assert_eq!(throw_step(fly * ASK_AT, None, false, false, 1.0), Step::Ask);
-        // Landed, but the window isn't in front yet: the ace waits face down.
-        assert_eq!(throw_step(fly + 50.0, Some(100.0), false, false, 1.0), Step::Wait);
-        assert_eq!(throw_step(fly + 50.0, Some(100.0), true, false, 1.0), Step::Reveal);
-        // Not before it has landed, even with the window there.
-        assert_eq!(throw_step(fly - 10.0, Some(30.0), true, false, 1.0), Step::Wait);
-        // A minimised window: asked at once, revealed once Windows' animation is done.
-        assert_eq!(throw_step(0.0, None, false, true, 1.0), Step::Ask);
-        assert_eq!(throw_step(fly, Some(RESTORE_MS - 20.0), true, true, 1.0), Step::Wait);
-        assert_eq!(throw_step(fly + 20.0, Some(RESTORE_MS), true, true, 1.0), Step::Reveal);
-        // A window that never comes: the ace doesn't wait for ever.
-        assert_eq!(throw_step(fly + casino::WAIT_MS, Some(500.0), false, false, 1.0), Step::Reveal);
+    fn a_thrown_ace_turns_on_landing_and_the_window_grows_out_of_it_after() {
+        assert_eq!(throw_due(casino::FLY_MS - 10.0, 1.0), (false, false));
+        assert_eq!(throw_due(casino::FLY_MS, 1.0), (true, false));
+        assert_eq!(throw_due(casino::GROW_AT, 1.0), (true, true));
+        // A slower dock waits longer for both.
+        assert_eq!(throw_due(casino::GROW_AT * 2.0 - 1.0, 2.0), (true, false));
     }
 
     #[test]

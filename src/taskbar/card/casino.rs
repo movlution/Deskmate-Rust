@@ -213,10 +213,17 @@ pub(super) enum Part {
     Whole,
     Throw,
     Reveal,
+    /// For an app that is starting: the throw and the reveal, after which
+    /// the ace waits face up where the window is likely to come…
+    Land,
+    /// …and, once it has come, widens and fades into it from there.
+    Grow,
 }
 
 /// How long a thrown ace waits face down for its window at most.
 pub(super) const WAIT_MS: f32 = 1_500.0;
+/// How long a landed ace waits for a starting app's window at most.
+pub(super) const LAND_WAIT_MS: f32 = 5_000.0;
 
 pub(super) struct Casino {
     hwnd: HWND,
@@ -338,7 +345,12 @@ impl Casino {
     ) -> Result<()> {
         // The reveal goes on from the throw, on the same picture. A throw
         // follows a deal, which has paced it already.
-        if part != Part::Reveal {
+        // The ace's place and size while it waits for a starting app.
+        let waiting = if part == Part::Grow { self.landing.zip(self.faces.as_ref().map(|f| f.0)) } else { None };
+        if part == Part::Grow && waiting.is_none() {
+            return Ok(());
+        }
+        if !matches!(part, Part::Reveal | Part::Grow) {
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
             let calm = opening && part == Part::Whole && now.saturating_sub(self.last) < CALM_MS;
             self.last = now;
@@ -347,7 +359,13 @@ impl Casino {
             }
             self.hide();
         }
-        let view = bounds(frame, cell, screens, (110.0 * dpi).ceil() as i32);
+        let around = waiting.map_or(frame, |((r, _), _)| RectI {
+            left: frame.left.min(r.left),
+            top: frame.top.min(r.top),
+            right: frame.right.max(r.right),
+            bottom: frame.bottom.max(r.bottom),
+        });
+        let view = bounds(around, cell, screens, (110.0 * dpi).ceil() as i32);
         if view.width() <= 0 || view.height() <= 0 {
             return Ok(());
         }
@@ -358,13 +376,13 @@ impl Casino {
             v.SetSize(v2(view.width() as f32, view.height() as f32))?;
         }
         let window = Rect::of(frame, view);
-        let centre = window.centre();
+        let centre = waiting.map_or(window.centre(), |((r, _), _)| Rect::of(r, view).centre());
         let icon = Rect::of(cell, view).centre();
         let start = from.map(|(x, y)| ((x - view.left) as f32, (y - view.top) as f32));
 
         // The card's two sides, drawn at the size it shows on the window so
         // its detail stays sharp, and again only for a new size or ink.
-        let shown = show_scale(dpi, k, window.w, window.h);
+        let shown = waiting.map_or_else(|| show_scale(dpi, k, window.w, window.h), |(_, s)| s);
         let (w, h) = ((W * shown).ceil(), (H * shown).ceil());
         if self.faces.as_ref().is_none_or(|(s, i, _, _)| *s != shown || *i != ink) {
             let front = dev.create_surface(w, h)?;
@@ -398,6 +416,8 @@ impl Casino {
             Part::Whole => (0.0, total),
             Part::Throw => (0.0, FLY_MS),
             Part::Reveal => (FLY_MS, total),
+            Part::Land => (0.0, GROW_AT - 1.0),
+            Part::Grow => (GROW_AT - 1.0, total),
         };
         let keys = Keys { c, linear: c.CreateLinearEasingFunction()?.cast()?, total, pace, part: span };
         let path = if opening { deal(start.unwrap_or(icon), centre, side, start.is_some(), k, small, grow) } else { take_back(centre, icon, side, k, small) };
@@ -451,7 +471,11 @@ impl Casino {
         }
 
         // A thrown ace stays on until its reveal, or for so long at most.
-        let ms = if part == Part::Throw { (FLY_MS * pace + WAIT_MS) as u32 } else { ((span.1 - span.0) * pace) as u32 };
+        let ms = match part {
+            Part::Throw => (FLY_MS * pace + WAIT_MS) as u32,
+            Part::Land => (span.1 * pace + LAND_WAIT_MS) as u32,
+            _ => ((span.1 - span.0) * pace) as u32,
+        };
         unsafe {
             let _ = KillTimer(Some(self.hwnd), self.timer);
             self.timer = self.timer.wrapping_add(1).max(1);

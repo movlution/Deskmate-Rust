@@ -1,5 +1,6 @@
 //! Click-through dock feedback. Window outlines follow confirmed native state only.
 
+use std::collections::HashMap;
 use std::sync::Once;
 use windows::Foundation::{
     TimeSpan,
@@ -72,6 +73,9 @@ pub(super) struct Feedback {
     /// A minimised window coming back out of the ace, the card's place
     /// (screen px) and until when (tick ms): Windows animates it from there.
     min_rect: Option<(isize, RectI, u64)>,
+    /// Where each app's window last was, to throw the ace to while it
+    /// starts again.
+    last_frames: HashMap<String, RectI>,
 }
 
 /// A casino focus: the cards are dealt at the click, the ace is thrown
@@ -123,6 +127,11 @@ struct Request {
     closing: Vec<isize>,
     frame: Option<RectI>,
     cutoff: u64,
+    /// When the click came (tick ms).
+    started: u64,
+    /// Whether the ace already waits where a starting app's window is
+    /// likely to come.
+    landed: bool,
 }
 
 enum Resolution {
@@ -155,6 +164,8 @@ impl Host {
             closing,
             frame,
             previous_front: winwatch::foreground(),
+            started: now,
+            landed: false,
             cutoff: now
                 + match action {
                     Action::Close => CLOSE_MS,
@@ -203,6 +214,7 @@ impl Host {
     pub(super) fn card_tick(&mut self, hwnd: HWND) {
         let front = winwatch::foreground();
         let now = unsafe { GetTickCount64() };
+        self.land_for_launches(hwnd, now);
         let mut answered = Vec::new();
         let mut i = 0;
         while i < self.card.pending.len() {
@@ -224,10 +236,19 @@ impl Host {
             if self.motion && matches!(result, Resolution::Confirmed(None, false)) {
                 self.play_deck(bar, p.anchor, false);
             }
+            // An ace waiting for a window that didn't come goes.
+            if p.landed
+                && !matches!(result, Resolution::Confirmed(Some(_), true))
+                && let Some(c) = &self.card.casino
+            {
+                c.hide();
+            }
             match result {
                 Resolution::Confirmed(Some(frame), opening) if self.motion => match self.cfg.window_effect {
                     WindowEffect::Casino => {
-                        self.play_casino(frame, p.anchor, &p.key, bar, opening, casino::Part::Whole);
+                        // A landed ace widens into the window just as it comes.
+                        let part = if p.landed { casino::Part::Grow } else { casino::Part::Whole };
+                        self.play_casino(frame, p.anchor, &p.key, bar, opening, part);
                     }
                     WindowEffect::Glide => self.play_glide(frame, &p, bar, opening),
                     WindowEffect::Off => {}
@@ -237,6 +258,43 @@ impl Host {
                 Resolution::Waiting => {}
             }
         }
+    }
+
+    /// Throws the ace of each app still starting on dock `hwnd`, once its
+    /// fan rests, to where its window is likely to come, to wait there face
+    /// up: the window then grows out of it when it comes, however long the
+    /// app takes.
+    fn land_for_launches(&mut self, hwnd: HWND, now: u64) {
+        if !self.motion || self.cfg.window_effect != WindowEffect::Casino {
+            return;
+        }
+        let Some(bar) = self.bar_index(hwnd) else { return };
+        let due: Vec<(String, RectI)> = self
+            .card
+            .pending
+            .iter()
+            .filter(|p| p.bar == hwnd && p.action == Action::Launch && !p.landed && now >= p.started + deck::FANNED_MS as u64)
+            .map(|p| (p.key.clone(), p.anchor))
+            .collect();
+        for (key, anchor) in due {
+            let frame = self.likely_frame(&key, bar);
+            let landed = self.play_casino(frame, anchor, &key, bar, true, casino::Part::Land);
+            // Only one ace waits at a time: an earlier one is gone now.
+            for p in &mut self.card.pending {
+                p.landed = landed && p.key == key;
+            }
+        }
+    }
+
+    /// Where `key`'s window is likely to come: where it last was, or in
+    /// the middle of dock `bar`'s screen.
+    fn likely_frame(&self, key: &str, bar: usize) -> RectI {
+        if let Some(r) = self.card.last_frames.get(key) {
+            return *r;
+        }
+        let m = self.bars[bar].monitor.rect;
+        let (w, h) = (m.width() as f32, m.height() as f32);
+        RectI { left: m.left + (w * 0.2) as i32, top: m.top + (h * 0.15) as i32, right: m.right - (w * 0.2) as i32, bottom: m.bottom - (h * 0.2) as i32 }
     }
 
     /// What Windows has done about click `p` so far.
@@ -317,7 +375,10 @@ impl Host {
         let now = unsafe { GetTickCount64() };
         // Dealt while the app started: the ace comes off the fan, and the
         // other cards go home.
-        let fan = opening && part != casino::Part::Reveal && self.card.decks.iter().any(|d| d.busy_on(anchor, now));
+        if part != casino::Part::Land {
+            self.card.last_frames.insert(key.to_string(), frame);
+        }
+        let fan = opening && !matches!(part, casino::Part::Reveal | casino::Part::Grow) && self.card.decks.iter().any(|d| d.busy_on(anchor, now));
         let from = fan.then(|| {
             let icon = (((anchor.left + anchor.right) / 2) as f32, ((anchor.top + anchor.bottom) / 2) as f32);
             let (x, y) = casino::fan_top(icon, side, scale * size);
@@ -989,10 +1050,18 @@ mod tests {
             assert!(changed_most > 1000, "the casino drew too little: {changed_most}");
             pump(700);
         }
-        // In two steps: the thrown ace waits face down for its window, then turns.
-        for (part, wait, name) in [(casino::Part::Throw, 700u64, "hold"), (casino::Part::Reveal, 140, "reveal")] {
+        // In two steps: the thrown ace waits face down for its window, then turns;
+        // for a starting app it waits face up, and grows into the window where
+        // it came, not quite where it was expected.
+        let came = RectI { left: frame.left + 60, top: frame.top + 20, right: frame.right + 40, bottom: frame.bottom + 30 };
+        for (part, wait, name, at) in [
+            (casino::Part::Throw, 700u64, "hold", frame),
+            (casino::Part::Reveal, 140, "reveal", frame),
+            (casino::Part::Land, 1_200, "landed", frame),
+            (casino::Part::Grow, 200, "grow", came),
+        ] {
             casino
-                .play(&dev, &TextCache::default(), &theme, frame, cell, None, monitor.rect, monitor.scale, 1.0, Side::Bottom, Rgba(24, 143, 70, 255), true, part, 1.0)
+                .play(&dev, &TextCache::default(), &theme, at, cell, None, monitor.rect, monitor.scale, 1.0, Side::Bottom, Rgba(24, 143, 70, 255), true, part, 1.0)
                 .expect("play a part of the casino");
             pump(wait);
             let shot = crate::tools::capture::grab(owned).unwrap().px;

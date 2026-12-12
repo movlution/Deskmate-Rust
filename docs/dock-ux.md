@@ -36,7 +36,12 @@ the gold frame, on the frame's spring (`casino::grown`):
   click-through window just under the casino's); where the picture ends,
   the window itself is brought in front, the same, and the picture goes.
 The app's window is never moved or resized. A new click drops a waiting throw. A starting app's window can't
-be held back, so its ace is thrown when the window appears. On close or minimise a gold line folds the
+be held back, so its ace goes first: once the fan rests it is thrown to
+where the app's window last was (or the middle of the screen), turns face
+up and waits there (`casino::Part::Land`), and when the window comes,
+however long the app took, it widens and fades into it from there while
+the frame springs out to where the window really is (`Part::Grow`). A
+window that is already up before the fan rests gets the whole show at once. On close or minimise a gold line folds the
 window into the card, which turns face down and is drawn into the icon,
 faster and faster, spinning back. The icon swallows it (`motion::Kind::Gulp`)
 and gold coins spring out, spinning, and fall back under gravity. The ace's

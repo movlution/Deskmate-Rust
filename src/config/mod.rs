@@ -305,11 +305,13 @@ impl BarSpeed {
     }
 }
 
-/// The dock's thickness (DIP): the least and most it may be, and the least
-/// its contents need; thinner than that, all of it is drawn smaller.
+/// The dock's thickness (DIP): the least and most it may be, and the one its
+/// contents are laid out for (the default). At any other thickness all of it
+/// is drawn larger or smaller from there, so icons, tray, text and clock keep
+/// their proportion to the dock.
 pub const DOCK_MIN: f32 = 24.0;
 pub const DOCK_MAX: f32 = 72.0;
-const DOCK_FULL: f32 = 32.0;
+const DOCK_LAID: f32 = 48.0;
 
 impl TaskbarCfg {
     /// Whether maximised windows stop beside the dock: it stays, and isn't
@@ -322,10 +324,10 @@ impl TaskbarCfg {
         if self.autohide { self.hide } else { BarHide::Off }
     }
 
-    /// How thick the dock's contents are laid out (DIP): never thinner than
-    /// they need; `dock_zoom` makes a thinner dock from that.
+    /// How thick the dock's contents are laid out (DIP): always the same;
+    /// `dock_zoom` makes the dock asked for from that.
     pub fn height_dip(&self) -> f32 {
-        self.height.clamp(DOCK_FULL, DOCK_MAX)
+        DOCK_LAID
     }
 
     /// The thickness asked for, within what the dock allows (DIP).
@@ -333,9 +335,9 @@ impl TaskbarCfg {
         self.height.clamp(DOCK_MIN, DOCK_MAX)
     }
 
-    /// How much smaller than its contents' least size the dock is drawn.
+    /// How much larger (or smaller) than its laid-out size the dock is drawn.
     pub fn dock_zoom(&self) -> f32 {
-        (self.height_set() / DOCK_FULL).min(1.0)
+        self.height_set() / DOCK_LAID
     }
 
     /// How much larger the icon under the pointer grows (0.1..=0.5).
@@ -695,12 +697,16 @@ speed = \"quick\"
     }
 
     #[test]
-    fn a_dock_thinner_than_its_contents_is_drawn_smaller() {
+    fn everything_on_the_dock_grows_and_shrinks_with_its_thickness() {
         let dock = |height| TaskbarCfg { height, ..TaskbarCfg::default() };
         assert_eq!((dock(48.0).height_dip(), dock(48.0).dock_zoom()), (48.0, 1.0));
-        assert_eq!((dock(24.0).height_dip(), dock(24.0).dock_zoom()), (32.0, 0.75));
-        assert_eq!((dock(10.0).height_set(), dock(10.0).dock_zoom()), (24.0, 0.75));
-        assert_eq!(dock(28.0).height_dip() * dock(28.0).dock_zoom(), 28.0);
+        assert_eq!((dock(72.0).height_dip(), dock(72.0).dock_zoom()), (48.0, 1.5));
+        assert_eq!((dock(24.0).height_dip(), dock(24.0).dock_zoom()), (48.0, 0.5));
+        assert_eq!((dock(10.0).height_set(), dock(10.0).dock_zoom()), (24.0, 0.5));
+        // Drawn as thick as asked, so what is on it keeps its proportion.
+        for h in [24.0, 28.0, 40.0, 60.0, 72.0] {
+            assert_eq!(dock(h).height_dip() * dock(h).dock_zoom(), h);
+        }
     }
 
     #[test]
@@ -708,7 +714,7 @@ speed = \"quick\"
         let c = parse("[taskbar]\nenabled = true\nmonitors = \"primary\"\ngap = 4\nheight = 100\npinned = ['C:\\x.exe']\n").unwrap();
         assert!(c.taskbar.enabled);
         assert_eq!((c.taskbar.monitors, c.taskbar.gap), (BarMonitors::Primary, 4.0));
-        assert_eq!(c.taskbar.height_dip(), 72.0);
+        assert_eq!(c.taskbar.height_set(), 72.0);
         assert_eq!(c.taskbar.pinned, Some(vec!["C:\\x.exe".to_string()]));
     }
 

@@ -181,7 +181,7 @@ pub struct TaskbarCfg {
     pub clock: bool,
     /// The mouse wheel over the dock turns the volume.
     pub wheel_volume: bool,
-    /// Dock thickness in DIPs (24..=72; below 32 everything on it is drawn smaller): its height, or its width on a side edge.
+    /// Dock thickness in DIPs (24..=72; everything on it grows and shrinks with it): its height, or its width on a side edge.
     pub height: f32,
     /// Gap between the dock and the screen edge in DIPs (0..=24).
     pub gap: f32,

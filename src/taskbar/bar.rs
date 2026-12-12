@@ -271,8 +271,8 @@ pub struct Bar {
     gap: f32,
     /// The edge a notch dock hangs from; `None` for an island.
     hang: Option<Edge>,
-    /// Below the least thickness its contents need, the whole dock is drawn
-    /// that thick and made this much smaller (1 otherwise).
+    /// The whole dock is laid out at one thickness and drawn this much larger
+    /// or smaller, so all on it keeps its proportion to the dock.
     zoom: f32,
     /// Along the whole edge, square, with the apps in the middle.
     full: bool,
@@ -439,7 +439,7 @@ impl Bar {
     }
 
     /// Pixels per DIP of the dock's contents: its screen's scale, made
-    /// smaller for a dock thinner than its contents need.
+    /// larger or smaller with the dock's thickness.
     pub fn scale(&self) -> f32 {
         self.monitor.scale * self.zoom
     }

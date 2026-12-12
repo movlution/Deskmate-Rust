@@ -14,23 +14,25 @@ Right-click an app in Recent, All apps or search, or use the keyboard context-me
 
 ## Window card feedback
 
-When Windows confirms that a window opened or came back, a panel of light in
-the app's own colour (taken from its icon, lightened; the accent colour for
-grey icons) flies out of the dock icon onto the window
+When Windows confirms that a window opened or came back, a thin line of
+light in the app's own colour (taken from its icon, lightened; the accent
+colour for grey icons) flies out of the dock icon onto the window
 (`taskbar/card/glide.rs`). It moves on a damped spring that lands in about
 135 ms, with Windows' own opening, overshoots a little, and settles; in the
-middle it is lifted off the dock, so it reads as thrown. As it lands a shine
-crosses the glass once and a ripple leaves the edge, then the light fades.
-The whole open takes 900 ms.
+middle it is lifted off the dock, so it reads as thrown. A soft ripple leaves
+the edge as it lands, and it is gone by 400 ms. Nothing tints or shines over
+the window: people open windows all day, and that tired them. An open within
+400 ms of the last one is left to Windows alone, so quick clicks don't flash.
 
-When a window is confirmed closed or minimised, the light starts on the
-window and is drawn back into the icon in 320 ms, faster and faster, narrower
-in the middle and denser as it goes. The icon swallows it: it swells, gives
-and lights up (`motion::Kind::Gulp`), and a fan of sparks leaves it.
+When a window is confirmed closed or minimised, the light starts faint on
+the window and is drawn back into the icon in 320 ms, faster and faster,
+narrower in the middle, brighter and denser only as it nears the icon. The
+icon swallows it: it swells, gives and lights up (`motion::Kind::Gulp`), and
+a fan of sparks leaves it.
 
 Why this shape: the eye follows one object from its source to where it goes,
 so the window seems to come from the icon; a spring that overshoots feels
-physical where a curve feels mechanical; a shine and a ripple mark the
+physical where a curve feels mechanical; a ripple marks the
 moment it is done; open and close differ, so each is read at once; and the
 end of the close is the strongest beat, as the end is what people remember.
 

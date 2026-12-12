@@ -1,21 +1,20 @@
-//! "Glide and gather": a panel of light in the app's own colour that flies
-//! out of its dock icon onto the window that opens, lands with a spring, a
-//! shine and a ripple; and, when the window closes or is minimised, is
-//! drawn back into the icon, faster and brighter, ending in a few sparks.
+//! "Glide and gather": a thin line of light in the app's own colour that
+//! flies out of its dock icon onto the window that opens and lands with a
+//! spring and a soft ripple; and, when the window closes or is minimised,
+//! is drawn back into the icon, faster and brighter, ending in a few sparks.
+//! Nothing tints or shines over the window itself: done many times a day,
+//! that tires.
 //!
 //! Windows animates the window itself; this plays over it, on a
 //! click-through overlay, timed to land as Windows' own animation ends.
 //! Everything is key frames on the compositor: no work per frame here.
 
-use windows::Foundation::{
-    Numerics::{Vector2, Vector3},
-    TimeSpan,
-};
+use windows::Foundation::{Numerics::Vector2, TimeSpan};
 use windows::UI::{
     Color,
     Composition::{
         CompositionColorBrush, CompositionEasingFunction, CompositionObject, CompositionRoundedRectangleGeometry, CompositionSpriteShape, Compositor, ContainerVisual,
-        Desktop::DesktopWindowTarget, ShapeVisual, SpriteVisual,
+        Desktop::DesktopWindowTarget, ShapeVisual,
     },
 };
 use windows::Win32::Foundation::HWND;
@@ -29,7 +28,10 @@ use crate::{config::Rgba, layout::RectI, render::device::RenderDevice};
 
 /// The open: the flight (ms) and everything after it.
 const FLY_MS: f32 = 440.0;
-const OPEN_MS: f32 = 900.0;
+const OPEN_MS: f32 = 560.0;
+/// An open this soon after the last glide is left to Windows alone, so
+/// quick clicks don't flash.
+const CALM_MS: u64 = 400;
 /// The close: drawn into the icon by `SUCK_MS`, sparks until `GATHER_MS`.
 pub(super) const SUCK_MS: f32 = 320.0;
 const GATHER_MS: f32 = 860.0;
@@ -119,7 +121,8 @@ pub(super) fn flight(icon: Rect, window: Rect, side: Side, lift: f32) -> Vec<(f3
 }
 
 /// The pull back into the icon, as (ms, rect, fill): faster and faster,
-/// narrower in the middle, and denser as it goes.
+/// narrower in the middle, and denser as it goes; clear while it is still
+/// over the window.
 pub(super) fn gather(window: Rect, icon: Rect) -> Vec<(f32, Rect, f32)> {
     let steps = STEPS / 2;
     (0..=steps)
@@ -129,7 +132,7 @@ pub(super) fn gather(window: Rect, icon: Rect) -> Vec<(f32, Rect, f32)> {
             let pinch = 1.0 - 0.28 * (std::f32::consts::PI * q).sin();
             let r = Rect::mix(window, icon, q);
             let w = r.w * pinch;
-            (SUCK_MS * u, Rect { x: r.x + (r.w - w) / 2.0, w, ..r }, 0.16 + (0.75 - 0.16) * q)
+            (SUCK_MS * u, Rect { x: r.x + (r.w - w) / 2.0, w, ..r }, 0.65 * q)
         })
         .collect()
 }
@@ -208,15 +211,6 @@ impl Keys<'_> {
         on.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from(prop), &a)
     }
 
-    fn vec3(&self, on: &impl Interface, prop: &str, keys: &[(f32, Vector3)]) -> Result<()> {
-        let a = self.c.CreateVector3KeyFrameAnimation()?;
-        a.SetDuration(self.duration())?;
-        for &(ms, v) in keys {
-            a.InsertKeyFrameWithEasingFunction(self.at(ms), v, &self.linear)?;
-        }
-        on.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from(prop), &a)
-    }
-
     /// A rounded rectangle along `keys`.
     fn rect(&self, geo: &CompositionRoundedRectangleGeometry, keys: &[(f32, Rect)]) -> Result<()> {
         self.vec2(geo, "Offset", &keys.iter().map(|(t, r)| (*t, v2(r.x, r.y))).collect::<Vec<_>>())?;
@@ -234,14 +228,14 @@ pub(super) struct Glide {
     edge: ShapeVisual,
     /// The edge and two wider, fainter strokes round it: its glow.
     edge_brushes: [CompositionColorBrush; 3],
-    shine_box: ContainerVisual,
-    shine: SpriteVisual,
     ripple: ShapeVisual,
     ripple_shape: CompositionRoundedRectangleGeometry,
     ripple_brush: CompositionColorBrush,
     sparks: ShapeVisual,
     spark_shapes: Vec<(CompositionSpriteShape, CompositionColorBrush)>,
     timer: usize,
+    /// When the last one started (tick ms).
+    last: u64,
 }
 
 impl Glide {
@@ -268,19 +262,6 @@ impl Glide {
             fill.Shapes()?.Append(&body)?;
             kids.InsertAtTop(&fill)?;
 
-            let shine_box = c.CreateContainerVisual()?;
-            shine_box.SetClip(&c.CreateGeometricClipWithGeometry(&shape)?)?;
-            let shine = c.CreateSpriteVisual()?;
-            let band = c.CreateLinearGradientBrush()?;
-            let stops = band.ColorStops()?;
-            for (at, a) in [(0.0, 0u8), (0.5, 140), (1.0, 0)] {
-                stops.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, Color { A: a, R: 255, G: 255, B: 255 })?)?;
-            }
-            shine.SetBrush(&band)?;
-            shine.SetRotationAngleInDegrees(18.0)?;
-            shine_box.Children()?.InsertAtTop(&shine)?;
-            kids.InsertAtTop(&shine_box)?;
-
             let edge = c.CreateShapeVisual()?;
             let edge_brushes = [c.CreateColorBrush()?, c.CreateColorBrush()?, c.CreateColorBrush()?];
             for (brush, width) in edge_brushes.iter().zip([12.0, 6.0, 2.0]) {
@@ -304,24 +285,7 @@ impl Glide {
             }
             kids.InsertAtTop(&sparks)?;
 
-            Ok(Self {
-                hwnd,
-                _target: target,
-                root,
-                shape,
-                fill,
-                fill_brush,
-                edge,
-                edge_brushes,
-                shine_box,
-                shine,
-                ripple,
-                ripple_shape,
-                ripple_brush,
-                sparks,
-                spark_shapes,
-                timer: 0,
-            })
+            Ok(Self { hwnd, _target: target, root, shape, fill, fill_brush, edge, edge_brushes, ripple, ripple_shape, ripple_brush, sparks, spark_shapes, timer: 0, last: 0 })
         })();
         if built.is_err() {
             unsafe {
@@ -348,6 +312,12 @@ impl Glide {
     /// `screens` holds both; `pace` stretches it as the dock's speed does.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn play(&mut self, dev: &RenderDevice, frame: RectI, cell: RectI, screens: RectI, dpi: f32, side: Side, accent: Rgba, opening: bool, pace: f32) -> Result<()> {
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        let calm = opening && now.saturating_sub(self.last) < CALM_MS;
+        self.last = now;
+        if calm {
+            return Ok(());
+        }
         self.hide();
         let view = bounds(frame, cell, screens, (96.0 * dpi).ceil() as i32);
         if view.width() <= 0 || view.height() <= 0 {
@@ -355,9 +325,7 @@ impl Glide {
         }
         let c = &dev.compositor;
         let size = v2(view.width() as f32, view.height() as f32);
-        for v in [&self.root, &self.shine_box] {
-            v.SetSize(size)?;
-        }
+        self.root.SetSize(size)?;
         for v in [&self.fill, &self.edge, &self.ripple, &self.sparks] {
             v.SetSize(size)?;
         }
@@ -365,7 +333,9 @@ impl Glide {
         let icon = icon_square(Rect::of(cell, view));
         let glow = glow_of(accent);
         self.fill_brush.SetColor(color(glow, 255))?;
-        for (brush, a) in self.edge_brushes.iter().zip([36u8, 90, 255]) {
+        // Opening, only the line itself; drawn in, its glow too.
+        let glows = if opening { [0u8, 0, 200] } else { [36, 90, 255] };
+        for (brush, a) in self.edge_brushes.iter().zip(glows) {
             brush.SetColor(color(glow, a))?;
         }
         self.ripple_brush.SetColor(color(glow, 255))?;
@@ -381,39 +351,24 @@ impl Glide {
             let path = flight(icon, window, side, 70.0 * dpi);
             k.rect(&self.shape, &path)?;
             k.vec2(&self.shape, "CornerRadius", &[(0.0, radius(icon_r)), (170.0, radius(win_r)), (total, radius(win_r))])?;
-            k.scalar(&self.fill, "Opacity", &[(0.0, 0.0), (40.0, 0.30), (300.0, 0.30), (620.0, 0.0), (total, 0.0)])?;
-            k.scalar(&self.edge, "Opacity", &[(0.0, 0.0), (40.0, 1.0), (420.0, 1.0), (total, 0.0)])?;
-            // One shine across the glass as it lands.
-            let band = v2((window.w * 0.38).max(24.0), window.h * 2.2);
-            self.shine.SetSize(band)?;
-            let y = window.y - window.h * 0.6;
-            k.vec3(
-                &self.shine,
-                "Offset",
-                &[
-                    (0.0, Vector3 { x: window.x - band.x * 1.2, y: y, z: 0.0 }),
-                    (240.0, Vector3 { x: window.x - band.x * 1.2, y: y, z: 0.0 }),
-                    (640.0, Vector3 { x: window.x + window.w + band.x * 0.4, y: y, z: 0.0 }),
-                    (total, Vector3 { x: window.x + window.w + band.x * 0.4, y: y, z: 0.0 }),
-                ],
-            )?;
-            k.scalar(&self.shine_box, "Opacity", &[(0.0, 0.0), (239.0, 0.0), (240.0, 1.0), (600.0, 1.0), (660.0, 0.0), (total, 0.0)])?;
-            // A ripple out of its edge: the "click" of arriving.
-            let ripple: Vec<(f32, Rect)> = (0..=10).map(|i| (200.0 + 55.0 * i as f32, window.grow(26.0 * dpi * out_cubic(i as f32 / 10.0)))).collect();
+            k.scalar(&self.fill, "Opacity", &[(0.0, 0.0), (total, 0.0)])?;
+            k.scalar(&self.edge, "Opacity", &[(0.0, 0.0), (40.0, 1.0), (170.0, 1.0), (380.0, 0.0), (total, 0.0)])?;
+            // A soft ripple out of its edge: the "click" of arriving.
+            let ripple: Vec<(f32, Rect)> = (0..=8).map(|i| (170.0 + 45.0 * i as f32, window.grow(18.0 * dpi * out_cubic(i as f32 / 8.0)))).collect();
             let ripple = [vec![(0.0, window)], ripple].concat();
             k.rect(&self.ripple_shape, &ripple)?;
-            k.vec2(&self.ripple_shape, "CornerRadius", &[(0.0, radius(win_r)), (200.0, radius(win_r)), (750.0, radius(win_r + 26.0 * dpi))])?;
-            k.scalar(&self.ripple, "Opacity", &[(0.0, 0.0), (199.0, 0.0), (200.0, 0.75), (750.0, 0.0), (total, 0.0)])?;
+            k.vec2(&self.ripple_shape, "CornerRadius", &[(0.0, radius(win_r)), (170.0, radius(win_r)), (530.0, radius(win_r + 18.0 * dpi))])?;
+            k.scalar(&self.ripple, "Opacity", &[(0.0, 0.0), (169.0, 0.0), (170.0, 0.4), (530.0, 0.0), (total, 0.0)])?;
             k.scalar(&self.sparks, "Opacity", &[(0.0, 0.0), (total, 0.0)])?;
         } else {
             let path = gather(window, icon);
             k.rect(&self.shape, &path.iter().map(|(t, r, _)| (*t, *r)).collect::<Vec<_>>())?;
             k.vec2(&self.shape, "CornerRadius", &[(0.0, radius(win_r)), (SUCK_MS, radius(icon_r)), (total, radius(icon_r))])?;
-            let mut fill: Vec<(f32, f32)> = path.iter().map(|(t, _, f)| (*t, if *t < 30.0 { f * t / 30.0 } else { *f })).collect();
+            let mut fill: Vec<(f32, f32)> = path.iter().map(|(t, _, f)| (*t, *f)).collect();
             fill.extend([(SUCK_MS + 20.0, 0.0), (total, 0.0)]);
             k.scalar(&self.fill, "Opacity", &fill)?;
-            k.scalar(&self.edge, "Opacity", &[(0.0, 0.0), (30.0, 1.0), (SUCK_MS, 1.0), (SUCK_MS + 20.0, 0.0), (total, 0.0)])?;
-            k.scalar(&self.shine_box, "Opacity", &[(0.0, 0.0), (total, 0.0)])?;
+            // Faint while still on the window, bright as it reaches the icon.
+            k.scalar(&self.edge, "Opacity", &[(0.0, 0.0), (SUCK_MS * 0.5, 0.3), (SUCK_MS, 1.0), (SUCK_MS + 20.0, 0.0), (total, 0.0)])?;
             k.scalar(&self.ripple, "Opacity", &[(0.0, 0.0), (total, 0.0)])?;
             // Sparks out of the icon as it swallows the light.
             let centre = icon.centre();

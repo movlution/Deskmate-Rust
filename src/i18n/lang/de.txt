@@ -321,6 +321,9 @@ Pasted	Eingefügt
 Couldn't copy	Kopieren fehlgeschlagen
 Deleted	Gelöscht
 Undo	Rückgängig
+Removed	Entfernt
+{} removed	{} entfernt
+Reminder deleted	Erinnerung gelöscht
 Nothing copied yet	Noch nichts kopiert
 Nothing counted here yet	Hier wurde noch nichts gezählt
 Nothing on this day	Nichts an diesem Tag

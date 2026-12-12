@@ -89,3 +89,14 @@ cards have an accent outline. Text starts at the top of its card. When there
 is more to either side, a round arrow at that end moves by most of a page; the
 wheel still scrolls. Paused copying shows as a pill that says so. In the
 search field, Enter copies the first match.
+
+## Taking things off
+
+What is taken off a list can be put back for five seconds, in every tab:
+clipboard items, files on the shelf (only the shelf's list; the files
+themselves are never touched), what Search remembers as recent, and a
+reminder. A pill at the bottom says what happened, "Removed", "6 removed" or
+"Reminder deleted", with Undo beside it (`ui/undo.rs`). The removal is saved at
+once and Undo saves the list again, so nothing is half done if the app ends.
+Closing the island ends the offer. Things that can't come back ask first
+instead: a note, screen time's history, all notifications, ending a task.

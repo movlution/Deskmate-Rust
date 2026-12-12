@@ -321,6 +321,9 @@ Pasted	Pegado
 Couldn't copy	No se pudo copiar
 Deleted	Eliminado
 Undo	Deshacer
+Removed	Quitado
+{} removed	{} quitados
+Reminder deleted	Recordatorio eliminado
 Nothing copied yet	Aún no has copiado nada
 Nothing counted here yet	Aún no hay nada contado aquí
 Nothing on this day	Nada este día

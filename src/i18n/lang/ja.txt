@@ -321,6 +321,9 @@ Pasted	貼り付けました
 Couldn't copy	コピーできませんでした
 Deleted	削除しました
 Undo	元に戻す
+Removed	外しました
+{} removed	{} 件を外しました
+Reminder deleted	リマインダーを削除しました
 Nothing copied yet	まだ何もコピーしていません
 Nothing counted here yet	まだ何も記録されていません
 Nothing on this day	この日の予定はありません

@@ -27,6 +27,7 @@ use crate::render::image::{decode_art, exe_icon};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::undo::{self, Undo};
 
 const HEAD_H: f32 = 26.0;
 const CARD_W: f32 = 132.0;
@@ -39,13 +40,11 @@ const MAX_THUMBS: usize = 24;
 const SAVE_EVERY_MS: u64 = 1000;
 /// How long the bin waits for the confirming second click.
 const CLEAR_CONFIRM_MS: u64 = 3000;
-/// How long a card says it was copied, and how long a delete can be undone.
+/// How long a card says it was copied.
 const FLASH_MS: u64 = 1200;
-const UNDO_MS: u64 = 5000;
 /// How often the panel is drawn while one of those runs out.
 const TICK_MS: u32 = 100;
 const ARROW: f32 = 28.0;
-const UNDO_H: f32 = 28.0;
 const DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
 const WHEEL_STEP: f32 = 60.0;
 
@@ -96,16 +95,6 @@ enum Outcome {
 /// Whether something shown since `at` is still shown at `now`.
 pub fn still(at: u64, now: u64, for_ms: u64) -> bool {
     now.saturating_sub(at) < for_ms
-}
-
-/// Puts `removed` items back where they were, the first index first.
-pub fn put_back(items: &mut Vec<ClipItem>, mut removed: Vec<(usize, ClipItem)>) {
-    removed.sort_by_key(|(at, _)| *at);
-    for (at, it) in removed {
-        if !items.iter().any(|i| i.id == it.id) {
-            items.insert(at.min(items.len()), it);
-        }
-    }
 }
 
 /// How many items each tab has.
@@ -188,7 +177,7 @@ pub struct ClipPanel {
     flash: Option<(u64, Outcome, u64)>,
     /// What was just deleted or cleared, where it was, and when; its
     /// pictures stay on disk until it can no longer come back.
-    undo: Option<(Vec<(usize, ClipItem)>, u64)>,
+    undo: Undo<ClipItem>,
     /// The strip's width when last drawn, for paging with the arrows.
     strip_w: f32,
 }
@@ -211,33 +200,38 @@ impl ClipPanel {
             max_items: max,
             clear_armed: None,
             flash: None,
-            undo: None,
+            undo: Undo::default(),
             strip_w: 0.0,
         }
     }
 
     /// Takes `ids` out, to be undone for a moment.
     fn take_out(&mut self, ids: &[u64]) {
-        self.forget_undo();
-        let removed: Vec<(usize, ClipItem)> = self.store.items.iter().enumerate().filter(|(_, i)| ids.contains(&i.id)).map(|(at, i)| (at, i.clone())).collect();
+        let (kept, removed) = undo::take_out(&self.store.items, |i| ids.contains(&i.id));
         if removed.is_empty() {
             return;
         }
-        self.store.items.retain(|i| !ids.contains(&i.id));
+        self.store.items = kept;
         for id in ids {
             self.thumbs.remove(id);
         }
-        self.undo = Some((removed, tick_ms()));
+        if let Some(before) = self.undo.hold(removed, tick_ms()) {
+            self.forget(before);
+        }
         self.dirty = true;
         self.save(false);
     }
 
     /// What was taken out can't come back any more: its pictures go.
     fn forget_undo(&mut self) {
-        if let Some((removed, _)) = self.undo.take() {
-            let files = removed.into_iter().filter_map(|(_, i)| i.image_file).collect();
-            self.delete_files(files);
+        if let Some(removed) = self.undo.take() {
+            self.forget(removed);
         }
+    }
+
+    fn forget(&mut self, removed: Vec<(usize, ClipItem)>) {
+        let files = removed.into_iter().filter_map(|(_, i)| i.image_file).collect();
+        self.delete_files(files);
     }
 
     /// Copies item `id` back (and pastes it where asked); its card says how it went.
@@ -584,18 +578,8 @@ impl ClipPanel {
 
     /// What was just deleted or cleared, and a way to bring it back.
     fn draw_undo(&self, p: &mut Painter, strip: RectF, n: usize, hits: &mut Vec<HitRegion>) {
-        let theme = p.theme.clone();
         let words = if n == 1 { tr("Deleted").to_string() } else { trf("{} cleared", &[&n]) };
-        let st = TextStyle { size: 11.5, weight: 600, color: theme.text, ..TextStyle::default() };
-        let ust = TextStyle { size: 11.5, weight: 700, color: theme.accent, ..TextStyle::default() };
-        let (ww, uw) = (p.text_width(&words, &st).ceil(), p.text_width(tr("Undo"), &ust).ceil());
-        let w = ww + uw + 44.0;
-        let b = RectF { x: strip.x + (strip.w - w) / 2.0, y: strip.y + strip.h - UNDO_H - 6.0, w, h: UNDO_H };
-        p.round_rect(b, UNDO_H / 2.0, Rgba(theme.tint.0, theme.tint.1, theme.tint.2, 0xF5));
-        p.round_rect_stroke(b, UNDO_H / 2.0, 1.0, faint(theme.text, 0x30));
-        p.text(&words, RectF { x: b.x + 14.0, w: ww + 1.0, ..b }, &st);
-        p.text(tr("Undo"), RectF { x: b.x + 30.0 + ww, w: uw + 1.0, ..b }, &ust);
-        hits.push(HitRegion { rect: b, action: Action::Clip(ClipAction::Undo), drag: false });
+        undo::pill(p, strip, &words, Action::Clip(ClipAction::Undo), hits);
     }
 
     fn draw_empty(&self, p: &mut Painter, r: RectF) {
@@ -636,7 +620,7 @@ impl Panel for ClipPanel {
 
     fn tick_ms(&self) -> Option<u32> {
         // Drawn until each has run out and gone from the panel (see `draw`).
-        (self.flash.is_some() || self.undo.is_some() || self.clear_armed.is_some()).then_some(TICK_MS)
+        (self.flash.is_some() || self.undo.is_held() || self.clear_armed.is_some()).then_some(TICK_MS)
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -648,15 +632,15 @@ impl Panel for ClipPanel {
         if self.flash.is_some_and(|(_, _, at)| !still(at, now_tick, FLASH_MS)) {
             self.flash = None;
         }
-        if self.undo.as_ref().is_some_and(|(_, at)| !still(*at, now_tick, UNDO_MS)) {
-            self.forget_undo();
+        if let Some(removed) = self.undo.expire(now_tick) {
+            self.forget(removed);
         }
         let head = RectF { h: HEAD_H, ..area };
         self.draw_head(p, head, hits);
         let strip = RectF { y: area.y + HEAD_H + 10.0, h: area.h - HEAD_H - 12.0, ..area };
         self.strip_w = strip.w;
         let shown: Vec<ClipItem> = self.store.search(&self.search.text, self.tab).into_iter().cloned().collect();
-        let undo = self.undo.as_ref().map(|(r, _)| r.len());
+        let undo = self.undo.count();
         if shown.is_empty() {
             self.draw_empty(p, strip);
             if let Some(n) = undo {
@@ -722,9 +706,9 @@ impl Panel for ClipPanel {
                 self.scroll += *dir as f32 * (self.strip_w - CARD_W / 2.0).max(CARD_W);
             }
             ClipAction::Undo => {
-                if let Some((removed, _)) = self.undo.take() {
+                if let Some(removed) = self.undo.take() {
                     let ids: Vec<u64> = removed.iter().map(|(_, i)| i.id).collect();
-                    put_back(&mut self.store.items, removed);
+                    undo::put_back(&mut self.store.items, removed, |a, b| a.id == b.id);
                     for id in ids {
                         self.load_thumb(id, ctx.dev);
                     }
@@ -836,16 +820,6 @@ mod tests {
     }
 
     #[test]
-    fn what_was_taken_out_goes_back_where_it_was() {
-        let it = |id: u64| ClipItem { id, kind: ClipKind::Text, text: Some(id.to_string()), files: vec![], image_file: None, pinned: false, at_ms: 0, private: false };
-        let mut items = vec![it(1), it(3), it(5)];
-        put_back(&mut items, vec![(3, it(6)), (1, it(2)), (3, it(4))]);
-        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), [1, 2, 3, 4, 6, 5]);
-        put_back(&mut items, vec![(0, it(1))]);
-        assert_eq!(items.len(), 6, "never twice");
-    }
-
-    #[test]
     fn each_tab_counts_its_own() {
         let it = |kind| ClipItem { id: 0, kind, text: None, files: vec![], image_file: None, pinned: false, at_ms: 0, private: false };
         assert_eq!(counts(&[it(ClipKind::Text), it(ClipKind::Link), it(ClipKind::Text), it(ClipKind::Files)]), [4, 2, 1, 0, 1]);
@@ -912,11 +886,11 @@ mod tests {
         c.paused = true;
         c.scroll = 150.0;
         c.flash = Some((3, Outcome::Copied, tick_ms()));
-        c.undo = Some((vec![(0, item(10, "gone", false))], tick_ms()));
+        c.undo.hold(vec![(0, item(10, "gone", false))], tick_ms());
         shot::tab_as("clipboard-feedback", PanelId::Clipboard, |p, area, hits| c.draw(p, area, hits));
         c.scroll = 0.0;
         c.flash = Some((2, Outcome::Failed, tick_ms()));
-        c.undo = None;
+        c.undo.take();
         c.paused = false;
         shot::tab_as("clipboard-failed", PanelId::Clipboard, |p, area, hits| c.draw(p, area, hits));
     }

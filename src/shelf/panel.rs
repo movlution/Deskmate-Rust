@@ -10,6 +10,7 @@ use windows::Win32::System::Ole::{DROPEFFECT_COPY, DROPEFFECT_NONE};
 
 use super::{Item, News, Shelf, look, same, with, without_moved};
 use crate::clipboard::dragout::{self, DragPayload};
+use crate::clipboard::panel::tick_ms;
 use crate::config::{Rgba, data_dir};
 use crate::events::{AppEvent, EventSender};
 use crate::i18n::{tr, trf};
@@ -20,6 +21,7 @@ use crate::platform::shell::show_in_folder;
 use crate::tools::panel::fitted;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::undo::{self, UNDO_TICK_MS, Undo};
 use crate::{kept, log, tools};
 
 const HEAD: f32 = 26.0;
@@ -54,6 +56,8 @@ pub enum ShelfAction {
     /// Move what is dragged out, or copy it.
     Moves(bool),
     Clear,
+    /// Puts back what was just taken off.
+    Undo,
 }
 
 #[derive(Default)]
@@ -71,6 +75,8 @@ pub struct ShelfPanel {
     area: RectF,
     scroll: f32,
     trouble: Option<&'static str>,
+    /// What was just taken off, for a moment.
+    undo: Undo<Item>,
 }
 
 fn faint(c: Rgba, a: u8) -> Rgba {
@@ -122,6 +128,14 @@ impl ShelfPanel {
         self.items = items;
         self.pictures.retain(|p, _| self.items.iter().any(|i| i.path == *p));
         self.save();
+    }
+
+    /// Takes off what `gone` says, to be put back for a moment.
+    fn take_off(&mut self, gone: impl Fn(&Item) -> bool) {
+        let (kept, removed) = undo::take_out(&self.items, gone);
+        self.undo.hold(removed, tick_ms());
+        self.trouble = None;
+        self.set(kept);
     }
 
     fn save(&self) {
@@ -297,6 +311,11 @@ impl Panel for ShelfPanel {
         self.dragged = None;
         self.trouble = None;
         self.scroll = 0.0;
+        self.undo.take();
+    }
+
+    fn tick_ms(&self) -> Option<u32> {
+        self.undo.is_held().then_some(UNDO_TICK_MS)
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -305,14 +324,20 @@ impl Panel for ShelfPanel {
             self.draw_zones(p, area, convert);
             return;
         }
+        self.undo.expire(tick_ms());
         if self.items.is_empty() {
             let theme = p.theme.clone();
             p.round_rect(area, RADIUS, faint(theme.text, 0x0C));
             sign(p, area, GLYPH_SHELF, theme.subtext, tr("Drop files here"), tr("Then go to another folder or app and drag them out again"));
-            return;
+        } else {
+            self.draw_head(p, RectF { h: HEAD, ..area }, hits);
+            self.draw_tiles(p, RectF { y: area.y + HEAD + 8.0, h: area.h - HEAD - 8.0, ..area }, hits);
         }
-        self.draw_head(p, RectF { h: HEAD, ..area }, hits);
-        self.draw_tiles(p, RectF { y: area.y + HEAD + 8.0, h: area.h - HEAD - 8.0, ..area }, hits);
+        // Only the shelf's list: the files themselves are never touched.
+        if let Some(n) = self.undo.count() {
+            let words = if n == 1 { tr("Removed").to_string() } else { trf("{} removed", &[&n]) };
+            undo::pill(p, area, &words, Action::Shelf(ShelfAction::Undo), hits);
+        }
     }
 
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
@@ -325,20 +350,21 @@ impl Panel for ShelfPanel {
             }
             ShelfAction::Drag(path) => self.drag(vec![path.clone()], ctx.tx),
             ShelfAction::DragAll => self.drag(self.items.iter().map(|i| i.path.clone()).collect(), ctx.tx),
-            ShelfAction::Remove(path) => {
-                let items = self.items.iter().filter(|i| i.path != *path).cloned().collect();
-                self.trouble = None;
-                self.set(items);
-            }
+            ShelfAction::Remove(path) => self.take_off(|i| i.path == *path),
             ShelfAction::Moves(on) => {
                 self.moves = *on;
                 self.trouble = None;
                 self.save();
             }
             ShelfAction::All => self.trouble = Some(k!("Hold it down and drag")),
-            ShelfAction::Clear => {
-                self.trouble = None;
-                self.set(Vec::new());
+            ShelfAction::Clear => self.take_off(|_| true),
+            ShelfAction::Undo => {
+                if let Some(removed) = self.undo.take() {
+                    let mut items = self.items.clone();
+                    undo::put_back(&mut items, removed, |a, b| a.path == b.path);
+                    self.set(items);
+                    self.look(Duration::ZERO, ctx.tx);
+                }
             }
         }
         true
@@ -462,5 +488,17 @@ mod tests {
         let small = std::env::var("NP_WIDTH").is_ok_and(|w| w == "520");
         let mut s = ShelfPanel { dragged: (!small).then_some(true), at: (450.0, 100.0), ..ShelfPanel::default() };
         shot::tab(PanelId::Shelf, |p, area, hits| s.draw(p, area, hits));
+    }
+
+    /// Each tab that takes things off offers to put them back.
+    #[test]
+    #[ignore = "pictures to look at"]
+    fn picture_undo_shelf() {
+        shot::tab_as("undo-shelf", PanelId::Shelf, |p, area, hits| {
+            let mut s = filled(p);
+            let one = s.items.pop().unwrap();
+            s.undo.hold(vec![(s.items.len(), one)], tick_ms());
+            s.draw(p, area, hits);
+        });
     }
 }

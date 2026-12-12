@@ -8,3 +8,4 @@ pub mod brand;
 pub mod curves;
 pub mod touch;
 pub mod turn;
+pub mod undo;

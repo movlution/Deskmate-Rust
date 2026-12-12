@@ -89,11 +89,22 @@ impl Reminders {
         true
     }
 
-    pub fn remove(&mut self, at: i64, what: &str) {
-        if let Some(i) = self.list.iter().position(|r| r.at == at && r.what == what) {
-            self.list.remove(i);
-            self.changed();
+    /// The one taken out, to be put back if wanted.
+    pub fn remove(&mut self, at: i64, what: &str) -> Option<Reminder> {
+        let i = self.list.iter().position(|r| r.at == at && r.what == what)?;
+        let gone = self.list.remove(i);
+        self.changed();
+        Some(gone)
+    }
+
+    /// Puts back one just removed, as it was.
+    pub fn put_back(&mut self, r: Reminder) {
+        if self.list.contains(&r) {
+            return;
         }
+        let place = self.list.partition_point(|o| o.at <= r.at);
+        self.list.insert(place, r);
+        self.changed();
     }
 
     pub fn see(&mut self) {
@@ -214,9 +225,12 @@ mod tests {
         r.add("a", NOW + DAY_MIN);
         r.add("b", NOW + 5);
         assert_eq!(r.on(Day::from_number(20_795)).iter().map(|r| r.what.as_str()).collect::<Vec<_>>(), ["a"]);
-        r.remove(NOW + DAY_MIN, "a");
-        r.remove(NOW + DAY_MIN, "b");
+        let gone = r.remove(NOW + DAY_MIN, "a").unwrap();
+        assert_eq!(r.remove(NOW + DAY_MIN, "b"), None);
         assert_eq!(what(&r.list), ["b"]);
+        r.put_back(gone.clone());
+        r.put_back(gone);
+        assert_eq!(what(&r.list), ["b", "a"], "back in its place, once");
     }
 
     #[test]

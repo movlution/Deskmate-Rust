@@ -321,6 +321,9 @@ Pasted	Collé
 Couldn't copy	Copie impossible
 Deleted	Supprimé
 Undo	Annuler
+Removed	Retiré
+{} removed	{} retirés
+Reminder deleted	Rappel supprimé
 Nothing copied yet	Rien n'a encore été copié
 Nothing counted here yet	Rien n'a encore été compté ici
 Nothing on this day	Rien ce jour-là

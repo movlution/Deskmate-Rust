@@ -97,6 +97,14 @@ impl Recent {
         self.set(Vec::new());
     }
 
+    /// Puts back what was taken off, where it was.
+    pub fn put_back(&mut self, removed: Vec<(usize, Found)>) {
+        let mut list = self.list.clone();
+        crate::ui::undo::put_back(&mut list, removed, |a, b| a.target == b.target);
+        list.truncate(MOST);
+        self.set(list);
+    }
+
     fn set(&mut self, list: Vec<Found>) {
         self.list = list;
         let Some(file) = &self.file else { return };

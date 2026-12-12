@@ -12,7 +12,8 @@ use crate::platform::shell::show_in_folder;
 use super::{AppItem, Found, News, Target, icon_source, open, rank};
 use crate::config::{Rgba, data_dir};
 use crate::events::AppEvent;
-use crate::i18n::tr;
+use crate::clipboard::panel::tick_ms;
+use crate::i18n::{tr, trf};
 use crate::layout::RectF;
 use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
@@ -20,6 +21,7 @@ use crate::render::image::upload_pbgra;
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::undo::{self, UNDO_TICK_MS, Undo};
 
 const FIELD_H: f32 = 34.0;
 const FIELD_GAP: f32 = 8.0;
@@ -55,6 +57,8 @@ pub enum SearchAction {
     /// Take one, or all, off what was opened before.
     Forget(usize),
     ForgetAll,
+    /// Puts back what was just taken off.
+    Undo,
 }
 
 #[derive(Default)]
@@ -81,6 +85,8 @@ pub struct SearchPanel {
     icons_asked: HashSet<String>,
     shell: Option<Shell>,
     index: Option<Files>,
+    /// What was just taken off the recent list, for a moment.
+    undo: Undo<Found>,
 }
 
 fn faint(c: Rgba, a: u8) -> Rgba {
@@ -284,6 +290,30 @@ impl SearchPanel {
         let keys = if self.no_files { tr("Windows' search isn't running, so files are left out") } else { tr("Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes") };
         p.text(keys, RectF { y: y + 22.0, h: 20.0, ..r }, &TextStyle { size: 11.5, ..st });
     }
+
+    fn draw_list(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        let bar = RectF { h: FIELD_H, ..area };
+        p.round_rect(bar, FIELD_H / 2.0, faint(theme.text, if self.field.active() { 0x20 } else { 0x14 }));
+        p.icon(GLYPH_SEARCH, RectF { x: bar.x + 8.0, w: 28.0, ..bar }, 14.0, theme.subtext);
+        self.field.draw(p, RectF { x: bar.x + 40.0, w: bar.w - 56.0, ..bar }, tr("Search"), 14.0);
+        hits.push(HitRegion { rect: bar, action: Action::Search(SearchAction::Focus), drag: false });
+        let list = RectF { y: area.y + FIELD_H + FIELD_GAP, h: area.h - FIELD_H - FIELD_GAP, ..area };
+        if self.shows_recent() && !self.found.is_empty() {
+            self.rows = (((list.h - RECENT_HEAD) / RECENT_ROW).floor() as usize).max(1);
+            self.draw_recent(p, list, hits);
+            return;
+        }
+        self.rows = ((list.h / ROW_H).floor() as usize).max(1);
+        self.top = scrolled(self.top, self.selected, self.rows, self.found.len());
+        if self.found.is_empty() {
+            self.draw_hint(p, list);
+            return;
+        }
+        for (k, i) in (self.top..self.found.len()).take(self.rows).enumerate() {
+            self.draw_row(p, RectF { y: list.y + k as f32 * ROW_H, h: ROW_H, ..list }, i, hits);
+        }
+    }
 }
 
 impl Panel for SearchPanel {
@@ -311,32 +341,21 @@ impl Panel for SearchPanel {
         self.top = 0;
         // Answers still on their way are for a search that is over.
         self.asked += 1;
+        self.undo.take();
+    }
+
+    fn tick_ms(&self) -> Option<u32> {
+        self.undo.is_held().then_some(UNDO_TICK_MS)
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
-        let theme = p.theme.clone();
-        let bar = RectF { h: FIELD_H, ..area };
-        p.round_rect(bar, FIELD_H / 2.0, faint(theme.text, if self.field.active() { 0x20 } else { 0x14 }));
-        p.icon(GLYPH_SEARCH, RectF { x: bar.x + 8.0, w: 28.0, ..bar }, 14.0, theme.subtext);
-        self.field.draw(p, RectF { x: bar.x + 40.0, w: bar.w - 56.0, ..bar }, tr("Search"), 14.0);
-        hits.push(HitRegion { rect: bar, action: Action::Search(SearchAction::Focus), drag: false });
-        let list = RectF { y: area.y + FIELD_H + FIELD_GAP, h: area.h - FIELD_H - FIELD_GAP, ..area };
-        if self.shows_recent() && !self.found.is_empty() {
-            self.rows = (((list.h - RECENT_HEAD) / RECENT_ROW).floor() as usize).max(1);
-            self.draw_recent(p, list, hits);
-            return;
-        }
-        self.rows = ((list.h / ROW_H).floor() as usize).max(1);
-        self.top = scrolled(self.top, self.selected, self.rows, self.found.len());
-        if self.found.is_empty() {
-            self.draw_hint(p, list);
-            return;
-        }
-        for (k, i) in (self.top..self.found.len()).take(self.rows).enumerate() {
-            self.draw_row(p, RectF { y: list.y + k as f32 * ROW_H, h: ROW_H, ..list }, i, hits);
+        self.undo.expire(tick_ms());
+        self.draw_list(p, area, hits);
+        if let (true, Some(n)) = (self.shows_recent(), self.undo.count()) {
+            let words = if n == 1 { tr("Removed").to_string() } else { trf("{} removed", &[&n]) };
+            undo::pill(p, area, &words, Action::Search(SearchAction::Undo), hits);
         }
     }
-
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         let Action::Search(a) = a else { return false };
         match a {
@@ -344,14 +363,24 @@ impl Panel for SearchPanel {
             SearchAction::Open(i) => self.run(*i, false, ctx),
             SearchAction::Show(i) => self.run(*i, true, ctx),
             SearchAction::Forget(i) => {
-                if let Some(f) = self.found.get(*i) {
+                if let Some(f) = self.found.get(*i).cloned() {
+                    let (_, removed) = undo::take_out(self.recent.list(), |r| r.target == f.target);
+                    self.undo.hold(removed, tick_ms());
                     self.recent.forget(&f.target);
                     self.refresh();
                 }
             }
             SearchAction::ForgetAll => {
+                let removed = self.recent.list().iter().cloned().enumerate().collect();
+                self.undo.hold(removed, tick_ms());
                 self.recent.clear();
                 self.refresh();
+            }
+            SearchAction::Undo => {
+                if let Some(removed) = self.undo.take() {
+                    self.recent.put_back(removed);
+                    self.refresh();
+                }
             }
         }
         true
@@ -535,5 +564,16 @@ mod tests {
     fn picture_search() {
         let mut s = opened(&["Holiday plan.docx", "Budget.xlsx", "Photos", "Evening.mp3", "Notes.txt", "Invoice.pdf", "Report.docx", "Slides.pptx"]);
         crate::ui::painter::shot::tab(PanelId::Search, |p, area, hits| s.draw(p, area, hits));
+    }
+
+    #[test]
+    #[ignore = "pictures to look at"]
+    fn picture_undo_search() {
+        let mut s = opened(&["Holiday plan.docx", "Budget.xlsx", "Photos", "Evening.mp3", "Notes.txt", "Invoice.pdf"]);
+        let all = s.recent.list().iter().cloned().enumerate().collect();
+        s.undo.hold(all, tick_ms());
+        s.recent.clear();
+        s.refresh();
+        crate::ui::painter::shot::tab_as("undo-search", PanelId::Search, |p, area, hits| s.draw(p, area, hits));
     }
 }

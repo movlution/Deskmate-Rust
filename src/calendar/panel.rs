@@ -20,6 +20,7 @@ use crate::taskbar::clock::{clock_text, time_of};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::undo::{self, UNDO_TICK_MS, Undo};
 
 /// The day's column, and the space between it and the month (DIP).
 const DAY_W: f32 = 196.0;
@@ -60,6 +61,8 @@ pub enum CalAction {
     Write,
     /// The one at this time, with these words.
     Remove(i64, String),
+    /// Puts back the one just removed.
+    Undo,
 }
 
 pub struct CalendarPanel {
@@ -77,6 +80,8 @@ pub struct CalendarPanel {
     /// The day's column as drawn last.
     day_area: RectF,
     popups: Vec<PopupKind>,
+    /// The reminder just removed, for a moment.
+    undo: Undo<Reminder>,
 }
 
 impl CalendarPanel {
@@ -94,6 +99,7 @@ impl CalendarPanel {
             over_day: false,
             day_area: RectF::default(),
             popups: Vec::new(),
+            undo: Undo::default(),
         }
     }
 
@@ -395,6 +401,7 @@ impl Panel for CalendarPanel {
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.field.release();
         self.reminders.see();
+        self.undo.take();
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -413,6 +420,10 @@ impl Panel for CalendarPanel {
             }
             None => self.draw_reminders(p, list, hits),
         }
+        self.undo.expire(crate::clipboard::panel::tick_ms());
+        if self.undo.is_held() {
+            undo::pill(p, list, tr("Reminder deleted"), Action::Cal(CalAction::Undo), hits);
+        }
         self.draw_write(p, write, hits);
         let right = RectF { x: area.x + DAY_W + GAP, w: area.w - DAY_W - GAP, ..area };
         self.draw_head(p, RectF { h: HEAD_H, ..right }, today, hits);
@@ -426,7 +437,15 @@ impl Panel for CalendarPanel {
             CalAction::Pick(d) => self.go_to(*d),
             CalAction::Today => self.go_to(Day::today()),
             CalAction::Write => self.field.focus(ctx.hwnd),
-            CalAction::Remove(at, what) => self.reminders.remove(*at, what),
+            CalAction::Remove(at, what) => {
+                let gone = self.reminders.remove(*at, what).map(|r| vec![(0, r)]).unwrap_or_default();
+                self.undo.hold(gone, crate::clipboard::panel::tick_ms());
+            }
+            CalAction::Undo => {
+                for (_, r) in self.undo.take().unwrap_or_default() {
+                    self.reminders.put_back(r);
+                }
+            }
         }
         true
     }
@@ -473,7 +492,7 @@ impl Panel for CalendarPanel {
     }
 
     fn tick_ms(&self) -> Option<u32> {
-        Some(TICK_MS)
+        Some(if self.undo.is_held() { UNDO_TICK_MS } else { TICK_MS })
     }
 
     /// One notch, one month; touchpads send notches in small pieces.
@@ -618,5 +637,17 @@ mod tests {
             c.reminders.add(what, today + day * DAY_MIN + hour * 60);
         }
         crate::ui::painter::shot::tab(PanelId::Calendar, |p, area, hits| c.draw(p, area, hits));
+    }
+
+    #[test]
+    #[ignore = "pictures to look at"]
+    fn picture_undo_calendar() {
+        let mut c = CalendarPanel::bare();
+        let today = Day::today().number() * DAY_MIN;
+        c.reminders.add("Water the plants", today + 19 * 60);
+        c.reminders.add("Call Mum", today + 21 * 60);
+        let gone = c.reminders.remove(today + 21 * 60, "Call Mum").unwrap();
+        c.undo.hold(vec![(0, gone)], crate::clipboard::panel::tick_ms());
+        crate::ui::painter::shot::tab_as("undo-calendar", PanelId::Calendar, |p, area, hits| c.draw(p, area, hits));
     }
 }

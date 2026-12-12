@@ -143,16 +143,19 @@ animations off only the still parts show: chips, coins and gold.
 
 The Start menu follows the same key (`StartMenu::casino`, `start/hand.rs`,
 `start/draw.rs`). It lies on green felt in a thin gold edge, and its top is a
-hand of cards fanned out, with a deck in the corner. Three sets sit above it:
-**Recent** (what was opened from Start; while that is empty the pins are
-dealt instead, and a line says so), **Pinned** (the dock's pins) and **All
-apps**. A click on a set, or Tab, gathers the cards back into the deck last
-first and deals the new set one after another (`back_ms`, `deal_ms`); the
-menu deals its hand as it opens too. Of a long set seven cards show; ← →, the
-wheel over the hand, or the selection coming up from the list turns the fan
-(`fan_centre`, `TURN_MS`). The card under the pointer or the keys stands
-out; the selected one is edged in gold. Only while cards move does
-`TIMER_DEAL` redraw the menu; with animations off they are simply there.
+row of upright cards. Above it, one bar holds three sets, each with how many
+cards it has: **Recent** (what was opened from Start; while that is empty
+the pins stand in, and the line below says so), **Pinned** (the dock's pins)
+and **All apps**. A click on a set, or Tab, turns the shown cards face down
+in a wave from the left and the new set face up the same way (`flip_ms`,
+about a quarter second each); the menu's cards turn up as it opens too. Five
+whole cards show, names below their pictures; ← →, the wheel over the row,
+the ‹ › beside the page dots, or the selection coming up from the list slides
+the row a card at a time to keep the picked one near the middle and never
+past an end (`first_shown`, `SLIDE_MS`). The card under the pointer or the
+keys stands up; the selected one is edged in gold, and the line below names
+it with "Enter to open". Only while cards turn or the row slides does
+`TIMER_FLIP` redraw the menu; with animations off they are simply there.
 Letters, lines, the focus and the selected row's chip are gold
 (`gold::on_glass`, deeper on light glass), and power is a gold coin that
 brightens while its choices show. The colours live in `taskbar/gold.rs`.

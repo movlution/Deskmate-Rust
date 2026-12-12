@@ -442,7 +442,7 @@ impl Host {
             }
             if old.start.is_some() {
                 unsafe {
-                    let _ = KillTimer(Some(old.flyout.hwnd), super::start_host::TIMER_DEAL);
+                    let _ = KillTimer(Some(old.flyout.hwnd), super::start_host::TIMER_FLIP);
                 }
             }
             if old.start.is_some() && self.flyout.as_ref().is_some_and(|f| f.start.is_none()) {
@@ -480,7 +480,7 @@ impl Host {
             }
             if f.start.is_some() {
                 unsafe {
-                    let _ = KillTimer(Some(f.flyout.hwnd), super::start_host::TIMER_DEAL);
+                    let _ = KillTimer(Some(f.flyout.hwnd), super::start_host::TIMER_FLIP);
                 }
                 self.catalog.on_close();
                 self.redraw(f.bar);

@@ -1,7 +1,6 @@
 +{} background
 +{} more
 0 min
-1 card
 1 event
 10, 1:30, 2h
 7 days
@@ -152,6 +151,7 @@ End
 End task
 Energy saver
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes
+Enter to open
 Events from the calendars you use
 Every screen
 Extend
@@ -667,7 +667,6 @@ under 1 min
 {} PDFs
 {} a day
 {} bytes
-{} cards
 {} cleared
 {} cleared; others remain
 {} days ago

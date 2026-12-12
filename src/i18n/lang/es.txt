@@ -698,8 +698,7 @@ What shows under an app that runs	Lo que aparece bajo una app en ejecución
 Chips	Fichas
 Lines	Líneas
 How large an icon grows under the pointer	Cuánto crece un icono bajo el puntero
-1 card	1 carta
 No cards to deal	No hay cartas que repartir
 No recent apps yet · dealing your pinned apps	Aún no hay apps recientes · se reparten tus apps ancladas
 Pinned	Ancladas
-{} cards	{} cartas
+Enter to open	Intro para abrir

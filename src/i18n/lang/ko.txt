@@ -698,8 +698,7 @@ What shows under an app that runs	실행 중인 앱 아래에 보이는 것
 Chips	칩
 Lines	선
 How large an icon grows under the pointer	포인터 아래에서 아이콘이 커지는 정도
-1 card	카드 1장
 No cards to deal	나눠 줄 카드가 없습니다
 No recent apps yet · dealing your pinned apps	아직 최근 앱이 없습니다 · 고정된 앱을 나눠 줍니다
 Pinned	고정됨
-{} cards	카드 {}장
+Enter to open	Enter로 열기

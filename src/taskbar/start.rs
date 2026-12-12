@@ -16,7 +16,7 @@ use super::gold;
 use super::power::{self, Power};
 use crate::config::{Rgba, Theme, data_dir};
 use crate::events::{AppEvent, EventSender};
-use crate::i18n::{tr, trf};
+use crate::i18n::tr;
 use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
@@ -296,6 +296,8 @@ pub enum StartAction {
     Dismiss,
     /// The casino's hand takes another set of apps.
     Hand(HandSet),
+    /// The casino's row of cards moves one card on (or back).
+    Slide(bool),
 }
 
 #[derive(Clone, Debug)]
@@ -335,23 +337,23 @@ pub struct StartMenu {
     /// Drawn as the casino: recent apps as cards, gold marks, a coin for
     /// power. It follows the dock's `icon_style`.
     pub casino: bool,
-    /// Windows' animations are on: cards are dealt and the fan turns.
+    /// Windows' animations are on: cards turn over and the row slides.
     pub moving: bool,
     /// The dock's pins, for the hand's Pinned set.
     pub pins: Vec<String>,
     /// The time for what moves (ms), set before the menu is drawn or asked.
     pub now: u64,
     hand_set: HandSet,
-    /// The card the fan keeps to while the list has the selection.
+    /// The card the row keeps to while the list has the selection.
     hand_focus: usize,
     hover_card: Option<usize>,
-    /// The old set going back to the deck while the new is dealt, about
-    /// the middle it had; when that began.
+    /// The old set turning face down before the new turns up, and the
+    /// row's first card it had; when that began.
     going: Vec<Found>,
-    going_centre: f32,
-    dealt_at: Option<u64>,
-    /// The fan turning: from, to, since.
-    turn: (f32, f32, u64),
+    going_first: f32,
+    flip_at: Option<u64>,
+    /// The row sliding: its first card from, to, since.
+    slide: (f32, f32, u64),
     /// Where the hand is and where its cards are, as last drawn.
     hand_rect: Option<RectF>,
     card_hits: Vec<(RectF, usize)>,
@@ -383,9 +385,9 @@ impl StartMenu {
             hand_focus: 0,
             hover_card: None,
             going: Vec::new(),
-            going_centre: 0.0,
-            dealt_at: None,
-            turn: (0.0, 0.0, 0),
+            going_first: 0.0,
+            flip_at: None,
+            slide: (0.0, 0.0, 0),
             hand_rect: None,
             card_hits: Vec::new(),
             height,
@@ -540,7 +542,7 @@ impl StartMenu {
             }
             VK_ESCAPE => Keyed::Close,
             VK_RETURN => self.sel.and_then(|k| self.item(k, cat)).map_or(Keyed::Ignored, |f| Keyed::Run(StartAction::Open(f))),
-            // Tab deals the next set, as a click on it would.
+            // Tab turns up the next set, as a click on it would.
             VK_TAB if self.casino && !self.typed() => {
                 self.pick_set(self.hand_set.next(), cat);
                 Keyed::Redraw
@@ -552,7 +554,7 @@ impl StartMenu {
                 let cols = if self.casino { laid.tiles } else { COLUMNS };
                 let Some(mut to) = step(self.sel, key, laid.tiles, cols, laid.items.len() - laid.tiles, page) else { return Keyed::Ignored };
                 if self.casino && to < laid.tiles {
-                    // Up from the list comes back to the card the fan holds.
+                    // Up from the list comes back to the card the row holds.
                     if self.sel.is_some_and(|s| s >= laid.tiles) {
                         to = self.hand_focus.min(laid.tiles - 1);
                     }
@@ -567,23 +569,14 @@ impl StartMenu {
         }
     }
 
-    /// Scrolls the list, or over the hand turns its fan; whether it moved.
+    /// Scrolls the list, or over the hand moves along its cards; whether it
+    /// moved.
     pub fn on_wheel(&mut self, delta: i32, x: f32, y: f32, cat: &Catalog) -> bool {
         if self.power.is_some() {
             return false;
         }
         if self.hand_rect.is_some_and(|r| r.contains(x, y)) {
-            let n = self.tiles(cat).len();
-            let from = self.sel.filter(|s| *s < n).unwrap_or(self.hand_focus);
-            let to = if delta < 0 { (from + 1).min(n.saturating_sub(1)) } else { from.saturating_sub(1) };
-            if to == from || n == 0 {
-                return false;
-            }
-            self.hand_focus = to;
-            if self.sel.is_some_and(|s| s < n) {
-                self.sel = Some(to);
-            }
-            return true;
+            return self.slide_hand(delta < 0, cat);
         }
         let most = (self.lay(self.tiles(cat).len(), cat).height() - self.list_rect().h).max(0.0);
         let to = (self.scroll - delta as f32 / 120.0 * NOTCH).clamp(0.0, most);
@@ -642,14 +635,14 @@ impl StartMenu {
         self.hits.iter().rev().find(|h| h.rect.contains(x, y))
     }
 
-    /// The hand takes `set`: the cards it holds go back to the deck and the
-    /// new ones are dealt. The same set again changes nothing.
+    /// The hand takes `set`: the cards it holds turn face down and the new
+    /// ones turn up. The same set again changes nothing.
     pub fn pick_set(&mut self, set: HandSet, cat: &Catalog) {
         if set == self.hand_set {
             return;
         }
         let old = self.tiles(cat);
-        let centre = self.turn.1;
+        let first = self.slide.1;
         self.hand_set = set;
         let n = self.tiles(cat).len();
         if self.sel.is_some_and(|s| s < old.len()) {
@@ -659,26 +652,40 @@ impl StartMenu {
             self.sel = Some(s - old.len() + n);
         }
         (self.hand_focus, self.hover_card, self.failed) = (0, None, false);
-        let to = hand::fan_centre(0, n);
-        self.turn = (to, to, self.now);
+        self.slide = (0.0, 0.0, self.now);
         if self.moving {
-            (self.going, self.going_centre, self.dealt_at) = (old, centre, Some(self.now));
+            (self.going, self.going_first, self.flip_at) = (old, first, Some(self.now));
         }
     }
 
-    /// The menu opened: its hand is dealt from the deck.
-    pub fn deal_in(&mut self) {
+    /// The row picks the next card (or the one before); whether it moved.
+    /// The selection follows while it is in the hand.
+    pub fn slide_hand(&mut self, forward: bool, cat: &Catalog) -> bool {
+        let n = self.tiles(cat).len();
+        let from = self.sel.filter(|s| *s < n).unwrap_or(self.hand_focus);
+        let to = if forward { (from + 1).min(n.saturating_sub(1)) } else { from.saturating_sub(1) };
+        if to == from || n == 0 {
+            return false;
+        }
+        self.hand_focus = to;
+        if self.sel.is_some_and(|s| s < n) {
+            self.sel = Some(to);
+        }
+        true
+    }
+
+    /// The menu opened: its cards turn face up.
+    pub fn flip_in(&mut self) {
         if self.casino && self.moving {
-            self.dealt_at = Some(self.now);
+            self.flip_at = Some(self.now);
         }
     }
 
-    /// Whether cards are still on their way (at `now`).
+    /// Whether cards are still turning or the row sliding (at `now`).
     pub fn animating(&self) -> bool {
         let since = |t: u64| self.now.saturating_sub(t) as f32;
-        let dealing = self.dealt_at.is_some();
-        let turning = self.moving && self.turn.0 != self.turn.1 && since(self.turn.2) < hand::TURN_MS;
-        dealing || turning
+        let sliding = self.moving && self.slide.0 != self.slide.1 && since(self.slide.2) < hand::SLIDE_MS;
+        self.flip_at.is_some() || sliding
     }
 
     /// The card under the pointer stands out; whether that changed.
@@ -1044,17 +1051,40 @@ mod tests {
         assert_eq!(m.sel, Some(2));
         m.on_key(VK_UP, &cat);
         assert_eq!(m.sel, Some(1));
-        // Tab deals the pins; the same set again changes nothing.
+        // Tab turns up the pins; the same set again changes nothing.
         assert_eq!(m.on_key(VK_TAB, &cat), Keyed::Redraw);
         assert_eq!((m.hand_set, m.sel, m.tiles(&cat).len()), (HandSet::Pinned, None, 1));
         m.pick_set(HandSet::Pinned, &cat);
         assert_eq!(m.hand_set, HandSet::Pinned);
-        // Without animations nothing is left to deal.
+        // Without animations nothing is left to turn.
         assert!(!m.animating());
     }
 
     #[test]
-    fn the_wheel_over_the_hand_turns_it_and_elsewhere_scrolls_the_list() {
+    fn the_arrows_move_along_a_long_row_and_stop_at_its_ends() {
+        let mut cat = catalog(&NAMES, &[]);
+        let mut m = StartMenu::new(560.0);
+        m.casino = true;
+        m.pick_set(HandSet::All, &cat);
+        drawn(&mut m, &mut cat);
+        let slides: Vec<&StartAction> = m.hits.iter().map(|h| &h.action).filter(|a| matches!(a, StartAction::Slide(_))).collect();
+        assert_eq!(slides.len(), 2, "more cards than fit: arrows at both ends");
+        assert!(!m.slide_hand(false, &cat), "the first card is the end");
+        assert!(m.slide_hand(true, &cat) && m.hand_focus == 1);
+        // The selection follows while it is in the hand.
+        m.sel = Some(1);
+        assert!(m.slide_hand(true, &cat));
+        assert_eq!((m.sel, m.hand_focus), (Some(2), 2));
+        // A short hand has no arrows.
+        let mut short = catalog(&NAMES, &["Paint", "Notepad"]);
+        let mut m = StartMenu::new(560.0);
+        m.casino = true;
+        drawn(&mut m, &mut short);
+        assert!(!m.hits.iter().any(|h| matches!(h.action, StartAction::Slide(_))));
+    }
+
+    #[test]
+    fn the_wheel_over_the_hand_moves_along_it_and_elsewhere_scrolls_the_list() {
         let mut cat = catalog(&NAMES, &[]);
         let mut m = StartMenu::new(560.0);
         m.casino = true;
@@ -1070,11 +1100,11 @@ mod tests {
     }
 
     #[test]
-    fn cards_are_dealt_when_it_opens_and_then_stop() {
+    fn cards_turn_face_up_when_it_opens_and_then_stop() {
         let mut cat = catalog(&NAMES, &["Paint", "Notepad"]);
         let mut m = StartMenu::new(560.0);
         (m.casino, m.moving, m.now) = (true, true, 5000);
-        m.deal_in();
+        m.flip_in();
         assert!(m.animating());
         drawn(&mut m, &mut cat);
         m.now = 9000;
@@ -1140,14 +1170,14 @@ mod tests {
             with_icons(p, &mut cat);
             m.draw(p, &mut cat);
         });
-        // Nothing opened from Start yet: the pins are dealt instead.
+        // Nothing opened from Start yet: the pins stand in.
         let mut empty = catalog(&NAMES, &[]);
         let mut m = casino();
         shot::take("start-casino-empty", WIDTH as u32, h as u32, |p| {
             with_icons(p, &mut empty);
             m.draw(p, &mut empty);
         });
-        // Every app as a card, the fan turned to the tenth.
+        // Every app as a card, the row slid to the tenth.
         let mut m = casino();
         m.pick_set(HandSet::All, &cat);
         m.sel = Some(9);
@@ -1155,12 +1185,12 @@ mod tests {
             with_icons(p, &mut cat);
             m.draw(p, &mut cat);
         });
-        // Halfway through dealing.
+        // Halfway through turning face up.
         let mut m = casino();
         (m.moving, m.now) = (true, 1000);
-        m.deal_in();
-        m.now = 1260;
-        shot::take("start-casino-dealing", WIDTH as u32, h as u32, |p| {
+        m.flip_in();
+        m.now = 1090;
+        shot::take("start-casino-turning", WIDTH as u32, h as u32, |p| {
             with_icons(p, &mut cat);
             m.draw(p, &mut cat);
         });

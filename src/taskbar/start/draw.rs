@@ -1,10 +1,10 @@
 //! Drawing the Start menu: its search box, the recent tiles, the list of
 //! apps or results, the foot and the power choices. In the casino the tiles
-//! are cards held in a loose hand, the marks are gold and power is a coin.
+//! are a row of playing cards, the marks are gold and power is a coin.
 
 use super::*;
 use super::hand::{self, HandSet};
-use crate::taskbar::gold::{CARD_BACK, CARD_FACE, CARD_GOLD, COIN_TEXT, GOLD, GOLD_LIGHT, SUIT_BLACK, SUIT_RED};
+use crate::taskbar::gold::{CARD_FACE, CARD_GOLD, COIN_TEXT, GOLD, GOLD_LIGHT, SUIT_BLACK, SUIT_RED};
 
 /// The suits the cards take in turn: the sign, and whether it is red.
 const SUITS: [(&str, bool); 4] = [("\u{2660}", false), ("\u{2665}", true), ("\u{2666}", true), ("\u{2663}", false)];
@@ -13,6 +13,7 @@ const FELT_DARK: Rgba = Rgba(0x13, 0x3A, 0x2B, 0xF0);
 const FELT_LIGHT: Rgba = Rgba(0xCF, 0xE3, 0xD3, 0xF2);
 const EMPTY_HAND: &str = k!("No cards to deal");
 const PINS_INSTEAD: &str = k!("No recent apps yet \u{00B7} dealing your pinned apps");
+const OPEN_HINT: &str = k!("Enter to open");
 
 pub(super) fn scroll_thumb(view: f32, content: f32, scroll: f32) -> Option<(f32, f32)> {
     let track = (view - 6.0).max(0.0);
@@ -34,42 +35,28 @@ fn draw_tile(p: &mut Painter, r: RectF, f: &Found, icon: Option<&ID2D1Bitmap1>, 
     p.text(name, RectF { x: r.x + 6.0, y: r.y + 44.0, w: r.w - 12.0, h: 20.0 }, &st);
 }
 
-/// An app as a playing card standing at `pose`: its face, a suit in two
-/// corners, its picture and name. The picked one is edged in gold.
-fn draw_card(p: &mut Painter, pose: hand::Pose, k: usize, f: &Found, icon: Option<&ID2D1Bitmap1>, here: bool, failed: bool) {
-    let card = RectF { x: pose.cx - hand::CARD_W / 2.0, y: pose.cy - hand::CARD_H / 2.0, w: hand::CARD_W, h: hand::CARD_H };
-    let a = |c: Rgba| Rgba(c.0, c.1, c.2, (f32::from(c.3) * pose.alpha) as u8);
+/// An app as an upright playing card in `card`, turned `turn` of the way
+/// face up (1 is flat): its face, a suit in two corners, its picture and
+/// name. The picked one is edged in gold.
+fn draw_card(p: &mut Painter, card: RectF, turn: f32, k: usize, f: &Found, icon: Option<&ID2D1Bitmap1>, here: bool, failed: bool) {
     let (suit, red) = SUITS[k % SUITS.len()];
-    p.rotated(pose.cx, pose.cy, pose.angle, |p| {
-        p.round_rect(RectF { y: card.y + 3.0, ..card }, 8.0, a(Rgba(0, 0, 0, if here { 0x60 } else { 0x40 })));
-        p.round_rect(card, 8.0, a(CARD_FACE));
-        p.round_rect_stroke(card, 8.0, if here { 2.0 } else { 1.0 }, a(if here { GOLD } else { Rgba(0, 0, 0, 0x26) }));
-        let pip = TextStyle { size: 11.0, color: a(if red { SUIT_RED } else { SUIT_BLACK }), align: Align::Center, ..TextStyle::default() };
+    let cx = card.x + card.w / 2.0;
+    p.squeezed(cx, turn, |p| {
+        p.round_rect(RectF { y: card.y + if here { 4.0 } else { 3.0 }, ..card }, 8.0, Rgba(0, 0, 0, if here { 0x58 } else { 0x48 }));
+        p.round_rect(card, 8.0, CARD_FACE);
+        p.round_rect_stroke(card, 8.0, if here { 2.0 } else { 1.0 }, if here { GOLD } else { Rgba(0, 0, 0, 0x26) });
+        let pip = TextStyle { size: 11.0, color: if red { SUIT_RED } else { SUIT_BLACK }, align: Align::Center, ..TextStyle::default() };
         p.text(suit, RectF { x: card.x + 3.0, y: card.y + 3.0, w: 13.0, h: 14.0 }, &pip);
         p.rotated(card.x + card.w - 9.5, card.y + card.h - 10.0, 180.0, |p| p.text(suit, RectF { x: card.x + card.w - 16.0, y: card.y + card.h - 17.0, w: 13.0, h: 14.0 }, &pip));
-        let i = RectF { x: pose.cx - 15.0, y: card.y + 17.0, w: 30.0, h: 30.0 };
+        let i = RectF { x: cx - 16.0, y: card.y + 17.0, w: 32.0, h: 32.0 };
         match icon {
-            Some(b) => p.faded_image(b, i, pose.alpha),
-            None => p.icon(GLYPH_APP, i, 18.0, a(SUIT_BLACK)),
+            Some(b) => p.scaled_image(b, i),
+            None => p.icon(GLYPH_APP, i, 18.0, SUIT_BLACK),
         }
         let name = if failed { "Couldn't open" } else { f.name.as_str() };
-        let st = TextStyle { size: 10.5, weight: 500, color: a(if failed { SUIT_RED } else { SUIT_BLACK }), align: Align::Center, ..TextStyle::default() };
-        p.text(name, RectF { x: card.x + 5.0, y: card.y + 52.0, w: card.w - 10.0, h: 16.0 }, &st);
+        let st = TextStyle { size: 10.5, weight: 600, color: if failed { SUIT_RED } else { SUIT_BLACK }, align: Align::Center, ..TextStyle::default() };
+        p.text(name, RectF { x: card.x + 4.0, y: card.y + 56.0, w: card.w - 8.0, h: 16.0 }, &st);
     });
-}
-
-/// The deck the hand is dealt from: three backs, a little apart.
-fn draw_deck(p: &mut Painter, r: RectF) {
-    for k in (0..3).rev() {
-        let o = k as f32 * 2.0;
-        let back = RectF { x: r.x + o, y: r.y + o, ..r };
-        p.round_rect(RectF { y: back.y + 2.0, ..back }, 6.0, Rgba(0, 0, 0, 0x40));
-        p.round_rect(back, 6.0, CARD_BACK);
-        p.round_rect_stroke(back, 6.0, 2.0, CARD_GOLD);
-    }
-    let d = 13.0;
-    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-    p.rotated(cx, cy, 45.0, |p| p.round_rect(RectF { x: cx - d / 2.0, y: cy - d / 2.0, w: d, h: d }, 2.0, CARD_GOLD));
 }
 
 /// Power as a gold coin, brighter while its choices show.
@@ -237,113 +224,145 @@ impl StartMenu {
         }
     }
 
-    /// The casino's hand at `r`: the sets to choose from, the deck, and the
-    /// cards, dealt or on their way. The list clips it to `list`.
+    /// The casino's hand at `r`: the sets to choose from with their counts,
+    /// the row of cards, turning over or at rest, the arrows at its ends and
+    /// the line naming the picked card. The list clips it to `list`.
     fn draw_hand(&mut self, p: &mut Painter, cat: &mut Catalog, r: RectF, list: RectF, theme: &Theme, cards: &[Found]) {
         self.hand_rect = Some(clip(r, list));
         self.card_hits.clear();
         let n = cards.len();
         let fell = hand::hand_apps(self.hand_set, cat.recent_apps(), &self.pins, &cat.apps).1;
         let gold = gold::on_glass(theme);
-        let mut x = r.x;
-        for set in HandSet::EVERY {
+        // The sets, side by side in one bar, each with how many cards it holds.
+        let bar = RectF { x: r.x, y: r.y, w: r.w, h: hand::TABS_H };
+        p.round_rect(bar, 9.0, fade(theme.text, 0x12));
+        let seg_w = (bar.w - 6.0 - 8.0) / 3.0;
+        for (k, set) in HandSet::EVERY.into_iter().enumerate() {
             let on = set == self.hand_set;
-            let st = TextStyle { size: 12.0, weight: 600, color: if on { gold } else { theme.text }, align: Align::Center, ..TextStyle::default() };
-            let label = tr(set.label());
-            let b = RectF { x, y: r.y, w: p.text_width(label, &st).ceil() + 24.0, h: hand::CHIPS_H };
-            p.round_rect(b, b.h / 2.0, if on { fade(gold, 0x30) } else { fade(theme.text, 0x10) });
-            p.round_rect_stroke(b, b.h / 2.0, 1.0, if on { gold } else { fade(gold, 0x60) });
-            p.text(label, b, &st);
+            let b = RectF { x: bar.x + 3.0 + k as f32 * (seg_w + 4.0), y: bar.y + 3.0, w: seg_w, h: bar.h - 6.0 };
+            if on {
+                p.round_rect(b, 7.0, gold);
+            }
+            let ink = if on { COIN_TEXT } else { theme.text };
+            let count = if on { n } else { hand::hand_apps(set, cat.recent_apps(), &self.pins, &cat.apps).0.len() };
+            let st = TextStyle { size: 12.0, weight: 600, color: ink, ..TextStyle::default() };
+            let small = TextStyle { size: 10.5, color: fade(ink, 0xCC), ..TextStyle::default() };
+            let (label, count) = (tr(set.label()), count.to_string());
+            let lw = p.text_width(label, &st).ceil();
+            let cw = p.text_width(&count, &small).ceil();
+            let x = b.x + ((b.w - lw - 5.0 - cw) / 2.0).max(6.0);
+            p.text(label, RectF { x, w: (b.x + b.w - x - cw - 8.0).max(0.0), ..b }, &st);
+            p.text(&count, RectF { x: (x + lw + 5.0).min(b.x + b.w - cw - 6.0), w: cw + 1.0, ..b }, &small);
             let hit = clip(b, list);
             self.hits.push(StartHit { rect: hit, hover: Some(hit), action: StartAction::Hand(set) });
-            x += b.w + 6.0;
         }
-        let right = RectF { x: r.x + r.w - 90.0, y: r.y, w: 90.0, h: hand::CHIPS_H };
+        // The row slides to keep the picked card in view.
+        let (now, moving) = (self.now, self.moving);
+        let since = move |t: u64| now.saturating_sub(t) as f32;
+        let picked = self.sel.filter(|s| *s < n);
+        let focus = picked.unwrap_or(self.hand_focus).min(n.saturating_sub(1));
+        let target = hand::first_shown(focus, n, r.w) as f32;
+        let place = move |s: (f32, f32, u64)| if moving { hand::slid(s.0, s.1, since(s.2)) } else { s.1 };
+        if target != self.slide.1 {
+            self.slide = (place(self.slide), target, self.now);
+        }
+        let first = place(self.slide);
+        // Turning over: the old set face down first, then the new face up.
+        let seen = hand::seen(r.w);
+        let down = if self.going.is_empty() { 0.0 } else { hand::flip_ms(seen) };
+        if self.flip_at.is_some_and(|t| since(t) >= down + hand::flip_ms(seen)) {
+            (self.flip_at, self.going) = (None, Vec::new());
+        }
+        let flipping = self.flip_at.map(since);
+        let row = clip(RectF { x: r.x, y: r.y + hand::TABS_H + 2.0, w: r.w, h: hand::CAPTION_Y - hand::TABS_H - 2.0 }, list);
+        p.push_clip(row);
+        let wave = |i: usize, first: f32| (i as f32 - first.floor()).clamp(0.0, seen as f32) as usize;
+        let span = |first: f32, m: usize| first.floor().max(1.0) as usize - 1..m.min(first.ceil() as usize + seen + 1);
+        if let Some(ms) = flipping.filter(|ms| *ms < down) {
+            let going = std::mem::take(&mut self.going);
+            for i in span(self.going_first, going.len()) {
+                let turn = 1.0 - hand::flip_progress(wave(i, self.going_first), ms);
+                let c = hand::card_rect(i, self.going_first, r.w, false);
+                let icon = cat.icon(&going[i].target);
+                draw_card(p, RectF { x: r.x + c.x, y: r.y + c.y, ..c }, turn, i, &going[i], icon.as_ref(), false, false);
+            }
+            self.going = going;
+        } else {
+            let lifted = self.hover_card.filter(|h| *h < n).or(picked);
+            for i in span(first, n) {
+                let turn = flipping.map_or(1.0, |ms| hand::flip_progress(wave(i, first), ms - down));
+                if turn <= 0.0 {
+                    continue;
+                }
+                let c = hand::card_rect(i, first, r.w, Some(i) == lifted);
+                let card = RectF { x: r.x + c.x, y: r.y + c.y, ..c };
+                let here = picked == Some(i);
+                let icon = cat.icon(&cards[i].target);
+                draw_card(p, card, turn, i, &cards[i], icon.as_ref(), here, here && self.failed);
+                if turn > 0.5 {
+                    // From where it stands up to where it rests, so the
+                    // pointer doesn't slip off the card it lifted.
+                    let top = r.y + hand::card_rect(i, first, r.w, true).y;
+                    let hit = clip(RectF { y: top, h: hand::CARD_H + hand::LIFT, ..card }, row);
+                    self.hits.push(StartHit { rect: hit, hover: None, action: StartAction::Open(cards[i].clone()) });
+                    self.card_hits.push((hit, i));
+                }
+            }
+        }
+        if n == 0 {
+            let st = TextStyle { size: 12.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
+            p.text(tr(EMPTY_HAND), RectF { x: r.x, y: r.y + hand::TABS_H + 40.0, w: r.w, h: 18.0 }, &st);
+        }
+        p.pop_clip();
+        // Below: which card is picked, where the row is with arrows on
+        // either side (beside the cards, so no name is covered), and Clear.
+        let line = RectF { x: r.x + 2.0, y: r.y + hand::CAPTION_Y, w: r.w - 4.0, h: hand::CAPTION_H };
+        let mut right = line.x + line.w;
         if self.hand_set == HandSet::Recent && !fell && n > 0 {
             // As in the Search tab: what was opened can be forgotten.
             let st = TextStyle { size: 12.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
             let w = p.text_width(CLEAR, &st).ceil() + 16.0;
-            let b = RectF { x: right.x + right.w - w, w, ..right };
+            let b = RectF { x: right - w + 8.0, y: line.y - 3.0, w, h: line.h + 6.0 };
             p.text(CLEAR, b, &st);
             let hit = clip(b, list);
             self.hits.push(StartHit { rect: hit, hover: Some(hit), action: StartAction::ClearRecent });
-        } else {
-            let st = TextStyle { size: 11.5, color: gold, align: Align::Right, ..TextStyle::default() };
-            let count = if n == 1 { tr("1 card").to_string() } else { trf("{} cards", &[&n]) };
-            p.text(&count, right, &st);
+            right = b.x - 6.0;
         }
-        let deck = hand::deck_rect(r.w);
-        draw_deck(p, RectF { x: r.x + deck.x, y: r.y + deck.y, ..deck });
-        let note = match () {
-            _ if n == 0 => Some(EMPTY_HAND),
-            _ if fell => Some(PINS_INSTEAD),
-            _ => None,
-        };
-        if let Some(t) = note {
-            let st = TextStyle { size: 11.5, color: if n == 0 { theme.subtext } else { gold }, align: Align::Center, ..TextStyle::default() };
-            p.text(tr(t), RectF { x: r.x, y: r.y + r.h - 20.0, w: r.w, h: 16.0 }, &st);
-        }
-        // The fan turns to keep the picked card in it.
-        let (now, moving) = (self.now, self.moving);
-        let since = move |t: u64| now.saturating_sub(t) as f32;
-        let picked = self.sel.filter(|s| *s < n);
-        let target = hand::fan_centre(picked.unwrap_or(self.hand_focus), n);
-        let now_centre = move |turn: (f32, f32, u64)| if moving { hand::turned(turn.0, turn.1, since(turn.2)) } else { turn.1 };
-        if target != self.turn.1 {
-            self.turn = (now_centre(self.turn), target, self.now);
-        }
-        let centre = now_centre(self.turn);
-        // Dealing: the old set goes back to the deck first.
-        let dealing = self.dealt_at.map(since);
-        let back = hand::back_ms(self.going.len());
-        if let Some(ms) = dealing
-            && ms >= back + hand::deal_ms(n)
-        {
-            (self.dealt_at, self.going) = (None, Vec::new());
-        }
-        let dealing = self.dealt_at.map(since);
-        let to_deck = hand::deck_pose(r.w);
-        let at = |pose: hand::Pose| hand::Pose { cx: pose.cx + r.x, cy: pose.cy + r.y, ..pose };
-        if let Some(ms) = dealing {
-            let m = self.going.len();
-            let going: Vec<(usize, Found)> = self.going.iter().cloned().enumerate().collect();
-            for (j, f) in going {
-                let k = hand::back_progress(j, m, ms);
-                let from = hand::fan_pose(j, self.going_centre, r.w, false);
-                if k >= 1.0 || from.alpha <= 0.0 {
-                    continue;
-                }
-                let icon = cat.icon(&f.target);
-                draw_card(p, at(hand::between(from, to_deck, k)), j, &f, icon.as_ref(), false, false);
+        if n > seen {
+            let pages = (n - seen + 1).min(8);
+            let at = (first.round() as usize).min(pages - 1);
+            let dots = pages as f32 * 10.0 + 8.0 - 4.0;
+            let arrow = |x: f32| RectF { x, y: line.y - 4.0, w: 24.0, h: line.h + 8.0 };
+            let on = arrow(right - 24.0);
+            let back = arrow(on.x - 4.0 - dots - 4.0 - 24.0);
+            let mut x = back.x + 24.0 + 4.0;
+            for k in 0..pages {
+                let dw = if k == at { 14.0 } else { 6.0 };
+                p.round_rect(RectF { x, y: line.y + (line.h - 6.0) / 2.0, w: dw, h: 6.0 }, 3.0, if k == at { gold } else { fade(theme.text, 0x50) });
+                x += dw + 4.0;
             }
+            for (b, forward, sign) in [(back, false, "\u{2039}"), (on, true, "\u{203A}")] {
+                let can = if forward { focus + 1 < n } else { focus > 0 };
+                p.round_rect(b, 7.0, fade(theme.text, if can { 0x18 } else { 0x08 }));
+                let st = TextStyle { size: 17.0, weight: 600, color: fade(theme.text, if can { 0xFF } else { 0x50 }), align: Align::Center, ..TextStyle::default() };
+                p.text(sign, RectF { y: b.y - 1.5, ..b }, &st);
+                let hit = clip(b, list);
+                self.hits.push(StartHit { rect: hit, hover: Some(hit), action: StartAction::Slide(forward) });
+            }
+            right = back.x - 8.0;
         }
-        let lifted = self.hover_card.filter(|h| *h < n).or(picked);
-        let first = (centre - 4.0).floor().max(0.0) as usize;
-        let mut order: Vec<usize> = (first..n.min(centre.ceil() as usize + 5)).collect();
-        // Far cards first, so the middle lies on top; the lifted one last.
-        order.sort_by(|a, b| {
-            let far = |i: usize| ((i as f32 - centre).abs() * 100.0) as i32;
-            (Some(*a) == lifted).cmp(&(Some(*b) == lifted)).then(far(*b).cmp(&far(*a)))
-        });
-        for i in order {
-            let rest = hand::fan_pose(i, centre, r.w, Some(i) == lifted);
-            if rest.alpha <= 0.0 {
-                continue;
+        let text = RectF { w: (right - line.x).max(0.0), ..line };
+        let shown = self.hover_card.filter(|h| *h < n).or(picked);
+        if let Some(i) = shown.or(if fell || n == 0 { None } else { Some(focus) }) {
+            let st = TextStyle { size: 12.0, weight: 600, color: theme.text, ..TextStyle::default() };
+            p.text(&cards[i].name, text, &st);
+            let used = p.text_width(&cards[i].name, &st).ceil();
+            if picked == Some(i) && used + 20.0 < text.w {
+                let hint = format!("\u{00B7}  {}", tr(OPEN_HINT));
+                p.text(&hint, RectF { x: text.x + used + 8.0, w: text.w - used - 8.0, ..text }, &TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() });
             }
-            let k = dealing.map_or(1.0, |ms| hand::deal_progress(i - first, ms - back));
-            if k <= 0.0 {
-                continue;
-            }
-            let pose = at(if k < 1.0 { hand::between(to_deck, rest, k) } else { rest });
-            let here = picked == Some(i);
-            let icon = cat.icon(&cards[i].target);
-            draw_card(p, pose, i, &cards[i], icon.as_ref(), here, here && self.failed);
-            if pose.alpha > 0.3 {
-                let card = RectF { x: pose.cx - hand::CARD_W / 2.0, y: pose.cy - hand::CARD_H / 2.0, w: hand::CARD_W, h: hand::CARD_H };
-                let hit = clip(card, list);
-                self.hits.push(StartHit { rect: hit, hover: None, action: StartAction::Open(cards[i].clone()) });
-                self.card_hits.push((hit, i));
-            }
+        } else if fell && n > 0 {
+            p.text(tr(PINS_INSTEAD), text, &TextStyle { size: 11.5, color: gold, ..TextStyle::default() });
         }
     }
 

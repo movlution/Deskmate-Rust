@@ -258,6 +258,20 @@ impl Painter<'_> {
         unsafe { self.ctx.SetTransform(&was) };
     }
 
+    /// Draws `f` narrowed to `k` of its width about the line `x`, as a card
+    /// turning over looks.
+    pub fn squeezed(&mut self, x: f32, k: f32, f: impl FnOnce(&mut Self)) {
+        if k >= 1.0 {
+            return f(self);
+        }
+        let mut was = Matrix3x2::default();
+        unsafe { self.ctx.GetTransform(&mut was) };
+        let narrow = Matrix3x2 { m11: k.max(0.0), m12: 0.0, m21: 0.0, m22: 1.0, m31: x - x * k.max(0.0), m32: 0.0 };
+        unsafe { self.ctx.SetTransform(&(narrow * was)) };
+        f(self);
+        unsafe { self.ctx.SetTransform(&was) };
+    }
+
     /// Clips drawing to `r` until `pop_clip`.
     pub fn push_clip(&mut self, r: RectF) {
         unsafe { self.ctx.PushAxisAlignedClip(&d2d_rect(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) }
@@ -343,13 +357,8 @@ impl Painter<'_> {
 
     /// Draws a bitmap scaled to exactly `r`.
     pub fn scaled_image(&mut self, bmp: &ID2D1Bitmap1, r: RectF) {
-        self.faded_image(bmp, r, 1.0);
-    }
-
-    /// The same, `opacity` of it showing.
-    pub fn faded_image(&mut self, bmp: &ID2D1Bitmap1, r: RectF, opacity: f32) {
         unsafe {
-            let _ = self.ctx.DrawBitmap(bmp, Some(&d2d_rect(r)), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+            let _ = self.ctx.DrawBitmap(bmp, Some(&d2d_rect(r)), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
         }
     }
 

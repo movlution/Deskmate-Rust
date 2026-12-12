@@ -698,8 +698,7 @@ What shows under an app that runs	चल रहे ऐप के नीचे �
 Chips	चिप्स
 Lines	रेखाएँ
 How large an icon grows under the pointer	पॉइंटर के नीचे आइकन कितना बड़ा होता है
-1 card	1 कार्ड
 No cards to deal	बाँटने के लिए कोई कार्ड नहीं
 No recent apps yet · dealing your pinned apps	अभी कोई हाल के ऐप नहीं · आपके पिन किए गए ऐप बाँटे जा रहे हैं
 Pinned	पिन किए गए
-{} cards	{} कार्ड
+Enter to open	खोलने के लिए Enter

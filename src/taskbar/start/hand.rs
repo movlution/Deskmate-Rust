@@ -1,39 +1,31 @@
 //! The casino's hand of cards at the top of the Start menu: a set of apps
-//! (the recent ones, the dock's pins, or every app) held as a fan and dealt
-//! from a deck in the corner. Here are the pure parts: which apps, where each
-//! card stands, and how far dealing has come at a moment. `draw.rs` draws it.
+//! (the recent ones, the dock's pins, or every app) laid out as a row of
+//! upright cards that slides to keep the picked one in view. A new set turns
+//! the cards over in a wave. Here are the pure parts: which apps, where each
+//! card stands, and how far turning has come at a moment. `draw.rs` draws it.
 
 use super::*;
 use crate::taskbar::pins::{self, PinTarget};
 
 /// The hand's height in the list, and a card's size (DIP).
-pub(super) const HAND_H: f32 = 206.0;
-pub(super) const CARD_W: f32 = 66.0;
-pub(super) const CARD_H: f32 = 92.0;
+pub(super) const HAND_H: f32 = 168.0;
+pub(super) const CARD_W: f32 = 64.0;
+pub(super) const CARD_H: f32 = 90.0;
 /// The row of sets at the top of the hand.
-pub(super) const CHIPS_H: f32 = 28.0;
-/// Where a card at rest has its top, and how far below its middle the fan
-/// turns about.
-const FAN_TOP: f32 = 58.0;
-const PIVOT: f32 = 214.0;
-/// The angle between two cards, how many show fully on each side of the
-/// middle, and how far a picked card stands out.
-const STEP_DEG: f32 = 9.0;
-const SHOWN: f32 = 3.0;
-const LIFT: f32 = 14.0;
-/// The deck in the corner: its cards' size and where it stands.
-pub(super) const DECK_W: f32 = 46.0;
-pub(super) const DECK_H: f32 = 64.0;
-const DECK_TOP: f32 = CHIPS_H + 8.0;
-/// Dealing: each card's flight and the gap between two; gathering the old
-/// set back the same; turning the fan.
-const DEAL_MS: f32 = 380.0;
-const DEAL_GAP_MS: f32 = 55.0;
-const BACK_MS: f32 = 240.0;
-const BACK_GAP_MS: f32 = 25.0;
-pub(super) const TURN_MS: f32 = 220.0;
-/// Cards dealt at most in one go; further ones of a long set come in at once.
-const DEALT: usize = 8;
+pub(super) const TABS_H: f32 = 30.0;
+/// Where the row of cards begins, and how far the picked card stands up.
+const ROW_TOP: f32 = TABS_H + 8.0;
+pub(super) const LIFT: f32 = 8.0;
+/// One card and the gap to the next.
+const STEP: f32 = 72.0;
+const GAP: f32 = STEP - CARD_W;
+/// The line under the row that names the picked card.
+pub(super) const CAPTION_Y: f32 = ROW_TOP + LIFT + CARD_H + 10.0;
+pub(super) const CAPTION_H: f32 = 18.0;
+/// Turning over: each card's turn and the gap between two; sliding the row.
+const FLIP_MS: f32 = 110.0;
+const FLIP_GAP_MS: f32 = 28.0;
+pub(super) const SLIDE_MS: f32 = 200.0;
 
 /// Which apps the hand holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -94,78 +86,50 @@ pub(super) fn hand_apps(set: HandSet, recent: Vec<Found>, pinned: &[String], app
     }
 }
 
-/// Where a card is: its middle, how far it leans (degrees), how much of it
-/// shows.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Pose {
-    pub cx: f32,
-    pub cy: f32,
-    pub angle: f32,
-    pub alpha: f32,
+/// How many whole cards fit in a hand `w` wide.
+pub(super) fn seen(w: f32) -> usize {
+    (((w + GAP) / STEP).floor() as usize).max(1)
 }
 
-/// The card the fan turns about for a hand of `n` with `focus` picked: the
-/// middle of a short hand, else the picked card as far as the ends allow.
-pub(super) fn fan_centre(focus: usize, n: usize) -> f32 {
-    let side = SHOWN as usize;
-    if n <= 2 * side + 1 { n.saturating_sub(1) as f32 / 2.0 } else { focus.clamp(side, n - 1 - side) as f32 }
+/// The first whole card of a row of `n` that keeps `focus` near the middle
+/// and never slides past either end.
+pub(super) fn first_shown(focus: usize, n: usize, w: f32) -> usize {
+    let seen = seen(w);
+    focus.saturating_sub(seen / 2).min(n.saturating_sub(seen))
 }
 
-/// Card `i` at rest in a fan about card `centre` (it may be between two),
-/// in a hand `w` wide; standing out when `up`. Cards far from the middle fade.
-pub(super) fn fan_pose(i: usize, centre: f32, w: f32, up: bool) -> Pose {
-    let d = i as f32 - centre;
-    let angle = d * STEP_DEG;
-    let r = PIVOT + if up { LIFT } else { 0.0 };
-    let (sin, cos) = angle.to_radians().sin_cos();
-    let pivot_y = FAN_TOP + CARD_H / 2.0 + PIVOT;
-    Pose { cx: w / 2.0 + r * sin, cy: pivot_y - r * cos, angle, alpha: (SHOWN + 1.0 - d.abs()).clamp(0.0, 1.0) }
+/// Card `i` of a row whose first whole card is `first` (it may be between
+/// two while sliding), in a hand `w` wide; standing up when `up`.
+pub(super) fn card_rect(i: usize, first: f32, w: f32, up: bool) -> RectF {
+    let seen = seen(w) as f32;
+    let x0 = (w - (seen * STEP - GAP)) / 2.0;
+    let y = ROW_TOP + if up { 0.0 } else { LIFT };
+    RectF { x: x0 + (i as f32 - first) * STEP, y, w: CARD_W, h: CARD_H }
 }
 
-/// The deck's top card in a hand `w` wide: cards come from there and go back.
-pub(super) fn deck_pose(w: f32) -> Pose {
-    Pose { cx: w - 12.0 - DECK_W / 2.0, cy: DECK_TOP + DECK_H / 2.0, angle: 4.0, alpha: 0.0 }
-}
-
-pub(super) fn deck_rect(w: f32) -> RectF {
-    RectF { x: w - 12.0 - DECK_W, y: DECK_TOP, w: DECK_W, h: DECK_H }
+fn in_out(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 fn out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
-/// `a` moved `k` of the way to `b`.
-pub(super) fn between(a: Pose, b: Pose, k: f32) -> Pose {
-    let mix = |x: f32, y: f32| x + (y - x) * k;
-    Pose { cx: mix(a.cx, b.cx), cy: mix(a.cy, b.cy), angle: mix(a.angle, b.angle), alpha: mix(a.alpha, b.alpha) }
+/// How long `shown` cards take to turn, one after another (ms).
+pub(super) fn flip_ms(shown: usize) -> f32 {
+    if shown == 0 { 0.0 } else { (shown - 1) as f32 * FLIP_GAP_MS + FLIP_MS }
 }
 
-/// How long gathering `m` cards back takes (ms).
-pub(super) fn back_ms(m: usize) -> f32 {
-    if m == 0 { 0.0 } else { (m.min(DEALT) - 1) as f32 * BACK_GAP_MS + BACK_MS }
+/// How far the card at place `k` of the row (0 at the left) has turned
+/// `ms` after its wave began: 0 edge on, 1 done.
+pub(super) fn flip_progress(k: usize, ms: f32) -> f32 {
+    in_out((ms - k as f32 * FLIP_GAP_MS) / FLIP_MS)
 }
 
-/// How far card `j` of `m` going back has come after `ms`: the last goes first.
-pub(super) fn back_progress(j: usize, m: usize, ms: f32) -> f32 {
-    let order = m.min(DEALT).saturating_sub(1).saturating_sub(j.min(DEALT - 1));
-    out_cubic((ms - order as f32 * BACK_GAP_MS) / BACK_MS)
-}
-
-/// How long dealing `n` cards takes (ms).
-pub(super) fn deal_ms(n: usize) -> f32 {
-    if n == 0 { 0.0 } else { (n.min(DEALT) - 1) as f32 * DEAL_GAP_MS + DEAL_MS }
-}
-
-/// How far card `i` has come from the deck `ms` after dealing began: one
-/// after another, the first first.
-pub(super) fn deal_progress(i: usize, ms: f32) -> f32 {
-    out_cubic((ms - i.min(DEALT - 1) as f32 * DEAL_GAP_MS) / DEAL_MS)
-}
-
-/// The fan's middle `ms` into turning from `from` to `to`.
-pub(super) fn turned(from: f32, to: f32, ms: f32) -> f32 {
-    from + (to - from) * out_cubic(ms / TURN_MS)
+/// The row's first card `ms` into sliding from `from` to `to`.
+pub(super) fn slid(from: f32, to: f32, ms: f32) -> f32 {
+    from + (to - from) * out_cubic(ms / SLIDE_MS)
 }
 
 #[cfg(test)]
@@ -201,53 +165,45 @@ mod tests {
     }
 
     #[test]
-    fn a_short_hand_is_fanned_about_its_middle_and_a_long_one_about_the_pick() {
-        assert_eq!(fan_centre(0, 5), 2.0);
-        assert_eq!(fan_centre(6, 7), 3.0);
-        assert_eq!(fan_centre(0, 40), 3.0);
-        assert_eq!(fan_centre(20, 40), 20.0);
-        assert_eq!(fan_centre(39, 40), 36.0);
-        assert_eq!(fan_centre(0, 0), 0.0);
-    }
-
-    #[test]
-    fn the_fan_is_symmetric_and_its_outer_cards_fade() {
-        let (l, m, r) = (fan_pose(0, 3.0, 360.0, false), fan_pose(3, 3.0, 360.0, false), fan_pose(6, 3.0, 360.0, false));
-        assert!((m.cx - 180.0).abs() < 0.01 && m.angle == 0.0 && m.alpha == 1.0);
-        assert!((l.cx + r.cx - 360.0).abs() < 0.01 && (l.cy - r.cy).abs() < 0.01 && l.angle == -r.angle);
-        assert!(l.cy > m.cy, "the ends hang lower");
-        assert_eq!(fan_pose(8, 3.0, 360.0, false).alpha, 0.0);
-        assert!(fan_pose(3, 3.0, 360.0, true).cy < m.cy, "a picked card stands out");
-    }
-
-    #[test]
-    fn every_card_of_the_fan_stays_inside_the_hand_and_below_the_sets() {
+    fn five_whole_cards_fit_and_the_row_keeps_the_pick_near_the_middle() {
         let w = 360.0;
-        for i in 0..7 {
-            let p = fan_pose(i, 3.0, w, i == 3);
-            let half = (CARD_W.powi(2) + CARD_H.powi(2)).sqrt() / 2.0;
-            assert!(p.cx - half > 0.0 && p.cx + half < w, "card {i} across");
-            assert!(p.cy - half > CHIPS_H - 6.0 && p.cy + half < HAND_H, "card {i} down");
+        assert_eq!(seen(w), 5);
+        assert_eq!(first_shown(0, 12, w), 0);
+        assert_eq!(first_shown(2, 12, w), 0);
+        assert_eq!(first_shown(6, 12, w), 4);
+        assert_eq!(first_shown(11, 12, w), 7, "never past the end");
+        assert_eq!(first_shown(3, 4, w), 0, "a short hand doesn't slide");
+        assert_eq!(first_shown(0, 0, w), 0);
+    }
+
+    #[test]
+    fn the_shown_cards_sit_inside_the_hand_with_room_for_the_name_below() {
+        let w = 360.0;
+        for i in 0..5 {
+            let r = card_rect(i, 0.0, w, false);
+            assert!(r.x >= 0.0 && r.x + r.w <= w, "card {i} across");
+            assert!(r.y > TABS_H && r.y + r.h < CAPTION_Y, "card {i} down");
         }
+        assert_eq!(card_rect(1, 0.0, w, false).x - card_rect(0, 0.0, w, false).x, STEP);
+        assert!(card_rect(0, 0.0, w, true).y < card_rect(0, 0.0, w, false).y, "a picked card stands up");
+        assert!(card_rect(5, 0.0, w, false).x >= w, "the sixth waits beyond the edge");
+        assert!(CAPTION_Y + CAPTION_H <= HAND_H);
     }
 
     #[test]
-    fn cards_are_dealt_one_after_another_and_gathered_last_first() {
-        assert_eq!(deal_progress(0, 0.0), 0.0);
-        assert!(deal_progress(0, 100.0) > 0.0 && deal_progress(1, 50.0) == 0.0);
-        assert_eq!(deal_progress(4, deal_ms(5)), 1.0);
-        assert!(back_progress(4, 5, 10.0) > 0.0 && back_progress(0, 5, 10.0) == 0.0);
-        assert_eq!(back_progress(0, 5, back_ms(5)), 1.0);
-        assert_eq!((deal_ms(0), back_ms(0)), (0.0, 0.0));
-        // A long set doesn't take longer to deal than a full hand.
-        assert_eq!(deal_ms(300), deal_ms(DEALT));
+    fn cards_turn_one_after_another_and_quickly() {
+        assert_eq!(flip_progress(0, 0.0), 0.0);
+        assert!(flip_progress(0, 50.0) > 0.0 && flip_progress(2, 50.0) == 0.0);
+        assert_eq!(flip_progress(4, flip_ms(5)), 1.0);
+        assert_eq!(flip_ms(0), 0.0);
+        assert!(flip_ms(5) <= 250.0, "a full row turns within a quarter second");
     }
 
     #[test]
-    fn the_fan_turns_to_its_new_middle() {
-        assert_eq!(turned(3.0, 5.0, 0.0), 3.0);
-        assert_eq!(turned(3.0, 5.0, TURN_MS), 5.0);
-        let half = turned(3.0, 5.0, TURN_MS / 2.0);
-        assert!(half > 4.0 && half < 5.0);
+    fn the_row_slides_to_its_new_place() {
+        assert_eq!(slid(0.0, 3.0, 0.0), 0.0);
+        assert_eq!(slid(0.0, 3.0, SLIDE_MS), 3.0);
+        let half = slid(0.0, 3.0, SLIDE_MS / 2.0);
+        assert!(half > 1.5 && half < 3.0);
     }
 }

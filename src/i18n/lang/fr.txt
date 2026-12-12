@@ -698,8 +698,7 @@ What shows under an app that runs	Ce qui s'affiche sous une app en cours
 Chips	Jetons
 Lines	Traits
 How large an icon grows under the pointer	Jusqu'où une icône grandit sous le pointeur
-1 card	1 carte
 No cards to deal	Aucune carte à distribuer
 No recent apps yet · dealing your pinned apps	Pas encore d'apps récentes · vos apps épinglées sont distribuées
 Pinned	Épinglées
-{} cards	{} cartes
+Enter to open	Entrée pour ouvrir

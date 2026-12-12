@@ -198,9 +198,9 @@ Windows' taskbar:
 - casino icons if you like: they lift and fan out like cards under the
   pointer, turn over when clicked, run on poker chips, count unread
   notifications in gold coins and are dealt in when pinned; the Start menu
-  then lies on green felt and deals your recent apps, your pins or every
-  app as a hand of cards you can turn, with gold marks and a coin for
-  power; or plain ones
+  then lies on green felt and shows your recent apps, your pins or every
+  app as a row of cards that turn over and slide, with gold marks and a
+  coin for power; or plain ones
 
 Drag apps to reorder them. Drop a file on an app to open it there. The Windows
 key opens the dock's Start menu too unless another app already claims it;

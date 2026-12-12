@@ -21,10 +21,10 @@ use crate::log;
 use crate::net;
 use crate::search;
 
-/// Redraws the Start menu while the casino's cards are dealt or the fan
-/// turns; it runs only then.
-pub(super) const TIMER_DEAL: usize = 16;
-const DEAL_FRAME_MS: u32 = 15;
+/// Redraws the Start menu while the casino's cards turn over or their row
+/// slides; it runs only then.
+pub(super) const TIMER_FLIP: usize = 16;
+const FLIP_FRAME_MS: u32 = 15;
 
 /// Windows' own Start menu, when ours can't open.
 pub(super) fn windows_start() {
@@ -55,7 +55,7 @@ impl Host {
         menu.moving = crate::window::motion::enabled();
         menu.pins = self.cfg.pinned.clone().unwrap_or_default();
         menu.now = now_ms();
-        menu.deal_in();
+        menu.flip_in();
         match Flyout::open(&self.dev, &self.theme, kind, anchor, &mon, self.side, menu.size()) {
             Ok(f) => {
                 let cat = &mut self.catalog;
@@ -84,9 +84,9 @@ impl Host {
         }
         unsafe {
             if m.animating() {
-                SetTimer(Some(f.flyout.hwnd), TIMER_DEAL, DEAL_FRAME_MS, None);
+                SetTimer(Some(f.flyout.hwnd), TIMER_FLIP, FLIP_FRAME_MS, None);
             } else {
-                let _ = KillTimer(Some(f.flyout.hwnd), TIMER_DEAL);
+                let _ = KillTimer(Some(f.flyout.hwnd), TIMER_FLIP);
             }
         }
     }
@@ -176,6 +176,13 @@ impl Host {
                     self.hover_start_again(h);
                 }
             }
+            StartAction::Slide(forward) => {
+                if let Some(m) = self.flyout.as_mut().and_then(|o| o.start.as_mut())
+                    && m.slide_hand(forward, &self.catalog)
+                {
+                    self.draw_start();
+                }
+            }
             StartAction::Power | StartAction::Dismiss => {
                 if let Some(m) = self.flyout.as_mut().and_then(|o| o.start.as_mut()) {
                     if a == StartAction::Power {
@@ -236,7 +243,7 @@ impl Host {
         let hwnd = self.flyout.as_ref()?.flyout.hwnd;
         self.flyout.as_mut()?.start.as_mut()?.now = now_ms();
         match msg {
-            WM_TIMER if wp.0 == TIMER_DEAL => self.draw_start(),
+            WM_TIMER if wp.0 == TIMER_FLIP => self.draw_start(),
             WM_MOUSEMOVE => {
                 let (px, py) = point(lp);
                 self.hover_start(px, py);

@@ -452,10 +452,12 @@ pub(super) fn hover_rect(cell: RectF, hit: BarHit, side: Side, thick: f32, lens:
 }
 
 /// The square behind an icon (hovered, or its app in front): centred on it,
-/// with room for the running pill beside it. It grows with its icon.
+/// with room for the running pill beside it. It grows with its icon. An
+/// app's button (as long as `BUTTON_W`) has the larger one its icon needs.
 pub(super) fn highlight_rect(cell: RectF, side: Side, zoom: f32) -> RectF {
     let (across, along) = if side.is_vertical() { (cell.w, cell.h) } else { (cell.h, cell.w) };
-    let size = HIGHLIGHT.min(along - HIGHLIGHT_APART) * zoom;
+    let base = if along >= BUTTON_W { APP_HIGHLIGHT } else { HIGHLIGHT };
+    let size = base.min(along - HIGHLIGHT_APART) * zoom;
     centred(cell, size.min(across - 2.0 * HIGHLIGHT_EDGE))
 }
 

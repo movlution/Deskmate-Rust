@@ -10,7 +10,7 @@ use crate::layout::RectF;
 
 /// Space before the first cell and after the last.
 pub const DOCK_PAD: f32 = 6.0;
-pub const BUTTON_W: f32 = 36.0;
+pub const BUTTON_W: f32 = 44.0;
 /// The slot holding the thin line between the apps and the rest.
 pub const DIVIDER: f32 = 13.0;
 pub const CHEVRON_W: f32 = 26.0;
@@ -193,15 +193,15 @@ mod tests {
     fn dock_is_as_long_as_its_contents() {
         let all = Contents { tasks: 3, tray: 1, chevron: true, mic: true, wifi: false, sound: false, battery: true, clock: true, desktop: false };
         let p = layout_dock(48.0, 1536.0, false, all, BUTTON_W);
-        assert_eq!(p.len, 391.0);
-        assert_eq!((p.start.x, p.tasks[2].x, p.divider.x, p.clock.map(|c| c.x)), (6.0, 114.0, 150.0, Some(311.0)));
+        assert_eq!(p.len, 423.0);
+        assert_eq!((p.start.x, p.tasks[2].x, p.divider.x, p.clock.map(|c| c.x)), (6.0, 138.0, 182.0, Some(343.0)));
         // The microphone sits between the tray icons and the battery.
-        assert_eq!(p.mic.map(|m| (m.x, m.w)), Some((219.0, TRAY_W)));
+        assert_eq!(p.mic.map(|m| (m.x, m.w)), Some((251.0, TRAY_W)));
         // Without the clock it ends after the battery.
         let p = layout_dock(48.0, 1536.0, false, Contents { clock: false, ..all }, BUTTON_W);
-        assert_eq!((p.len, p.clock), (317.0, None));
+        assert_eq!((p.len, p.clock), (349.0, None));
         let p = layout_dock(48.0, 1536.0, false, Contents { mic: false, ..all }, BUTTON_W);
-        assert_eq!((p.len, p.mic), (361.0, None));
+        assert_eq!((p.len, p.mic), (393.0, None));
     }
 
     #[test]
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn with_only_apps_there_is_no_divider() {
         let p = layout_dock(48.0, 1536.0, false, Contents { tasks: 1, ..Contents::default() }, BUTTON_W);
-        assert_eq!((p.divider.w, p.len), (0.0, 84.0));
+        assert_eq!((p.divider.w, p.len), (0.0, 100.0));
     }
 
     #[test]
@@ -225,8 +225,8 @@ mod tests {
     #[test]
     fn vertical_dock_runs_top_to_bottom() {
         let p = layout_dock(48.0, 864.0, true, Contents { tasks: 2, ..ENDS }, BUTTON_W);
-        assert_eq!(p.start, RectF { x: 0.0, y: 6.0, w: 48.0, h: 36.0 });
-        assert_eq!((p.battery.map(|b| b.h), p.clock.map(|c| c.h), p.len), (Some(40.0), Some(40.0), 213.0));
+        assert_eq!(p.start, RectF { x: 0.0, y: 6.0, w: 48.0, h: 44.0 });
+        assert_eq!((p.battery.map(|b| b.h), p.clock.map(|c| c.h), p.len), (Some(40.0), Some(40.0), 237.0));
     }
 
     #[test]
@@ -255,14 +255,14 @@ mod tests {
     fn moved_parts_keep_their_sizes() {
         let p = layout_dock(48.0, 1536.0, false, Contents { tasks: 1, ..ENDS }, BUTTON_W);
         let m = p.moved(10.0, 2.0);
-        assert_eq!(m.start, RectF { x: 16.0, y: 2.0, w: 36.0, h: 48.0 });
-        assert_eq!((m.tasks[0].x, m.len), (52.0, p.len));
+        assert_eq!(m.start, RectF { x: 16.0, y: 2.0, w: 44.0, h: 48.0 });
+        assert_eq!((m.tasks[0].x, m.len), (60.0, p.len));
         assert_eq!((m.battery.map(|b| b.x), m.clock.map(|c| c.x)), (p.battery.map(|b| b.x + 10.0), p.clock.map(|c| c.x + 10.0)));
     }
 
     #[test]
     fn zero_tasks_still_place_the_start_button() {
-        assert_eq!(layout_dock(48.0, 1536.0, false, ENDS, BUTTON_W).start.w, 36.0);
+        assert_eq!(layout_dock(48.0, 1536.0, false, ENDS, BUTTON_W).start.w, 44.0);
     }
 
     #[test]

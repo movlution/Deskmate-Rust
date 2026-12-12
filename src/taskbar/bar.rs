@@ -61,11 +61,13 @@ const SHOULDER: f32 = 10.0;
 /// How much of a tucked dock's window stays on the screen's edge (px).
 const STRIP_PX: i32 = 2;
 /// The Windows logo on the Start button (DIP).
-const LOGO: f32 = 16.0;
+const LOGO: f32 = 22.0;
 const LOGO_GAP: f32 = 1.5;
 /// The square behind an icon (DIP): its size, the least room left on each
 /// side across the dock, and the least gap to the next one.
 const HIGHLIGHT: f32 = 28.0;
+/// The same behind an app (or Start), whose button is wider: its icon is larger.
+const APP_HIGHLIGHT: f32 = 36.0;
 const HIGHLIGHT_EDGE: f32 = 4.0;
 const HIGHLIGHT_APART: f32 = 4.0;
 const HIGHLIGHT_RADIUS: f32 = 7.0;
@@ -80,7 +82,7 @@ const BATTERY_ICON: f32 = 16.0;
 /// Between the battery's icon and its percentage.
 const BATTERY_GAP: f32 = 3.0;
 /// App icons (DIP).
-pub const ICON: f32 = 20.0;
+pub const ICON: f32 = 28.0;
 /// A tray icon (Windows' small icon size) and the "^" arrow.
 pub const TRAY_ICON: f32 = 16.0;
 const CHEVRON: f32 = 12.0;
@@ -1119,8 +1121,9 @@ mod tests {
 
     #[test]
     fn a_grown_icon_stays_inside_its_highlight_and_both_inside_the_dock() {
-        for thick in [32.0, 36.0, 48.0, 72.0] {
-            let cell = RectF { x: 0.0, y: 100.0, w: thick + Lens::full(0.0).swell(), h: 36.0 };
+        // The dock is always laid out this thick and drawn larger or smaller.
+        for thick in [THICK] {
+            let cell = RectF { x: 0.0, y: 100.0, w: thick + Lens::full(0.0).swell(), h: BUTTON_W };
             let grown = 1.0 + Lens::default().growth;
             let hl = highlight_rect(cell, Side::Left, grown);
             let icon = paint::lifted(cell, Side::Left, ICON, grown);
@@ -1131,14 +1134,18 @@ mod tests {
 
     #[test]
     fn the_highlight_is_a_square_around_the_icon_clear_of_the_pill() {
-        // Every thickness Settings offers, on every side.
-        for thick in [32.0, 40.0, 48.0, 72.0] {
+        // On every side of a dock as thick as it is laid out.
+        for thick in [THICK] {
             for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
-                let cell = if side.is_vertical() { RectF { x: 0.0, y: 100.0, w: thick, h: 36.0 } } else { RectF { x: 100.0, y: 0.0, w: 36.0, h: thick } };
+                let cell = if side.is_vertical() { RectF { x: 0.0, y: 100.0, w: thick, h: BUTTON_W } } else { RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: thick } };
                 let (hl, icon) = (highlight_rect(cell, side, 1.0), centred(cell, ICON));
                 let mid = |r: RectF| (r.x + r.w / 2.0, r.y + r.h / 2.0);
                 assert_eq!((hl.w, mid(hl)), (hl.h, mid(icon)), "{thick} {side:?}");
-                assert!(hl.w >= ICON + 4.0);
+                assert!(hl.w >= ICON + 8.0);
+                // The icon nearly fills the dock: the same room on its two
+                // sides across it, the pill within the one at the edge.
+                let room = if side.is_vertical() { (icon.x - cell.x, cell.x + cell.w - icon.x - icon.w) } else { (icon.y - cell.y, cell.y + cell.h - icon.y - icon.h) };
+                assert!(room.0 == room.1 && room.0 <= 10.0, "{side:?}: {room:?}");
                 let pill = pill_rect(cell, side, true, 1.0);
                 let apart = pill.x + pill.w <= hl.x || hl.x + hl.w <= pill.x || pill.y + pill.h <= hl.y || hl.y + hl.h <= pill.y;
                 assert!(apart, "{thick} {side:?}: {pill:?} {hl:?}");
@@ -1152,20 +1159,21 @@ mod tests {
     #[test]
     fn an_icon_grows_from_its_foot_and_out_of_the_dock_when_set_large() {
         let rest = |cell| centred(cell, ICON);
-        for thick in [24.0, 32.0, 48.0, 72.0] {
+        let mid = 100.0 + BUTTON_W / 2.0;
+        for thick in [THICK] {
             for growth in [0.1, 0.5, 1.0] {
-                let lens = Lens { growth, ..Lens::full(118.0) };
+                let lens = Lens { growth, ..Lens::full(mid) };
                 // The dock as thick as it gets under the pointer.
                 let across = thick + rest_swell() + bump(&lens);
                 let cell = RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: across };
-                let icon = paint::lifted(cell, Side::Bottom, ICON, lens.scale(118.0, BUTTON_W));
+                let icon = paint::lifted(cell, Side::Bottom, ICON, lens.scale(mid, BUTTON_W));
                 assert_eq!(icon.y + icon.h, rest(cell).y + ICON, "on its foot");
-                assert_eq!(icon.x + icon.w / 2.0, 118.0, "in the middle along the dock");
+                assert_eq!(icon.x + icon.w / 2.0, mid, "in the middle along the dock");
                 assert!((icon.h - ICON * (1.0 + growth)).abs() < 1e-3);
             }
         }
         // A small zoom stays in the glass, a large one stands out of it.
-        let cell = RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: 24.0 + rest_swell() + BUMP };
+        let cell = RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: THICK + rest_swell() + BUMP };
         assert!(paint::lifted(cell, Side::Bottom, ICON, 1.1).y >= 0.0);
         assert!(paint::lifted(cell, Side::Bottom, ICON, 2.0).y < -10.0);
         // On the other sides it grows into the screen too.
@@ -1203,7 +1211,7 @@ mod tests {
 
     #[test]
     fn the_battery_sits_in_the_middle_of_its_highlight() {
-        for thick in [32.0, 36.0, 48.0, 72.0] {
+        for thick in [THICK] {
             let swollen = thick + Lens::full(0.0).swell();
             let cell = RectF { x: 100.0, y: 0.0, w: super::super::layout::BATTERY_LEN, h: swollen };
             let hl = wide_highlight(cell, Side::Bottom, HIGHLIGHT);

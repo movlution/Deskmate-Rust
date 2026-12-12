@@ -1,6 +1,7 @@
 //! Dragging app buttons along the dock to put them in another order. The
-//! others make way as the pointer passes them. Pinned apps keep their new
-//! order for good; the rest, until they close.
+//! others make way as the pointer passes them. Pinned and other apps mix
+//! freely, and a drag never pins or unpins. The pins' order among
+//! themselves is kept for good; where the others stand, until they close.
 
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXDRAG};
@@ -30,6 +31,19 @@ pub fn slot_at(cells: &[RectF], pos: f32, vertical: bool) -> Option<usize> {
     let end = |r: &RectF| if vertical { r.y + r.h } else { r.x + r.w };
     let last = cells.len().checked_sub(1)?;
     Some(cells.iter().position(|r| pos < end(r)).unwrap_or(last))
+}
+
+/// `all` with the items also in `shown` put in `shown`'s order, each in one
+/// of the places they held: a screen's dock shows only some of the apps.
+pub fn reordered<T: Clone + PartialEq>(all: &[T], shown: &[T]) -> Vec<T> {
+    let mut next = shown.iter();
+    all.iter().map(|x| if shown.contains(x) { next.next().unwrap_or(x).clone() } else { x.clone() }).collect()
+}
+
+/// The new order of the pins (their old indices) when the buttons stand in
+/// the order of `pins`, each a button's pin or `None`.
+pub fn pin_order(pins: &[Option<usize>]) -> Vec<usize> {
+    pins.iter().flatten().copied().collect()
 }
 
 /// `list` with the item at `from` moved to `to`.
@@ -75,20 +89,25 @@ impl Host {
         let groups = self.bar_groups(i);
         let Some(to) = slot_at(&self.bars[i].parts.tasks, pos, vertical) else { return };
         let Some(from) = groups.iter().position(|g| g.key == key) else { return };
-        let Some(target) = groups.get(to).filter(|_| to != from).cloned() else { return };
-        match (groups[from].pin, target.pin) {
-            (Some(a), Some(b)) => {
-                let list = self.cfg.pinned.clone().unwrap_or_default();
-                self.cfg.pinned = Some(moved(&list, a, b));
-                // Pins without an app of their own are told apart by place.
-                if groups.iter().any(|g| g.key.starts_with("pin:")) {
-                    self.icons.clear();
-                }
-                self.load_pins();
+        if to == from || to >= groups.len() {
+            return;
+        }
+        // A button is its key and, for a pin, its slot: two pins may share
+        // a key (profiles of one browser).
+        let id = |g: &super::tasks::Group| (g.key.clone(), g.pin);
+        let all: Vec<_> = self.tasks.groups().iter().map(id).collect();
+        let shown: Vec<_> = groups.iter().map(id).collect();
+        let order = reordered(&all, &moved(&shown, from, to));
+        let pins = pin_order(&order.iter().map(|(_, p)| *p).collect::<Vec<_>>());
+        self.tasks.set_order(order.into_iter().map(|(k, _)| k).collect());
+        let list = self.cfg.pinned.clone().unwrap_or_default();
+        if pins.len() == list.len() && pins.iter().enumerate().any(|(i, p)| i != *p) {
+            self.cfg.pinned = Some(pins.iter().map(|p| list[*p].clone()).collect());
+            // Pins without an app of their own are told apart by place.
+            if groups.iter().any(|g| g.key.starts_with("pin:")) {
+                self.icons.clear();
             }
-            (None, None) => self.tasks.move_group(&key, &target.key),
-            // Pinned apps stay in front of the rest.
-            _ => return,
+            self.load_pins();
         }
         self.redraw_all();
         self.set_hover(i, Some(BarHit::Task(to)));
@@ -121,6 +140,19 @@ mod tests {
         assert_eq!(slot_at(&cells, 100.0, true), Some(1));
         assert_eq!(slot_at(&cells, 900.0, true), Some(2));
         assert_eq!(slot_at(&[], 10.0, true), None);
+    }
+
+    #[test]
+    fn a_screens_new_order_takes_the_places_its_apps_held() {
+        // "c" is on another screen and keeps its place.
+        assert_eq!(reordered(&["a", "b", "c", "d"], &["d", "a", "b"]), ["d", "a", "c", "b"]);
+        assert_eq!(reordered(&["a", "b"], &["b", "a"]), ["b", "a"]);
+    }
+
+    #[test]
+    fn pins_follow_where_they_were_dragged_among_the_apps() {
+        assert_eq!(pin_order(&[None, Some(1), None, Some(0)]), [1, 0]);
+        assert_eq!(pin_order(&[Some(0), None, Some(1)]), [0, 1]);
     }
 
     #[test]

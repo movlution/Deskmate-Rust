@@ -107,8 +107,8 @@ pub struct TaskList {
     windows: Vec<TaskWindow>,
     flashing: Vec<isize>,
     active: Option<isize>,
-    /// The order the person gave unpinned apps (group keys); the rest
-    /// follow as they arrive.
+    /// The order the person dragged the buttons into (group keys), pinned
+    /// or not; apps not in it follow as they arrive.
     order: Vec<String>,
     groups: Vec<Group>,
 }
@@ -200,14 +200,10 @@ impl TaskList {
         self.active
     }
 
-    /// Puts the unpinned app `key` where `target` is, which makes way.
-    pub fn move_group(&mut self, key: &str, target: &str) {
-        let keys: Vec<String> = self.groups.iter().filter(|g| g.pin.is_none()).map(|g| g.key.clone()).collect();
-        let at = |k: &str| keys.iter().position(|x| x == k);
-        if let (Some(from), Some(to)) = (at(key), at(target)) {
-            self.order = super::drag::moved(&keys, from, to);
-            self.rebuild();
-        }
+    /// The buttons in this order from now on (group keys).
+    pub fn set_order(&mut self, keys: Vec<String>) {
+        self.order = keys;
+        self.rebuild();
     }
 
     /// The index of the group holding `hwnd`.
@@ -236,9 +232,7 @@ impl TaskList {
                 None => groups.push(Group { key, pin: None, windows: vec![w.hwnd], flashing: false }),
             }
         }
-        let place = |g: &Group| self.order.iter().position(|k| *k == g.key).unwrap_or(usize::MAX);
-        groups.sort_by_key(|g| g.pin.map_or((1, place(g)), |p| (0, p)));
-        self.groups = groups;
+        self.groups = arrange(groups, &self.order);
         self.mark_flashing();
     }
 
@@ -247,6 +241,36 @@ impl TaskList {
             g.flashing = g.windows.iter().any(|h| self.flashing.contains(h));
         }
     }
+}
+
+/// `groups` (pins first, in pin order, then the rest as they arrived) in
+/// the dragged `order`. Pinned and other apps mix freely; the pins among
+/// themselves stay in pin order, which is what is kept for good.
+fn arrange(groups: Vec<Group>, order: &[String]) -> Vec<Group> {
+    // Each button takes the next unused place of its key: pins may share one.
+    let mut used = vec![false; order.len()];
+    let mut placed: Vec<(usize, Group)> = groups
+        .into_iter()
+        .map(|g| {
+            let at = order.iter().enumerate().position(|(i, k)| !used[i] && *k == g.key);
+            if let Some(i) = at {
+                used[i] = true;
+            }
+            (at.unwrap_or(usize::MAX), g)
+        })
+        .collect();
+    // Stable: what is not in the order keeps its place behind it.
+    placed.sort_by_key(|(at, _)| *at);
+    let mut groups: Vec<Group> = placed.into_iter().map(|(_, g)| g).collect();
+    let mut pins: Vec<Group> = groups.iter().filter(|g| g.pin.is_some()).cloned().collect();
+    pins.sort_by_key(|g| g.pin);
+    let mut pins = pins.into_iter();
+    for g in groups.iter_mut().filter(|g| g.pin.is_some()) {
+        if let Some(p) = pins.next() {
+            *g = p;
+        }
+    }
+    groups
 }
 
 /// `groups` as the dock of one screen shows them: only windows `here`, and
@@ -365,17 +389,49 @@ mod tests {
     }
 
     #[test]
-    fn unpinned_apps_keep_the_order_they_are_dragged_into() {
+    fn apps_keep_the_order_they_are_dragged_into() {
         let mut t = TaskList::new();
         t.set_pins(vec![pin_exe(r"C:\p.exe")]);
         for (h, exe) in [(1, r"c:\a.exe"), (2, r"c:\b.exe"), (3, r"c:\c.exe")] {
             t.upsert(w(h, exe, None));
         }
-        t.move_group(r"c:\c.exe", r"c:\a.exe");
-        // A new app comes last, and pins stay in front.
+        t.set_order([r"c:\p.exe", r"c:\c.exe", r"c:\a.exe", r"c:\b.exe"].map(String::from).to_vec());
+        // A new app comes last.
         t.upsert(w(4, r"c:\d.exe", None));
         let order: Vec<_> = t.groups().iter().map(|g| g.windows.clone()).collect();
         assert_eq!(order, vec![vec![], vec![3], vec![1], vec![2], vec![4]]);
+    }
+
+    #[test]
+    fn an_app_can_stand_among_the_pins_and_a_pin_among_the_apps() {
+        let mut t = TaskList::new();
+        t.set_pins(vec![pin_exe(r"C:\p.exe"), pin_exe(r"C:\q.exe")]);
+        t.upsert(w(1, r"c:\a.exe", None));
+        t.set_order([r"c:\p.exe", r"c:\a.exe", r"c:\q.exe"].map(String::from).to_vec());
+        let pins: Vec<_> = t.groups().iter().map(|g| g.pin).collect();
+        assert_eq!(pins, vec![Some(0), None, Some(1)]);
+        // Still pinned, still not: dragging changes only the place.
+        t.set_order([r"c:\a.exe", r"c:\q.exe", r"c:\p.exe"].map(String::from).to_vec());
+        let keys: Vec<_> = t.groups().iter().map(|g| (g.key.as_str(), g.pin.is_some())).collect();
+        assert_eq!(keys, vec![(r"c:\a.exe", false), (r"c:\p.exe", true), (r"c:\q.exe", true)], "pins among themselves keep pin order");
+    }
+
+    #[test]
+    fn two_pins_with_one_key_each_keep_a_place() {
+        let g = |key: &str, pin| Group { key: key.into(), pin, windows: Vec::new(), flashing: false };
+        let groups = vec![g("b", Some(0)), g("b", Some(1)), g("x", None)];
+        let order = ["b", "x", "b"].map(String::from);
+        let got: Vec<_> = arrange(groups, &order).iter().map(|g| g.pin).collect();
+        assert_eq!(got, vec![Some(0), None, Some(1)]);
+    }
+
+    #[test]
+    fn without_a_dragged_order_pins_come_first() {
+        let mut t = TaskList::new();
+        t.upsert(w(1, r"c:\a.exe", None));
+        t.set_pins(vec![pin_exe(r"C:\p.exe")]);
+        let pins: Vec<_> = t.groups().iter().map(|g| g.pin).collect();
+        assert_eq!(pins, vec![Some(0), None]);
     }
 
     #[test]

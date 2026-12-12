@@ -207,7 +207,8 @@ Windows' taskbar:
   app as a row of cards that turn over and slide, with gold marks and a
   coin for power; or plain ones
 
-Drag apps to reorder them. Drop a file on an app to open it there. The Windows
+Drag apps to reorder them, pinned or not, in any mix: dragging never pins
+or unpins. Drop a file on an app to open it there. The Windows
 key opens the dock's Start menu too unless another app already claims it;
 switch off **Own Start menu** in **Settings, Taskbar** for Windows' own. To get Windows' own taskbar back,
 right-click Deskmate's tray icon. If Deskmate

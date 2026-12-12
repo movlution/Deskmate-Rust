@@ -698,3 +698,8 @@ What shows under an app that runs	运行中的应用下方显示什么
 Chips	筹码
 Lines	线条
 How large an icon grows under the pointer	指针下的图标放大多少
+1 card	1 张牌
+No cards to deal	没有可发的牌
+No recent apps yet · dealing your pinned apps	还没有最近使用的应用 · 正在发放已固定的应用
+Pinned	已固定
+{} cards	{} 张牌

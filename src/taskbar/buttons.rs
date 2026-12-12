@@ -440,6 +440,11 @@ impl Host {
                     }
                 }
             }
+            if old.start.is_some() {
+                unsafe {
+                    let _ = KillTimer(Some(old.flyout.hwnd), super::start_host::TIMER_DEAL);
+                }
+            }
             if old.start.is_some() && self.flyout.as_ref().is_some_and(|f| f.start.is_none()) {
                 self.catalog.on_close();
                 self.redraw(old.bar);
@@ -474,6 +479,9 @@ impl Host {
                 }
             }
             if f.start.is_some() {
+                unsafe {
+                    let _ = KillTimer(Some(f.flyout.hwnd), super::start_host::TIMER_DEAL);
+                }
                 self.catalog.on_close();
                 self.redraw(f.bar);
             }

@@ -343,8 +343,13 @@ impl Painter<'_> {
 
     /// Draws a bitmap scaled to exactly `r`.
     pub fn scaled_image(&mut self, bmp: &ID2D1Bitmap1, r: RectF) {
+        self.faded_image(bmp, r, 1.0);
+    }
+
+    /// The same, `opacity` of it showing.
+    pub fn faded_image(&mut self, bmp: &ID2D1Bitmap1, r: RectF, opacity: f32) {
         unsafe {
-            let _ = self.ctx.DrawBitmap(bmp, Some(&d2d_rect(r)), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+            let _ = self.ctx.DrawBitmap(bmp, Some(&d2d_rect(r)), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
         }
     }
 

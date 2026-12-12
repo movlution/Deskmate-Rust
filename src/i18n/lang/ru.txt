@@ -698,3 +698,8 @@ What shows under an app that runs	Что видно под запущенным 
 Chips	Фишки
 Lines	Черточки
 How large an icon grows under the pointer	Насколько значок увеличивается под указателем
+1 card	1 карта
+No cards to deal	Нет карт для раздачи
+No recent apps yet · dealing your pinned apps	Недавних приложений пока нет · раздаются закреплённые
+Pinned	Закреплённые
+{} cards	Карт: {}

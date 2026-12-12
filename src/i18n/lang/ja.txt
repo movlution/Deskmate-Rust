@@ -698,3 +698,8 @@ What shows under an app that runs	実行中のアプリの下に表示するも�
 Chips	チップ
 Lines	線
 How large an icon grows under the pointer	ポインターの下でアイコンがどれだけ大きくなるか
+1 card	1 枚
+No cards to deal	配るカードがありません
+No recent apps yet · dealing your pinned apps	最近使ったアプリはまだありません · ピン留めしたアプリを配ります
+Pinned	ピン留め
+{} cards	{} 枚

@@ -1,6 +1,7 @@
 +{} background
 +{} more
 0 min
+1 card
 1 event
 10, 1:30, 2h
 7 days
@@ -312,6 +313,7 @@ Next: {}
 Night light
 Night light can't be changed on this Windows build
 No Wi-Fi adapter
+No cards to deal
 No lyrics for this track
 No matches
 No more fit
@@ -319,6 +321,7 @@ No networks found
 No output device
 No paired devices
 No place by that name
+No recent apps yet · dealing your pinned apps
 No recent items
 No screenshot
 No sound device
@@ -393,6 +396,7 @@ Permission wasn't given
 Photos
 Pick an area or a window, from any app
 Pin to taskbar
+Pinned
 Pinned items are always kept
 Plain
 Popup time
@@ -663,6 +667,7 @@ under 1 min
 {} PDFs
 {} a day
 {} bytes
+{} cards
 {} cleared
 {} cleared; others remain
 {} days ago

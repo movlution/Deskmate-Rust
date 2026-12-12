@@ -5,7 +5,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_LWIN};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP,
+    GetCursorPos, KillTimer, SetTimer, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use super::buttons::{OpenFlyout, now_ms};
 use super::bar::BarHit;
@@ -19,6 +20,11 @@ use crate::controls::system::{open, send_keys};
 use crate::log;
 use crate::net;
 use crate::search;
+
+/// Redraws the Start menu while the casino's cards are dealt or the fan
+/// turns; it runs only then.
+pub(super) const TIMER_DEAL: usize = 16;
+const DEAL_FRAME_MS: u32 = 15;
 
 /// Windows' own Start menu, when ours can't open.
 pub(super) fn windows_start() {
@@ -46,6 +52,10 @@ impl Host {
         self.catalog.on_open(&self.tx, mon.scale);
         let mut menu = StartMenu::new(start::height_for(mon.rect.height() as f32 / mon.scale, !self.side.is_vertical()));
         menu.casino = self.bars[i].style.casino;
+        menu.moving = crate::window::motion::enabled();
+        menu.pins = self.cfg.pinned.clone().unwrap_or_default();
+        menu.now = now_ms();
+        menu.deal_in();
         match Flyout::open(&self.dev, &self.theme, kind, anchor, &mon, self.side, menu.size()) {
             Ok(f) => {
                 let cat = &mut self.catalog;
@@ -68,8 +78,16 @@ impl Host {
         let Some(f) = self.flyout.as_mut() else { return };
         let Some(m) = f.start.as_mut() else { return };
         let cat = &mut self.catalog;
+        m.now = now_ms();
         if let Err(e) = f.flyout.draw(&self.dev, &self.text, &self.theme, |p| m.draw(p, cat)) {
             log::debug(&format!("taskbar start menu draw failed: {e}"));
+        }
+        unsafe {
+            if m.animating() {
+                SetTimer(Some(f.flyout.hwnd), TIMER_DEAL, DEAL_FRAME_MS, None);
+            } else {
+                let _ = KillTimer(Some(f.flyout.hwnd), TIMER_DEAL);
+            }
         }
     }
 
@@ -86,7 +104,8 @@ impl Host {
             f.tracking = true;
         }
         f.flyout.show_hover(m.hit_at(x, y).and_then(|h| h.hover), &self.theme);
-        if m.point_power(x, y) {
+        let card = m.point_hand(x, y);
+        if m.point_power(x, y) || card {
             self.draw_start();
         }
     }
@@ -141,6 +160,16 @@ impl Host {
                 self.catalog.clear_recent();
                 if let Some(m) = self.flyout.as_mut().and_then(|o| o.start.as_mut()) {
                     m.on_apps(&self.catalog);
+                }
+                self.draw_start();
+                if let Some(h) = hwnd {
+                    self.hover_start_again(h);
+                }
+            }
+            StartAction::Hand(set) => {
+                if let Some(m) = self.flyout.as_mut().and_then(|o| o.start.as_mut()) {
+                    m.now = now_ms();
+                    m.pick_set(set, &self.catalog);
                 }
                 self.draw_start();
                 if let Some(h) = hwnd {
@@ -205,7 +234,9 @@ impl Host {
 
     pub(super) fn on_start_flyout(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         let hwnd = self.flyout.as_ref()?.flyout.hwnd;
+        self.flyout.as_mut()?.start.as_mut()?.now = now_ms();
         match msg {
+            WM_TIMER if wp.0 == TIMER_DEAL => self.draw_start(),
             WM_MOUSEMOVE => {
                 let (px, py) = point(lp);
                 self.hover_start(px, py);
@@ -214,7 +245,9 @@ impl Host {
                 let f = self.flyout.as_mut()?;
                 f.tracking = false;
                 f.flyout.show_hover(None, &self.theme);
-                if f.start.as_mut()?.point_power(-1.0, -1.0) {
+                let m = f.start.as_mut()?;
+                let card = m.point_hand(-1.0, -1.0);
+                if m.point_power(-1.0, -1.0) || card {
                     self.draw_start();
                 }
             }
@@ -248,7 +281,7 @@ impl Host {
                     let (x, y) = f.flyout.to_dip(pt.x, pt.y);
                     let m = f.start.as_mut()?;
                     m.cancel_press();
-                    if m.wants_wheel(x, y) && m.on_wheel(delta, &self.catalog) {
+                    if m.wants_wheel(x, y) && m.on_wheel(delta, x, y, &self.catalog) {
                         self.draw_start();
                         self.hover_start_again(hwnd);
                     }

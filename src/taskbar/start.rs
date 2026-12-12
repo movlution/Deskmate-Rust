@@ -9,14 +9,14 @@
 use std::collections::{HashMap, HashSet};
 
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP};
 
 use crate::platform::shell::icons::native_icon_px;
 use super::gold;
 use super::power::{self, Power};
 use crate::config::{Rgba, Theme, data_dir};
 use crate::events::{AppEvent, EventSender};
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
@@ -30,8 +30,11 @@ use crate::ui::painter::{Align, Painter, TextStyle};
 
 mod catalog;
 mod draw;
+mod hand;
 
 pub use catalog::Catalog;
+pub use hand::HandSet;
+use hand::HAND_H;
 
 /// Its width, and its height as far as the screen has room (DIP).
 pub const WIDTH: f32 = 400.0;
@@ -137,6 +140,8 @@ enum Line {
     Head(&'static str),
     /// A row of recent apps' tiles, from this one on.
     Tiles(usize),
+    /// The casino's hand of cards, all its items on one line.
+    Hand,
     Letter(char),
     /// An app of the A to Z list.
     App(usize),
@@ -150,6 +155,7 @@ impl Line {
         match self {
             Line::Head(_) => HEAD_H,
             Line::Tiles(_) => TILE_H,
+            Line::Hand => HAND_H,
             Line::Letter(_) => LETTER_H,
             Line::App(_) | Line::Found(_) | Line::Note(_) => ROW_H,
         }
@@ -157,15 +163,17 @@ impl Line {
 }
 
 /// The list's lines, each with where it starts (DIP from the list's top):
-/// `tiles` recent apps and the apps under their `letters`, or, once
-/// something is typed, what was `found`.
-fn lines(tiles: usize, letters: &[char], loaded: bool, found: Option<usize>) -> Vec<(f32, Line)> {
+/// `tiles` recent apps (as a `hand` of cards in the casino) and the apps
+/// under their `letters`, or, once something is typed, what was `found`.
+fn lines(tiles: usize, letters: &[char], loaded: bool, found: Option<usize>, hand: bool) -> Vec<(f32, Line)> {
     let mut list = Vec::new();
     match found {
         Some(0) => list.push(Line::Note("No results")),
         Some(n) => list.extend((0..n).map(Line::Found)),
         None => {
-            if tiles > 0 {
+            if hand {
+                list.push(Line::Hand);
+            } else if tiles > 0 {
                 list.push(Line::Head(RECENT_HEAD));
                 list.extend((0..tiles).step_by(COLUMNS).map(Line::Tiles));
             }
@@ -207,6 +215,8 @@ fn items(lines: &[(f32, Line)], tiles: usize, w: f32) -> Vec<(RectF, f32)> {
                     out.push((RectF { x: (t - from) as f32 * tile_w, y: *y, w: tile_w, h: TILE_H }, top));
                 }
             }
+            // Each card is placed as it is drawn; here the hand stands for all.
+            Line::Hand => out.extend((0..tiles).map(|_| (RectF { x: 0.0, y: *y, w, h: HAND_H }, top))),
             Line::App(_) | Line::Found(_) => out.push((RectF { x: 0.0, y: *y, w, h: ROW_H }, top)),
             Line::Head(_) | Line::Letter(_) | Line::Note(_) => {}
         }
@@ -221,28 +231,29 @@ fn into_view(scroll: f32, top: f32, bottom: f32, view: f32) -> f32 {
 }
 
 /// Where an arrow or page key moves the selection among `tiles` recent apps
-/// in rows of `COLUMNS`, followed by `rows` lines of a list (`page` of them
+/// in rows of `cols`, followed by `rows` lines of a list (`page` of them
 /// make a page). `None`: not a key for that, or nothing to select.
-fn step(sel: Option<usize>, key: VIRTUAL_KEY, tiles: usize, rows: usize, page: usize) -> Option<usize> {
+fn step(sel: Option<usize>, key: VIRTUAL_KEY, tiles: usize, cols: usize, rows: usize, page: usize) -> Option<usize> {
+    let cols = cols.max(1);
     if ![VK_DOWN, VK_UP, VK_LEFT, VK_RIGHT, VK_NEXT, VK_PRIOR].contains(&key) {
         return None;
     }
     let last = (tiles + rows).checked_sub(1)?;
     let Some(s) = sel else { return Some(0) };
     let in_tiles = s < tiles;
-    let col = s % COLUMNS;
-    let last_row = tiles.saturating_sub(1) / COLUMNS;
+    let col = s % cols;
+    let last_row = tiles.saturating_sub(1) / cols;
     // Below the tiles: the list's first line, when it has one.
     let below = |or: usize| if rows > 0 { tiles } else { or };
     Some(match key {
         VK_LEFT if in_tiles && col > 0 => s - 1,
-        VK_RIGHT if in_tiles && col + 1 < COLUMNS && s + 1 < tiles => s + 1,
+        VK_RIGHT if in_tiles && col + 1 < cols && s + 1 < tiles => s + 1,
         VK_LEFT | VK_RIGHT => s,
-        VK_DOWN if in_tiles && s / COLUMNS < last_row => (s + COLUMNS).min(tiles - 1),
+        VK_DOWN if in_tiles && s / cols < last_row => (s + cols).min(tiles - 1),
         VK_DOWN if in_tiles => below(s),
         VK_DOWN => (s + 1).min(last),
-        VK_UP if in_tiles => s.checked_sub(COLUMNS).unwrap_or(s),
-        VK_UP if s == tiles && tiles > 0 => last_row * COLUMNS,
+        VK_UP if in_tiles => s.checked_sub(cols).unwrap_or(s),
+        VK_UP if s == tiles && tiles > 0 => last_row * cols,
         VK_UP => s.saturating_sub(1),
         VK_NEXT if in_tiles => below(last),
         VK_NEXT => (s + page).min(last),
@@ -283,6 +294,8 @@ pub enum StartAction {
     Do(Power),
     /// A click beside the power choices.
     Dismiss,
+    /// The casino's hand takes another set of apps.
+    Hand(HandSet),
 }
 
 #[derive(Clone, Debug)]
@@ -322,6 +335,26 @@ pub struct StartMenu {
     /// Drawn as the casino: recent apps as cards, gold marks, a coin for
     /// power. It follows the dock's `icon_style`.
     pub casino: bool,
+    /// Windows' animations are on: cards are dealt and the fan turns.
+    pub moving: bool,
+    /// The dock's pins, for the hand's Pinned set.
+    pub pins: Vec<String>,
+    /// The time for what moves (ms), set before the menu is drawn or asked.
+    pub now: u64,
+    hand_set: HandSet,
+    /// The card the fan keeps to while the list has the selection.
+    hand_focus: usize,
+    hover_card: Option<usize>,
+    /// The old set going back to the deck while the new is dealt, about
+    /// the middle it had; when that began.
+    going: Vec<Found>,
+    going_centre: f32,
+    dealt_at: Option<u64>,
+    /// The fan turning: from, to, since.
+    turn: (f32, f32, u64),
+    /// Where the hand is and where its cards are, as last drawn.
+    hand_rect: Option<RectF>,
+    card_hits: Vec<(RectF, usize)>,
     height: f32,
     /// The files for what is typed (or was, until new ones come).
     files: Vec<String>,
@@ -343,6 +376,18 @@ impl StartMenu {
         StartMenu {
             field: Field::default(),
             casino: false,
+            moving: false,
+            pins: Vec::new(),
+            now: 0,
+            hand_set: HandSet::Recent,
+            hand_focus: 0,
+            hover_card: None,
+            going: Vec::new(),
+            going_centre: 0.0,
+            dealt_at: None,
+            turn: (0.0, 0.0, 0),
+            hand_rect: None,
+            card_hits: Vec::new(),
             height,
             files: Vec::new(),
             asked: 0,
@@ -371,10 +416,15 @@ impl StartMenu {
         RectF { x: SIDE, y: top, w: WIDTH - 2.0 * SIDE, h: self.height - FOOT_H - top }
     }
 
+    /// What stands above the A to Z list: the recent apps, or the hand.
+    fn tiles(&self, cat: &Catalog) -> Vec<Found> {
+        if self.casino { hand::hand_apps(self.hand_set, cat.recent_apps(), &self.pins, &cat.apps).0 } else { cat.recent_apps() }
+    }
+
     fn lay(&self, recent: usize, cat: &Catalog) -> Laid {
         let typed = self.typed();
         let tiles = if typed { 0 } else { recent };
-        let lines = lines(tiles, &cat.letters, cat.loaded, typed.then_some(self.found.len()));
+        let lines = lines(tiles, &cat.letters, cat.loaded, typed.then_some(self.found.len()), self.casino);
         let items = items(&lines, tiles, self.list_rect().w);
         Laid { lines, items, tiles }
     }
@@ -384,7 +434,7 @@ impl StartMenu {
         if self.typed() {
             return self.found.get(k).cloned();
         }
-        let recent = cat.recent_apps();
+        let recent = self.tiles(cat);
         match recent.get(k) {
             Some(f) => Some(f.clone()),
             None => cat.apps.get(k - recent.len()).map(app_found),
@@ -490,11 +540,24 @@ impl StartMenu {
             }
             VK_ESCAPE => Keyed::Close,
             VK_RETURN => self.sel.and_then(|k| self.item(k, cat)).map_or(Keyed::Ignored, |f| Keyed::Run(StartAction::Open(f))),
+            // Tab deals the next set, as a click on it would.
+            VK_TAB if self.casino && !self.typed() => {
+                self.pick_set(self.hand_set.next(), cat);
+                Keyed::Redraw
+            }
             _ => {
-                let laid = self.lay(cat.recent_apps().len(), cat);
+                let laid = self.lay(self.tiles(cat).len(), cat);
                 let view = self.list_rect().h;
                 let page = ((view / ROW_H).floor() as usize).max(1);
-                let Some(to) = step(self.sel, key, laid.tiles, laid.items.len() - laid.tiles, page) else { return Keyed::Ignored };
+                let cols = if self.casino { laid.tiles } else { COLUMNS };
+                let Some(mut to) = step(self.sel, key, laid.tiles, cols, laid.items.len() - laid.tiles, page) else { return Keyed::Ignored };
+                if self.casino && to < laid.tiles {
+                    // Up from the list comes back to the card the fan holds.
+                    if self.sel.is_some_and(|s| s >= laid.tiles) {
+                        to = self.hand_focus.min(laid.tiles - 1);
+                    }
+                    self.hand_focus = to;
+                }
                 (self.sel, self.failed, self.picked_result) = (Some(to), false, self.typed());
                 if let Some((r, top)) = laid.items.get(to) {
                     self.scroll = into_view(self.scroll, *top, r.y + r.h, view).max(0.0);
@@ -504,12 +567,25 @@ impl StartMenu {
         }
     }
 
-    /// Scrolls the list; whether it moved.
-    pub fn on_wheel(&mut self, delta: i32, cat: &Catalog) -> bool {
+    /// Scrolls the list, or over the hand turns its fan; whether it moved.
+    pub fn on_wheel(&mut self, delta: i32, x: f32, y: f32, cat: &Catalog) -> bool {
         if self.power.is_some() {
             return false;
         }
-        let most = (self.lay(cat.recent_apps().len(), cat).height() - self.list_rect().h).max(0.0);
+        if self.hand_rect.is_some_and(|r| r.contains(x, y)) {
+            let n = self.tiles(cat).len();
+            let from = self.sel.filter(|s| *s < n).unwrap_or(self.hand_focus);
+            let to = if delta < 0 { (from + 1).min(n.saturating_sub(1)) } else { from.saturating_sub(1) };
+            if to == from || n == 0 {
+                return false;
+            }
+            self.hand_focus = to;
+            if self.sel.is_some_and(|s| s < n) {
+                self.sel = Some(to);
+            }
+            return true;
+        }
+        let most = (self.lay(self.tiles(cat).len(), cat).height() - self.list_rect().h).max(0.0);
         let to = (self.scroll - delta as f32 / 120.0 * NOTCH).clamp(0.0, most);
         let moved = to != self.scroll;
         self.scroll = to;
@@ -555,7 +631,7 @@ impl StartMenu {
             self.field.text.clear();
             self.look(cat);
         }
-        let recent = cat.recent_apps().len();
+        let recent = self.tiles(cat).len();
         let laid = self.lay(recent, cat);
         let Some((_, top)) = laid.items.get(recent) else { return };
         self.scroll = (*top - HEAD_H).clamp(0.0, (laid.height() - self.list_rect().h).max(0.0));
@@ -564,6 +640,56 @@ impl StartMenu {
 
     pub fn hit_at(&self, x: f32, y: f32) -> Option<&StartHit> {
         self.hits.iter().rev().find(|h| h.rect.contains(x, y))
+    }
+
+    /// The hand takes `set`: the cards it holds go back to the deck and the
+    /// new ones are dealt. The same set again changes nothing.
+    pub fn pick_set(&mut self, set: HandSet, cat: &Catalog) {
+        if set == self.hand_set {
+            return;
+        }
+        let old = self.tiles(cat);
+        let centre = self.turn.1;
+        self.hand_set = set;
+        let n = self.tiles(cat).len();
+        if self.sel.is_some_and(|s| s < old.len()) {
+            self.sel = None;
+        } else if let Some(s) = self.sel {
+            // The list below moves with the hand's length.
+            self.sel = Some(s - old.len() + n);
+        }
+        (self.hand_focus, self.hover_card, self.failed) = (0, None, false);
+        let to = hand::fan_centre(0, n);
+        self.turn = (to, to, self.now);
+        if self.moving {
+            (self.going, self.going_centre, self.dealt_at) = (old, centre, Some(self.now));
+        }
+    }
+
+    /// The menu opened: its hand is dealt from the deck.
+    pub fn deal_in(&mut self) {
+        if self.casino && self.moving {
+            self.dealt_at = Some(self.now);
+        }
+    }
+
+    /// Whether cards are still on their way (at `now`).
+    pub fn animating(&self) -> bool {
+        let since = |t: u64| self.now.saturating_sub(t) as f32;
+        let dealing = self.dealt_at.is_some();
+        let turning = self.moving && self.turn.0 != self.turn.1 && since(self.turn.2) < hand::TURN_MS;
+        dealing || turning
+    }
+
+    /// The card under the pointer stands out; whether that changed.
+    pub fn point_hand(&mut self, x: f32, y: f32) -> bool {
+        let over = match self.hit_at(x, y).map(|h| &h.action) {
+            Some(StartAction::Open(_)) => self.card_hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, i)| *i),
+            _ => None,
+        };
+        let changed = over != self.hover_card;
+        self.hover_card = over;
+        changed
     }
 
     /// Shows or hides the power choices.
@@ -597,7 +723,7 @@ impl StartMenu {
         let k = if self.typed() {
             self.found.iter().position(|x| x == f)
         } else {
-            let recent = cat.recent_apps();
+            let recent = self.tiles(cat);
             recent.iter().position(|x| x == f).or_else(|| cat.apps.iter().position(|a| app_found(a) == *f).map(|i| i + recent.len()))
         };
         if k.is_some() {
@@ -678,25 +804,25 @@ mod tests {
     #[test]
     fn the_list_has_recent_tiles_then_every_app_under_its_letter() {
         use Line::*;
-        let laid = lines(5, &['#', 'A', 'A', 'B'], true, None);
+        let laid = lines(5, &['#', 'A', 'A', 'B'], true, None, false);
         let kinds: Vec<Line> = laid.iter().map(|(_, l)| *l).collect();
         assert_eq!(kinds, [Head("Recent"), Tiles(0), Tiles(4), Head("All apps"), Letter('#'), App(0), Letter('A'), App(1), App(2), Letter('B'), App(3)]);
         assert_eq!(laid[3].0, HEAD_H + 2.0 * TILE_H);
         // Nothing opened yet, or the list not read yet.
-        assert_eq!(lines(0, &['A'], true, None)[0].1, Head("All apps"));
-        assert_eq!(lines(0, &[], false, None)[1].1, Note("Loading apps…"));
+        assert_eq!(lines(0, &['A'], true, None, false)[0].1, Head("All apps"));
+        assert_eq!(lines(0, &[], false, None, false)[1].1, Note("Loading apps…"));
     }
 
     #[test]
     fn typing_shows_only_what_is_found() {
-        let kinds = |found| lines(5, &['A'], true, Some(found)).into_iter().map(|(_, l)| l).collect::<Vec<_>>();
+        let kinds = |found| lines(5, &['A'], true, Some(found), false).into_iter().map(|(_, l)| l).collect::<Vec<_>>();
         assert_eq!(kinds(2), [Line::Found(0), Line::Found(1)]);
         assert_eq!(kinds(0), [Line::Note("No results")]);
     }
 
     #[test]
     fn tiles_stand_four_in_a_row_and_a_heading_shows_with_its_first_item() {
-        let laid = lines(5, &['A', 'A'], true, None);
+        let laid = lines(5, &['A', 'A'], true, None, false);
         let it = items(&laid, 5, 380.0);
         assert_eq!(it.len(), 7);
         assert_eq!(it[1], (RectF { x: 95.0, y: HEAD_H, w: 95.0, h: TILE_H }, 0.0));
@@ -709,7 +835,7 @@ mod tests {
     #[test]
     fn arrows_go_through_the_tiles_then_down_the_list() {
         // Tiles 0 1 2 3, then 4 5; then the rows 6 7 8.
-        let s = |sel, key| step(sel, key, 6, 3, 2);
+        let s = |sel, key| step(sel, key, 6, COLUMNS, 3, 2);
         assert_eq!(s(None, VK_DOWN), Some(0));
         assert_eq!((s(Some(0), VK_RIGHT), s(Some(3), VK_RIGHT), s(Some(4), VK_LEFT)), (Some(1), Some(3), Some(4)));
         assert_eq!((s(Some(1), VK_DOWN), s(Some(3), VK_DOWN), s(Some(5), VK_DOWN)), (Some(5), Some(5), Some(6)));
@@ -717,8 +843,8 @@ mod tests {
         assert_eq!((s(Some(8), VK_DOWN), s(Some(6), VK_RIGHT)), (Some(8), Some(6)));
         assert_eq!((s(Some(2), VK_NEXT), s(Some(6), VK_NEXT), s(Some(7), VK_PRIOR), s(Some(6), VK_PRIOR)), (Some(6), Some(8), Some(6), Some(0)));
         // Results only.
-        assert_eq!((step(Some(0), VK_DOWN, 0, 3, 5), step(Some(0), VK_UP, 0, 3, 5)), (Some(1), Some(0)));
-        assert_eq!((step(None, VK_DOWN, 0, 0, 2), s(Some(1), VIRTUAL_KEY(0x41))), (None, None));
+        assert_eq!((step(Some(0), VK_DOWN, 0, COLUMNS, 3, 5), step(Some(0), VK_UP, 0, COLUMNS, 3, 5)), (Some(1), Some(0)));
+        assert_eq!((step(None, VK_DOWN, 0, COLUMNS, 0, 2), s(Some(1), VIRTUAL_KEY(0x41))), (None, None));
     }
 
     #[test]
@@ -812,7 +938,7 @@ mod tests {
         assert!(m.hits.iter().all(|h| inside(h.rect)));
         // At the end of the list the last app shows, never over the footer.
         for _ in 0..40 {
-            m.on_wheel(-120, &cat);
+            m.on_wheel(-120, 0.0, 0.0, &cat);
         }
         drawn(&mut m, &mut cat);
         let opens: Vec<&StartHit> = m.hits.iter().filter(|h| matches!(h.action, StartAction::Open(_))).collect();
@@ -900,6 +1026,62 @@ mod tests {
         assert_eq!((m.sel, m.failed), (Some(3), true));
     }
 
+    #[test]
+    fn the_casino_hand_takes_another_set_by_click_or_tab_and_keeps_its_place() {
+        let mut cat = catalog(&NAMES, &["Paint", "Notepad"]);
+        let mut m = StartMenu::new(560.0);
+        m.casino = true;
+        m.pins = vec!["shell:AppsFolder\\id-Mail".into()];
+        drawn(&mut m, &mut cat);
+        let sets: Vec<&StartAction> = m.hits.iter().map(|h| &h.action).filter(|a| matches!(a, StartAction::Hand(_))).collect();
+        assert_eq!(sets.len(), 3);
+        assert!(m.hits.iter().any(|h| h.action == StartAction::Open(app_found(&app("Notepad")))));
+        // Right goes along the cards, down leaves them, up comes back to the same.
+        assert_eq!(m.on_key(VK_RIGHT, &cat), Keyed::Redraw);
+        assert_eq!(m.on_key(VK_RIGHT, &cat), Keyed::Redraw);
+        assert_eq!(m.sel, Some(1));
+        m.on_key(VK_DOWN, &cat);
+        assert_eq!(m.sel, Some(2));
+        m.on_key(VK_UP, &cat);
+        assert_eq!(m.sel, Some(1));
+        // Tab deals the pins; the same set again changes nothing.
+        assert_eq!(m.on_key(VK_TAB, &cat), Keyed::Redraw);
+        assert_eq!((m.hand_set, m.sel, m.tiles(&cat).len()), (HandSet::Pinned, None, 1));
+        m.pick_set(HandSet::Pinned, &cat);
+        assert_eq!(m.hand_set, HandSet::Pinned);
+        // Without animations nothing is left to deal.
+        assert!(!m.animating());
+    }
+
+    #[test]
+    fn the_wheel_over_the_hand_turns_it_and_elsewhere_scrolls_the_list() {
+        let mut cat = catalog(&NAMES, &[]);
+        let mut m = StartMenu::new(560.0);
+        m.casino = true;
+        m.pick_set(HandSet::All, &cat);
+        drawn(&mut m, &mut cat);
+        let hand = m.hand_rect.expect("the hand shows");
+        let (x, y) = (hand.x + hand.w / 2.0, hand.y + hand.h / 2.0);
+        assert!(m.on_wheel(-120, x, y, &cat));
+        assert_eq!((m.hand_focus, m.scroll), (1, 0.0));
+        assert!(m.on_wheel(120, x, y, &cat) && m.hand_focus == 0);
+        assert!(!m.on_wheel(120, x, y, &cat), "the first card is the end");
+        assert!(m.on_wheel(-120, 200.0, 500.0, &cat) && m.scroll > 0.0);
+    }
+
+    #[test]
+    fn cards_are_dealt_when_it_opens_and_then_stop() {
+        let mut cat = catalog(&NAMES, &["Paint", "Notepad"]);
+        let mut m = StartMenu::new(560.0);
+        (m.casino, m.moving, m.now) = (true, true, 5000);
+        m.deal_in();
+        assert!(m.animating());
+        drawn(&mut m, &mut cat);
+        m.now = 9000;
+        drawn(&mut m, &mut cat);
+        assert!(!m.animating());
+    }
+
     /// Run with NP_SHOTS set to look at it.
     #[test]
     #[ignore = "a picture to look at"]
@@ -940,16 +1122,45 @@ mod tests {
             with_icons(p, &mut cat);
             m.draw(p, &mut cat);
         });
-        let mut m = StartMenu::new(h);
-        m.casino = true;
-        m.sel = Some(1);
+        let casino = || {
+            let mut m = StartMenu::new(h);
+            m.casino = true;
+            m.pins = vec!["shell:AppsFolder\\id-Mail".into(), "shell:AppsFolder\\id-Maps".into(), "shell:AppsFolder\\id-Clock".into()];
+            m
+        };
+        let mut m = casino();
+        m.sel = Some(2);
         shot::take("start-casino", WIDTH as u32, h as u32, |p| {
             with_icons(p, &mut cat);
             m.draw(p, &mut cat);
         });
-        m.sel = Some(7);
+        m.sel = Some(9);
         m.power = Some((power::choices(true), Some(1)));
         shot::take("start-casino-power", WIDTH as u32, h as u32, |p| {
+            with_icons(p, &mut cat);
+            m.draw(p, &mut cat);
+        });
+        // Nothing opened from Start yet: the pins are dealt instead.
+        let mut empty = catalog(&NAMES, &[]);
+        let mut m = casino();
+        shot::take("start-casino-empty", WIDTH as u32, h as u32, |p| {
+            with_icons(p, &mut empty);
+            m.draw(p, &mut empty);
+        });
+        // Every app as a card, the fan turned to the tenth.
+        let mut m = casino();
+        m.pick_set(HandSet::All, &cat);
+        m.sel = Some(9);
+        shot::take("start-casino-all", WIDTH as u32, h as u32, |p| {
+            with_icons(p, &mut cat);
+            m.draw(p, &mut cat);
+        });
+        // Halfway through dealing.
+        let mut m = casino();
+        (m.moving, m.now) = (true, 1000);
+        m.deal_in();
+        m.now = 1260;
+        shot::take("start-casino-dealing", WIDTH as u32, h as u32, |p| {
             with_icons(p, &mut cat);
             m.draw(p, &mut cat);
         });

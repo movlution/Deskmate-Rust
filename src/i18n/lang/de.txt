@@ -698,3 +698,8 @@ What shows under an app that runs	Was unter einer laufenden App angezeigt wird
 Chips	Chips
 Lines	Striche
 How large an icon grows under the pointer	Wie stark ein Symbol unter dem Zeiger wächst
+1 card	1 Karte
+No cards to deal	Keine Karten zum Austeilen
+No recent apps yet · dealing your pinned apps	Noch keine zuletzt verwendeten Apps · deine angehefteten Apps werden ausgeteilt
+Pinned	Angeheftet
+{} cards	{} Karten

@@ -141,10 +141,18 @@ anything moves the icons are drawn in the click-through window over the dock
 (`bar/pop.rs`), so dealt and leaving cards can go past its glass. With
 animations off only the still parts show: chips, coins and gold.
 
-The Start menu follows the same key (`StartMenu::casino`, `start/draw.rs`):
-its recent apps are playing cards held in a loose hand, each with a suit in
-two corners; the selected card stands straight, lifted and edged in gold.
+The Start menu follows the same key (`StartMenu::casino`, `start/hand.rs`,
+`start/draw.rs`). It lies on green felt in a thin gold edge, and its top is a
+hand of cards fanned out, with a deck in the corner. Three sets sit above it:
+**Recent** (what was opened from Start; while that is empty the pins are
+dealt instead, and a line says so), **Pinned** (the dock's pins) and **All
+apps**. A click on a set, or Tab, gathers the cards back into the deck last
+first and deals the new set one after another (`back_ms`, `deal_ms`); the
+menu deals its hand as it opens too. Of a long set seven cards show; ← →, the
+wheel over the hand, or the selection coming up from the list turns the fan
+(`fan_centre`, `TURN_MS`). The card under the pointer or the keys stands
+out; the selected one is edged in gold. Only while cards move does
+`TIMER_DEAL` redraw the menu; with animations off they are simply there.
 Letters, lines, the focus and the selected row's chip are gold
 (`gold::on_glass`, deeper on light glass), and power is a gold coin that
-brightens while its choices show. All of it is still drawing, so it looks
-the same with animations off. The colours live in `taskbar/gold.rs`.
+brightens while its choices show. The colours live in `taskbar/gold.rs`.

@@ -234,6 +234,16 @@ impl Painter<'_> {
         unsafe { self.ctx.SetTransform(&was) };
     }
 
+    /// Draws what `f` draws moved by (`dx`, `dy`).
+    pub fn moved(&mut self, dx: f32, dy: f32, f: impl FnOnce(&mut Self)) {
+        let mut was = Matrix3x2::default();
+        unsafe { self.ctx.GetTransform(&mut was) };
+        let by = Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: 1.0, m31: dx, m32: dy };
+        unsafe { self.ctx.SetTransform(&(by * was)) };
+        f(self);
+        unsafe { self.ctx.SetTransform(&was) };
+    }
+
     /// Draws what `f` draws turned `degrees` clockwise about (`x`, `y`).
     pub fn rotated(&mut self, x: f32, y: f32, degrees: f32, f: impl FnOnce(&mut Self)) {
         if degrees == 0.0 {

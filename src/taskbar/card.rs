@@ -778,7 +778,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     }
 }
 
-fn make_overlay(dev: &RenderDevice) -> Result<(HWND, DesktopWindowTarget, ContainerVisual)> {
+pub(in crate::taskbar) fn make_overlay(dev: &RenderDevice) -> Result<(HWND, DesktopWindowTarget, ContainerVisual)> {
     let hwnd = overlay_window()?;
     let built = (|| {
         let c = &dev.compositor;

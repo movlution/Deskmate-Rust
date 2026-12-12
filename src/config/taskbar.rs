@@ -151,7 +151,8 @@ pub struct TaskbarCfg {
     pub height: f32,
     /// Gap between the dock and the screen edge in DIPs (0..=24).
     pub gap: f32,
-    /// How large the icon under the pointer grows, in percent (110..=150).
+    /// How large the icon under the pointer grows, in percent (110..=200); past
+    /// about 130 it stands out of the dock.
     pub zoom_size: f32,
     /// The app icons' size, which no longer is set: a config that still
     /// sets it must load, so the key is read and ignored.

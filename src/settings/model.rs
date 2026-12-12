@@ -372,7 +372,7 @@ pub fn pages() -> Vec<Page> {
                 row(
                     k!("Zoom size"),
                     k!("How large an icon grows under the pointer"),
-                    slider("taskbar", "zoom_size", 110.0, 150.0, 5.0, "%", |c| c.taskbar.zoom_size.clamp(110.0, 150.0)),
+                    slider("taskbar", "zoom_size", 110.0, 200.0, 5.0, "%", |c| c.taskbar.zoom_size.clamp(110.0, 200.0)),
                 ),
                 row(
                     k!("Animation speed"),

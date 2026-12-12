@@ -47,8 +47,9 @@ use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 use crate::window::overlay;
 
 mod paint;
+mod pop;
 
-use paint::{Look, hover_for, paint, union_rects};
+use paint::{Look, hover_for, paint, paint_lifted, union_rects};
 
 pub const CLASS: PCWSTR = w!("PixelPerchBar");
 
@@ -232,6 +233,9 @@ pub struct Bar {
     /// The pointer is pushing against its edge; `TIMER_EDGE` runs.
     pub edge_touched: bool,
     pub side: Side,
+    /// The icons while they grow under the pointer, made on first use;
+    /// `None` also when it couldn't be, and then they stay in the dock.
+    pop: Option<pop::Pop>,
     /// Thickness and gap from the screen edge (DIP).
     thick: f32,
     gap: f32,
@@ -392,6 +396,7 @@ impl Bar {
             zoom,
             full: cfg.shape == BarShape::Full,
             motions: Vec::new(),
+            pop: None,
         };
         bar.place(dev)?;
         drop::accept(hwnd);
@@ -459,6 +464,9 @@ impl Bar {
         overlay::set_click_through(self.hwnd, false);
         let show = if place == Place::Gone { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW };
         unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | show)? };
+        if let Some(pop) = &self.pop {
+            pop.raise();
+        }
         self.clip(None);
         Ok(())
     }
@@ -509,6 +517,9 @@ impl Bar {
         if self.hiding.place() != Place::Gone && crate::window::foreground::covered(self.hwnd, self.rect) {
             unsafe {
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            if let Some(pop) = &self.pop {
+                pop.raise();
             }
         }
     }
@@ -571,6 +582,9 @@ impl Bar {
     pub fn put_away(&mut self, was: Place) -> Result<()> {
         self.opening = false;
         self.lens = Lens::default();
+        if let Some(pop) = &mut self.pop {
+            pop.hide();
+        }
         if let Some(rest) = self.rest.filter(|r| self.dock.is_some_and(|d| d != *r)) {
             self.jump_to(rest)?;
         }
@@ -721,7 +735,11 @@ impl Bar {
     }
 
     /// Paints the last scene again, where everything already is.
-    pub fn repaint(&self, dev: &RenderDevice, text: &TextCache, theme: &Theme) {
+    pub fn repaint(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme) {
+        if self.scene.is_none() || self.dock.is_none() {
+            return;
+        }
+        let lifted = self.lift(dev);
         let (Some(scene), Some(dock)) = (&self.scene, self.dock) else { return };
         let s = self.scale();
         let at = offset_in(dock, self.rect);
@@ -739,11 +757,48 @@ impl Bar {
                 Some((cell, motion::pose(*kind, now.saturating_sub(*at))?))
             })
             .collect();
-        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, poses };
+        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, poses, lifted: lifted.is_some() };
+        if let (Some(pop), Some(at)) = (&self.pop, lifted) {
+            let res = draw_on(pop.surface(), &dev.dwrite, text, theme, s, |p| p.moved(at.x / s, at.y / s, |p| paint_lifted(p, &self.parts, scene, &look)));
+            if let Err(e) = res {
+                log::debug(&format!("taskbar icons draw failed: {e}"));
+            }
+        }
         let res = draw_on(self.visual.content_surface(), &dev.dwrite, text, theme, s, |p| paint(p, &self.parts, body, scene, &look));
         if let Err(e) = res {
             log::debug(&format!("taskbar draw failed: {e}"));
         }
+    }
+
+    /// While the icons grow under the pointer, shows the window they are
+    /// drawn in above the dock, with room for as far as they grow; where
+    /// the dock's window is in it (px). `None`: they are drawn in the dock.
+    fn lift(&mut self, dev: &RenderDevice) -> Option<Vector2> {
+        let out = self.hiding.place() == Place::Out && !self.tucking && !self.lens.at_rest();
+        if !out {
+            if let Some(pop) = &mut self.pop {
+                pop.hide();
+            }
+            return None;
+        }
+        if self.pop.is_none() {
+            match pop::Pop::new(dev) {
+                Ok(p) => self.pop = Some(p),
+                Err(e) => {
+                    log::debug(&format!("taskbar icons window failed: {e}"));
+                    return None;
+                }
+            }
+        }
+        let room = ((ICON * self.lens.growth + BADGE_H) * self.scale()).ceil() as i32;
+        let rect = pop::pop_rect(self.rect, self.side, room, room, self.monitor.rect);
+        let pop = self.pop.as_mut()?;
+        if let Err(e) = pop.show(dev, rect) {
+            log::debug(&format!("taskbar icons window failed: {e}"));
+            pop.hide();
+            return None;
+        }
+        Some(offset_in(self.rect, pop.rect()))
     }
 
     /// Starts `kind` on Start (`None`) or app `key`.
@@ -1011,7 +1066,7 @@ mod tests {
             let cell = RectF { x: 0.0, y: 100.0, w: thick + Lens::full(0.0).swell(), h: 36.0 };
             let grown = 1.0 + Lens::default().growth;
             let hl = highlight_rect(cell, Side::Left, grown);
-            let icon = centred(cell, ICON * grown);
+            let icon = paint::lifted(cell, Side::Left, ICON, grown);
             assert!(hl.x >= cell.x + HIGHLIGHT_EDGE && hl.x + hl.w <= cell.x + cell.w - HIGHLIGHT_EDGE, "{thick}");
             assert!(icon.x >= hl.x + 3.0 && icon.y >= hl.y + 3.0, "{thick}");
         }
@@ -1038,17 +1093,30 @@ mod tests {
     }
 
     #[test]
-    fn an_icon_zoomed_as_far_as_settings_allow_stays_inside_the_dock() {
+    fn an_icon_grows_from_its_foot_and_out_of_the_dock_when_set_large() {
+        let rest = |cell| centred(cell, ICON);
         for thick in [24.0, 32.0, 48.0, 72.0] {
-            for growth in [0.1, 0.25, 0.5] {
+            for growth in [0.1, 0.5, 1.0] {
                 let lens = Lens { growth, ..Lens::full(118.0) };
                 // The dock as thick as it gets under the pointer.
                 let across = thick + rest_swell() + bump(&lens);
                 let cell = RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: across };
-                let icon = centred(cell, ICON * lens.scale(118.0, BUTTON_W));
-                assert!(icon.y >= 0.0 && icon.y + icon.h <= across, "{thick} {growth}: {icon:?}");
+                let icon = paint::lifted(cell, Side::Bottom, ICON, lens.scale(118.0, BUTTON_W));
+                assert_eq!(icon.y + icon.h, rest(cell).y + ICON, "on its foot");
+                assert_eq!(icon.x + icon.w / 2.0, 118.0, "in the middle along the dock");
+                assert!((icon.h - ICON * (1.0 + growth)).abs() < 1e-3);
             }
         }
+        // A small zoom stays in the glass, a large one stands out of it.
+        let cell = RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: 24.0 + rest_swell() + BUMP };
+        assert!(paint::lifted(cell, Side::Bottom, ICON, 1.1).y >= 0.0);
+        assert!(paint::lifted(cell, Side::Bottom, ICON, 2.0).y < -10.0);
+        // On the other sides it grows into the screen too.
+        let side = RectF { x: 0.0, y: 100.0, w: 35.0, h: BUTTON_W };
+        assert_eq!(paint::lifted(side, Side::Left, ICON, 2.0).x, rest(side).x);
+        let r = paint::lifted(side, Side::Right, ICON, 2.0);
+        assert_eq!(r.x + r.w, rest(side).x + ICON);
+        assert_eq!(paint::lifted(RectF { y: 0.0, ..cell }, Side::Top, ICON, 2.0).y, rest(cell).y);
     }
 
     #[test]
@@ -1203,7 +1271,7 @@ mod tests {
             desktop: false,
             desktop_line: true,
         };
-        let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, poses: Vec::new() };
+        let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, poses: Vec::new(), lifted: false };
         let px = shot::drawn(&shot::device(), (parts.len.ceil() as u32, thick.ceil() as u32), 1.0, (0, 0), Rgba(0x1C, 0x1C, 0x1E, 0xFF), |p| {
             paint(p, &parts, RectF { x: 0.0, y: 0.0, w: parts.len, h: thick }, &scene, &look);
         });
@@ -1220,7 +1288,7 @@ mod tests {
             let pix = shot::drawn(&dev, (64, 64), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
                 let icon = Some(shot::app_icon(p, 64, ' ', Rgba(220, 50, 30, 255)));
                 let cell_data = TaskCell { key: String::new(), icon, badge: None, running: false, grouped: false, active: false, flashing: false };
-                let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, poses: Vec::new() };
+                let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, poses: Vec::new(), lifted: false };
                 task(p, cell, &cell_data, theme.text, &look);
             });
             let row = &pix[(32 * 64 * 4)..(33 * 64 * 4)];
@@ -1284,7 +1352,7 @@ mod tests {
                 desktop: true,
                 desktop_line: true,
             };
-            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, poses: poses(&parts) };
+            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, poses: poses(&parts), lifted: false };
             paint(p, &parts, RectF { x: 0.0, y: h - thick, w, h: thick }, &scene, &look);
         });
     }
@@ -1299,6 +1367,13 @@ mod tests {
     #[ignore = "a picture of a full-width dock"]
     fn picture_dock_full_width() {
         picture_moving("dock-full", THICK, 1600.0, |_| Lens::default(), |_| Vec::new());
+    }
+
+    /// The icons under the pointer grown to 180 %, standing out of the dock.
+    #[test]
+    #[ignore = "a picture of a large zoom"]
+    fn picture_dock_zoom() {
+        picture("dock-zoom", THICK + 24.0, |w| Lens { growth: 0.8, ..Lens::full(w * 0.22) });
     }
 
     /// A bounce, a wiggle, a badge dropping and a pin's gleam, part way in.

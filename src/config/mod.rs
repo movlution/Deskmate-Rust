@@ -337,7 +337,7 @@ impl TaskbarCfg {
 
     /// How much larger the icon under the pointer grows (0.1..=0.5).
     pub fn zoom_growth(&self) -> f32 {
-        self.zoom_size.clamp(110.0, 150.0) / 100.0 - 1.0
+        self.zoom_size.clamp(110.0, 200.0) / 100.0 - 1.0
     }
 
     /// The space between the dock and its edge: none for a notch.

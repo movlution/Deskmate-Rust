@@ -11,6 +11,9 @@ pub(super) struct Look<'a> {
     pub(super) hair: f32,
     /// Cells in motion, and how each is drawn just now.
     pub(super) poses: Vec<(RectF, Pose)>,
+    /// The app icons and the Windows logo are drawn elsewhere (`paint_lifted`),
+    /// where they can stand out of the dock.
+    pub(super) lifted: bool,
 }
 
 impl Look<'_> {
@@ -39,7 +42,9 @@ pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &Bar
         let mark = pill_rect(parts.start, side, true, start_zoom);
         p.round_rect(mark, PILL_THICK / 2.0, scene.accent);
     }
-    windows_logo(p, parts.start, scene.accent, start_zoom);
+    if !look.lifted {
+        windows_logo(p, parts.start, scene.accent, start_zoom, side);
+    }
     for (cell, t) in parts.tasks.iter().zip(&scene.tasks) {
         task(p, *cell, t, scene.accent, look);
     }
@@ -97,6 +102,30 @@ fn desktop_mark(cell: RectF, side: Side) -> RectF {
     }
 }
 
+/// The app icons and the Windows logo on their own, for drawing above the
+/// dock (see `Look::lifted`).
+pub(super) fn paint_lifted(p: &mut Painter, parts: &DockParts, scene: &BarScene, look: &Look) {
+    windows_logo(p, parts.start, scene.accent, look.zoom(parts.start), look.side);
+    for (cell, t) in parts.tasks.iter().zip(&scene.tasks) {
+        task_icon(p, *cell, t, look);
+    }
+}
+
+/// Something `size` large at rest in `cell`, grown by `zoom`: it stays in
+/// the middle along the dock and on its foot on the screen-edge side, so
+/// it grows into the screen, out of the dock if it is large enough.
+pub(super) fn lifted(cell: RectF, side: Side, size: f32, zoom: f32) -> RectF {
+    let rest = centred(cell, size);
+    let grown = size * zoom;
+    let (x, y) = (rest.x + (size - grown) / 2.0, rest.y + (size - grown) / 2.0);
+    match side {
+        Side::Bottom => RectF { x, y: rest.y + size - grown, w: grown, h: grown },
+        Side::Top => RectF { x, y: rest.y, w: grown, h: grown },
+        Side::Left => RectF { x: rest.x, y, w: grown, h: grown },
+        Side::Right => RectF { x: rest.x + size - grown, y, w: grown, h: grown },
+    }
+}
+
 /// One app's button: its background when in front or flashing, its icon
 /// (or a plain app glyph), and the running pill.
 pub(super) fn task(p: &mut Painter, cell: RectF, t: &TaskCell, accent: Rgba, look: &Look) {
@@ -112,16 +141,34 @@ pub(super) fn task(p: &mut Painter, cell: RectF, t: &TaskCell, accent: Rgba, loo
     if let Some(c) = back {
         p.round_rect(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, c);
     }
+    if !look.lifted {
+        task_icon(p, cell, t, look);
+    }
+    if t.running {
+        let c = if t.active { accent } else { Rgba(theme.text.0, theme.text.1, theme.text.2, 0xAD) };
+        let (first, second) = indicators(cell, side, t.active, t.grouped, zoom);
+        p.round_rect(first, PILL_THICK / 2.0, c);
+        if let Some(second) = second {
+            p.round_rect(second, PILL_THICK / 2.0, c);
+        }
+    }
+}
+
+/// An app's icon, its gleam and its badge.
+fn task_icon(p: &mut Painter, cell: RectF, t: &TaskCell, look: &Look) {
+    let zoom = look.zoom(cell);
     let pose = look.pose(cell);
-    let icon = centred(cell, ICON * zoom);
+    let icon = lifted(cell, look.side, ICON, zoom);
     let (cx, cy) = (icon.x + icon.w / 2.0, icon.y + icon.h / 2.0);
     p.rotated(cx, cy, pose.turn, |p| match &t.icon {
         Some(bmp) => p.scaled_image(bmp, icon),
-        None => p.icon(GLYPH_APP, icon, ICON * 0.8 * zoom, theme.subtext),
+        None => p.icon(GLYPH_APP, icon, ICON * 0.8 * zoom, look.theme.subtext),
     });
     if pose.gleam > 0.0 {
         let gleam = Rgba(0xFF, 0xFF, 0xFF, (pose.gleam * GLEAM_ALPHA) as u8);
-        p.round_rect(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, gleam);
+        // The highlight's square, round the icon wherever it has grown to.
+        let size = highlight_rect(cell, look.side, 1.0).w * zoom;
+        p.round_rect(centred(icon, size), HIGHLIGHT_RADIUS * zoom, gleam);
     }
     if let Some(n) = &t.badge {
         let st = TextStyle { size: BADGE_TEXT, weight: 700, color: Rgba(0xFF, 0xFF, 0xFF, 0xFF), align: Align::Center, ..TextStyle::default() };
@@ -131,14 +178,6 @@ pub(super) fn task(p: &mut Painter, cell: RectF, t: &TaskCell, accent: Rgba, loo
         let r = RectF { x: r.x + r.w * (1.0 - k) / 2.0, y: r.y - pose.badge_lift + r.h * (1.0 - k) / 2.0, w: r.w * k, h: r.h * k };
         p.round_rect(r, r.h / 2.0, BADGE_COLOR);
         p.text(n, r, &TextStyle { size: BADGE_TEXT * k, ..st });
-    }
-    if t.running {
-        let c = if t.active { accent } else { Rgba(theme.text.0, theme.text.1, theme.text.2, 0xAD) };
-        let (first, second) = indicators(cell, side, t.active, t.grouped, zoom);
-        p.round_rect(first, PILL_THICK / 2.0, c);
-        if let Some(second) = second {
-            p.round_rect(second, PILL_THICK / 2.0, c);
-        }
     }
 }
 
@@ -251,12 +290,12 @@ pub(super) fn indicators(cell: RectF, side: Side, active: bool, grouped: bool, z
     }
 }
 
-/// Four squares, centred in the Start cell.
-fn windows_logo(p: &mut Painter, cell: RectF, c: Rgba, zoom: f32) {
-    let size = LOGO * zoom;
+/// Four squares in the Start cell, grown as an app icon is.
+fn windows_logo(p: &mut Painter, cell: RectF, c: Rgba, zoom: f32, side: Side) {
+    let at = lifted(cell, side, LOGO, zoom);
+    let size = at.w;
     let sq = (size - LOGO_GAP) / 2.0;
-    let x0 = cell.x + (cell.w - size) / 2.0;
-    let y0 = cell.y + (cell.h - size) / 2.0;
+    let (x0, y0) = (at.x, at.y);
     for (dx, dy) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
         let r = RectF { x: x0 + dx * (sq + LOGO_GAP), y: y0 + dy * (sq + LOGO_GAP), w: sq, h: sq };
         p.round_rect(r, 1.5, c);

@@ -140,15 +140,30 @@ pub const SYSTEM: &str = "system";
 
 /// The language shown now. Read from any thread: errors and tips are made
 /// on worker threads too.
+#[cfg(not(test))]
 static CURRENT: AtomicU8 = AtomicU8::new(Lang::En as u8);
 
+// Tests run side by side: one that draws in Japanese mustn't change another's words.
+#[cfg(test)]
+thread_local! {
+    static CURRENT: AtomicU8 = const { AtomicU8::new(Lang::En as u8) };
+}
+
 pub fn current() -> Lang {
-    Lang::from_u8(CURRENT.load(Ordering::Relaxed))
+    #[cfg(test)]
+    let now = CURRENT.with(|c| c.load(Ordering::Relaxed));
+    #[cfg(not(test))]
+    let now = CURRENT.load(Ordering::Relaxed);
+    Lang::from_u8(now)
 }
 
 /// Shows `lang` from now on; whether it is another one than before.
 pub fn set(lang: Lang) -> bool {
-    CURRENT.swap(lang as u8, Ordering::Relaxed) != lang as u8
+    #[cfg(test)]
+    let before = CURRENT.with(|c| c.swap(lang as u8, Ordering::Relaxed));
+    #[cfg(not(test))]
+    let before = CURRENT.swap(lang as u8, Ordering::Relaxed);
+    before != lang as u8
 }
 
 /// Follows `general.language` (`system`, a code, or anything else, which

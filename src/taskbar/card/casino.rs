@@ -199,6 +199,19 @@ pub(super) fn coin(i: usize, icon: (f32, f32), side: Side, k: f32, s: f32) -> ((
     ((icon.0 + ix * up - iy * across, icon.1 + iy * up + ix * across), spin)
 }
 
+/// What of an opening is played: all of it, or (for a window that is
+/// brought forward only for the show) the throw, which then waits face
+/// down on the window, and the reveal once the window is there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Part {
+    Whole,
+    Throw,
+    Reveal,
+}
+
+/// How long a thrown ace waits face down for its window at most.
+pub(super) const WAIT_MS: f32 = 1_500.0;
+
 pub(super) struct Casino {
     hwnd: HWND,
     _target: DesktopWindowTarget,
@@ -306,15 +319,20 @@ impl Casino {
         side: Side,
         ink: Rgba,
         opening: bool,
+        part: Part,
         pace: f32,
     ) -> Result<()> {
-        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
-        let calm = opening && now.saturating_sub(self.last) < CALM_MS;
-        self.last = now;
-        if calm {
-            return Ok(());
+        // The reveal goes on from the throw, on the same picture. A throw
+        // follows a deal, which has paced it already.
+        if part != Part::Reveal {
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+            let calm = opening && part == Part::Whole && now.saturating_sub(self.last) < CALM_MS;
+            self.last = now;
+            if calm {
+                return Ok(());
+            }
+            self.hide();
         }
-        self.hide();
         let view = bounds(frame, cell, screens, (110.0 * dpi).ceil() as i32);
         if view.width() <= 0 || view.height() <= 0 {
             return Ok(());
@@ -351,7 +369,12 @@ impl Casino {
         self.card.SetCenterPoint(Vector3 { x: w / 2.0, y: h / 2.0, z: 0.0 })?;
 
         let total = if opening { OPEN_MS } else { CLOSE_MS };
-        let keys = Keys { c, linear: c.CreateLinearEasingFunction()?.cast()?, total, pace };
+        let span = match part {
+            Part::Whole => (0.0, total),
+            Part::Throw => (0.0, FLY_MS),
+            Part::Reveal => (FLY_MS, total),
+        };
+        let keys = Keys { c, linear: c.CreateLinearEasingFunction()?.cast()?, total, pace, part: span };
         let path = if opening { deal(start.unwrap_or(icon), centre, side, start.is_some(), k, small) } else { take_back(centre, icon, side, k, small) };
         self.card_along(&keys, &path, (w, h))?;
 
@@ -402,8 +425,10 @@ impl Casino {
             keys.scalar(&self.coins, "Opacity", &[(0.0, 0.0), (HOME_MS - 1.0, 0.0), (HOME_MS, 1.0), (HOME_MS + 350.0, 1.0), (total, 0.0)])?;
         }
 
-        let ms = (total * pace) as u32;
+        // A thrown ace stays on until its reveal, or for so long at most.
+        let ms = if part == Part::Throw { (FLY_MS * pace + WAIT_MS) as u32 } else { ((span.1 - span.0) * pace) as u32 };
         unsafe {
+            let _ = KillTimer(Some(self.hwnd), self.timer);
             self.timer = self.timer.wrapping_add(1).max(1);
             if SetTimer(Some(self.hwnd), self.timer, ms + 30, None) != 0 {
                 let _ = SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, self.timer as isize);
@@ -420,17 +445,16 @@ impl Casino {
             l.opacity = 0.0;
         }
         let tail = last.map(|l| (keys.total, l));
-        let all: Vec<(f32, Pose)> = path.iter().copied().chain(tail).collect();
+        let all: Vec<(f32, Pose)> = keys.clip(&path.iter().copied().chain(tail).collect::<Vec<_>>());
         let at = |f: &dyn Fn(Pose) -> f32| all.iter().map(|(t, p)| (*t, f(*p))).collect::<Vec<_>>();
         keys.scalar(&self.card, "Opacity", &at(&|p| p.opacity))?;
         keys.scalar(&self.card, "RotationAngleInDegrees", &at(&|p| p.turn))?;
         let offset = keys.c.CreateVector3KeyFrameAnimation()?;
         let scale = keys.c.CreateVector3KeyFrameAnimation()?;
-        let span = windows::Foundation::TimeSpan { duration: (keys.total * keys.pace * 10_000.0) as i64 };
-        offset.SetDuration(span)?;
-        scale.SetDuration(span)?;
+        offset.SetDuration(keys.duration())?;
+        scale.SetDuration(keys.duration())?;
         for (t, p) in &all {
-            let u = (t / keys.total).clamp(0.0, 1.0);
+            let u = keys.at(*t);
             offset.InsertKeyFrameWithEasingFunction(u, Vector3 { x: p.x - w / 2.0, y: p.y - h / 2.0, z: 0.0 }, &keys.linear)?;
             scale.InsertKeyFrameWithEasingFunction(u, Vector3 { x: p.scale * p.width(), y: p.scale, z: 1.0 }, &keys.linear)?;
         }

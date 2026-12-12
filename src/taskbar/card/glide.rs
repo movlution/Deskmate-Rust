@@ -182,21 +182,30 @@ pub(super) struct Keys<'a> {
     /// The length at the usual pace (ms); key times are given in it.
     pub total: f32,
     pub pace: f32,
+    /// The part played (ms): all of it is `(0, total)`; a show in two steps
+    /// plays one part, then the next.
+    pub part: (f32, f32),
 }
 
 impl Keys<'_> {
-    fn duration(&self) -> TimeSpan {
-        TimeSpan { duration: (self.total * self.pace * 10_000.0) as i64 }
+    pub(super) fn duration(&self) -> TimeSpan {
+        TimeSpan { duration: ((self.part.1 - self.part.0) * self.pace * 10_000.0) as i64 }
     }
 
-    fn at(&self, ms: f32) -> f32 {
-        (ms / self.total).clamp(0.0, 1.0)
+    pub(super) fn at(&self, ms: f32) -> f32 {
+        ((ms - self.part.0) / (self.part.1 - self.part.0)).clamp(0.0, 1.0)
+    }
+
+    /// `keys` cut to the part played: the last key before it starts it,
+    /// the first after it ends it.
+    pub(super) fn clip<T: Copy>(&self, keys: &[(f32, T)]) -> Vec<(f32, T)> {
+        clip(keys, self.part)
     }
 
     pub(super) fn scalar(&self, on: &impl Interface, prop: &str, keys: &[(f32, f32)]) -> Result<()> {
         let a = self.c.CreateScalarKeyFrameAnimation()?;
         a.SetDuration(self.duration())?;
-        for &(ms, v) in keys {
+        for (ms, v) in self.clip(keys) {
             a.InsertKeyFrameWithEasingFunction(self.at(ms), v, &self.linear)?;
         }
         on.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from(prop), &a)
@@ -205,7 +214,7 @@ impl Keys<'_> {
     pub(super) fn vec2(&self, on: &impl Interface, prop: &str, keys: &[(f32, Vector2)]) -> Result<()> {
         let a = self.c.CreateVector2KeyFrameAnimation()?;
         a.SetDuration(self.duration())?;
-        for &(ms, v) in keys {
+        for (ms, v) in self.clip(keys) {
             a.InsertKeyFrameWithEasingFunction(self.at(ms), v, &self.linear)?;
         }
         on.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from(prop), &a)
@@ -216,6 +225,13 @@ impl Keys<'_> {
         self.vec2(geo, "Offset", &keys.iter().map(|(t, r)| (*t, v2(r.x, r.y))).collect::<Vec<_>>())?;
         self.vec2(geo, "Size", &keys.iter().map(|(t, r)| (*t, v2(r.w.max(1.0), r.h.max(1.0)))).collect::<Vec<_>>())
     }
+}
+
+fn clip<T: Copy>(keys: &[(f32, T)], (from, to): (f32, f32)) -> Vec<(f32, T)> {
+    let mut out: Vec<(f32, T)> = keys.iter().rev().find(|k| k.0 <= from).map(|k| (from, k.1)).into_iter().collect();
+    out.extend(keys.iter().copied().filter(|k| k.0 > from && k.0 < to));
+    out.extend(keys.iter().find(|k| k.0 >= to).map(|k| (to, k.1)));
+    out
 }
 
 pub(super) struct Glide {
@@ -343,7 +359,7 @@ impl Glide {
             brush.SetColor(if i % 4 == 0 { color(Rgba(255, 255, 255, 255), 255) } else { color(glow, 255) })?;
         }
         let total = if opening { OPEN_MS } else { GATHER_MS };
-        let k = Keys { c, linear: c.CreateLinearEasingFunction()?.cast()?, total, pace };
+        let k = Keys { c, linear: c.CreateLinearEasingFunction()?.cast()?, total, pace, part: (0.0, total) };
         let radius = |r: f32| v2(r, r);
         let (win_r, icon_r) = (8.0 * dpi, icon.w * 0.28);
 
@@ -411,6 +427,14 @@ mod tests {
 
     const ICON: Rect = Rect { x: 600.0, y: 1040.0, w: 30.0, h: 30.0 };
     const WIN: Rect = Rect { x: 300.0, y: 100.0, w: 800.0, h: 600.0 };
+
+    #[test]
+    fn a_part_of_the_keys_starts_and_ends_on_its_own_edges() {
+        let keys = [(0.0, 0.0), (100.0, 1.0), (200.0, 2.0), (300.0, 3.0)];
+        assert_eq!(clip(&keys, (0.0, 300.0)), keys.to_vec());
+        assert_eq!(clip(&keys, (150.0, 250.0)), vec![(150.0, 1.0), (200.0, 2.0), (250.0, 3.0)]);
+        assert_eq!(clip(&keys, (100.0, 300.0)), vec![(100.0, 1.0), (200.0, 2.0), (300.0, 3.0)]);
+    }
 
     #[test]
     fn the_spring_lands_quickly_overshoots_a_little_and_settles() {

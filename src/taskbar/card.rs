@@ -71,19 +71,57 @@ pub(super) struct Feedback {
 }
 
 /// A casino focus: the cards are dealt at the click, the ace is thrown
-/// once they rest, and the window comes as it lands.
+/// once they rest, the window is asked forward on the way, and the ace
+/// turns face up only once the window is really there.
 struct Throw {
     h: isize,
     bar: HWND,
     anchor: RectI,
     key: String,
-    thrown: bool,
+    /// Set once the ace is on its way.
+    flight: Option<Flight>,
 }
 
-/// When a casino focus brings its window forward, from the click and from
-/// the throw: the fan rests first, and the window comes in as the ace lands.
-fn throw_steps(pace: f32) -> (u32, u32) {
-    (deck::FANNED_MS as u32, (casino::FLY_MS * 0.7 * pace) as u32)
+#[derive(Clone, Copy)]
+struct Flight {
+    /// Where the ace lands: the window's place, or the one it comes back to.
+    frame: RectI,
+    /// When it was thrown (tick ms).
+    at: u64,
+    /// When the window was asked forward.
+    asked: Option<u64>,
+    /// Whether the window came back from minimised, with Windows' own
+    /// animation, which takes a while.
+    restoring: bool,
+}
+
+/// How often a flying ace looks whether its window is there.
+const FLIGHT_TICK_MS: u32 = 15;
+/// Part of the flight after which a window that is already there is asked
+/// forward: it comes at once, just before the ace lands.
+const ASK_AT: f32 = 0.75;
+/// How long Windows' animation of a window coming back from minimised takes.
+const RESTORE_MS: f32 = 250.0;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    Wait,
+    Ask,
+    Reveal,
+}
+
+/// What a thrown ace does `since` ms after it left: ask its window forward
+/// (at once when it comes back from minimised, whose animation then runs
+/// with the flight; else late in the flight), and turn face up once it has
+/// landed and the window is in front and done animating, or has waited
+/// long enough. `asked` is how long ago the window was asked.
+fn throw_step(since: f32, asked: Option<f32>, ready: bool, restoring: bool, pace: f32) -> Step {
+    let fly = casino::FLY_MS * pace;
+    let Some(asked) = asked else {
+        return if restoring || since >= fly * ASK_AT { Step::Ask } else { Step::Wait };
+    };
+    let settled = !restoring || asked >= RESTORE_MS;
+    if since >= fly && ((ready && settled) || since >= fly + casino::WAIT_MS) { Step::Reveal } else { Step::Wait }
 }
 
 struct Request {
@@ -200,7 +238,7 @@ impl Host {
             match result {
                 Resolution::Confirmed(Some(frame), opening) if self.motion => match self.cfg.window_effect {
                     WindowEffect::Casino => {
-                        self.play_casino(frame, p.anchor, &p.key, bar, opening);
+                        self.play_casino(frame, p.anchor, &p.key, bar, opening, casino::Part::Whole);
                     }
                     WindowEffect::Glide => self.play_glide(frame, &p, bar, opening),
                     WindowEffect::Off => {}
@@ -270,7 +308,7 @@ impl Host {
 
     /// The ace off the icon (or off its dealt fan, which is gathered) onto
     /// `frame` (`opening`), or back into the icon, which swallows it.
-    fn play_casino(&mut self, frame: RectI, anchor: RectI, key: &str, bar: usize, opening: bool) -> bool {
+    fn play_casino(&mut self, frame: RectI, anchor: RectI, key: &str, bar: usize, opening: bool, part: casino::Part) -> bool {
         if self.bars[bar].hiding.place() != super::hide::Place::Out {
             return false;
         }
@@ -290,7 +328,7 @@ impl Host {
         let now = unsafe { GetTickCount64() };
         // Dealt while the app started: the ace comes off the fan, and the
         // other cards go home.
-        let fan = opening && self.card.decks.iter().any(|d| d.busy_on(anchor, now));
+        let fan = opening && part != casino::Part::Reveal && self.card.decks.iter().any(|d| d.busy_on(anchor, now));
         let from = fan.then(|| {
             let icon = (((anchor.left + anchor.right) / 2) as f32, ((anchor.top + anchor.bottom) / 2) as f32);
             let (x, y) = casino::fan_top(icon, side, scale * size);
@@ -300,7 +338,7 @@ impl Host {
             self.play_deck(bar, anchor, false);
         }
         let ink = self.icons.accent(key).map(darker).unwrap_or(Rgba(157, 25, 51, 255));
-        let played = self.card.casino.as_mut().map(|c| c.play(&self.dev, &self.text, &self.theme, frame, anchor, from, screens, scale, size, side, ink, opening, pace));
+        let played = self.card.casino.as_mut().map(|c| c.play(&self.dev, &self.text, &self.theme, frame, anchor, from, screens, scale, size, side, ink, opening, part, pace));
         if let Some(Err(e)) = played {
             crate::log::debug(&format!("dock casino failed: {e}"));
             return false;
@@ -390,44 +428,86 @@ impl Host {
     fn deal_for(&mut self, h: isize) -> bool {
         let Some((bar, anchor, key)) = self.icon_of(h) else { return false };
         let hwnd = self.bars[bar].hwnd;
-        let (rest, _) = throw_steps(super::pace());
-        if unsafe { SetTimer(Some(hwnd), TIMER_THROW, rest, None) } == 0 {
+        if unsafe { SetTimer(Some(hwnd), TIMER_THROW, deck::FANNED_MS as u32, None) } == 0 {
             return false;
         }
         self.card.pending.retain(|p| p.key != key);
         self.play_deck(bar, anchor, true);
-        self.card.throw = Some(Throw { h, bar: hwnd, anchor, key, thrown: false });
+        self.card.throw = Some(Throw { h, bar: hwnd, anchor, key, flight: None });
         true
     }
 
-    /// The next step of a casino focus: throw the ace, then bring the window.
+    /// The next step of a casino focus: throw the ace once the fan rests,
+    /// ask the window forward on the way, and turn the ace face up once
+    /// the window is there.
     pub(super) fn throw_tick(&mut self, hwnd: HWND) {
-        unsafe {
-            let _ = KillTimer(Some(hwnd), TIMER_THROW);
-        }
-        let Some(t) = self.card.throw.take() else { return };
-        let bar = self.bar_index(t.bar);
-        let thrown = !t.thrown && bar.is_some_and(|bar| target_of(t.h).is_some_and(|frame| self.play_casino(frame, t.anchor, &t.key, bar, true)));
-        if thrown {
-            let (_, land) = throw_steps(super::pace());
-            if unsafe { SetTimer(Some(t.bar), TIMER_THROW, land.max(1), None) } != 0 {
-                self.card.throw = Some(Throw { thrown: true, ..t });
-                return;
+        let now = unsafe { GetTickCount64() };
+        let Some(t) = self.card.throw.as_ref().filter(|t| t.bar == hwnd) else {
+            unsafe {
+                let _ = KillTimer(Some(hwnd), TIMER_THROW);
             }
-        } else if !t.thrown {
-            // Nothing to throw onto: the cards go home and the window comes.
-            if let Some(bar) = bar {
-                self.play_deck(bar, t.anchor, false);
+            return;
+        };
+        let (h, anchor, key) = (t.h, t.anchor, t.key.clone());
+        let bar = self.bar_index(hwnd);
+        let Some(mut f) = t.flight else {
+            // The fan rests: throw.
+            let restoring = winwatch::is_minimized(h);
+            let thrown = bar.and_then(|bar| target_of(h).filter(|frame| self.play_casino(*frame, anchor, &key, bar, true, casino::Part::Throw)));
+            match thrown {
+                Some(frame) if unsafe { SetTimer(Some(hwnd), TIMER_THROW, FLIGHT_TICK_MS, None) } != 0 => {
+                    if let Some(t) = &mut self.card.throw {
+                        t.flight = Some(Flight { frame, at: now, asked: None, restoring });
+                    }
+                    self.throw_tick(hwnd);
+                }
+                _ => {
+                    // Nothing to throw onto: the cards go home and the window comes.
+                    self.drop_throw();
+                    if let Some(bar) = bar {
+                        self.play_deck(bar, anchor, false);
+                    }
+                    winwatch::activate(h);
+                }
+            }
+            return;
+        };
+        let front = winwatch::foreground();
+        let ready = front.is_some_and(|w| w == h || owned_by(w, h)) && !winwatch::is_minimized(h);
+        let since = now.saturating_sub(f.at) as f32;
+        let asked = f.asked.map(|a| now.saturating_sub(a) as f32);
+        match throw_step(since, asked, ready, f.restoring, super::pace()) {
+            Step::Wait => {}
+            Step::Ask => {
+                winwatch::activate(h);
+                f.asked = Some(now);
+                if let Some(t) = &mut self.card.throw {
+                    t.flight = Some(f);
+                }
+            }
+            Step::Reveal => {
+                self.card.throw = None;
+                unsafe {
+                    let _ = KillTimer(Some(hwnd), TIMER_THROW);
+                }
+                if let Some(bar) = bar {
+                    self.play_casino(f.frame, anchor, &key, bar, true, casino::Part::Reveal);
+                }
             }
         }
-        winwatch::activate(t.h);
     }
 
-    /// Forgets a casino focus that has not brought its window yet.
+    /// Forgets a casino focus that has not finished; an ace still waiting
+    /// face down goes with it.
     fn drop_throw(&mut self) {
         if let Some(t) = self.card.throw.take() {
             unsafe {
                 let _ = KillTimer(Some(t.bar), TIMER_THROW);
+            }
+            if t.flight.is_some()
+                && let Some(c) = &self.card.casino
+            {
+                c.hide();
             }
         }
     }
@@ -824,7 +904,22 @@ mod tests {
         let mut casino = casino::Casino::new(&dev).expect("create the casino window");
         for (opening, times) in [(true, [120u64, 230, 150, 150, 150]), (false, [120, 150, 150, 150, 150])] {
             casino
-                .play(&dev, &TextCache::default(), &theme, frame, cell, None, monitor.rect, monitor.scale, 1.0, Side::Bottom, Rgba(24, 143, 70, 255), opening, 1.0)
+                .play(
+                    &dev,
+                    &TextCache::default(),
+                    &theme,
+                    frame,
+                    cell,
+                    None,
+                    monitor.rect,
+                    monitor.scale,
+                    1.0,
+                    Side::Bottom,
+                    Rgba(24, 143, 70, 255),
+                    opening,
+                    casino::Part::Whole,
+                    1.0,
+                )
                 .expect("play the casino");
             pump(0);
             let mut changed_most = 0;
@@ -846,6 +941,23 @@ mod tests {
             assert!(changed_most > 1000, "the casino drew too little: {changed_most}");
             pump(700);
         }
+        // In two steps: the thrown ace waits face down for its window, then turns.
+        for (part, wait, name) in [(casino::Part::Throw, 700u64, "hold"), (casino::Part::Reveal, 140, "reveal")] {
+            casino
+                .play(&dev, &TextCache::default(), &theme, frame, cell, None, monitor.rect, monitor.scale, 1.0, Side::Bottom, Rgba(24, 143, 70, 255), true, part, 1.0)
+                .expect("play a part of the casino");
+            pump(wait);
+            let shot = crate::tools::capture::grab(owned).unwrap().px;
+            let changed = before.chunks_exact(4).zip(shot.chunks_exact(4)).filter(|(a, b)| a[..3] != b[..3]).count();
+            println!("{name}: changed {changed}");
+            assert!(changed > 500, "the {name} showed too little: {changed}");
+            if let Some(dir) = &shots {
+                let mut px = shot.clone();
+                px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                std::fs::write(format!("{dir}/casino-{name}-{}x{}.raw", owned.width(), owned.height()), px).unwrap();
+            }
+        }
+        pump(900);
     }
 
     #[test]
@@ -1012,11 +1124,22 @@ mod tests {
     }
 
     #[test]
-    fn a_casino_focus_rests_the_fan_then_brings_the_window_as_the_ace_lands() {
-        let (rest, land) = throw_steps(1.0);
-        assert_eq!(rest, deck::FANNED_MS as u32);
-        assert!(land > 0 && (land as f32) < casino::FLY_MS, "the window comes before the ace has landed");
-        assert!(throw_steps(2.0).1 > land, "a slower dock waits longer");
+    fn a_casino_focus_asks_the_window_on_the_way_and_reveals_once_it_is_there() {
+        let fly = casino::FLY_MS;
+        // A window behind others: asked late in the flight.
+        assert_eq!(throw_step(fly * 0.5, None, false, false, 1.0), Step::Wait);
+        assert_eq!(throw_step(fly * ASK_AT, None, false, false, 1.0), Step::Ask);
+        // Landed, but the window isn't in front yet: the ace waits face down.
+        assert_eq!(throw_step(fly + 50.0, Some(100.0), false, false, 1.0), Step::Wait);
+        assert_eq!(throw_step(fly + 50.0, Some(100.0), true, false, 1.0), Step::Reveal);
+        // Not before it has landed, even with the window there.
+        assert_eq!(throw_step(fly - 10.0, Some(30.0), true, false, 1.0), Step::Wait);
+        // A minimised window: asked at once, revealed once Windows' animation is done.
+        assert_eq!(throw_step(0.0, None, false, true, 1.0), Step::Ask);
+        assert_eq!(throw_step(fly, Some(RESTORE_MS - 20.0), true, true, 1.0), Step::Wait);
+        assert_eq!(throw_step(fly + 20.0, Some(RESTORE_MS), true, true, 1.0), Step::Reveal);
+        // A window that never comes: the ace doesn't wait for ever.
+        assert_eq!(throw_step(fly + casino::WAIT_MS, Some(500.0), false, false, 1.0), Step::Reveal);
     }
 
     #[test]

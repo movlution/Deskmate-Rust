@@ -210,8 +210,13 @@ pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &Bar
     if scene.start_open {
         let back = Rgba(theme.text.0, theme.text.1, theme.text.2, ACTIVE_ALPHA);
         p.round_rect(highlight_rect(parts.start, side, start_zoom), HIGHLIGHT_RADIUS, back);
-        let mark = pill_rect(parts.start, side, true, start_zoom);
-        p.round_rect(mark, PILL_THICK / 2.0, scene.accent);
+        if look.style.chips {
+            let (x, y) = chip_spots(parts.start, side, false)[0];
+            chip(p, x, y, CHIP, GOLD, true);
+        } else {
+            let mark = pill_rect(parts.start, side, true, start_zoom);
+            p.round_rect(mark, PILL_THICK / 2.0, scene.accent);
+        }
     }
     if !look.lifted {
         start_logo(p, parts.start, scene.accent, look);
@@ -353,7 +358,8 @@ fn task_icon(p: &mut Painter, cell: RectF, t: &TaskCell, look: &Look) {
         let size = highlight_rect(cell, look.side, 1.0).w * zoom;
         p.round_rect(centred(icon, size), HIGHLIGHT_RADIUS * zoom, gleam);
     }
-    if let Some(n) = &t.badge {
+    // A card's badge turns with it, and is hidden while its back shows.
+    if let Some(n) = t.badge.as_ref().filter(|_| !pose.face_down()) {
         let coin = look.style.casino;
         let text = if coin { COIN_TEXT } else { Rgba(0xFF, 0xFF, 0xFF, 0xFF) };
         let st = TextStyle { size: BADGE_TEXT, weight: 700, color: text, align: Align::Center, ..TextStyle::default() };
@@ -362,15 +368,22 @@ fn task_icon(p: &mut Painter, cell: RectF, t: &TaskCell, look: &Look) {
         let k = pose.badge_scale;
         let r = RectF { x: r.x + r.w * (1.0 - k) / 2.0, y: r.y - pose.badge_lift + r.h * (1.0 - k) / 2.0, w: r.w * k, h: r.h * k };
         let spin = if coin { (pose.badge_spin * 3.0 * std::f32::consts::PI).cos().abs().max(0.05) } else { 1.0 };
-        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
-        p.scaled(cx, cy, spin, 1.0, |p| {
-            if coin {
-                p.round_rect(r, r.h / 2.0, GOLD_LIGHT);
-                p.round_rect(grown(r, -1.0), r.h / 2.0 - 1.0, GOLD);
-            } else {
-                p.round_rect(r, r.h / 2.0, BADGE_COLOR);
-            }
-            p.text(n, r, &TextStyle { size: BADGE_TEXT * k, ..st });
+        let (cx, cy) = (icon.x + icon.w / 2.0, r.y + r.h / 2.0);
+        let bx = r.x + r.w / 2.0;
+        // It leans with its card too.
+        let (fx, fy) = foot(icon, look.side);
+        p.rotated(fx, fy, tilt, |p| {
+            p.scaled(cx, cy, pose.width(), 1.0, |p| {
+                p.scaled(bx, cy, spin, 1.0, |p| {
+                    if coin {
+                        p.round_rect(r, r.h / 2.0, GOLD_LIGHT);
+                        p.round_rect(grown(r, -1.0), r.h / 2.0 - 1.0, GOLD);
+                    } else {
+                        p.round_rect(r, r.h / 2.0, BADGE_COLOR);
+                    }
+                    p.text(n, r, &TextStyle { size: BADGE_TEXT * k, ..st });
+                })
+            })
         });
     }
 }

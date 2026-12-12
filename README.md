@@ -201,6 +201,9 @@ Windows' taskbar:
 - hidden while a window is maximised, always, or never
 - a little show when an app's window opens or closes: an ace dealt onto it
   and gold coins on the way back, a line of light, or nothing
+- casino icons if you like: they lift and fan out like cards under the
+  pointer, turn over when clicked, run on poker chips, count unread
+  notifications in gold coins and are dealt in when pinned; or plain ones
 
 Drag apps to reorder them. Drop a file on an app to open it there. The Windows
 key opens the dock's Start menu too unless another app already claims it;

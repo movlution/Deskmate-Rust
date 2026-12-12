@@ -606,12 +606,7 @@ impl Host {
     fn toggle_pin(&mut self, g: &Group) {
         let list = self.cfg.pinned.clone().unwrap_or_default();
         let new = match g.pin {
-            Some(slot) => {
-                if g.windows.is_empty() {
-                    self.deal_out(&g.key);
-                }
-                pins::pinned_without(&list, slot)
-            }
+            Some(slot) => pins::pinned_without(&list, slot),
             None => match self.launch_entry(g) {
                 Some(e) => pins::pinned_with(&list, &e),
                 None => return,
@@ -627,14 +622,30 @@ impl Host {
             log::debug(&format!("taskbar: {e}"));
             return;
         }
+        // Apps unpinned here, from Start or by a drop, whose buttons go
+        // with their pins: in the casino their cards are taken off the table.
+        let old = self.cfg.pinned.clone().unwrap_or_default();
+        let gone: Vec<usize> = old.iter().enumerate().filter(|(_, p)| !list.contains(p)).map(|(slot, _)| slot).collect();
+        let mut leaving: Vec<String> =
+            (0..self.bars.len()).flat_map(|i| self.bar_groups(i)).filter(|g| g.windows.is_empty() && g.pin.is_some_and(|slot| gone.contains(&slot))).map(|g| g.key).collect();
+        leaving.sort();
+        leaving.dedup();
+        for key in &leaving {
+            self.deal_out(key);
+        }
         let before = self.cfg.pinned.replace(list).unwrap_or_default();
         self.load_pins();
         self.redraw_all();
-        // What was just pinned pops in.
+        // What was just pinned pops in: in the casino it is dealt in, or,
+        // already on the dock as it runs, turned over.
         let added: Vec<usize> = self.cfg.pinned.iter().flatten().enumerate().filter(|(_, p)| !before.contains(p)).map(|(slot, _)| slot).collect();
         for i in 0..self.bars.len() {
             for g in self.bar_groups(i).into_iter().filter(|g| g.pin.is_some_and(|slot| added.contains(&slot))) {
-                let kind = if self.bars[i].style.casino { super::motion::Kind::Deal } else { super::motion::Kind::Pin };
+                let kind = match (self.bars[i].style.casino, g.windows.is_empty()) {
+                    (false, _) => super::motion::Kind::Pin,
+                    (true, true) => super::motion::Kind::Deal,
+                    (true, false) => super::motion::Kind::Flip,
+                };
                 self.move_icon(i, Some(g.key), kind);
             }
         }

@@ -312,7 +312,7 @@ pub fn tiles(st: &ControlsState) -> Vec<TileSpec> {
         t(TileId::Airplane, '\u{E709}', tr("Airplane mode"), switch(st.airplane), TileKind::Switch),
         t(TileId::Accessibility, '\u{E776}', tr("Accessibility"), TileState::Off, TileKind::Open(true)),
         t(TileId::EnergySaver, '\u{EC0A}', tr("Energy saver"), switch(st.energy_saver), TileKind::Switch),
-        t(TileId::LiveCaptions, '\u{ED1E}', tr("Live captions"), switch(Some(st.live_captions)), TileKind::Switch),
+        t(TileId::LiveCaptions, '\u{ED1E}', tr("Live captions"), switch(st.live_captions), TileKind::Switch),
         t(TileId::NightLight, '\u{E708}', tr("Night light"), switch(st.night_light), TileKind::Switch),
         t(TileId::Hotspot, '\u{E704}', tr("Mobile hotspot"), switch(st.hotspot), TileKind::Switch),
         t(TileId::Nearby, '\u{E72D}', tr("Nearby sharing"), switch(st.nearby), TileKind::Switch),
@@ -344,10 +344,7 @@ pub(crate) fn flip(st: &mut ControlsState, id: TileId) -> Option<ControlAction> 
         TileId::Nearby => ControlAction::Nearby(toggle(&mut st.nearby)?),
         TileId::EnergySaver => ControlAction::EnergySaver(toggle(&mut st.energy_saver)?),
         TileId::Mic => ControlAction::MicMute(toggle(&mut st.mic_muted)?),
-        TileId::LiveCaptions => {
-            st.live_captions = !st.live_captions;
-            ControlAction::LiveCaptions(st.live_captions)
-        }
+        TileId::LiveCaptions => ControlAction::LiveCaptions(toggle(&mut st.live_captions)?),
         TileId::Accessibility | TileId::Cast | TileId::Project => return None,
     })
 }

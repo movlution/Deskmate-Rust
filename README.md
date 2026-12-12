@@ -4,13 +4,13 @@
 
 # Deskmate
 
-**A Dynamic Island and a glass dock for Windows 11. One small file, written in Rust.**
+**A Dynamic Island and a glass dock for Windows 11 and 10. One small file, written in Rust.**
 
 Based on [PixelPerch](https://github.com/Rover1218/PixelPerch) by Rover1218.
 
 [![Latest release](https://img.shields.io/github/v/release/movlution/Deskmate-Rust)](https://github.com/movlution/Deskmate-Rust/releases/latest)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue)](LICENSE)
-![Windows 11](https://img.shields.io/badge/Windows-11-0078D4)
+![Windows 11 and 10](https://img.shields.io/badge/Windows-11%20%7C%2010-0078D4)
 
 ### [⬇ Download Deskmate-Setup.exe](https://github.com/movlution/Deskmate-Rust/releases/latest/download/Deskmate-Setup.exe)
 
@@ -40,8 +40,13 @@ settings and more. If you like, it also replaces the taskbar with a glass dock.
 
 ## Install
 
-You need Windows 11. It is free. Deskmate isn't in the Microsoft Store yet;
-install it with the setup file.
+You need Windows 11, or Windows 10 version 2004 or later. It is free.
+Deskmate isn't in the Microsoft Store yet; install it with the setup file.
+
+On Windows 10 the glass is a denser tint without blur, Settings and the
+setup have a plain background, Live captions and Voice access aren't there,
+and the dock's battery opens the Action Center. Windows 10 support is
+new and hasn't been tried on many PCs yet: tell us what doesn't work.
 
 ### With the setup file
 

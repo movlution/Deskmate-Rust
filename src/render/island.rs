@@ -424,9 +424,10 @@ impl IslandVisual {
     pub fn set_theme(&mut self, t: &Theme) -> Result<()> {
         let c = &self.dev_compositor;
         match t.backdrop {
-            // Transparency effects off: Windows would paint the blur as a flat
-            // colour, so show the desktop through a denser tint instead.
-            Backdrop::Glass if !super::transparency_enabled() => {
+            // No blur (transparency effects off, or Windows 10): Windows would
+            // paint it as a flat colour, so show the desktop through a denser
+            // tint instead.
+            Backdrop::Glass if !super::blur_available() => {
                 let tint: CompositionBrush = c.CreateColorBrushWithColor(color(super::glass_tint(t.tint, false)))?.cast()?;
                 self.backdrop.SetBrush(None::<&CompositionBrush>)?;
                 self.tint.SetBrush(&tint)?;

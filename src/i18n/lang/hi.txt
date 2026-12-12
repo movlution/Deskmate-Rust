@@ -388,7 +388,7 @@ Deskmate is running	Deskmate चल रहा है
 Deskmate is still in use: {}	Deskmate अभी भी उपयोग में है: {}
 Deskmate is still running and couldn't be closed: {}	Deskmate अभी भी चल रहा है और बंद नहीं हो सका: {}
 Deskmate isn't in that folder any more	Deskmate अब उस फ़ोल्डर में नहीं है
-Deskmate needs Windows 11.	Deskmate के लिए Windows 11 चाहिए।
+Deskmate needs Windows 10 version 2004 or later.	Deskmate के लिए Windows 10 संस्करण 2004 या उसके बाद का चाहिए।
 Deskmate's own dock	Deskmate का अपना डॉक
 Popup time	पॉपअप समय
 Popups	पॉपअप

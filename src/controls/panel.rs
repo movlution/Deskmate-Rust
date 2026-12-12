@@ -836,13 +836,13 @@ mod tests {
         let mut hits = Vec::new();
         crate::ui::painter::shot::take("controls-bare", 528, 202, |p| c.draw(p, RectF { x: 0.0, y: 0.0, w: 528.0, h: 202.0 }, &mut hits));
         let has = |a: CtlAction| hits.iter().any(|h| matches!(&h.action, Action::Ctl(b) if *b == a));
-        for id in [TileId::Wifi, TileId::Bluetooth, TileId::Airplane, TileId::EnergySaver] {
+        // Nor Live captions, as on Windows 10.
+        for id in [TileId::Wifi, TileId::Bluetooth, TileId::Airplane, TileId::EnergySaver, TileId::LiveCaptions] {
             assert!(!has(CtlAction::Toggle(id)) && !has(CtlAction::More(id)), "{id:?}");
         }
-        assert!(has(CtlAction::Toggle(TileId::LiveCaptions)));
         // What there is fills the first places.
         let order = present_first(tiles(c.state.as_ref().unwrap()));
-        let ids: Vec<TileId> = order.iter().take(5).map(|t| t.id).collect();
-        assert_eq!(ids, [TileId::Accessibility, TileId::LiveCaptions, TileId::Cast, TileId::Project, TileId::Wifi]);
+        let ids: Vec<TileId> = order.iter().take(4).map(|t| t.id).collect();
+        assert_eq!(ids, [TileId::Accessibility, TileId::Cast, TileId::Project, TileId::Wifi]);
     }
 }

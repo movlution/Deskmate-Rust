@@ -1,4 +1,5 @@
-//! Windows' quick settings, opened from the dock's battery.
+//! Windows' quick settings, opened from the dock's battery. On Windows 10
+//! Win+A opens the Action Center, which has the same quick tiles.
 //!
 //! Win+A opens the panel with the keyboard, so a click anywhere else closes
 //! it, as with Windows' own taskbar; a second press of the battery closes it.
@@ -10,19 +11,21 @@ use crate::controls::system::send_keys;
 
 /// Opens or closes Windows' panel.
 const WIN_A: [u16; 2] = [VK_LWIN.0, b'A' as u16];
-/// The window Windows shows its panel in (shellhost.exe).
+/// The window Windows 11 shows its panel in (shellhost.exe), and Windows 10
+/// its Action Center (ShellExperienceHost.exe).
 const CLASS: &str = "ControlCenterWindow";
+const CLASS_10: &str = "Windows.UI.Core.CoreWindow";
 
 /// Whether Windows' panel is open; looked at when the battery is pressed.
 /// It has the keyboard while open, and closes when it loses it.
 pub fn is_open() -> bool {
     let mut buf = [0u16; 64];
     let n = unsafe { GetClassNameW(GetForegroundWindow(), &mut buf) };
-    n > 0 && is_panel_class(&String::from_utf16_lossy(&buf[..n as usize]))
+    n > 0 && is_panel_class(&String::from_utf16_lossy(&buf[..n as usize]), crate::support::is_windows_11())
 }
 
-fn is_panel_class(name: &str) -> bool {
-    name == CLASS
+fn is_panel_class(name: &str, win11: bool) -> bool {
+    name == if win11 { CLASS } else { CLASS_10 }
 }
 
 /// Opens the panel, or closes it when it was open as the battery was pressed.
@@ -50,8 +53,9 @@ mod tests {
 
     #[test]
     fn the_panel_is_known_by_its_window() {
-        assert!(is_panel_class("ControlCenterWindow"));
-        assert!(!is_panel_class("Shell_TrayWnd"));
+        assert!(is_panel_class("ControlCenterWindow", true));
+        assert!(!is_panel_class("Shell_TrayWnd", true));
+        assert!(is_panel_class("Windows.UI.Core.CoreWindow", false) && !is_panel_class("ControlCenterWindow", false));
     }
 
     /// Opens Windows' panel on screen and closes it; prints only booleans.

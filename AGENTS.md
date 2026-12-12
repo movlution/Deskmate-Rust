@@ -29,3 +29,13 @@ source of truth; tool-specific instruction files only point here.
    must give visible feedback, including with Windows animation effects off.
    Cover applicable pending, result, and failure states and run the design
    review gate before calling a UI change complete.
+7. Deskmate supports both Windows 11 and Windows 10 from version 2004
+   (build 19041, `support::OLDEST_BUILD`). Every change must keep working on
+   both. Before using a Windows API, DWM attribute, WinRT class, Shell window
+   class, font, Settings page or app that ships with Windows, check the build
+   that introduced it. If it is newer than 19041, give Windows 10 a fallback
+   or show the feature as missing (greyed out, as `support.rs` does), never a
+   control that silently does nothing. Decide the difference in one place
+   through `support::is_windows_11` or `support::system_backdrop`, keep the
+   decision a pure function with a test for both builds, and say in the
+   report what could only be checked on Windows 11.

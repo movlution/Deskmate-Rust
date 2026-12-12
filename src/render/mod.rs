@@ -11,9 +11,18 @@ use crate::config::Rgba;
 /// Tint opacity for glass when Windows draws no blur behind it.
 const GLASS_NO_BLUR_ALPHA: u8 = 0xAC;
 
-/// Windows' "Transparency effects" switch (Settings > Personalisation >
-/// Colours). When it is off, Windows draws every blur as a flat colour.
-pub fn transparency_enabled() -> bool {
+/// Whether Windows blurs what is behind our glass: its "Transparency effects"
+/// switch is on (Settings > Personalisation > Colours), and it is Windows 11.
+/// Windows 10 can't give a desktop window the blurred backdrop
+/// (DWMWA_USE_HOSTBACKDROPBRUSH is new in Windows 11), so there the glass is a
+/// denser tint, as with the switch off.
+pub fn blur_available() -> bool {
+    crate::support::is_windows_11() && transparency_switch()
+}
+
+/// Windows' "Transparency effects" switch. When it is off, Windows draws
+/// every blur as a flat colour.
+fn transparency_switch() -> bool {
     let mut v = 1u32;
     let mut len = size_of::<u32>() as u32;
     let r = unsafe {

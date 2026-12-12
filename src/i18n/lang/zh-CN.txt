@@ -388,7 +388,7 @@ Deskmate is running	Deskmate 正在运行
 Deskmate is still in use: {}	Deskmate 仍在使用中：{}
 Deskmate is still running and couldn't be closed: {}	Deskmate 仍在运行，无法关闭：{}
 Deskmate isn't in that folder any more	Deskmate 已不在该文件夹中
-Deskmate needs Windows 11.	Deskmate 需要 Windows 11。
+Deskmate needs Windows 10 version 2004 or later.	Deskmate 需要 Windows 10 版本 2004 或更高版本。
 Deskmate's own dock	Deskmate 自己的程序坞
 Popup time	弹窗时长
 Popups	弹窗

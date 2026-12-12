@@ -63,11 +63,11 @@ const STRIP_PX: i32 = 2;
 /// The Windows logo on the Start button (DIP).
 const LOGO: f32 = 22.0;
 const LOGO_GAP: f32 = 1.5;
-/// The square behind an icon (DIP): its size, the least room left on each
-/// side across the dock, and the least gap to the next one.
-const HIGHLIGHT: f32 = 28.0;
-/// The same behind an app (or Start), whose button is wider: its icon is larger.
-const APP_HIGHLIGHT: f32 = 36.0;
+/// What lies behind anything on the dock when it is hovered or in front
+/// (DIP): this tall across the dock everywhere, so apps, tray, battery and
+/// clock line up with the same room above and below; the least room left on
+/// each side across the dock, and the least gap to the next one.
+const HIGHLIGHT: f32 = 36.0;
 const HIGHLIGHT_EDGE: f32 = 4.0;
 const HIGHLIGHT_APART: f32 = 4.0;
 const HIGHLIGHT_RADIUS: f32 = 7.0;
@@ -76,16 +76,16 @@ const WIDE_INSET: f32 = 3.0;
 const HOVER_ALPHA: u8 = 0x1A;
 /// The glass's lit rim, on the side facing the middle of the screen.
 const RIM: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0x1A);
-const LINE_H: f32 = 16.0;
-const TEXT_SIZE: f32 = 12.0;
-const BATTERY_ICON: f32 = 16.0;
+const LINE_H: f32 = 17.0;
+const TEXT_SIZE: f32 = 13.0;
+const BATTERY_ICON: f32 = 18.0;
 /// Between the battery's icon and its percentage.
 const BATTERY_GAP: f32 = 3.0;
 /// App icons (DIP).
 pub const ICON: f32 = 28.0;
 /// A tray icon (Windows' small icon size) and the "^" arrow.
-pub const TRAY_ICON: f32 = 16.0;
-const CHEVRON: f32 = 12.0;
+pub const TRAY_ICON: f32 = 20.0;
+const CHEVRON: f32 = 14.0;
 /// The running pill (DIP): thickness, and its length for a running app and
 /// for the one in front.
 const PILL_THICK: f32 = 3.0;
@@ -108,14 +108,14 @@ const BADGE_COLOR: Rgba = Rgba(0xE5, 0x39, 0x4B, 0xFF);
 /// Segoe Fluent Icons: "more" and a plain app, for one without an icon.
 const GLYPH_MIC: char = '\u{E720}';
 const GLYPH_MIC_OFF: char = '\u{EC54}';
-const MIC_ICON: f32 = 15.0;
+const MIC_ICON: f32 = 18.0;
 const MUTED: Rgba = Rgba(0xFF, 0x6B, 0x6B, 0xFF);
 const GLYPH_MORE: char = '\u{E712}';
 const GLYPH_APP: char = '\u{ECAA}';
 const GLYPH_ETHERNET: char = '\u{E839}';
 const GLYPH_AIRPLANE: char = '\u{E709}';
 const GLYPH_GLOBE: char = '\u{E774}';
-const STATUS_ICON: f32 = 15.0;
+const STATUS_ICON: f32 = 18.0;
 
 /// What a point on the dock is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1152,8 +1152,10 @@ mod tests {
                 assert!(pill.x >= cell.x && pill.y >= cell.y && pill.x + pill.w <= cell.x + cell.w && pill.y + pill.h <= cell.y + cell.h);
             }
         }
-        // Narrow tray cells keep a gap between neighbours.
-        assert_eq!(highlight_rect(RectF { x: 0.0, y: 0.0, w: 40.0, h: 30.0 }, Side::Left, 1.0).w, 26.0);
+        // Narrow tray cells keep a gap between neighbours, and the height of
+        // the rest across the dock.
+        let tray = highlight_rect(RectF { x: 0.0, y: 0.0, w: 48.0, h: 30.0 }, Side::Left, 1.0);
+        assert_eq!((tray.w, tray.h), (HIGHLIGHT, 26.0));
     }
 
     #[test]
@@ -1232,11 +1234,12 @@ mod tests {
 
     #[test]
     fn the_running_pill_faces_the_screen_edge_and_grows_when_active() {
-        let v = RectF { x: 0.0, y: 100.0, w: 40.0, h: 36.0 };
+        // Midway between the highlight (36 of 48) and the dock's edge.
+        let v = RectF { x: 0.0, y: 100.0, w: 48.0, h: 36.0 };
         assert_eq!(pill_rect(v, Side::Left, true, 1.0), RectF { x: 1.5, y: 110.0, w: 3.0, h: 16.0 });
-        assert_eq!(pill_rect(v, Side::Right, false, 1.0), RectF { x: 35.5, y: 115.5, w: 3.0, h: 5.0 });
-        let h = RectF { x: 100.0, y: 0.0, w: 36.0, h: 40.0 };
-        assert_eq!(pill_rect(h, Side::Bottom, false, 1.0), RectF { x: 115.5, y: 35.5, w: 5.0, h: 3.0 });
+        assert_eq!(pill_rect(v, Side::Right, false, 1.0), RectF { x: 43.5, y: 115.5, w: 3.0, h: 5.0 });
+        let h = RectF { x: 100.0, y: 0.0, w: 36.0, h: 48.0 };
+        assert_eq!(pill_rect(h, Side::Bottom, false, 1.0), RectF { x: 115.5, y: 43.5, w: 5.0, h: 3.0 });
         assert_eq!(pill_rect(h, Side::Top, true, 1.0), RectF { x: 110.0, y: 1.5, w: 16.0, h: 3.0 });
     }
 
@@ -1280,14 +1283,14 @@ mod tests {
     fn hover_highlight_stays_centred_on_offset_cells_and_grows_with_lens() {
         for side in [Side::Bottom, Side::Top, Side::Left, Side::Right] {
             let cell = if side.is_vertical() { RectF { x: 4.0, y: 100.0, w: 58.0, h: 36.0 } } else { RectF { x: 100.0, y: 4.0, w: 36.0, h: 58.0 } };
-            let rest = hover_rect(cell, BarHit::Task(0), side, 48.0, &Lens::default());
-            let full = hover_rect(cell, BarHit::Task(0), side, 48.0, &Lens::full(118.0));
+            let rest = hover_rect(cell, BarHit::Task(0), side, &Lens::default());
+            let full = hover_rect(cell, BarHit::Task(0), side, &Lens::full(118.0));
             let mid = |r: RectF| (r.x + r.w / 2.0, r.y + r.h / 2.0);
             assert_eq!(mid(rest), mid(cell), "{side:?} rest");
             assert_eq!(mid(full), mid(cell), "{side:?} full");
             assert!(full.w > rest.w && full.h > rest.h, "{side:?}");
             // Non-zooming parts stay centred on the cell too.
-            let tray = hover_rect(cell, BarHit::Tray(0), side, 48.0, &Lens::full(118.0));
+            let tray = hover_rect(cell, BarHit::Tray(0), side, &Lens::full(118.0));
             assert_eq!((mid(tray), tray.w), (mid(cell), rest.w), "{side:?} tray");
         }
     }
@@ -1302,7 +1305,7 @@ mod tests {
 
     #[test]
     fn quick_settings_hover_pill_groups_wifi_sound_and_battery() {
-        for thick in [32.0, 48.0] {
+        for thick in [THICK] {
             let cell_h = thick + rest_swell();
             let parts = layout_dock(cell_h, 1536.0, false, Contents { wifi: true, sound: true, battery: true, clock: true, ..Contents::default() }, BUTTON_W);
             let w_hl = hover_for(&parts, parts.wifi.unwrap(), BarHit::Wifi, Side::Bottom, thick, &Lens::default());
@@ -1313,10 +1316,14 @@ mod tests {
             assert_eq!(w_hl.x, parts.wifi.unwrap().x + WIDE_INSET);
             assert_eq!(w_hl.x + w_hl.w, parts.battery.unwrap().x + parts.battery.unwrap().w - WIDE_INSET);
             assert_eq!(w_hl.h, HIGHLIGHT);
-            // Clock highlight at height=32 stays tall enough for its two lines and fits in the cell.
+            // The clock's highlight is tall enough for its two lines, fits in
+            // its cell, and is as tall as every other one.
             let c_cell = parts.clock.unwrap();
             let c_hl = hover_for(&parts, c_cell, BarHit::Clock, Side::Bottom, thick, &Lens::default());
             assert!(c_hl.h >= 2.0 * LINE_H && c_hl.y >= c_cell.y && c_hl.y + c_hl.h <= c_cell.y + c_cell.h, "{thick}: {c_hl:?}");
+            assert_eq!((c_hl.y, c_hl.h), (w_hl.y, w_hl.h));
+            let app = highlight_rect(RectF { x: 0.0, w: BUTTON_W, ..c_cell }, Side::Bottom, 1.0);
+            assert_eq!((app.y, app.h), (w_hl.y, w_hl.h), "apps and the rest line up");
         }
         // Desktop PC (no battery): Wi-Fi and Sound still share a pill.
         let no_bat = layout_dock(42.0, 1536.0, false, Contents { wifi: true, sound: true, clock: true, ..Contents::default() }, BUTTON_W);

@@ -168,7 +168,8 @@ impl Host {
         if self.tray_bar() != Some(i) {
             return (Vec::new(), None);
         }
-        let scale = self.bars[i].monitor.scale;
+        // The dock's own scale, so its tray icons grow and shrink with it.
+        let scale = self.bars[i].scale();
         let shown = self.tray_view.shown.clone();
         let cells = shown.iter().map(|ic| self.tray_bitmap(ic, scale)).collect();
         let open = self.flyout.as_ref().is_some_and(|f| f.flyout.kind == FlyoutKind::TrayOverflow);

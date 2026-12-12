@@ -65,7 +65,7 @@ const CARD_EDGE: f32 = 1.5;
 const CARD_SHADOW: Rgba = Rgba(0, 0, 0, 0x50);
 use crate::taskbar::gold::{CARD_BACK, CARD_GOLD, COIN_TEXT, GOLD, GOLD_LIGHT};
 /// A running app's chip (DIP across), and the colours they come in.
-const CHIP: f32 = 5.5;
+const CHIP: f32 = 6.0;
 const CHIPS: [Rgba; 5] = [Rgba(0xD6, 0x45, 0x45, 0xFF), Rgba(0x2F, 0x7D, 0xE1, 0xFF), Rgba(0x1C, 0x9C, 0x5A, 0xFF), Rgba(0x8B, 0x5C, 0xF6, 0xFF), Rgba(0xE0, 0x7B, 0x1A, 0xFF)];
 
 /// Towards the middle of the screen from `side`, and along the dock.
@@ -424,8 +424,8 @@ fn quick_pill(parts: &DockParts, side: Side, thick: f32) -> Option<RectF> {
         return None;
     }
     let joined = union_rects(&cells)?;
-    let h = if side.is_vertical() { thick - 2.0 * WIDE_INSET } else { HIGHLIGHT };
-    Some(wide_highlight(joined, side, h))
+    let across = if side.is_vertical() { joined.w } else { joined.h };
+    Some(wide_highlight(joined, side, HIGHLIGHT.min(across - 2.0 * WIDE_INSET).min(thick)))
 }
 
 pub(super) fn hover_for(parts: &DockParts, cell: RectF, hit: BarHit, side: Side, thick: f32, lens: &Lens) -> RectF {
@@ -434,31 +434,33 @@ pub(super) fn hover_for(parts: &DockParts, cell: RectF, hit: BarHit, side: Side,
     {
         return pill;
     }
-    hover_rect(cell, hit, side, thick, lens)
+    hover_rect(cell, hit, side, lens)
 }
 
 /// The hover highlight rectangle (DIP) for `hit` in `cell`, staying
 /// centred on the cell as the dock swells and the icon grows.
-pub(super) fn hover_rect(cell: RectF, hit: BarHit, side: Side, thick: f32, lens: &Lens) -> RectF {
+pub(super) fn hover_rect(cell: RectF, hit: BarHit, side: Side, lens: &Lens) -> RectF {
     let vertical = side.is_vertical();
     let zoom = 1.0 + lens.growth * lens.eased();
     let app = matches!(hit, BarHit::Start | BarHit::Task(_));
     match hit {
         BarHit::Battery | BarHit::Desktop if !vertical => wide_highlight(cell, side, HIGHLIGHT),
-        BarHit::Clock if !vertical => wide_highlight(cell, side, (thick - 2.0 * WIDE_INSET).max(2.0 * LINE_H + 2.0).min(cell.h - 2.0 * WIDE_INSET)),
-        BarHit::Battery | BarHit::Clock | BarHit::Desktop => wide_highlight(cell, side, thick - 2.0 * WIDE_INSET),
+        BarHit::Clock if !vertical => wide_highlight(cell, side, HIGHLIGHT.max(2.0 * LINE_H + 2.0).min(cell.h - 2.0 * WIDE_INSET)),
+        BarHit::Battery | BarHit::Clock | BarHit::Desktop => wide_highlight(cell, side, HIGHLIGHT.min(cell.w - 2.0 * WIDE_INSET)),
         _ => highlight_rect(cell, side, if app { zoom } else { 1.0 }),
     }
 }
 
-/// The square behind an icon (hovered, or its app in front): centred on it,
-/// with room for the running pill beside it. It grows with its icon. An
-/// app's button (as long as `BUTTON_W`) has the larger one its icon needs.
+/// What lies behind an icon (hovered, or its app in front): centred on it,
+/// with room for the running pill beside it, and as tall across the dock as
+/// every other highlight; square on an app, narrower on a tray icon. It
+/// grows with its icon.
 pub(super) fn highlight_rect(cell: RectF, side: Side, zoom: f32) -> RectF {
     let (across, along) = if side.is_vertical() { (cell.w, cell.h) } else { (cell.h, cell.w) };
-    let base = if along >= BUTTON_W { APP_HIGHLIGHT } else { HIGHLIGHT };
-    let size = base.min(along - HIGHLIGHT_APART) * zoom;
-    centred(cell, size.min(across - 2.0 * HIGHLIGHT_EDGE))
+    let a = (HIGHLIGHT * zoom).min(across - 2.0 * HIGHLIGHT_EDGE);
+    let b = (HIGHLIGHT.min(along - HIGHLIGHT_APART) * zoom).min(a);
+    let (w, h) = if side.is_vertical() { (a, b) } else { (b, a) };
+    RectF { x: cell.x + (cell.w - w) / 2.0, y: cell.y + (cell.h - h) / 2.0, w, h }
 }
 
 /// The highlight of a part that is longer than its neighbours: nearly the
@@ -482,7 +484,8 @@ pub(super) fn battery_spots(cell: RectF, text_w: f32) -> (RectF, f32) {
 pub(super) fn pill_rect(cell: RectF, side: Side, active: bool, zoom: f32) -> RectF {
     let len = if active { PILL_ACTIVE } else { PILL_RUNNING };
     let across = if side.is_vertical() { cell.w } else { cell.h };
-    let inset = ((across - highlight_rect(cell, side, zoom).w) / 2.0 - PILL_THICK) / 2.0;
+    let hl = highlight_rect(cell, side, zoom);
+    let inset = ((across - if side.is_vertical() { hl.w } else { hl.h }) / 2.0 - PILL_THICK) / 2.0;
     if side.is_vertical() {
         let x = if side == Side::Left { cell.x + inset } else { cell.x + cell.w - inset - PILL_THICK };
         RectF { x, y: cell.y + (cell.h - len) / 2.0, w: PILL_THICK, h: len }

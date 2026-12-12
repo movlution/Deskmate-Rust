@@ -13,16 +13,16 @@ pub const DOCK_PAD: f32 = 6.0;
 pub const BUTTON_W: f32 = 44.0;
 /// The slot holding the thin line between the apps and the rest.
 pub const DIVIDER: f32 = 13.0;
-pub const CHEVRON_W: f32 = 26.0;
-pub const TRAY_W: f32 = 30.0;
+pub const CHEVRON_W: f32 = 30.0;
+pub const TRAY_W: f32 = 36.0;
 /// Width of each Quick Settings status icon (Wi-Fi, Sound).
-pub const QUICK_W: f32 = 28.0;
+pub const QUICK_W: f32 = 34.0;
 /// Battery icon and percentage, side by side (stacked on a vertical dock).
-pub const BATTERY_LEN: f32 = 62.0;
-pub const BATTERY_LEN_V: f32 = 40.0;
+pub const BATTERY_LEN: f32 = 72.0;
+pub const BATTERY_LEN_V: f32 = 44.0;
 /// Time over date (the short two-line clock on a vertical dock).
-pub const CLOCK_LEN: f32 = 74.0;
-pub const CLOCK_LEN_V: f32 = 40.0;
+pub const CLOCK_LEN: f32 = 86.0;
+pub const CLOCK_LEN_V: f32 = 44.0;
 /// The strip that shows the desktop, at the very end.
 pub const DESKTOP_W: f32 = 16.0;
 
@@ -193,15 +193,15 @@ mod tests {
     fn dock_is_as_long_as_its_contents() {
         let all = Contents { tasks: 3, tray: 1, chevron: true, mic: true, wifi: false, sound: false, battery: true, clock: true, desktop: false };
         let p = layout_dock(48.0, 1536.0, false, all, BUTTON_W);
-        assert_eq!(p.len, 423.0);
-        assert_eq!((p.start.x, p.tasks[2].x, p.divider.x, p.clock.map(|c| c.x)), (6.0, 138.0, 182.0, Some(343.0)));
+        assert_eq!(p.len, 461.0);
+        assert_eq!((p.start.x, p.tasks[2].x, p.divider.x, p.clock.map(|c| c.x)), (6.0, 138.0, 182.0, Some(369.0)));
         // The microphone sits between the tray icons and the battery.
-        assert_eq!(p.mic.map(|m| (m.x, m.w)), Some((251.0, TRAY_W)));
+        assert_eq!(p.mic.map(|m| (m.x, m.w)), Some((261.0, TRAY_W)));
         // Without the clock it ends after the battery.
         let p = layout_dock(48.0, 1536.0, false, Contents { clock: false, ..all }, BUTTON_W);
-        assert_eq!((p.len, p.clock), (349.0, None));
+        assert_eq!((p.len, p.clock), (375.0, None));
         let p = layout_dock(48.0, 1536.0, false, Contents { mic: false, ..all }, BUTTON_W);
-        assert_eq!((p.len, p.mic), (393.0, None));
+        assert_eq!((p.len, p.mic), (425.0, None));
     }
 
     #[test]
@@ -226,7 +226,7 @@ mod tests {
     fn vertical_dock_runs_top_to_bottom() {
         let p = layout_dock(48.0, 864.0, true, Contents { tasks: 2, ..ENDS }, BUTTON_W);
         assert_eq!(p.start, RectF { x: 0.0, y: 6.0, w: 48.0, h: 44.0 });
-        assert_eq!((p.battery.map(|b| b.h), p.clock.map(|c| c.h), p.len), (Some(40.0), Some(40.0), 237.0));
+        assert_eq!((p.battery.map(|b| b.h), p.clock.map(|c| c.h), p.len), (Some(44.0), Some(44.0), 245.0));
     }
 
     #[test]

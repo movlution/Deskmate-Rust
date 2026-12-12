@@ -39,7 +39,7 @@ const GLYPH_SCREEN: char = '\u{E7F4}';
 const GLYPH_FOLDER: char = '\u{E838}';
 const GLYPH_FILES: char = '\u{E896}';
 const GLYPH_CLOSE: char = '\u{E711}';
-const GLYPH_DONE: char = '\u{E73E}';
+const GLYPH_DONE: char = crate::popups::DONE_GLYPH;
 pub const GLYPH_SHOT: char = '\u{E722}';
 pub const GLYPH_TROUBLE: char = '\u{E783}';
 

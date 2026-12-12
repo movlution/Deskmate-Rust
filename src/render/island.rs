@@ -96,6 +96,8 @@ pub struct IslandVisual {
     pace: f32,
     /// Incremented on each shape/slide animation so stale completions are ignored.
     anim_gen: u64,
+    /// Made the first time something done is cheered.
+    confetti: Option<confetti::Confetti>,
 }
 
 fn color(c: Rgba) -> Color {
@@ -378,6 +380,7 @@ impl IslandVisual {
             shape_size: Vector2 { x: 0.0, y: 0.0 },
             pace: 1.0,
             anim_gen: 0,
+            confetti: None,
         })
     }
 
@@ -672,6 +675,17 @@ impl IslandVisual {
         self.content.StartAnimation(&HSTRING::from("Opacity"), &a)
     }
 
+    /// Throws a little confetti from `at` (px in the window), `scale` px a DIP.
+    pub fn confetti(&mut self, at: Vector2, scale: f32, accent: Rgba) -> Result<()> {
+        if self.confetti.is_none() {
+            self.confetti = Some(confetti::Confetti::new(&self.dev_compositor, &self.root)?);
+        }
+        match &self.confetti {
+            Some(c) => c.burst(&self.dev_compositor, at, scale, accent),
+            None => Ok(()),
+        }
+    }
+
     /// Shows animated equaliser bars at `(x, y)` (physical px, island-relative),
     /// `h` tall, in `color`; `None` hides and stops them.
     pub fn set_bars(&mut self, place: Option<(f32, f32, f32, f32, Rgba)>) -> Result<()> {
@@ -820,6 +834,8 @@ fn same_place(a: RectF, b: RectF) -> bool {
     let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
     w > 0.0 && h > 0.0 && w * h >= 0.5 * (a.w * a.h).max(b.w * b.h)
 }
+
+mod confetti;
 
 #[cfg(test)]
 mod tests;

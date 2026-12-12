@@ -233,6 +233,8 @@ pub struct Bar {
     /// Below the least thickness its contents need, the whole dock is drawn
     /// that thick and made this much smaller (1 otherwise).
     zoom: f32,
+    /// The part bouncing after a click, and when it was clicked (tick ms).
+    pub bounce: Option<(BarHit, u64)>,
 }
 
 fn register_class() {
@@ -380,6 +382,7 @@ impl Bar {
             gap,
             hang,
             zoom,
+            bounce: None,
         };
         bar.place(dev)?;
         drop::accept(hwnd);
@@ -714,7 +717,15 @@ impl Bar {
         let at = offset_in(dock, self.rect);
         let (dx, dy) = self.body_start();
         let body = RectF { x: at.x / s + dx, y: at.y / s + dy, w: dock.width() as f32 / s - 2.0 * dx, h: dock.height() as f32 / s - 2.0 * dy };
-        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, icons: self.icons };
+        let bounce = self.bounce.and_then(|(part, at)| {
+            let cell = match part {
+                BarHit::Start => Some(self.parts.start),
+                BarHit::Task(g) => self.parts.tasks.get(g).copied(),
+                _ => None,
+            }?;
+            Some((cell, super::bounce::scale_at(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }.saturating_sub(at))?))
+        });
+        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, icons: self.icons, bounce };
         let res = draw_on(self.visual.content_surface(), &dev.dwrite, text, theme, s, |p| paint(p, &self.parts, body, scene, &look));
         if let Err(e) = res {
             log::debug(&format!("taskbar draw failed: {e}"));
@@ -1156,7 +1167,7 @@ mod tests {
             desktop: false,
             desktop_line: true,
         };
-        let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, icons: 1.0 };
+        let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, icons: 1.0, bounce: None };
         let px = shot::drawn(&shot::device(), (parts.len.ceil() as u32, thick.ceil() as u32), 1.0, (0, 0), Rgba(0x1C, 0x1C, 0x1E, 0xFF), |p| {
             paint(p, &parts, RectF { x: 0.0, y: 0.0, w: parts.len, h: thick }, &scene, &look);
         });
@@ -1173,7 +1184,7 @@ mod tests {
             let pix = shot::drawn(&dev, (64, 64), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
                 let icon = Some(shot::app_icon(p, 64, ' ', Rgba(220, 50, 30, 255)));
                 let cell_data = TaskCell { icon, badge: None, running: false, grouped: false, active: false, flashing: false };
-                let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, icons: 1.0 };
+                let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, icons: 1.0, bounce: None };
                 task(p, cell, &cell_data, theme.text, &look);
             });
             let row = &pix[(32 * 64 * 4)..(33 * 64 * 4)];
@@ -1230,7 +1241,7 @@ mod tests {
                 desktop: true,
                 desktop_line: true,
             };
-            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, icons: 1.0 };
+            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, icons: 1.0, bounce: None };
             paint(p, &parts, RectF { x: 0.0, y: h - thick, w, h: thick }, &scene, &look);
         });
     }

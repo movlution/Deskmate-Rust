@@ -52,6 +52,7 @@ use crate::window::tray::{Tray, TrayCommand};
 use crate::window::hotkeys::{Hotkeys, JOBS, Job, Refused};
 use crate::window::{foreground, motion::enabled as windows_animates, overlay};
 
+mod flap;
 mod messages;
 mod notices;
 mod placement;
@@ -95,6 +96,8 @@ const CONTENT_SWAP_MS: u32 = 80;
 const TIMER_SWITCH: usize = 14;
 /// Asks again for keys another program had.
 const TIMER_KEYS: usize = 10;
+/// Frames of the closed clock turning over (`flap`).
+const TIMER_FLAP: usize = 15;
 const DAILY_MS: u32 = 30 * 60_000;
 /// The idle island while a timer runs.
 const COUNTDOWN_MS: u32 = 1000;
@@ -184,6 +187,12 @@ pub struct App {
     press_lit: Option<RectF>,
     /// The first half of a character that comes in two.
     half_char: Option<u16>,
+    /// The closed clock as last drawn, and when (tick ms).
+    clock_shown: (String, u64),
+    /// The time the closed clock is turning over from, and since when.
+    flap: Option<(String, u64)>,
+    /// A popup about work done well waits to be shown with confetti.
+    cheer: bool,
     popups: PopupQueue,
     /// Popups that wait until the island can show them.
     waiting: Vec<PopupKind>,
@@ -299,8 +308,16 @@ fn shape_of(island: &crate::config::IslandCfg, size: SizeClass, scale: f32) -> (
 
 /// The closed island with nothing going on: the time, the day (or what is
 /// left of a running timer), and an optional strip indicator.
-fn draw_idle(p: &mut Painter, area: RectF, theme: &crate::config::Theme, dot: Option<crate::panels::StripIndicator>, countdown: Option<String>) {
-    let time = clock::clock_text().0;
+fn draw_idle(
+    p: &mut Painter,
+    area: RectF,
+    theme: &crate::config::Theme,
+    dot: Option<crate::panels::StripIndicator>,
+    countdown: Option<String>,
+    time: &str,
+    turning: Option<(&str, f32)>,
+) {
+    let time = time.to_string();
     let soft_color = if countdown.is_some() { theme.accent } else { theme.subtext };
     let day = countdown.unwrap_or_else(clock::day_text);
     let bold = TextStyle { size: IDLE_TEXT + 1.0, weight: 600, color: theme.text, ..TextStyle::default() };
@@ -310,7 +327,10 @@ fn draw_idle(p: &mut Painter, area: RectF, theme: &crate::config::Theme, dot: Op
     let max_dw = (area.w - 16.0 - tw - IDLE_GAP - mark).max(0.0);
     let dw = (p.text_width(&day, &soft).ceil() + 1.0).min(max_dw);
     let x = area.x + ((area.w - tw - IDLE_GAP - dw - mark) / 2.0).max(8.0);
-    p.text(&time, RectF { x, y: area.y, w: tw, h: area.h }, &bold);
+    match turning {
+        Some((old, t)) => flap::draw(p, RectF { x, y: area.y, w: tw, h: area.h }, old, &time, t, &bold),
+        None => p.text(&time, RectF { x, y: area.y, w: tw, h: area.h }, &bold),
+    }
     if dw > 0.0 {
         p.text(&day, RectF { x: x + tw + IDLE_GAP, y: area.y, w: dw, h: area.h }, &soft);
     }
@@ -413,6 +433,9 @@ impl App {
             pressed_in: false,
             press_lit: None,
             half_char: None,
+            clock_shown: (String::new(), 0),
+            flap: None,
+            cheer: false,
             popups: PopupQueue::default(),
             waiting: Vec::new(),
             audio: None,
@@ -591,6 +614,7 @@ impl App {
             return self.redraw_tabs(s.to);
         }
         let theme = self.cfg.current.active_theme().clone();
+        let (time, turning) = if size == SizeClass::Idle { self.idle_clock() } else { (String::new(), None) };
         let full = self.body_rect();
         let active = self.active;
         let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
@@ -616,7 +640,8 @@ impl App {
                 }
                 SizeClass::Idle => {
                     let dot = panels.iter().find_map(|p| p.strip_indicator());
-                    draw_idle(p, full, &theme, dot, panels.iter().find_map(|p| p.countdown()));
+                    let turning = turning.as_ref().map(|(old, t)| (old.as_str(), *t));
+                    draw_idle(p, full, &theme, dot, panels.iter().find_map(|p| p.countdown()), &time, turning);
                 }
                 SizeClass::Level | SizeClass::Popup if popup_kind.is_some() => {
                     if let Some(k) = &popup_kind {
@@ -653,6 +678,27 @@ impl App {
         }
         self.hits = hits;
         self.update_tick();
+    }
+
+    /// The closed clock's time, and the time it is turning over from and how
+    /// far, while it does (see `flap`).
+    fn idle_clock(&mut self) -> (String, Option<(String, f32)>) {
+        let time = clock::clock_text().0;
+        let now = Self::now_ms();
+        let (shown, at) = std::mem::replace(&mut self.clock_shown, (time.clone(), now));
+        if windows_animates() && flap::turns(&shown, &time, now.saturating_sub(at)) {
+            self.flap = Some((shown, now));
+            unsafe {
+                SetTimer(Some(self.hwnd()), TIMER_FLAP, flap::FRAME_MS, None);
+            }
+        }
+        let turning = self.flap.as_ref().and_then(|(old, from)| Some((old.clone(), flap::progress(now.saturating_sub(*from))?)));
+        if turning.is_none() && self.flap.take().is_some() {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd()), TIMER_FLAP);
+            }
+        }
+        (time, turning)
     }
 
     /// Runs the redraw timer only while the open panel needs it, at its rate.
@@ -1355,6 +1401,6 @@ mod tests {
     #[ignore = "a picture for the README"]
     fn picture_closed() {
         let theme = crate::config::Theme::default();
-        crate::ui::painter::shot::clear("closed", 160, 30, |p| draw_idle(p, RectF { x: 0.0, y: 0.0, w: 160.0, h: 30.0 }, &theme, None, None));
+        crate::ui::painter::shot::clear("closed", 160, 30, |p| draw_idle(p, RectF { x: 0.0, y: 0.0, w: 160.0, h: 30.0 }, &theme, None, None, &clock::clock_text().0, None));
     }
 }

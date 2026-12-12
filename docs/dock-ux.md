@@ -50,3 +50,7 @@ the pointer leaves. It is one effect of the shared glass highlight
 (`IslandVisual::press`), so every surface looks the same. With Windows'
 animation effects off, only the shade changes. A tucked dock shows no press.
 Keyboard activation keeps its selection highlight and has no press of its own.
+
+A click on Start or an app icon also bounces the icon (`taskbar/bounce.rs`):
+it gives to 86%, grows to 114% and settles, in 380 ms. That is a short run
+of redraws on a 15 ms timer, like the zoom's, and none with animations off.

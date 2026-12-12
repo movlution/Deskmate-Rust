@@ -11,13 +11,16 @@ pub(super) struct Look<'a> {
     pub(super) hair: f32,
     /// The icon size chosen (see `icon_scale`).
     pub(super) icons: f32,
+    /// The cell bouncing after a click, and how large it is just now.
+    pub(super) bounce: Option<(RectF, f32)>,
 }
 
 impl Look<'_> {
     /// How much an icon in `cell` has grown: its size, and the pointer.
     fn zoom(&self, cell: RectF) -> f32 {
         let (centre, len) = if self.side.is_vertical() { (cell.y + cell.h / 2.0, cell.h) } else { (cell.x + cell.w / 2.0, cell.w) };
-        self.icons * self.lens.scale(centre, len)
+        let bounce = self.bounce.filter(|(r, _)| *r == cell).map_or(1.0, |(_, k)| k);
+        self.icons * self.lens.scale(centre, len) * bounce
     }
 }
 

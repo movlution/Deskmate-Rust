@@ -54,6 +54,9 @@ pub enum PopupKind {
     },
 }
 
+/// The check mark on a popup about work done well.
+pub const DONE_GLYPH: char = '\u{E73E}';
+
 const ERROR_MS: u64 = 5000;
 const TIMER_MS: u64 = 8000;
 const REMINDER_MS: u64 = 12_000;
@@ -84,6 +87,11 @@ impl PopupKind {
     /// Windows has a popup of its own for it.
     pub fn doubles_windows(&self) -> bool {
         matches!(self, PopupKind::Volume { .. } | PopupKind::Brightness(_))
+    }
+
+    /// Something finished well: the island throws a little confetti with it.
+    pub fn celebrates(&self) -> bool {
+        matches!(self, PopupKind::Timer { .. } | PopupKind::Note { glyph: DONE_GLYPH, .. })
     }
 
     /// Waits until it can be seen, when the island is hidden or open.
@@ -279,6 +287,16 @@ pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind, app_icon: Option<&ID2D1Bit
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_work_done_well_is_cheered() {
+        let note = |glyph| PopupKind::Note { glyph, title: "Converted".into(), detail: String::new() };
+        assert!(PopupKind::Timer { minutes: 5 }.celebrates());
+        assert!(note(DONE_GLYPH).celebrates());
+        assert!(!note('\u{E7BA}').celebrates());
+        assert!(!PopupKind::Error("No".into()).celebrates());
+        assert!(!PopupKind::Caps(true).celebrates());
+    }
 
     #[test]
     fn notification_keeps_the_sender_and_normalizes_the_message() {

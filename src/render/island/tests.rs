@@ -521,3 +521,21 @@ fn live_a_held_part_darkens_and_gives_way_then_springs_back() {
     wait(400);
     assert!(lit(stage.at).expect("after").1.abs_diff(shade) <= 3);
 }
+
+#[test]
+#[ignore = "shows a window and reads its pixels"]
+fn live_confetti_flies_and_is_gone() {
+    let (stage, mut v) = Stage::new();
+    v.set_theme(&solid(Rgba(0, 0, 0, 255))).unwrap();
+    v.set_shape(Vector2 { x: W as f32, y: H as f32 }, Vector2 { x: 0.0, y: 0.0 }, 0.0, None, 0.0, false).unwrap();
+    wait(300);
+    let lit = || crate::tools::capture::grab(stage.at).unwrap().px.chunks_exact(4).filter(|p| p[0] > 60 || p[1] > 60 || p[2] > 60).count();
+    assert_eq!(lit(), 0, "the stage starts black");
+    // Small, so it all stays inside the stage.
+    v.confetti(Vector2 { x: W as f32 / 2.0, y: 4.0 }, 0.3, Rgba(0x3B, 0x82, 0xF6, 0xFF)).unwrap();
+    wait(200);
+    let flying = lit();
+    assert!(flying > 40, "pieces in the air: {flying}");
+    wait(1000);
+    assert_eq!(lit(), 0, "all gone once it is over");
+}

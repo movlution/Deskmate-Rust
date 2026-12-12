@@ -11,6 +11,7 @@
 //! the outer call returns.
 
 mod appbar;
+mod bounce;
 mod windows_quick;
 pub mod badges;
 pub mod bar;
@@ -120,6 +121,8 @@ const TIMER_START_KEY: usize = 12;
 /// A work area change the guard held back, tried again (issue #9).
 const TIMER_SPACE: usize = 9;
 const TIMER_DEAD: usize = 13;
+/// Frames of a clicked icon's bounce.
+const TIMER_BOUNCE: usize = 18;
 const DEAD_MS: u32 = 1000;
 const DEAD_LOOKS: u32 = 4;
 const LOOK_MS: u32 = 500;
@@ -877,6 +880,30 @@ impl Host {
             // Still coming in, the timer paints it.
             self.bars[i].repaint(&self.dev, &self.text, &self.theme);
         }
+    }
+
+    /// Bounces the clicked Start button or app icon, when Windows animates.
+    fn bounce(&mut self, i: usize, part: BarHit) {
+        if !self.motion {
+            return;
+        }
+        self.bars[i].bounce = Some((part, unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }));
+        unsafe {
+            SetTimer(Some(self.bars[i].hwnd), TIMER_BOUNCE, bounce::FRAME_MS, None);
+        }
+        self.bars[i].repaint(&self.dev, &self.text, &self.theme);
+    }
+
+    fn on_bounce_timer(&mut self, i: usize) {
+        let b = &mut self.bars[i];
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        if b.bounce.is_some_and(|(_, at)| bounce::scale_at(now - at).is_none()) || b.hiding.place() != Place::Out {
+            b.bounce = None;
+            unsafe {
+                let _ = KillTimer(Some(b.hwnd), TIMER_BOUNCE);
+            }
+        }
+        b.repaint(&self.dev, &self.text, &self.theme);
     }
 
     fn on_lens_timer(&mut self, i: usize) {

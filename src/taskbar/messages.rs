@@ -56,6 +56,7 @@ impl Host {
             WM_TIMER if wp.0 == peekbar::TIMER_AIM => self.on_aim_timer(i),
             WM_TIMER if wp.0 == card::TIMER => self.card_tick(hwnd),
             WM_TIMER if wp.0 == TIMER_LENS => self.on_lens_timer(i),
+            WM_TIMER if wp.0 == TIMER_BOUNCE => self.on_bounce_timer(i),
             WM_APP_NUMBER => self.on_number(wp.0, lp.0 != 0),
             WM_APP_START => self.on_start_key(wp.0, lp.0 as usize),
             // The end of a drag isn't a click.
@@ -112,6 +113,9 @@ impl Host {
                 let hit = self.bars[i].hit(x, y);
                 if !matches!(hit, Some(BarHit::Task(_))) || shift {
                     self.close_peek();
+                }
+                if let Some(h @ (BarHit::Task(_) | BarHit::Start)) = hit {
+                    self.bounce(i, h);
                 }
                 match hit {
                     Some(BarHit::Tray(k)) => self.click_tray(k, msg),

@@ -24,6 +24,7 @@ impl App {
         if k.doubles_windows() {
             popup::osd::keep_away(dur.max(OSD_AWAY_MS));
         }
+        self.cheer |= k.celebrates();
         self.popups.push(k, Self::now_ms(), dur);
         self.show_current_popup();
     }
@@ -73,6 +74,9 @@ impl App {
         } else {
             self.redraw();
         }
+        if std::mem::take(&mut self.cheer) && kind.celebrates() {
+            self.throw_confetti();
+        }
         let clickable = app_of_popup(Some(&kind)).is_some() && self.cursor_inside();
         overlay::set_click_through(self.hwnd(), !clickable);
         if let Some(deadline) = self.popups.deadline() {
@@ -80,6 +84,19 @@ impl App {
             unsafe {
                 SetTimer(Some(self.hwnd()), TIMER_POPUP, wait, None);
             }
+        }
+    }
+
+    /// A little confetti from under the popup, when Windows animates.
+    fn throw_confetti(&mut self) {
+        if !windows_animates() {
+            return;
+        }
+        let (t, w) = (self.target_rect, self.window_rect);
+        let at = Vector2 { x: ((t.left + t.right) / 2 - w.left) as f32, y: (t.bottom - w.top) as f32 };
+        let accent = self.cfg.current.active_theme().accent;
+        if let Err(e) = self.visual.confetti(at, self.monitor.scale, accent) {
+            log::debug(&format!("confetti failed: {e}"));
         }
     }
 }

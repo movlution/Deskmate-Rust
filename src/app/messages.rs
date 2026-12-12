@@ -183,6 +183,18 @@ impl App {
                 }
                 Some(LRESULT(0))
             }
+            WM_TIMER if wparam.0 == TIMER_FLAP => {
+                // `idle_clock` stops it once the clock has turned over.
+                if self.size == SizeClass::Idle && self.content_shown {
+                    self.redraw();
+                } else {
+                    self.flap = None;
+                    unsafe {
+                        let _ = KillTimer(Some(self.hwnd()), TIMER_FLAP);
+                    }
+                }
+                Some(LRESULT(0))
+            }
             WM_TIMER if wparam.0 == TIMER_IDLE => {
                 // The next minute (redrawing sets the timer again).
                 if self.size == SizeClass::Idle && should_redraw_surface(self.content_shown, self.rest_changed()) {

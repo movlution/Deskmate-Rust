@@ -218,6 +218,17 @@ impl Painter<'_> {
         unsafe { self.ctx.FillRoundedRectangle(&rr, &brush) }
     }
 
+    /// Draws what `f` draws squashed to `k` of its height about the line
+    /// at `y`, as a flap seen turning.
+    pub fn squashed(&mut self, y: f32, k: f32, f: impl FnOnce(&mut Self)) {
+        let mut was = Matrix3x2::default();
+        unsafe { self.ctx.GetTransform(&mut was) };
+        let squash = Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: k, m31: 0.0, m32: y * (1.0 - k) };
+        unsafe { self.ctx.SetTransform(&(squash * was)) };
+        f(self);
+        unsafe { self.ctx.SetTransform(&was) };
+    }
+
     /// Clips drawing to `r` until `pop_clip`.
     pub fn push_clip(&mut self, r: RectF) {
         unsafe { self.ctx.PushAxisAlignedClip(&d2d_rect(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) }

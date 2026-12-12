@@ -30,6 +30,17 @@ every other click still reaches the window behind it. A notification's popup
 still opens its app when clicked. Closing is the same in both: the pointer
 leaves, or a click lands outside.
 
+## Little celebrations
+
+When the minute changes, the closed clock turns over like a split-flap
+board (`app/flap.rs`): only the digits that change, the top half folding
+down and the new bottom half unfolding, in 340 ms, with a faint seam between
+them. A clock that hasn't been seen for over a minute comes back without
+turning. A timer that runs out and files converted throw a little confetti
+from under their popup (`render/island/confetti.rs`): 16 pieces in festive
+colours and the accent, animated by Windows in under a second. Errors and
+other popups don't. Both are skipped with Windows' animation effects off.
+
 ## Press feedback
 
 A press on the open island shows at once. Tabs and the update button, lit by

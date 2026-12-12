@@ -159,7 +159,9 @@ Every file starts with a `//!` comment saying what it is for. Read that first.
   lets the Windows key pass through to other hooks and Windows; only if no
   other hook consumes the lone release, no external input arrives, and the
   front window stays put after a brief settle timer does `numkeys.rs` keep
-  Windows' Start shut (VK 0xE8 + release on key-up) and open ours. Apps and
+  Windows' Start shut (VK 0xE8 + release on key-up) and open ours. While
+  ours is open the key is ours: 0xE8 goes out as it goes down, and its
+  release closes ours whatever other hooks say. Apps and
   files come through the Search tab's `Shell` and `Files` (`AppEvent::Start`);
   their threads end when the menu closes. Opened apps go into
   `data\start.json`. Power choices only ask Windows, never force: an app with

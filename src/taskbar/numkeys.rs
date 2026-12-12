@@ -8,8 +8,10 @@
 //! passes straight through to other hooks and Windows as it goes down
 //! and when it comes up: only if no other hook consumed it, no other
 //! app sent an input meanwhile, and no other window took the front,
-//! Windows' Start is kept shut on release and ours opens. Win+E and the
-//! like work as before.
+//! Windows' Start is kept shut on release and ours opens. While ours is
+//! open the key is ours: Windows' Start is kept shut from the moment it
+//! goes down, and its release closes ours. Win+E and the like work as
+//! before.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
@@ -118,6 +120,8 @@ impl WinAlone {
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 /// Whether the Windows key alone opens our Start menu.
 static START_KEY: AtomicBool = AtomicBool::new(false);
+/// Whether our Start menu is open: the Windows key then closes it.
+static START_OPEN: AtomicBool = AtomicBool::new(false);
 /// Incremented on each new Windows key press; cancels older pending checks.
 static START_SEQ: AtomicUsize = AtomicUsize::new(0);
 /// Incremented whenever another program injects a key.
@@ -133,6 +137,17 @@ thread_local! {
 /// The Windows key alone opens our Start menu from now on, or Windows' again.
 pub fn set_start_key(on: bool) {
     START_KEY.store(on, Ordering::Relaxed);
+}
+
+/// Our Start menu opened or closed.
+pub fn set_start_open(open: bool) {
+    START_OPEN.store(open, Ordering::Relaxed);
+}
+
+/// Whether a lone Win release is ours to take: always while our Start menu
+/// is open (it closes it), otherwise only when no other hook took it.
+fn takes_release(next_took: bool, start_open: bool) -> bool {
+    start_open || !next_took
 }
 
 pub fn start_seq() -> usize {
@@ -285,10 +300,15 @@ unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESUL
             StartKey::Begin => {
                 START_SEQ.fetch_add(1, Ordering::Relaxed);
                 FG_AT_DOWN.store(foreground_hwnd(), Ordering::Relaxed);
+                if START_KEY.load(Ordering::Relaxed) && START_OPEN.load(Ordering::Relaxed) {
+                    // Shut Windows' Start now, not only on release: whatever
+                    // comes in between, the release closes ours instead.
+                    press_nothing();
+                }
             }
             StartKey::Check if START_KEY.load(Ordering::Relaxed) => {
                 let next = unsafe { CallNextHookEx(None, code, wp, lp) };
-                if next.0 != 0 {
+                if !takes_release(next.0 != 0, START_OPEN.load(Ordering::Relaxed)) {
                     return next;
                 }
                 if suppress_start_on_up(k.vkCode) {
@@ -363,6 +383,14 @@ mod tests {
         assert_eq!(w.key(LWIN, false, 2000, false), StartKey::Begin);
         assert_eq!(w.key(E, true, 2050, false), StartKey::Nothing);
         assert_eq!(w.key(LWIN, true, 2100, true), StartKey::Check);
+    }
+
+    #[test]
+    fn an_open_start_menu_takes_the_windows_key_even_from_other_hooks() {
+        assert!(takes_release(false, false));
+        assert!(!takes_release(true, false), "another app claimed it");
+        assert!(takes_release(true, true));
+        assert!(takes_release(false, true));
     }
 
     #[test]

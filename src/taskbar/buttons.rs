@@ -9,6 +9,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, TME_LEAVE, TRA
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SHELLHOOKINFO, SetTimer, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER};
 
 use super::app_menu::Recent;
+use super::numkeys;
 use super::bar::{BarHit, ICON, TaskCell};
 use super::cal_flyout::CalState;
 use super::flyout::{self, Flyout, FlyoutKind, RowHit};
@@ -420,6 +421,7 @@ impl Host {
         if opening_quick {
             self.drop_faded();
         }
+        numkeys::set_start_open(open.start.is_some());
         if let Some(mut old) = self.flyout.replace(open) {
             if old.recent.take().is_some() {
                 unsafe {
@@ -459,6 +461,7 @@ impl Host {
     /// Closes the flyout, remembering it so a click on its button right
     /// after doesn't reopen it.
     pub(super) fn close_flyout(&mut self) {
+        numkeys::set_start_open(false);
         if let Some(mut f) = self.flyout.take() {
             if f.recent.take().is_some() {
                 unsafe {

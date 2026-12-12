@@ -827,6 +827,7 @@ impl Host {
         self.hover = None;
         // New scales need new icons, and a flyout may hang from a gone bar.
         self.icons.clear();
+        numkeys::set_start_open(false);
         self.flyout = None;
         self.peek = None;
         self.fading.clear();

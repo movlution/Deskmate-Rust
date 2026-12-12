@@ -4,7 +4,7 @@ version = "1.2.7"
 authors = ["Rover1218"]
 description = "A light Dynamic-Island-style notch and dock for Windows 11"
 license = "MIT"
-repository = "https://github.com/Rover1218/PixelPerch"
+repository = "https://github.com/movlution/Deskmate-Rust"
 edition = "2024"
 
 [dependencies]

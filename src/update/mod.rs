@@ -20,12 +20,12 @@ use crate::store::STORE;
 use crate::window::tray::TrayCommand;
 use offer::{Found, Offer};
 
-pub const PAGE: &str = "https://github.com/Rover1218/PixelPerch";
+pub const PAGE: &str = "https://github.com/movlution/Deskmate-Rust";
 /// Where the newest release keeps its files. Set while building to try
 /// updates without GitHub.
 const FEED: &str = match option_env!("PIXELPERCH_FEED") {
     Some(f) => f,
-    None => "https://github.com/Rover1218/PixelPerch/releases/latest/download/",
+    None => "https://github.com/movlution/Deskmate-Rust/releases/latest/download/",
 };
 const SETUP: &str = "PixelPerch-Setup.exe";
 const EVERY: Duration = Duration::from_secs(10 * 60);
@@ -139,7 +139,8 @@ fn fetched(offer: &Offer) -> Option<Vec<u8>> {
 /// Looks at the newest release, and fetches its setup if it is newer.
 fn look(ready: &Option<Offer>) -> Result<Status, String> {
     let net = Net::new().map_err(|e| e.to_string())?;
-    let json = net.json(&format!("{FEED}update.json")).map_err(|e| e.to_string())?.ok_or("no release to be found")?;
+    // No release yet: nothing newer than this.
+    let Some(json) = net.json(&format!("{FEED}update.json")).map_err(|e| e.to_string())? else { return Ok(Status::Latest) };
     let offer = match offer::read(json, offer::current()) {
         Found::Latest => return Ok(Status::Latest),
         Found::Refused => return Err("the release isn't signed by the project".into()),

@@ -250,7 +250,7 @@ is installed only on a click.
    `--repo`). Without `-Publish` it only fills `dist\`.
 4. If it stops after the tag was pushed, create the release by hand with the
    files in `dist\`:
-   `gh release create vX.Y.Z dist\PixelPerch-Setup.exe dist\update.json --latest --repo Rover1218/PixelPerch`.
+   `gh release create vX.Y.Z dist\PixelPerch-Setup.exe dist\update.json --latest --repo movlution/Deskmate-Rust`.
 5. A release must always have both files, under exactly these names.
 
 ## The Microsoft Store's copy

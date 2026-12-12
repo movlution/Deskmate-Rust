@@ -567,6 +567,7 @@ Type your town to see it here
 Typing
 Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.
 Undo
+Uninstall
 Unknown title
 Unpin from taskbar
 Unread badges

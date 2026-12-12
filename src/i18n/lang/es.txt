@@ -321,6 +321,7 @@ Pasted	Pegado
 Couldn't copy	No se pudo copiar
 Deleted	Eliminado
 Undo	Deshacer
+Uninstall	Desinstalar
 Removed	Quitado
 {} removed	{} quitados
 Reminder deleted	Recordatorio eliminado

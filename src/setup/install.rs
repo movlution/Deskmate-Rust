@@ -48,6 +48,25 @@ fn installed() -> Option<PathBuf> {
     (r.is_ok() && n > 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..n])))
 }
 
+/// Whether this very copy is the one in Windows' list of apps, so it may
+/// offer to remove itself. Asked once.
+pub fn is_installed_here() -> bool {
+    static HERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HERE.get_or_init(|| {
+        let exe = std::env::current_exe().ok();
+        match (exe.as_deref().and_then(Path::parent), installed()) {
+            (Some(here), Some(there)) => same_folder(here, &there),
+            _ => false,
+        }
+    })
+}
+
+/// Windows' folder names ignore case and a last backslash.
+fn same_folder(a: &Path, b: &Path) -> bool {
+    let plain = |p: &Path| p.to_string_lossy().trim_end_matches(['\\', '/']).replace('/', "\\").to_lowercase();
+    plain(a) == plain(b)
+}
+
 pub fn default_dir() -> PathBuf {
     let usual = || known(&FOLDERID_LocalAppData).unwrap_or_else(|| PathBuf::from(r"C:\")).join(r"Programs\PixelPerch");
     installed().filter(|d| d.is_absolute()).unwrap_or_else(usual)
@@ -311,6 +330,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_folder_is_the_same_whatever_its_case_or_last_backslash() {
+        assert!(same_folder(Path::new(r"C:\Users\A\AppData\Local\Programs\PixelPerch"), Path::new(r"c:\users\a\appdata\local\programs\pixelperch\")));
+        assert!(!same_folder(Path::new(r"D:\Code\target\release"), Path::new(r"D:\Apps\PixelPerch")));
     }
 
     #[test]

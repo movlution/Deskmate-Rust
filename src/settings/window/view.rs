@@ -430,12 +430,14 @@ fn draw_data(p: &mut Painter, ptr: &Pointer, r: RectF, hits: &mut Vec<(RectF, Hi
     p.text(ident, RectF { x: r.x + INSET, y: r.y + 124.0, w: r.w - 2.0 * INSET, h: 18.0 }, &st);
 }
 
-fn draw_buttons<const N: usize>(p: &mut Painter, ptr: &Pointer, mut x: f32, y: f32, all: [(&str, Hit); N], hits: &mut Vec<(RectF, Hit)>) {
+/// Buttons in a row from `x`; where the next would go.
+fn draw_buttons<const N: usize>(p: &mut Painter, ptr: &Pointer, mut x: f32, y: f32, all: [(&str, Hit); N], hits: &mut Vec<(RectF, Hit)>) -> f32 {
     for (label, hit) in all {
         let b = widgets::button(p, ptr, x, y, label);
         hits.push((b, hit));
         x += b.w + 10.0;
     }
+    x
 }
 
 /// Where things stand (if there is anything to say), and what the button is for.
@@ -460,7 +462,11 @@ fn draw_updates(p: &mut Painter, ptr: &Pointer, r: RectF, status: &Status, hits:
         None => version,
     };
     p.text(&line, RectF { x: r.x + INSET, y: r.y + 40.0, w: r.w - 2.0 * INSET, h: 18.0 }, &st);
-    draw_buttons(p, ptr, r.x + INSET, r.y + 68.0, [(label, hit), (tr("Project page"), Hit::Project)], hits);
+    let x = draw_buttons(p, ptr, r.x + INSET, r.y + 68.0, [(label, hit), (tr("Project page"), Hit::Project)], hits);
+    // Only the installed copy can remove itself; the Store's goes through Windows.
+    if crate::store::STORE || crate::setup::install::is_installed_here() {
+        draw_buttons(p, ptr, x, r.y + 68.0, [(tr("Uninstall"), Hit::Uninstall)], hits);
+    }
 }
 
 /// What a theme card says: the built-in ones in the current language,

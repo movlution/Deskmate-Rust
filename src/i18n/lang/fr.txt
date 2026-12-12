@@ -321,6 +321,7 @@ Pasted	Collé
 Couldn't copy	Copie impossible
 Deleted	Supprimé
 Undo	Annuler
+Uninstall	Désinstaller
 Removed	Retiré
 {} removed	{} retirés
 Reminder deleted	Rappel supprimé

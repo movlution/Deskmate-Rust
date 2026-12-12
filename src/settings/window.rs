@@ -99,6 +99,8 @@ enum Hit {
     Project,
     CheckUpdate,
     InstallUpdate,
+    /// Windows' list of apps for the Store's copy; our own remover otherwise.
+    Uninstall,
     Cal(CalHit),
 }
 
@@ -510,6 +512,7 @@ impl Win {
             Hit::Project => shell_open(crate::update::PAGE),
             Hit::CheckUpdate => crate::update::check_now(),
             Hit::InstallUpdate => crate::update::ask_install(),
+            Hit::Uninstall => uninstall(),
             Hit::Slider(i, track) => {
                 unsafe {
                     SetCapture(self.hwnd);
@@ -591,6 +594,19 @@ impl Win {
 fn read_config() -> Config {
     let text = std::fs::read_to_string(config::config_path()).unwrap_or_default();
     config::parse(&text).unwrap_or_default()
+}
+
+/// Opens the window that removes PixelPerch; it asks before doing anything
+/// and offers to keep the settings.
+fn uninstall() {
+    if crate::store::STORE {
+        return shell_open("ms-settings:appsfeatures");
+    }
+    let started = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(crate::setup::UNINSTALL).spawn());
+    if let Err(e) = started {
+        log::debug(&format!("starting the uninstall failed: {e}"));
+        shell_open("ms-settings:appsfeatures");
+    }
 }
 
 fn shell_open(path: &str) {

@@ -321,6 +321,7 @@ Pasted	Colado
 Couldn't copy	Não foi possível copiar
 Deleted	Excluído
 Undo	Desfazer
+Uninstall	Desinstalar
 Removed	Removido
 {} removed	{} removidos
 Reminder deleted	Lembrete excluído

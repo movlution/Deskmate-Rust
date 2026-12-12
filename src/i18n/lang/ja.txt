@@ -321,6 +321,7 @@ Pasted	貼り付けました
 Couldn't copy	コピーできませんでした
 Deleted	削除しました
 Undo	元に戻す
+Uninstall	アンインストール
 Removed	外しました
 {} removed	{} 件を外しました
 Reminder deleted	リマインダーを削除しました

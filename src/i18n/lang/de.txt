@@ -321,6 +321,7 @@ Pasted	Eingefügt
 Couldn't copy	Kopieren fehlgeschlagen
 Deleted	Gelöscht
 Undo	Rückgängig
+Uninstall	Deinstallieren
 Removed	Entfernt
 {} removed	{} entfernt
 Reminder deleted	Erinnerung gelöscht

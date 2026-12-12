@@ -321,6 +321,7 @@ Pasted	पेस्ट हुआ
 Couldn't copy	कॉपी नहीं हो सका
 Deleted	हटाया गया
 Undo	पूर्ववत करें
+Uninstall	अनइंस्टॉल करें
 Removed	हटाया गया
 {} removed	{} हटाए गए
 Reminder deleted	रिमाइंडर हटाया गया

@@ -321,6 +321,7 @@ Pasted	已粘贴
 Couldn't copy	无法复制
 Deleted	已删除
 Undo	撤销
+Uninstall	卸载
 Removed	已移除
 {} removed	已移除 {} 项
 Reminder deleted	提醒已删除

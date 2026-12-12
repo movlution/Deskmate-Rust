@@ -230,7 +230,9 @@ General**.
 
 ## Uninstall
 
-**Windows Settings, Apps, Installed apps, PixelPerch, Uninstall.** You can keep
+**Windows Settings, Apps, Installed apps, PixelPerch, Uninstall**, or
+**Uninstall** in PixelPerch's own Settings, under Data & about. Nothing goes
+before you confirm, and Windows' own taskbar comes back. You can keep
 your settings and history, or delete them too. The copy from the Store always
 takes them with it, screenshots too, so copy the ones you want to keep first.
 

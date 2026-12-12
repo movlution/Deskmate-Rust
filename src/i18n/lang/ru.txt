@@ -321,6 +321,7 @@ Pasted	Вставлено
 Couldn't copy	Не удалось скопировать
 Deleted	Удалено
 Undo	Отменить
+Uninstall	Удалить
 Removed	Убрано
 {} removed	Убрано: {}
 Reminder deleted	Напоминание удалено

@@ -202,6 +202,9 @@ There is **one exe with several jobs** (`src/setup/mod.rs`):
 
 Installing is per user: no administrator, an entry in `HKCU\...\Uninstall`, a
 Start menu shortcut, and the Run entry the app itself writes at its start.
+Settings (Data & about) has an Uninstall button that starts `--uninstall`, only
+in the copy that is the registered one (`install::is_installed_here`), so a
+build in `target\` never offers to remove itself. The Store's opens Installed apps.
 
 **Package identity** (`setup/identity.rs`). Reading notifications needs one. A
 small signed package (`package\pixelperch.msix`) with an "external location"

@@ -28,7 +28,7 @@ const OPEN_MS: u32 = 320;
 const CLOSE_MOTION_MS: u32 = 280;
 const WINDOW_INK: Color = Color { A: 230, R: 79, G: 80, B: 83 };
 const HINT_MS: u32 = 850;
-/// Decks that may play at once, on different icons or one after another.
+/// Decks that may play at once, one per icon.
 const MAX_DECKS: usize = 4;
 const CLASS: windows::core::PCWSTR = w!("DeskmateDockCard");
 
@@ -177,13 +177,14 @@ impl Host {
         if matches!(result, Resolution::Waiting) && now >= p.cutoff { Resolution::Unconfirmed } else { result }
     }
 
-    /// Deals (`opening`) or gathers the cards at `anchor`. Each icon's
-    /// decks play one after another; different icons' at the same time.
+    /// Deals (`opening`) or gathers the cards at `anchor`, at once. A deck
+    /// still playing on that icon turns round from where it is; other
+    /// icons' decks play on beside it.
     fn play_deck(&mut self, bar: usize, anchor: RectI, opening: bool) {
         let now = unsafe { GetTickCount64() };
         let decks = &mut self.card.decks;
-        let begin = decks.iter_mut().filter(|d| d.busy_on(anchor, now)).max_by_key(|d| d.until()).map_or(now, |d| d.hand_over(opening, now));
-        let free = match decks.iter().position(|d| !d.busy(now)) {
+        let slot = decks.iter().position(|d| d.busy_on(anchor, now)).or_else(|| decks.iter().position(|d| !d.busy(now)));
+        let slot = match slot {
             Some(i) => i,
             None if decks.len() < MAX_DECKS => match deck::Deck::new(&self.dev) {
                 Ok(deck) => {
@@ -199,8 +200,7 @@ impl Host {
             None => (0..decks.len()).min_by_key(|&i| decks[i].until()).unwrap_or(0),
         };
         let b = &self.bars[bar];
-        let delay = (begin - now) as u32;
-        if let Err(e) = decks[free].play(&self.dev, &self.text, &self.theme, anchor, b.monitor.rect, b.monitor.scale, b.side, opening, now, delay) {
+        if let Err(e) = decks[slot].play(&self.dev, &self.text, &self.theme, anchor, b.monitor.rect, b.monitor.scale, b.side, opening, now) {
             crate::log::debug(&format!("dock deck rendering failed: {e}"));
         }
     }
@@ -610,7 +610,7 @@ mod tests {
         let a = RectI { left: bracket.left + 92, top: bracket.bottom - 18, right: bracket.left + 124, bottom: bracket.bottom + 6 };
         let mut mini = deck::Deck::new(&dev).expect("create the miniature card deck");
         for opening in [true, false] {
-            mini.play(&dev, &TextCache::default(), &theme, a, monitor.rect, monitor.scale, Side::Bottom, opening, 0, 0).expect("show the deck");
+            mini.play(&dev, &TextCache::default(), &theme, a, monitor.rect, monitor.scale, Side::Bottom, opening, 0).expect("show the deck");
             if opening {
                 pump(105);
                 let early = crate::tools::capture::grab(owned).unwrap().px;

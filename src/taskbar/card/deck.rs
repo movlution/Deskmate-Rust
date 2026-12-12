@@ -21,20 +21,13 @@ use super::{Side, make_overlay};
 
 const W: f32 = 34.0;
 const H: f32 = 46.0;
-const DEAL_MS: u32 = 800;
-const GATHER_MS: u32 = 580;
+const DEAL_MS: u32 = 600;
+const GATHER_MS: u32 = 440;
 /// The part of a deal after which the cards rest in their fan.
 const FANNED_AT: f32 = 0.77;
-/// How long a dealt deck stays under the next one fading in over it.
-const HAND_OVER_MS: u64 = 90;
-
-/// When the next deck on the same icon begins, after one that began at
-/// `start` and ends at `until`: a dealt fan hands over to a gather as soon as
-/// it rests, as the gather starts from that very fan; anything else waits
-/// for the end, so no deck cuts another short.
-fn next_start(opening: bool, start: u64, until: u64, next_opening: bool, now: u64) -> u64 {
-    if opening && !next_opening { (start + (DEAL_MS as f32 * FANNED_AT) as u64).clamp(now, until) } else { until.max(now) }
-}
+/// Where a card is at the start of an animation that takes over: wherever
+/// the one before left it.
+const FROM_HERE: &str = "this.StartingValue";
 
 #[derive(Clone, Copy)]
 struct Pose {
@@ -149,9 +142,7 @@ pub(super) struct Deck {
     timer: usize,
     textures: Option<Textures>,
     anchor: RectI,
-    opening: bool,
-    /// When its cards start moving and when they are gone (tick ms).
-    start: u64,
+    /// When its cards are gone (tick ms).
     until: u64,
 }
 
@@ -170,7 +161,7 @@ impl Deck {
                 Ok(Card { group, front, back })
             };
             let cards = [make_card()?, make_card()?, make_card()?];
-            Ok(Self { hwnd, _target: target, root, cards, timer: 0, textures: None, anchor: RectI::default(), opening: false, start: 0, until: 0 })
+            Ok(Self { hwnd, _target: target, root, cards, timer: 0, textures: None, anchor: RectI::default(), until: 0 })
         })();
         if made.is_err() {
             unsafe {
@@ -194,20 +185,6 @@ impl Deck {
         self.busy(now) && self.anchor == anchor
     }
 
-    /// Makes way for a deck `next_opening` on the same icon; returns when
-    /// that may begin. A fan handing over goes once the next has faded in.
-    pub(super) fn hand_over(&mut self, next_opening: bool, now: u64) -> u64 {
-        let at = next_start(self.opening, self.start, self.until, next_opening, now);
-        let gone = at + HAND_OVER_MS;
-        if gone < self.until {
-            self.until = gone;
-            unsafe {
-                SetTimer(Some(self.hwnd), self.timer, (gone - now) as u32, None);
-            }
-        }
-        at
-    }
-
     pub(super) fn hide(&mut self) {
         self.until = 0;
         unsafe {
@@ -218,20 +195,17 @@ impl Deck {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn play(
-        &mut self,
-        dev: &RenderDevice,
-        text: &TextCache,
-        theme: &Theme,
-        anchor: RectI,
-        monitor: RectI,
-        dpi: f32,
-        side: Side,
-        opening: bool,
-        now: u64,
-        delay_ms: u32,
-    ) -> Result<()> {
-        self.hide();
+    pub(super) fn play(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme, anchor: RectI, monitor: RectI, dpi: f32, side: Side, opening: bool, now: u64) -> Result<()> {
+        // Still playing on this icon, the cards turn round from where they
+        // are, at once: nothing waits, and nothing jumps back to the start.
+        let carry = self.busy_on(anchor, now);
+        if carry {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), self.timer);
+            }
+        } else {
+            self.hide();
+        }
         let view = viewport(anchor, monitor, dpi);
         if view.width() < 1 || view.height() < 1 {
             return Ok(());
@@ -254,8 +228,7 @@ impl Deck {
         let c = &dev.compositor;
         let ms = if opening { DEAL_MS } else { GATHER_MS };
         let duration = TimeSpan { duration: i64::from(ms) * 10_000 };
-        // Waiting for the deck before it on this icon, the cards stay unseen.
-        let delay = TimeSpan { duration: i64::from(delay_ms) * 10_000 };
+        let here = HSTRING::from(FROM_HERE);
         let ease = c.CreateCubicBezierEasingFunction(vec2(0.22, 0.73), vec2(0.29, 1.0))?;
 
         let opacity = HSTRING::from("Opacity");
@@ -265,24 +238,31 @@ impl Deck {
 
         for (i, card) in self.cards.iter().enumerate() {
             let group = &card.group;
-            for property in [&opacity, &offset, &rotation, &scaling] {
-                group.StopAnimation(property)?;
+            if !carry {
+                for property in [&opacity, &offset, &rotation, &scaling] {
+                    group.StopAnimation(property)?;
+                }
+                group.SetOpacity(0.0)?;
             }
             group.SetSize(vec2(w, h))?;
             group.SetCenterPoint(vec3(w * 0.5, h * 0.5, 0.0))?;
-            group.SetOpacity(0.0)?;
             let flip = reveal(opening, i);
             for (visual, surface, is_front) in [(&card.front, &textures.fronts[i], true), (&card.back, &textures.back, false)] {
-                visual.StopAnimation(&opacity)?;
                 visual.SetBrush(&c.CreateSurfaceBrushWithSurface(surface)?)?;
                 visual.SetSize(vec2(w, h))?;
                 let (before, after) = if opening == is_front { (0.0, 1.0) } else { (1.0, 0.0) };
-                visual.SetOpacity(before)?;
                 let show_side = c.CreateScalarKeyFrameAnimation()?;
                 show_side.SetDuration(duration)?;
-                show_side.SetDelayTime(delay)?;
-                show_side.InsertKeyFrame(0.0, before)?;
-                show_side.InsertKeyFrame(flip - 0.003, before)?;
+                if carry {
+                    // The side showing now stays up until this card turns.
+                    show_side.InsertExpressionKeyFrame(0.0, &here)?;
+                    show_side.InsertExpressionKeyFrame(flip - 0.003, &here)?;
+                } else {
+                    visual.StopAnimation(&opacity)?;
+                    visual.SetOpacity(before)?;
+                    show_side.InsertKeyFrame(0.0, before)?;
+                    show_side.InsertKeyFrame(flip - 0.003, before)?;
+                }
                 show_side.InsertKeyFrame(flip + 0.003, after)?;
                 show_side.InsertKeyFrame(1.0, after)?;
                 visual.StartAnimation(&opacity, &show_side)?;
@@ -295,13 +275,16 @@ impl Deck {
             slide.SetDuration(duration)?;
             tilt.SetDuration(duration)?;
             scale.SetDuration(duration)?;
-            for a in [&alpha, &tilt] {
-                a.SetDelayTime(delay)?;
-            }
-            for a in [&slide, &scale] {
-                a.SetDelayTime(delay)?;
-            }
             for (t, pose) in keyframes(opening, i) {
+                if carry && t == 0.0 {
+                    for a in [&alpha, &tilt] {
+                        a.InsertExpressionKeyFrame(0.0, &here)?;
+                    }
+                    for a in [&slide, &scale] {
+                        a.InsertExpressionKeyFrame(0.0, &here)?;
+                    }
+                    continue;
+                }
                 let (dx, dy) = direction(side, pose.y * dpi, pose.x * dpi);
                 alpha.InsertKeyFrameWithEasingFunction(t, pose.opacity, &ease)?;
                 slide.InsertKeyFrameWithEasingFunction(t, vec3(cx + dx - w * 0.5, cy + dy - h * 0.5, 0.0), &ease)?;
@@ -316,11 +299,10 @@ impl Deck {
 
         unsafe {
             self.timer = self.timer.wrapping_add(1).max(1);
-            if SetTimer(Some(self.hwnd), self.timer, delay_ms + ms + 30, None) != 0 {
+            if SetTimer(Some(self.hwnd), self.timer, ms + 30, None) != 0 {
                 let _ = SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, self.timer as isize);
-                (self.anchor, self.opening) = (anchor, opening);
-                self.start = now + u64::from(delay_ms);
-                self.until = self.start + u64::from(ms) + 30;
+                self.anchor = anchor;
+                self.until = now + u64::from(ms) + 30;
                 SetWindowPos(self.hwnd, Some(HWND_TOPMOST), view.left, view.top, view.width(), view.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
             }
         }
@@ -362,19 +344,6 @@ mod tests {
         }
         assert!(reveal(true, 2) < reveal(true, 1) && reveal(true, 1) < reveal(true, 0));
         assert!(reveal(false, 0) < reveal(false, 1) && reveal(false, 1) < reveal(false, 2));
-    }
-
-    #[test]
-    fn a_gather_takes_over_a_dealt_fan_and_nothing_else_is_cut_short() {
-        let (start, until) = (1_000, 1_000 + DEAL_MS as u64 + 30);
-        let fanned = start + (DEAL_MS as f32 * FANNED_AT) as u64;
-        // Closed while dealing: the gather waits for the fan, then starts at once.
-        assert_eq!(next_start(true, start, until, false, 1_100), fanned);
-        assert_eq!(next_start(true, start, until, false, fanned + 50), fanned + 50);
-        // Opened again: the next deal waits for this one to end.
-        assert_eq!(next_start(true, start, until, true, 1_100), until);
-        assert_eq!(next_start(false, start, until, true, 1_100), until);
-        assert_eq!(next_start(false, start, until, false, until + 5), until + 5);
     }
 
     #[test]

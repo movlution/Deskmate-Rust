@@ -36,8 +36,8 @@ fn darker(c: Rgba) -> Rgba {
 }
 
 pub(super) const TIMER: usize = 17;
-/// The steps of a casino focus: the fan has come to rest, then the ace is
-/// nearly on the window.
+/// The steps of a casino focus: the ace drawn out of the opening fan, then
+/// its flight and the window growing out of it.
 pub(super) const TIMER_THROW: usize = 21;
 const WAIT_MS: u64 = 2_000;
 const LAUNCH_MS: u64 = 5_000;
@@ -106,6 +106,9 @@ struct Flight {
     growth: Option<(grow::Growth, u64, Option<u64>)>,
 }
 
+/// When the ace is drawn out of the fan and thrown, while the fan still
+/// opens: the dealer's quick hand, and the window soon after.
+const THROW_AT_MS: u64 = 300;
 /// How often a thrown ace's show is moved on.
 const FLIGHT_TICK_MS: u32 = 15;
 /// How long a restored window asks for the card's place to grow out of.
@@ -273,7 +276,7 @@ impl Host {
     }
 
     /// Throws the ace of each app still starting on dock `hwnd`, once its
-    /// fan rests, to where its window is likely to come, to wait there face
+    /// fan opens, to where its window is likely to come, to wait there face
     /// up: the window then grows out of it when it comes, however long the
     /// app takes.
     fn land_for_launches(&mut self, hwnd: HWND, now: u64) {
@@ -285,7 +288,7 @@ impl Host {
             .card
             .pending
             .iter()
-            .filter(|p| p.bar == hwnd && p.action == Action::Launch && !p.landed && now >= p.started + deck::FANNED_MS as u64)
+            .filter(|p| p.bar == hwnd && p.action == Action::Launch && !p.landed && now >= p.started + THROW_AT_MS)
             .map(|p| (p.key.clone(), p.anchor))
             .collect();
         for (key, anchor) in due {
@@ -504,7 +507,7 @@ impl Host {
     fn deal_for(&mut self, h: isize) -> bool {
         let Some((bar, anchor, key)) = self.icon_of(h) else { return false };
         let hwnd = self.bars[bar].hwnd;
-        if unsafe { SetTimer(Some(hwnd), TIMER_THROW, deck::FANNED_MS as u32, None) } == 0 {
+        if unsafe { SetTimer(Some(hwnd), TIMER_THROW, THROW_AT_MS as u32, None) } == 0 {
             return false;
         }
         self.card.pending.retain(|p| p.key != key);
@@ -513,7 +516,7 @@ impl Host {
         true
     }
 
-    /// The next step of a casino focus: throw the ace once the fan rests,
+    /// The next step of a casino focus: throw the ace out of the opening fan,
     /// turn it face up when it lands, then let the window grow out of it:
     /// a minimised one by Windows' own animation from the card's place, any
     /// other as its picture, until the window itself comes where it ends.
@@ -528,7 +531,7 @@ impl Host {
         let bar = self.bar_index(hwnd);
         let pace = super::pace();
         let Some(f) = &mut t.flight else {
-            // The fan rests: throw.
+            // Out of the opening fan: throw.
             let thrown = bar.and_then(|bar| target_of(t.h).filter(|frame| self.play_casino(*frame, t.anchor, &t.key, bar, true, casino::Part::Throw)));
             match thrown {
                 Some(frame) if unsafe { SetTimer(Some(hwnd), TIMER_THROW, FLIGHT_TICK_MS, None) } != 0 => {

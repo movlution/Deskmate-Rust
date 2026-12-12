@@ -20,12 +20,13 @@ minimised: `casino` (the default), `glide`, or `off`.
 
 **Casino** (`taskbar/card/casino.rs`). An ace is thrown from the icon onto
 the window's middle on a curve, spinning, lands face down and turns face up
-with a little pop: the dealer's reveal. On the window it is three times its size in DIPs (less on a small window), drawn at that size so its corners and pip are sharp, and stays face up for 240 ms. It becomes a thin gold frame that
+with a little pop: the dealer's reveal. On the window it is three times its size in DIPs (less on a small window), drawn at that size so its corners and pip are sharp, and at once widens and fades as the window grows out of it (lands at 220 ms, face up at 320 ms, the window in front by about 560 ms after the throw). It becomes a thin gold frame that
 springs out to the window's edges, its corners glint one after another, and
-it is gone by 900 ms. If the app was started, the ace comes off the dealt fan
+it is gone by about 900 ms. If the app was started, the ace comes off the dealt fan
 and the other cards go home. A window that is already there (focus, or
 restore from minimised) waits for the show: the cards are dealt at the
-click, the ace is thrown once the fan rests, onto where the window will be,
+click, the ace is drawn out of the fan while it still opens (300 ms) and
+thrown onto where the window will be,
 where it lands face down and turns face up (`casino::Part::Throw`, then
 `Reveal`). Then it widens and fades and the window grows out of it, inside
 the gold frame, on the frame's spring (`casino::grown`):
@@ -42,12 +43,12 @@ in front meanwhile means the user moved on: the show ends and its window
 stays where it is. For a starting app, a window that comes while its ace is
 still on the way waits until the ace has turned, and any other show takes a
 waiting ace away. A new click drops a waiting throw. A starting app's window can't
-be held back, so its ace goes first: once the fan rests it is thrown to
+be held back, so its ace goes first: it is drawn out of the opening fan and thrown to
 where the app's window last was (or the middle of the screen), turns face
 up and waits there (`casino::Part::Land`), and when the window comes,
 however long the app took, it widens and fades into it from there while
 the frame springs out to where the window really is (`Part::Grow`). A
-window that is already up before the fan rests gets the whole show at once. On close or minimise a gold line folds the
+window that is already up before the ace is thrown gets the whole show at once. On close or minimise a gold line folds the
 window into the card, which turns face down and is drawn into the icon,
 faster and faster, spinning back. The icon swallows it (`motion::Kind::Gulp`)
 and gold coins spring out, spinning, and fall back under gravity. The ace's

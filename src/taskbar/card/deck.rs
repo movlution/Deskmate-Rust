@@ -33,8 +33,6 @@ const DEAL_MS: u32 = 720;
 const GATHER_MS: u32 = 440;
 /// The part of a deal after which the cards rest in their fan.
 const FANNED_AT: f32 = 0.80;
-/// When a dealt fan has come to rest.
-pub(super) const FANNED_MS: f32 = DEAL_MS as f32 * FANNED_AT;
 /// Half turns a card makes on its way into the fan, as a dealer's flourish:
 /// odd, so it lands face up. A gather turns each card once.
 const DEAL_TURNS: usize = 3;

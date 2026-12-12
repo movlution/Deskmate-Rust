@@ -42,13 +42,13 @@ const SHOW_TALL: f32 = 0.55;
 const SHOW_WIDE: f32 = 0.4;
 
 /// The open (ms): thrown, turned face up, then the frame.
-pub(super) const FLY_MS: f32 = 260.0;
-const REVEAL_MS: f32 = 380.0;
+pub(super) const FLY_MS: f32 = 220.0;
+const REVEAL_MS: f32 = FLY_MS + 100.0;
 /// When the turned ace starts to widen and fade into its window, which
 /// grows out of it, with the gold frame round it.
-pub(super) const GROW_AT: f32 = 470.0;
+pub(super) const GROW_AT: f32 = REVEAL_MS;
 /// How long the window takes to grow out of the card.
-pub(super) const GROW_MS: f32 = 260.0;
+pub(super) const GROW_MS: f32 = 240.0;
 const OPEN_MS: f32 = GROW_AT + 560.0;
 /// The close: folded into the card, turned, drawn home by `HOME_MS`.
 const FOLD_MS: f32 = 160.0;

@@ -18,6 +18,8 @@ pub enum Kind {
     Badge,
     /// Just pinned: pops up from small, with a gleam over it.
     Pin,
+    /// Its window was drawn back into it: it swells, gives, and lights up.
+    Gulp,
 }
 
 impl Kind {
@@ -27,6 +29,7 @@ impl Kind {
             Kind::Wiggle => 640,
             Kind::Badge => 520,
             Kind::Pin => 460,
+            Kind::Gulp => 440,
         }
     }
 }
@@ -92,6 +95,7 @@ pub fn pose(kind: Kind, elapsed: u64) -> Option<Pose> {
             ..rest
         },
         Kind::Pin => Pose { scale: along(&[(0.0, 0.6), (0.45, 1.18), (0.75, 0.97), (1.0, 1.0)], t), gleam: along(&[(0.0, 0.0), (0.3, 1.0), (1.0, 0.0)], t), ..rest },
+        Kind::Gulp => Pose { scale: along(&[(0.0, 1.0), (0.14, 1.2), (0.36, 0.86), (0.62, 1.06), (1.0, 1.0)], t), gleam: along(&[(0.0, 0.0), (0.12, 0.7), (1.0, 0.0)], t), ..rest },
     })
 }
 
@@ -142,11 +146,19 @@ mod tests {
 
     #[test]
     fn every_motion_ends_where_the_icon_rests() {
-        for kind in [Kind::Bounce, Kind::Wiggle, Kind::Badge, Kind::Pin] {
+        for kind in [Kind::Bounce, Kind::Wiggle, Kind::Badge, Kind::Pin, Kind::Gulp] {
             let last = pose(kind, kind.length_ms() - 1).unwrap();
             assert!((last.scale - 1.0).abs() < 0.02 && last.turn.abs() < 0.5 && last.badge_lift.abs() < 0.2 && last.gleam < 0.05, "{kind:?}: {last:?}");
             assert_eq!(pose(kind, kind.length_ms()), None);
         }
+    }
+
+    #[test]
+    fn an_icon_swallowing_its_window_swells_gives_and_lights_up() {
+        assert_eq!(pose(Kind::Gulp, 0), Some(Pose::REST));
+        let (low, high) = extremes(Kind::Gulp, |p| p.scale);
+        assert!(low < 0.9 && high > 1.15, "{low} {high}");
+        assert!(extremes(Kind::Gulp, |p| p.gleam).1 > 0.6);
     }
 
     #[test]

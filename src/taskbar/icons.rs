@@ -4,12 +4,19 @@ use std::collections::HashMap;
 
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
-use crate::render::{device::RenderDevice, image::shell_icon};
+use crate::config::Rgba;
+use crate::platform::shell::icons::icon_pixels;
+use crate::render::{
+    device::RenderDevice,
+    image::{accent_from_pixels, upload_pbgra},
+};
 
 /// Icons by app (group key) and size; a failed lookup is remembered too.
 #[derive(Default)]
 pub struct IconCache {
     map: HashMap<(String, i32), Option<ID2D1Bitmap1>>,
+    /// Each app's colour, from its icon; `None` for grey ones.
+    accents: HashMap<String, Option<Rgba>>,
 }
 
 impl IconCache {
@@ -18,14 +25,24 @@ impl IconCache {
         if let Some(v) = self.map.get(&(key.to_string(), px)) {
             return v.clone();
         }
-        let bmp = sources.iter().filter(|s| !s.is_empty()).find_map(|s| shell_icon(dev, s, px).ok());
+        let found = sources.iter().filter(|s| !s.is_empty()).find_map(|s| icon_pixels(s, px).ok());
+        let bmp = found.as_ref().and_then(|(w, h, buf)| upload_pbgra(dev, *w, *h, buf).ok());
+        if let Some((_, _, buf)) = &found {
+            self.accents.entry(key.to_string()).or_insert_with(|| accent_from_pixels(buf));
+        }
         self.map.insert((key.to_string(), px), bmp.clone());
         bmp
+    }
+
+    /// The colour of `key`'s icon, once it has been drawn.
+    pub fn accent(&self, key: &str) -> Option<Rgba> {
+        self.accents.get(key).copied().flatten()
     }
 
     /// Forgets every icon (the device or the pins changed).
     pub fn clear(&mut self) {
         self.map.clear();
+        self.accents.clear();
     }
 }
 

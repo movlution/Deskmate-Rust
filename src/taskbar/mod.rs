@@ -889,10 +889,15 @@ impl Host {
     /// Moves Start (`None`) or app `key` on dock `i`, when Windows animates
     /// and the dock is out.
     pub(super) fn move_icon(&mut self, i: usize, who: Option<String>, kind: motion::Kind) {
+        self.move_icon_later(i, who, kind, 0);
+    }
+
+    /// As `move_icon`, starting `delay` ms from now; the icon rests until then.
+    pub(super) fn move_icon_later(&mut self, i: usize, who: Option<String>, kind: motion::Kind, delay: u64) {
         if !self.motion || self.bars[i].hiding.place() != Place::Out {
             return;
         }
-        self.bars[i].start_motion(who, kind, unsafe { windows::Win32::System::SystemInformation::GetTickCount64() });
+        self.bars[i].start_motion(who, kind, unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } + delay);
         unsafe {
             SetTimer(Some(self.bars[i].hwnd), TIMER_MOTION, motion::FRAME_MS, None);
         }

@@ -14,31 +14,42 @@ Right-click an app in Recent, All apps or search, or use the keyboard context-me
 
 ## Window card feedback
 
-Four charcoal corner marks trace the confirmed window. They settle into its
-corners on open (320 ms) and draw inward toward the dock on close (280 ms).
-The center stays completely clear; no accent-colored fill, glow, or bright
-rim covers the window. The outline is click-through and survives the dock
-tucking away. Windows still owns focus and close-to-tray behavior.
-The dock acknowledges the request at the app icon first, by its press and
-the deck; no outline waits on the icon, as one that stayed until the app
-answered looked stuck. It then animates the window outline only after it
-observes the native result. A timeout is
-unconfirmed, not a successful close, so the native running marker stays
-truthful. With Windows animation effects disabled, the dock uses static cues.
+When Windows confirms that a window opened or came back, a panel of light in
+the app's own colour (taken from its icon, lightened; the accent colour for
+grey icons) flies out of the dock icon onto the window
+(`taskbar/card/glide.rs`). It moves on a damped spring that lands in about
+135 ms, with Windows' own opening, overshoots a little, and settles; in the
+middle it is lifted off the dock, so it reads as thrown. As it lands a shine
+crosses the glass once and a ripple leaves the edge, then the light fades.
+The whole open takes 900 ms.
 
-The icon also gets its own three-card deck, based on the separate
-`DockWindowMotion` effect in Deskmate .NET. On launch or restore, the cards
-rise as a face-down stack, then spin out like a dealer's flourish: each
-card turns over three times in a small arc, the middle one first, and lands
-face up in a fan with a slight pop.
-After a confirmed close or minimize, the cards turn face down in reverse order
-and return to the icon. The fronts show ace ranks and suits, not app logos.
-The deck is independent of the window outline, works on all four dock edges,
-and respects the Windows animation setting. Nothing waits: a deal takes
-720 ms and a gather 440 ms, both start at the click or answer, and different
-icons play at once (up to four decks). A new animation on an icon whose deck
-is still playing turns the cards round from where they are, without jumping
-back. A click on another app never drops an earlier app's answer.
+When a window is confirmed closed or minimised, the light starts on the
+window and is drawn back into the icon in 320 ms, faster and faster, narrower
+in the middle and denser as it goes. The icon swallows it: it swells, gives
+and lights up (`motion::Kind::Gulp`), and a fan of sparks leaves it.
+
+Why this shape: the eye follows one object from its source to where it goes,
+so the window seems to come from the icon; a spring that overshoots feels
+physical where a curve feels mechanical; a shine and a ripple mark the
+moment it is done; open and close differ, so each is read at once; and the
+end of the close is the strongest beat, as the end is what people remember.
+
+Everything is compositor key frames on a click-through overlay, timed by the
+dock's speed; nothing runs per frame. The dock acknowledges the click at the
+icon first, by its press; no outline waits on the icon. A timeout is
+unconfirmed, not a successful close, so the native running marker stays
+truthful. With Windows animation effects off, the dock uses static cues.
+
+While an app is starting, which can take seconds, the icon also deals its
+three-card deck, based on the separate `DockWindowMotion` effect in Deskmate
+.NET: the cards rise as a face-down stack, then spin out like a dealer's
+flourish, each turning over three times in a small arc, the middle one
+first, and land face up in a fan with a slight pop. A close or minimise
+whose window can't be measured gathers the cards back instead of the light.
+The fronts show ace ranks and suits, not app logos. The deck works on all
+four dock edges, a deal takes 720 ms and a gather 440 ms, and different
+icons play at once (up to four decks). A click on another app never drops
+an earlier app's answer.
 
 ## Full width
 

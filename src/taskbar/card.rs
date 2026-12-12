@@ -16,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Interface, Result, w};
 
 mod deck;
+mod glide;
 
 use super::{Host, bar::BarHit, geometry::Side, tasks::Group, winwatch};
 use crate::{config::Rgba, layout::RectI, render::device::RenderDevice};
@@ -43,6 +44,8 @@ pub(super) enum Action {
 #[derive(Default)]
 pub(super) struct Feedback {
     outline: Option<Outline>,
+    /// The light that flies between an icon and its window.
+    glide: Option<glide::Glide>,
     decks: Vec<deck::Deck>,
     /// Clicks still waiting for Windows' answer, at most one per app.
     pending: Vec<Request>,
@@ -97,7 +100,9 @@ impl Host {
                     _ => WAIT_MS,
                 },
         };
-        if self.motion && matches!(action, Action::Launch | Action::Focus(_)) {
+        // While an app starts, which can take seconds, the cards show the
+        // click was taken; a window that is already there needs none.
+        if self.motion && action == Action::Launch {
             self.play_deck(bar, anchor, true);
         }
         // No outline on the icon while waiting: the press and the deck show
@@ -120,6 +125,9 @@ impl Host {
         }
         if let Some(outline) = &self.card.outline {
             outline.hide();
+        }
+        if let Some(glide) = &self.card.glide {
+            glide.hide();
         }
         for deck in &mut self.card.decks {
             deck.hide();
@@ -147,11 +155,11 @@ impl Host {
         }
         let Some(bar) = self.bar_index(hwnd) else { return };
         for (p, result) in answered {
-            if self.motion && matches!(result, Resolution::Confirmed(_, false)) {
+            if self.motion && matches!(result, Resolution::Confirmed(None, false)) {
                 self.play_deck(bar, p.anchor, false);
             }
             match result {
-                Resolution::Confirmed(Some(frame), opening) if self.motion => self.play_card(frame, p.anchor, bar, opening, Cue::Window),
+                Resolution::Confirmed(Some(frame), opening) if self.motion => self.play_glide(frame, &p, bar, opening),
                 Resolution::Confirmed(_, opening) => self.play_card(p.anchor, p.anchor, bar, opening, Cue::Confirmed),
                 Resolution::Unconfirmed => self.play_card(p.anchor, p.anchor, bar, false, Cue::Unconfirmed),
                 Resolution::Waiting => {}
@@ -203,6 +211,38 @@ impl Host {
         if let Err(e) = decks[slot].play(&self.dev, &self.text, &self.theme, anchor, b.monitor.rect, b.monitor.scale, deck::card_size(self.cfg.height_set()), b.side, opening, now)
         {
             crate::log::debug(&format!("dock deck rendering failed: {e}"));
+        }
+    }
+
+    /// The light out of the icon onto `frame` (`opening`), or back into it,
+    /// in the app's own colour; the icon swallows it at the end.
+    fn play_glide(&mut self, frame: RectI, p: &Request, bar: usize, opening: bool) {
+        let b = &self.bars[bar];
+        if b.hiding.place() != super::hide::Place::Out {
+            return;
+        }
+        if self.card.glide.is_none() {
+            match glide::Glide::new(&self.dev) {
+                Ok(g) => self.card.glide = Some(g),
+                Err(e) => {
+                    crate::log::debug(&format!("dock glide creation failed: {e}"));
+                    return self.play_card(frame, p.anchor, bar, opening, Cue::Window);
+                }
+            }
+        }
+        let centre = ((frame.left + frame.right) / 2, (frame.top + frame.bottom) / 2);
+        let screen = self.bars.iter().map(|bar| bar.monitor.rect).find(|r| r.contains(centre.0, centre.1)).unwrap_or(b.monitor.rect);
+        let dock = b.monitor.rect;
+        let screens = RectI { left: screen.left.min(dock.left), top: screen.top.min(dock.top), right: screen.right.max(dock.right), bottom: screen.bottom.max(dock.bottom) };
+        let accent = self.icons.accent(&p.key).unwrap_or(self.theme.accent);
+        let (scale, side, pace) = (b.monitor.scale, b.side, super::pace());
+        let played = self.card.glide.as_mut().map(|g| g.play(&self.dev, frame, p.anchor, screens, scale, side, accent, opening, pace));
+        if let Some(Err(e)) = played {
+            crate::log::debug(&format!("dock glide failed: {e}"));
+            return;
+        }
+        if !opening {
+            self.move_icon_later(bar, Some(p.key.clone()), super::motion::Kind::Gulp, (glide::SUCK_MS * pace) as u64);
         }
     }
 
@@ -546,6 +586,80 @@ fn shift_toward(frame: RectI, anchor: RectI, dpi: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "draws a non-activating card over its own test-only surface"]
+    fn live_glide_flies_out_and_is_drawn_back() {
+        use crate::config::{Backdrop, Theme};
+        use crate::taskbar::flyout::{Flyout, FlyoutKind};
+        use crate::ui::painter::TextCache;
+        use std::time::{Duration, Instant};
+
+        let _queue = crate::ui_thread().unwrap();
+        let dev = RenderDevice::new().unwrap();
+        let monitor = crate::monitors::cursor_monitor().unwrap();
+        let x = (monitor.rect.left + monitor.rect.right) / 2;
+        let y = (monitor.rect.top + monitor.rect.bottom) / 2;
+        let anchor = RectI { left: x, top: y, right: x + 32, bottom: y + 24 };
+        let theme = Theme { backdrop: Backdrop::Solid, tint: Rgba(22, 25, 31, 255), ..Theme::default() };
+        let background = Flyout::open(&dev, &theme, FlyoutKind::QuickSettings, anchor, &monitor, Side::Bottom, (620.0, 420.0)).unwrap();
+        background.draw(&dev, &TextCache::default(), &theme, |_| {}).unwrap();
+        unsafe {
+            SetWindowPos(background.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE).unwrap();
+        }
+        let mut raw = RECT::default();
+        unsafe {
+            GetWindowRect(background.hwnd, &mut raw).unwrap();
+        }
+        // Only our own fixture is ever read back.
+        let owned = RectI { left: raw.left + 22, top: raw.top + 22, right: raw.right - 22, bottom: raw.bottom - 22 };
+        let frame = RectI { left: owned.left + 120, top: owned.top + 40, right: owned.right - 120, bottom: owned.bottom - 150 };
+        let cx = (owned.left + owned.right) / 2;
+        let cell = RectI { left: cx - 20, top: owned.bottom - 70, right: cx + 20, bottom: owned.bottom - 30 };
+        let pump = |ms: u64| {
+            let end = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < end {
+                unsafe {
+                    let mut msg = MSG::default();
+                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&msg);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        pump(500);
+        let before = crate::tools::capture::grab(owned).unwrap().px;
+        let shots = std::env::var("NP_SHOTS").ok();
+        let mut glide = glide::Glide::new(&dev).expect("create the glide window");
+        for (opening, times) in [(true, [60u64, 60, 60, 120, 200]), (false, [100, 100, 100, 120, 200])] {
+            glide.play(&dev, frame, cell, monitor.rect, monitor.scale, Side::Bottom, Rgba(31, 184, 90, 255), opening, 1.0).expect("play the glide");
+            let mut changed_most = 0;
+            let mut at = 0;
+            for (n, wait) in times.into_iter().enumerate() {
+                pump(wait);
+                at += wait;
+                assert_ne!(winwatch::foreground(), Some(glide_hwnd(&glide)), "glide must not take focus");
+                let shot = crate::tools::capture::grab(owned).unwrap().px;
+                let changed = before.chunks_exact(4).zip(shot.chunks_exact(4)).filter(|(a, b)| a[..3] != b[..3]).count();
+                println!("opening={opening} at {at} ms: changed {changed}");
+                changed_most = changed_most.max(changed);
+                if let Some(dir) = &shots {
+                    let name = format!("{dir}/glide-{}-{n}-{}x{}.raw", if opening { "open" } else { "close" }, owned.width(), owned.height());
+                    let mut px = shot.clone();
+                    px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                    std::fs::write(name, px).unwrap();
+                }
+            }
+            assert!(changed_most > 2000, "the glide drew too little: {changed_most}");
+            pump(500);
+            assert!(!unsafe { IsWindowVisible(HWND(glide_hwnd(&glide) as *mut _)).as_bool() }, "glide must hide after playing");
+        }
+    }
+
+    fn glide_hwnd(g: &glide::Glide) -> isize {
+        g.hwnd().0 as isize
+    }
 
     #[test]
     #[ignore = "draws a non-activating card over its own test-only surface"]

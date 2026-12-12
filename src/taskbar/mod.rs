@@ -151,7 +151,13 @@ fn mode_of(t: &TaskbarCfg) -> Option<Mode> {
 
 /// Whether a config change needs the bars re-created (rather than redrawn).
 fn same_bars(a: &TaskbarCfg, b: &TaskbarCfg) -> bool {
-    a.monitors == b.monitors && a.shape == b.shape && a.edge == b.edge && a.height_dip() == b.height_dip() && a.gap_dip() == b.gap_dip() && a.icon_scale() == b.icon_scale()
+    a.monitors == b.monitors
+        && a.shape == b.shape
+        && a.edge == b.edge
+        && a.height_dip() == b.height_dip()
+        && a.dock_zoom() == b.dock_zoom()
+        && a.gap_dip() == b.gap_dip()
+        && a.icon_scale() == b.icon_scale()
 }
 
 /// Work queued while the host was busy.
@@ -855,7 +861,7 @@ impl Host {
             return;
         }
         let next = match at {
-            Some(px) if self.cfg.zoom && self.motion => lens::Lens { at: px as f32 / b.monitor.scale, on: true, ..b.lens },
+            Some(px) if self.cfg.zoom && self.motion => lens::Lens { at: px as f32 / b.scale(), on: true, ..b.lens },
             _ => lens::Lens { on: false, ..b.lens },
         };
         if next == b.lens {

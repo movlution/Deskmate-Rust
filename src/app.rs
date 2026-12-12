@@ -108,6 +108,12 @@ const LIVE_ART: f32 = 22.0;
 const LIVE_BARS_W: f32 = 19.5;
 const LIVE_BARS_H: f32 = 14.0;
 const LIVE_PAD: f32 = 7.0;
+
+/// The closed island's picture and equaliser heights (DIP): as usual, or
+/// smaller on a lower island, so both keep room above and below.
+fn live_sizes(h: f32) -> (f32, f32) {
+    (LIVE_ART.min(h - 6.0), LIVE_BARS_H.min(h - 10.0))
+}
 const WM_INPUT: u32 = 0x00FF;
 const WM_POWERBROADCAST: u32 = 0x0218;
 /// Cursor poll while the island is visible: hover dwell and monitor follow.
@@ -622,7 +628,8 @@ impl App {
                 }
                 SizeClass::Collapsed if live.is_some() => {
                     if let Some(l) = &live {
-                        let r = RectF { x: full.x + LIVE_PAD, y: (full.h - LIVE_ART) / 2.0, w: LIVE_ART, h: LIVE_ART };
+                        let art = live_sizes(full.h).0;
+                        let r = RectF { x: full.x + LIVE_PAD, y: (full.h - art) / 2.0, w: art, h: art };
                         match &l.art {
                             Some(bmp) => p.image(bmp, r, 7.0),
                             None => p.icon('\u{E8D6}', r, 13.0, l.color),
@@ -675,7 +682,8 @@ impl App {
                 let (w, h) = island_size_dip(&self.cfg.current.island, SizeClass::Collapsed);
                 let s = self.monitor.scale;
                 let sh = crate::layout::shoulder_snapped_dip(&self.cfg.current.island, SizeClass::Collapsed, s);
-                Some(((w - sh - LIVE_PAD - 4.0 - LIVE_BARS_W) * s, (h - LIVE_BARS_H) / 2.0 * s, LIVE_BARS_H * s, s, l.color))
+                let bars = live_sizes(h).1;
+                Some(((w - sh - LIVE_PAD - 4.0 - LIVE_BARS_W) * s, (h - bars) / 2.0 * s, bars * s, s, l.color))
             }
             _ => None,
         };
@@ -1267,6 +1275,12 @@ mod tests {
         for size in SizeClass::ALL {
             assert_eq!(can_select_tab(size), size == SizeClass::Expanded, "{size:?}");
         }
+    }
+
+    #[test]
+    fn the_closed_picture_and_bars_shrink_with_a_low_island() {
+        assert_eq!(live_sizes(34.0), (LIVE_ART, LIVE_BARS_H));
+        assert_eq!(live_sizes(18.0), (12.0, 8.0));
     }
 
     #[test]

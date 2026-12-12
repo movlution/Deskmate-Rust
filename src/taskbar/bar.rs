@@ -230,6 +230,9 @@ pub struct Bar {
     gap: f32,
     /// The edge a notch dock hangs from; `None` for an island.
     hang: Option<Edge>,
+    /// Below the least thickness its contents need, the whole dock is drawn
+    /// that thick and made this much smaller (1 otherwise).
+    zoom: f32,
 }
 
 fn register_class() {
@@ -331,11 +334,13 @@ fn region_in(dock: RectI, window: RectI) -> RectI {
 impl Bar {
     /// A dock on `side` of `mon`. It shows on its first draw.
     pub fn new(dev: &RenderDevice, mon: &MonitorInfo, cfg: &TaskbarCfg, side: Side) -> Result<Bar> {
-        let (thick, gap) = (cfg.height_dip(), cfg.gap_dip());
+        let zoom = cfg.dock_zoom();
+        // The gap stays as set, however small the dock is drawn.
+        let (thick, gap) = (cfg.height_dip(), cfg.gap_dip() / zoom);
         let notch = cfg.shape == BarShape::Notch;
         let hang = notch.then(|| edge_of(side));
-        let area = geometry::reserve_rect(mon.rect, mon.scale, thick + rest_swell(), gap, side);
-        let first = geometry::dock_rect(area, mon.scale, thick, gap, thick, side);
+        let area = geometry::reserve_rect(mon.rect, mon.scale * zoom, thick + rest_swell(), gap, side);
+        let first = geometry::dock_rect(area, mon.scale * zoom, thick, gap, thick, side);
         let hwnd = create_window(first)?;
         let visual = match IslandVisual::new(dev, hwnd) {
             Ok(v) => v,
@@ -374,16 +379,23 @@ impl Bar {
             icons: icon_scale(cfg.icon_scale(), thick),
             gap,
             hang,
+            zoom,
         };
         bar.place(dev)?;
         drop::accept(hwnd);
         Ok(bar)
     }
 
+    /// Pixels per DIP of the dock's contents: its screen's scale, made
+    /// smaller for a dock thinner than its contents need.
+    pub fn scale(&self) -> f32 {
+        self.monitor.scale * self.zoom
+    }
+
     /// Takes the dock's strip on its monitor's edge (again after a monitor
     /// change) and puts a drawn dock back in the middle of it.
     pub fn place(&mut self, dev: &RenderDevice) -> Result<()> {
-        let s = self.monitor.scale;
+        let s = self.scale();
         self.area = geometry::reserve_rect(self.monitor.rect, s, self.thick + rest_swell(), self.gap, self.side);
         // One surface big enough for any size the dock can take.
         let more = (Lens::full(0.0).swell() * s).ceil();
@@ -400,20 +412,20 @@ impl Bar {
 
     /// Where a dock with contents `len` long goes, swollen by `swell` (DIP).
     fn dock_for(&self, len: f32, swell: f32) -> RectI {
-        geometry::dock_rect(self.area, self.monitor.scale, self.thick + swell, self.gap, self.dock_len(len), self.side)
+        geometry::dock_rect(self.area, self.scale(), self.thick + swell, self.gap, self.dock_len(len), self.side)
     }
 
     fn radius_px(&self) -> f32 {
-        DOCK_RADIUS * self.monitor.scale
+        DOCK_RADIUS * self.scale()
     }
 
     /// The notch's shoulder width at each end (DIP); 0 for an island.
     fn shoulder(&self) -> f32 {
-        if self.hang.is_some() { whole_px_dip(SHOULDER, self.monitor.scale) } else { 0.0 }
+        if self.hang.is_some() { whole_px_dip(SHOULDER, self.scale()) } else { 0.0 }
     }
 
     fn shoulder_px(&self) -> f32 {
-        (self.shoulder() * self.monitor.scale).round()
+        (self.shoulder() * self.scale()).round()
     }
 
     /// The dock's length (DIP) for contents `len` long: plus the shoulders.
@@ -522,7 +534,7 @@ impl Bar {
 
     /// From its place to just past its edge (px).
     fn way_out(&self) -> Vector2 {
-        let t = ((self.thick + self.gap) * self.monitor.scale).ceil();
+        let t = ((self.thick + self.gap) * self.scale()).ceil();
         match self.side {
             Side::Left => Vector2 { x: -t, y: 0.0 },
             Side::Right => Vector2 { x: t, y: 0.0 },
@@ -637,7 +649,7 @@ impl Bar {
     /// Puts the dock and its parts where the scene and the lens want them.
     fn lay_out(&mut self) {
         let Some(scene) = &self.scene else { return };
-        let s = self.monitor.scale;
+        let s = self.scale();
         let vertical = self.side.is_vertical();
         let span = if vertical { self.area.height() } else { self.area.width() } as f32 / s - 2.0 * self.shoulder();
         let contents = Contents {
@@ -698,7 +710,7 @@ impl Bar {
     /// Paints the last scene again, where everything already is.
     pub fn repaint(&self, dev: &RenderDevice, text: &TextCache, theme: &Theme) {
         let (Some(scene), Some(dock)) = (&self.scene, self.dock) else { return };
-        let s = self.monitor.scale;
+        let s = self.scale();
         let at = offset_in(dock, self.rect);
         let (dx, dy) = self.body_start();
         let body = RectF { x: at.x / s + dx, y: at.y / s + dy, w: dock.width() as f32 / s - 2.0 * dx, h: dock.height() as f32 / s - 2.0 * dy };
@@ -711,7 +723,7 @@ impl Bar {
 
     /// Lights up the part under the pointer at once (or fades the light out).
     pub fn show_hover(&mut self, part: Option<BarHit>, theme: &Theme) {
-        let s = self.monitor.scale;
+        let s = self.scale();
         let cell = part.and_then(|hv| self.hits.iter().find(|(_, h)| *h == hv)).map(|(r, hit)| {
             let r = hover_for(&self.parts, *r, *hit, self.side, self.thick, self.icons, &self.lens);
             RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s }
@@ -733,19 +745,19 @@ impl Bar {
     pub fn quick_on_screen(&self) -> Option<RectI> {
         let cells: Vec<RectF> = [self.parts.wifi, self.parts.sound, self.parts.battery].into_iter().flatten().collect();
         let joined = union_rects(&cells)?;
-        Some(cell_on_screen(self.laid, joined, self.monitor.scale))
+        Some(cell_on_screen(self.laid, joined, self.scale()))
     }
 
     /// What is under a client point (physical px).
     pub fn hit(&self, x_px: i32, y_px: i32) -> Option<BarHit> {
-        let s = self.monitor.scale;
+        let s = self.scale();
         hit_at(&self.hits, x_px as f32 / s, y_px as f32 / s)
     }
 
     /// Where a part is on screen (physical px).
     pub fn part_on_screen(&self, part: BarHit) -> Option<RectI> {
         let (r, _) = self.hits.iter().find(|(_, h)| *h == part)?;
-        Some(cell_on_screen(self.laid, *r, self.monitor.scale))
+        Some(cell_on_screen(self.laid, *r, self.scale()))
     }
 
     /// How many apps have a button; the rest are under "more".

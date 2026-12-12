@@ -3,7 +3,9 @@
 
 use std::ops::Range;
 
-use crate::config::{Rgba, BarApps, BatteryOpens, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, Dodge, FollowMode, Idle, OpenOn, PANELS, Shape, SortBy, with_panel};
+use crate::config::{
+    Rgba, BarApps, BatteryOpens, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, DOCK_MAX, DOCK_MIN, Dodge, FollowMode, Idle, OpenOn, PANELS, Shape, SortBy, with_panel,
+};
 use crate::i18n::Lang;
 use crate::layout::{OPEN_WIDTH_MIN, SLIM_H_MAX, SLIM_H_MIN};
 use crate::panels::PanelId;
@@ -206,8 +208,8 @@ pub fn pages() -> Vec<Page> {
                         get: |c| if c.island.shape == Shape::Hanging { "hanging" } else { "floating" },
                     },
                 ),
-                row(k!("Closed width"), "", slider("island", "collapsed_w", 140.0, 320.0, 2.0, "", |c| c.island.collapsed_w)).apart(),
-                row(k!("Closed height"), "", slider("island", "collapsed_h", 26.0, 44.0, 1.0, "", |c| c.island.collapsed_h)),
+                row(k!("Closed width"), "", slider("island", "collapsed_w", 100.0, 320.0, 2.0, "", |c| c.island.collapsed_w)).apart(),
+                row(k!("Closed height"), "", slider("island", "collapsed_h", 18.0, 44.0, 1.0, "", |c| c.island.collapsed_h)),
                 row(k!("Open width"), "", slider("island", "expanded_w", OPEN_WIDTH_MIN, 800.0, 10.0, "", |c| c.island.expanded_w)),
                 row(k!("Open height"), "", slider("island", "expanded_h", 200.0, 400.0, 10.0, "", |c| c.island.expanded_h)),
                 row(k!("Closed corners"), "", slider("island", "radius_collapsed", 4.0, 22.0, 1.0, "", |c| c.island.radius_collapsed)).apart(),
@@ -379,7 +381,7 @@ pub fn pages() -> Vec<Page> {
                         },
                     },
                 ),
-                row(k!("Size"), k!("How thick the dock is"), slider("taskbar", "height", 32.0, 72.0, 2.0, "", |c| c.taskbar.height_dip())),
+                row(k!("Size"), k!("How thick the dock is"), slider("taskbar", "height", DOCK_MIN, DOCK_MAX, 2.0, "", |c| c.taskbar.height_set())),
                 row(k!("Icon size"), k!("How large the app icons are"), slider("taskbar", "icons", 100.0, 150.0, 10.0, "%", |c| c.taskbar.icons.clamp(100.0, 150.0))),
                 row(k!("Gap from edge"), k!("Space between an island dock and the screen edge"), slider("taskbar", "gap", 0.0, 24.0, 1.0, "", |c| c.taskbar.gap.clamp(0.0, 24.0))),
             ],

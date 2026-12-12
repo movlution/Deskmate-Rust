@@ -130,7 +130,7 @@ impl OpenFlyout {
 impl Host {
     /// One button per app, for a bar at `scale`.
     pub(super) fn task_cells(&mut self, i: usize) -> Vec<TaskCell> {
-        let scale = self.bars[i].monitor.scale;
+        let scale = self.bars[i].scale();
         let px = native_icon_px(ICON, scale);
         let large_px = LARGE_PX.max(native_icon_px(ICON * 2.0, scale));
         let active = self.tasks.active();

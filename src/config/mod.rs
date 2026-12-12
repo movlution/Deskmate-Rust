@@ -302,6 +302,12 @@ impl BarSpeed {
     }
 }
 
+/// The dock's thickness (DIP): the least and most it may be, and the least
+/// its contents need; thinner than that, all of it is drawn smaller.
+pub const DOCK_MIN: f32 = 24.0;
+pub const DOCK_MAX: f32 = 72.0;
+const DOCK_FULL: f32 = 32.0;
+
 impl TaskbarCfg {
     /// Whether maximised windows stop beside the dock: it stays, and isn't
     /// floated over them.
@@ -313,8 +319,20 @@ impl TaskbarCfg {
         if self.autohide { self.hide } else { BarHide::Off }
     }
 
+    /// How thick the dock's contents are laid out (DIP): never thinner than
+    /// they need; `dock_zoom` makes a thinner dock from that.
     pub fn height_dip(&self) -> f32 {
-        self.height.clamp(32.0, 72.0)
+        self.height.clamp(DOCK_FULL, DOCK_MAX)
+    }
+
+    /// The thickness asked for, within what the dock allows (DIP).
+    pub fn height_set(&self) -> f32 {
+        self.height.clamp(DOCK_MIN, DOCK_MAX)
+    }
+
+    /// How much smaller than its contents' least size the dock is drawn.
+    pub fn dock_zoom(&self) -> f32 {
+        (self.height_set() / DOCK_FULL).min(1.0)
     }
 
     /// How much larger than usual the app icons are drawn (1..=1.5).
@@ -669,6 +687,15 @@ speed = \"quick\"
         );
         assert!(BarSpeed::Calm.pace() > BarSpeed::Normal.pace() && BarSpeed::Normal.pace() > BarSpeed::Quick.pace());
         assert_eq!(BarSpeed::Normal.pace(), 1.0);
+    }
+
+    #[test]
+    fn a_dock_thinner_than_its_contents_is_drawn_smaller() {
+        let dock = |height| TaskbarCfg { height, ..TaskbarCfg::default() };
+        assert_eq!((dock(48.0).height_dip(), dock(48.0).dock_zoom()), (48.0, 1.0));
+        assert_eq!((dock(24.0).height_dip(), dock(24.0).dock_zoom()), (32.0, 0.75));
+        assert_eq!((dock(10.0).height_set(), dock(10.0).dock_zoom()), (24.0, 0.75));
+        assert_eq!(dock(28.0).height_dip() * dock(28.0).dock_zoom(), 28.0);
     }
 
     #[test]

@@ -71,7 +71,7 @@ impl Host {
     fn drag_to(&mut self, i: usize, x: i32, y: i32) {
         let Some(key) = self.press.as_ref().map(|p| p.key.clone()) else { return };
         let vertical = self.side.is_vertical();
-        let pos = if vertical { y } else { x } as f32 / self.bars[i].monitor.scale;
+        let pos = if vertical { y } else { x } as f32 / self.bars[i].scale();
         let groups = self.bar_groups(i);
         let Some(to) = slot_at(&self.bars[i].parts.tasks, pos, vertical) else { return };
         let Some(from) = groups.iter().position(|g| g.key == key) else { return };

@@ -45,6 +45,7 @@ impl Host {
         let mon = self.bars[i].monitor.clone();
         self.catalog.on_open(&self.tx, mon.scale);
         let mut menu = StartMenu::new(start::height_for(mon.rect.height() as f32 / mon.scale, !self.side.is_vertical()));
+        menu.casino = self.bars[i].style.casino;
         match Flyout::open(&self.dev, &self.theme, kind, anchor, &mon, self.side, menu.size()) {
             Ok(f) => {
                 let cat = &mut self.catalog;

@@ -140,3 +140,11 @@ for several windows and a glowing gold one for the app in front. While
 anything moves the icons are drawn in the click-through window over the dock
 (`bar/pop.rs`), so dealt and leaving cards can go past its glass. With
 animations off only the still parts show: chips, coins and gold.
+
+The Start menu follows the same key (`StartMenu::casino`, `start/draw.rs`):
+its recent apps are playing cards held in a loose hand, each with a suit in
+two corners; the selected card stands straight, lifted and edged in gold.
+Letters, lines, the focus and the selected row's chip are gold
+(`gold::on_glass`, deeper on light glass), and power is a gold coin that
+brightens while its choices show. All of it is still drawing, so it looks
+the same with animations off. The colours live in `taskbar/gold.rs`.

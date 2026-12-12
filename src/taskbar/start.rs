@@ -12,6 +12,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_UP};
 
 use crate::platform::shell::icons::native_icon_px;
+use super::gold;
 use super::power::{self, Power};
 use crate::config::{Rgba, Theme, data_dir};
 use crate::events::{AppEvent, EventSender};
@@ -120,9 +121,7 @@ fn fade(c: Rgba, a: u8) -> Rgba {
 
 /// A nearly solid fill for what lies over the list.
 fn solid(theme: &Theme) -> Rgba {
-    let t = theme.text;
-    let light_text = 0.299 * f32::from(t.0) + 0.587 * f32::from(t.1) + 0.114 * f32::from(t.2) > 128.0;
-    if light_text { Rgba(0x2C, 0x2C, 0x30, 0xF4) } else { Rgba(0xF6, 0xF6, 0xF8, 0xF4) }
+    if gold::light_text(theme) { Rgba(0x2C, 0x2C, 0x30, 0xF4) } else { Rgba(0xF6, 0xF6, 0xF8, 0xF4) }
 }
 
 /// The part of `r` inside `to`.
@@ -320,6 +319,9 @@ impl Laid {
 /// The open menu.
 pub struct StartMenu {
     pub field: Field,
+    /// Drawn as the casino: recent apps as cards, gold marks, a coin for
+    /// power. It follows the dock's `icon_style`.
+    pub casino: bool,
     height: f32,
     /// The files for what is typed (or was, until new ones come).
     files: Vec<String>,
@@ -340,6 +342,7 @@ impl StartMenu {
     pub fn new(height: f32) -> StartMenu {
         StartMenu {
             field: Field::default(),
+            casino: false,
             height,
             files: Vec::new(),
             asked: 0,
@@ -934,6 +937,19 @@ mod tests {
         let mut m = StartMenu::new(h);
         m.power = Some((power::choices(true), Some(1)));
         shot::take("start-power", WIDTH as u32, h as u32, |p| {
+            with_icons(p, &mut cat);
+            m.draw(p, &mut cat);
+        });
+        let mut m = StartMenu::new(h);
+        m.casino = true;
+        m.sel = Some(1);
+        shot::take("start-casino", WIDTH as u32, h as u32, |p| {
+            with_icons(p, &mut cat);
+            m.draw(p, &mut cat);
+        });
+        m.sel = Some(7);
+        m.power = Some((power::choices(true), Some(1)));
+        shot::take("start-casino-power", WIDTH as u32, h as u32, |p| {
             with_icons(p, &mut cat);
             m.draw(p, &mut cat);
         });

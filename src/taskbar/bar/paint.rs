@@ -63,13 +63,7 @@ const CARD_RISE: f32 = 4.0;
 /// A card's white edge round a lifted icon (DIP), and the shadow under it.
 const CARD_EDGE: f32 = 1.5;
 const CARD_SHADOW: Rgba = Rgba(0, 0, 0, 0x50);
-/// A card's back, as the casino's deck has it.
-const CARD_BACK: Rgba = Rgba(0x35, 0x4A, 0x63, 0xFF);
-const CARD_GOLD: Rgba = Rgba(0xC9, 0xAA, 0x60, 0xFF);
-/// Gold for the casino's coins, chips and attention.
-const GOLD: Rgba = Rgba(0xE3, 0xB3, 0x41, 0xFF);
-const GOLD_LIGHT: Rgba = Rgba(0xFB, 0xE3, 0x9A, 0xFF);
-const COIN_TEXT: Rgba = Rgba(0x5A, 0x3D, 0x00, 0xFF);
+use crate::taskbar::gold::{CARD_BACK, CARD_GOLD, COIN_TEXT, GOLD, GOLD_LIGHT};
 /// A running app's chip (DIP across), and the colours they come in.
 const CHIP: f32 = 5.5;
 const CHIPS: [Rgba; 5] = [Rgba(0xD6, 0x45, 0x45, 0xFF), Rgba(0x2F, 0x7D, 0xE1, 0xFF), Rgba(0x1C, 0x9C, 0x5A, 0xFF), Rgba(0x8B, 0x5C, 0xF6, 0xFF), Rgba(0xE0, 0x7B, 0x1A, 0xFF)];

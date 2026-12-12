@@ -25,6 +25,7 @@ mod start_host;
 mod start_key;
 mod status;
 mod card;
+mod gold;
 pub mod cal_flyout;
 pub mod clock;
 mod drag;

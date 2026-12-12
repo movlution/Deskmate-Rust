@@ -675,4 +675,15 @@ What plays when an app's window opens or closes	应用窗口打开或关闭时�
 Casino	赌场
 Glide	滑翔
 Zoom size	放大大小
+Hover look	悬停样式
+Cards lift and fan out, or icons only grow	纸牌抬起并展开，或图标仅放大
+Cards	纸牌
+Zoom	缩放
+Icon style	图标样式
+Cards, coins and gold, or the plain look	纸牌、硬币和金色，或简洁样式
+Plain	简洁
+Running marks	运行标记
+What shows under an app that runs	运行中的应用下方显示什么
+Chips	筹码
+Lines	线条
 How large an icon grows under the pointer	指针下的图标放大多少

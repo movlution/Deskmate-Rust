@@ -195,6 +195,36 @@ pub fn seen(tasks: &[TaskCell]) -> Vec<Seen> {
     tasks.iter().map(|t| Seen { key: t.key.clone(), badge: motion::badge_count(t.badge.as_deref()), flashing: t.flashing }).collect()
 }
 
+/// What of the casino the dock shows (see `IconStyle`, `HoverLook`,
+/// `RunningMarks`).
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Style {
+    /// Cards turned on a click, coins, gold, cards dealt and taken out.
+    pub casino: bool,
+    /// Icons under the pointer lifted and fanned out like cards.
+    pub cards: bool,
+    /// Chips under running apps.
+    pub chips: bool,
+}
+
+impl Style {
+    pub fn of(cfg: &TaskbarCfg) -> Style {
+        use crate::config::{HoverLook, IconStyle, RunningMarks};
+        Style { casino: cfg.icon_style == IconStyle::Casino, cards: cfg.hover == HoverLook::Cards, chips: cfg.marks == RunningMarks::Chips }
+    }
+}
+
+/// An unpinned app's card on its way out: where its button was (screen
+/// px), its picture, and since when.
+struct Ghost {
+    at: RectI,
+    icon: Option<ID2D1Bitmap1>,
+    since: u64,
+}
+
+/// Room beside the dock for cards dealt in and taken out (DIP).
+const MOTION_ROOM: f32 = 64.0;
+
 pub struct Bar {
     pub hwnd: HWND,
     pub monitor: MonitorInfo,
@@ -248,6 +278,9 @@ pub struct Bar {
     full: bool,
     /// Icons in motion: Start (`None`) or an app, how, and since when (tick ms).
     motions: Vec<(Option<String>, Kind, u64)>,
+    /// Unpinned apps' cards leaving.
+    ghosts: Vec<Ghost>,
+    pub style: Style,
 }
 
 fn register_class() {
@@ -397,6 +430,8 @@ impl Bar {
             full: cfg.shape == BarShape::Full,
             motions: Vec::new(),
             pop: None,
+            ghosts: Vec::new(),
+            style: Style::of(cfg),
         };
         bar.place(dev)?;
         drop::accept(hwnd);
@@ -757,9 +792,17 @@ impl Bar {
                 Some((cell, motion::pose(*kind, now.saturating_sub(*at))?))
             })
             .collect();
-        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, poses, lifted: lifted.is_some() };
+        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, poses, lifted: lifted.is_some(), style: self.style };
         if let (Some(pop), Some(at)) = (&self.pop, lifted) {
-            let res = draw_on(pop.surface(), &dev.dwrite, text, theme, s, |p| p.moved(at.x / s, at.y / s, |p| paint_lifted(p, &self.parts, scene, &look)));
+            let origin = pop.rect();
+            let res = draw_on(pop.surface(), &dev.dwrite, text, theme, s, |p| {
+                p.moved(at.x / s, at.y / s, |p| paint_lifted(p, &self.parts, scene, &look));
+                for g in &self.ghosts {
+                    let Some(pose) = motion::pose(Kind::Leave, now.saturating_sub(g.since)) else { continue };
+                    let cell = RectF { x: (g.at.left - origin.left) as f32 / s, y: (g.at.top - origin.top) as f32 / s, w: g.at.width() as f32 / s, h: g.at.height() as f32 / s };
+                    paint::leaving(p, cell, g.icon.as_ref(), &pose, &look);
+                }
+            });
             if let Err(e) = res {
                 log::debug(&format!("taskbar icons draw failed: {e}"));
             }
@@ -770,11 +813,12 @@ impl Bar {
         }
     }
 
-    /// While the icons grow under the pointer, shows the window they are
-    /// drawn in above the dock, with room for as far as they grow; where
+    /// While the icons grow under the pointer or move, shows the window they
+    /// are drawn in above the dock, with room for as far as they go; where
     /// the dock's window is in it (px). `None`: they are drawn in the dock.
     fn lift(&mut self, dev: &RenderDevice) -> Option<Vector2> {
-        let out = self.hiding.place() == Place::Out && !self.tucking && !self.lens.at_rest();
+        let busy = !self.lens.at_rest() || !self.motions.is_empty() || !self.ghosts.is_empty();
+        let out = self.hiding.place() == Place::Out && !self.tucking && busy;
         if !out {
             if let Some(pop) = &mut self.pop {
                 pop.hide();
@@ -790,7 +834,7 @@ impl Bar {
                 }
             }
         }
-        let room = ((ICON * self.lens.growth + BADGE_H) * self.scale()).ceil() as i32;
+        let room = ((ICON * self.lens.growth + BADGE_H + MOTION_ROOM) * self.scale()).ceil() as i32;
         let rect = pop::pop_rect(self.rect, self.side, room, room, self.monitor.rect);
         let pop = self.pop.as_mut()?;
         if let Err(e) = pop.show(dev, rect) {
@@ -810,11 +854,24 @@ impl Bar {
     /// Drops the motions that are over; whether any still runs.
     pub fn moving(&mut self, now: u64) -> bool {
         self.motions.retain(|(_, kind, at)| motion::pose(*kind, now.saturating_sub(*at)).is_some());
-        !self.motions.is_empty()
+        self.ghosts.retain(|g| motion::pose(Kind::Leave, now.saturating_sub(g.since)).is_some());
+        !self.motions.is_empty() || !self.ghosts.is_empty()
     }
 
     pub fn stop_motions(&mut self) {
         self.motions.clear();
+        self.ghosts.clear();
+    }
+
+    /// App `key`'s card leaves its button, which is about to go; whether it
+    /// has one here.
+    pub fn leave(&mut self, key: &str, now: u64) -> bool {
+        let Some(scene) = &self.scene else { return false };
+        let Some(g) = scene.tasks.iter().position(|t| t.key == key) else { return false };
+        let Some(cell) = self.parts.tasks.get(g) else { return false };
+        let at = cell_on_screen(self.laid, *cell, self.scale());
+        self.ghosts.push(Ghost { at, icon: scene.tasks[g].icon.clone(), since: now });
+        true
     }
 
     /// What it shows of each app, to tell what changes next.
@@ -1120,6 +1177,31 @@ mod tests {
     }
 
     #[test]
+    fn chips_lie_between_the_icon_and_the_screen_edge_inside_their_button() {
+        for thick in [24.0, 32.0, 48.0, 72.0] {
+            for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+                let across = thick + rest_swell();
+                let cell = if side.is_vertical() { RectF { x: 0.0, y: 100.0, w: across, h: BUTTON_W } } else { RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: across } };
+                let one = paint::chip_spots(cell, side, false);
+                let three = paint::chip_spots(cell, side, true);
+                assert_eq!((one.len(), three.len()), (1, 3));
+                assert_eq!(three[1], one[0], "the middle chip of a stack is where a lone one is");
+                let icon = centred(cell, ICON);
+                for (x, y) in three {
+                    assert!(x - 3.0 >= cell.x && x + 3.0 <= cell.x + cell.w && y - 3.0 >= cell.y && y + 3.0 <= cell.y + cell.h, "{thick} {side:?}");
+                    let beyond = match side {
+                        Side::Bottom => y > icon.y + icon.h / 2.0,
+                        Side::Top => y < icon.y + icon.h / 2.0,
+                        Side::Left => x < icon.x + icon.w / 2.0,
+                        Side::Right => x > icon.x + icon.w / 2.0,
+                    };
+                    assert!(beyond, "{thick} {side:?}: on the edge's side of the icon");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_battery_sits_in_the_middle_of_its_highlight() {
         for thick in [32.0, 36.0, 48.0, 72.0] {
             let swollen = thick + Lens::full(0.0).swell();
@@ -1271,7 +1353,7 @@ mod tests {
             desktop: false,
             desktop_line: true,
         };
-        let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, poses: Vec::new(), lifted: false };
+        let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, poses: Vec::new(), lifted: false, style: Style::default() };
         let px = shot::drawn(&shot::device(), (parts.len.ceil() as u32, thick.ceil() as u32), 1.0, (0, 0), Rgba(0x1C, 0x1C, 0x1E, 0xFF), |p| {
             paint(p, &parts, RectF { x: 0.0, y: 0.0, w: parts.len, h: thick }, &scene, &look);
         });
@@ -1288,7 +1370,7 @@ mod tests {
             let pix = shot::drawn(&dev, (64, 64), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
                 let icon = Some(shot::app_icon(p, 64, ' ', Rgba(220, 50, 30, 255)));
                 let cell_data = TaskCell { key: String::new(), icon, badge: None, running: false, grouped: false, active: false, flashing: false };
-                let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, poses: Vec::new(), lifted: false };
+                let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, poses: Vec::new(), lifted: false, style: Style::default() };
                 task(p, cell, &cell_data, theme.text, &look);
             });
             let row = &pix[(32 * 64 * 4)..(33 * 64 * 4)];
@@ -1304,15 +1386,15 @@ mod tests {
 
     /// The dock with made-up apps, at the bottom of `h` DIP.
     fn picture(name: &str, h: f32, lens: impl Fn(f32) -> Lens) {
-        picture_moving(name, h, 0.0, lens, |_| Vec::new());
+        picture_moving(name, h, 0.0, lens, |_| Vec::new(), Style::default());
     }
 
     /// The same with icons in motion.
     /// A dock `full` long, or as long as its contents for 0.
-    fn picture_moving(name: &str, h: f32, full: f32, lens: impl Fn(f32) -> Lens, poses: impl Fn(&DockParts) -> Vec<(RectF, Pose)>) {
+    fn picture_moving(name: &str, h: f32, full: f32, lens: impl Fn(f32) -> Lens, poses: impl Fn(&DockParts) -> Vec<(RectF, Pose)>, style: Style) {
         use crate::ui::painter::shot;
         let app = |p: &mut Painter, glyph, c, (running, active): (bool, bool), badge: Option<&str>| TaskCell {
-            key: String::new(),
+            key: format!("{glyph}"),
             icon: Some(shot::app_icon(p, 40, glyph, c)),
             badge: badge.map(Into::into),
             running,
@@ -1327,7 +1409,7 @@ mod tests {
         let parts = layout_dock(thick, 1200.0, false, contents, BUTTON_W).stretched(w, false).moved(0.0, h - thick);
         shot::clear(name, w as u32, h as u32, |p| {
             let tasks = vec![
-                app(p, '\u{E8B7}', Rgba(0xEA, 0xB3, 0x08, 0xFF), (true, false), None),
+                TaskCell { flashing: style.casino, ..app(p, '\u{E8B7}', Rgba(0xEA, 0xB3, 0x08, 0xFF), (true, false), None) },
                 app(p, '\u{E774}', Rgba(0x3B, 0x82, 0xF6, 0xFF), (true, true), None),
                 app(p, '\u{E715}', Rgba(0x0E, 0xA5, 0xA5, 0xFF), (true, false), Some("3")),
                 app(p, '\u{E8D6}', Rgba(0xF9, 0x73, 0x55, 0xFF), (true, false), None),
@@ -1352,7 +1434,7 @@ mod tests {
                 desktop: true,
                 desktop_line: true,
             };
-            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, poses: poses(&parts), lifted: false };
+            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, poses: poses(&parts), lifted: false, style };
             paint(p, &parts, RectF { x: 0.0, y: h - thick, w, h: thick }, &scene, &look);
         });
     }
@@ -1366,7 +1448,7 @@ mod tests {
     #[test]
     #[ignore = "a picture of a full-width dock"]
     fn picture_dock_full_width() {
-        picture_moving("dock-full", THICK, 1600.0, |_| Lens::default(), |_| Vec::new());
+        picture_moving("dock-full", THICK, 1600.0, |_| Lens::default(), |_| Vec::new(), Style::default());
     }
 
     /// The icons under the pointer grown to 180 %, standing out of the dock.
@@ -1394,6 +1476,31 @@ mod tests {
                     (parts.tasks[4], pose(Kind::Pin, 140).unwrap()),
                 ]
             },
+            Style::default(),
+        );
+    }
+
+    /// The casino's dock: cards lifted and fanned under the pointer, chips,
+    /// a glint of gold, a coin falling, a card turning and one dealt in.
+    #[test]
+    #[ignore = "a picture of the casino's dock"]
+    fn picture_dock_casino() {
+        use motion::{Kind, pose};
+        let style = Style { casino: true, cards: true, chips: true };
+        picture_moving(
+            "dock-casino",
+            THICK + 70.0,
+            0.0,
+            |w| Lens { growth: 0.6, ..Lens::full(w * 0.33) },
+            |parts| {
+                vec![
+                    (parts.tasks[0], pose(Kind::Glint, 300).unwrap()),
+                    (parts.tasks[2], pose(Kind::Badge, 150).unwrap()),
+                    (parts.tasks[5], pose(Kind::Flip, 190).unwrap()),
+                    (parts.tasks[7], pose(Kind::Deal, 260).unwrap()),
+                ]
+            },
+            style,
         );
     }
 

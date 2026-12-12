@@ -1,7 +1,8 @@
 //! Little motions of the dock's icons: a click bounces one, an app asking
 //! for attention wiggles, a new badge drops onto it like a coin, and a
-//! freshly pinned app pops in with a gleam. Each is a short run of redraws,
-//! none with Windows' animation effects off.
+//! freshly pinned app pops in with a gleam. The casino's icons turn like
+//! cards instead, catch a glint of gold, and are dealt in and taken out.
+//! Each is a short run of redraws, none with Windows' animation effects off.
 
 use std::f32::consts::TAU;
 
@@ -20,6 +21,14 @@ pub enum Kind {
     Pin,
     /// Its window was drawn back into it: it swells, gives, and lights up.
     Gulp,
+    /// Clicked, in the casino: turns over like a card and back.
+    Flip,
+    /// Asking for attention, in the casino: a glint of gold runs over it twice.
+    Glint,
+    /// Just pinned, in the casino: dealt in face down from above, turned up.
+    Deal,
+    /// Just unpinned, in the casino: turned face down and taken away.
+    Leave,
 }
 
 impl Kind {
@@ -30,6 +39,10 @@ impl Kind {
             Kind::Badge => 520,
             Kind::Pin => 460,
             Kind::Gulp => 440,
+            Kind::Flip => 460,
+            Kind::Glint => 1300,
+            Kind::Deal => 720,
+            Kind::Leave => 640,
         }
     }
 }
@@ -45,10 +58,32 @@ pub struct Pose {
     pub badge_scale: f32,
     /// A white gleam over the icon's square (0..1).
     pub gleam: f32,
+    /// Turned about its upright middle line (degrees): from 90 to 270 its
+    /// back shows, a card's.
+    pub flip: f32,
+    /// Where a glint running over it is (0..1), if one is.
+    pub sweep: Option<f32>,
+    /// How far a falling badge has spun (0..1).
+    pub badge_spin: f32,
+    /// This far into the screen and along the dock from its place (DIP).
+    pub lift: f32,
+    pub shift: f32,
+    /// How much of it shows (0..1).
+    pub fade: f32,
 }
 
 impl Pose {
-    pub const REST: Pose = Pose { scale: 1.0, turn: 0.0, badge_lift: 0.0, badge_scale: 1.0, gleam: 0.0 };
+    pub const REST: Pose = Pose { scale: 1.0, turn: 0.0, badge_lift: 0.0, badge_scale: 1.0, gleam: 0.0, flip: 0.0, sweep: None, badge_spin: 1.0, lift: 0.0, shift: 0.0, fade: 1.0 };
+
+    /// Whether its back shows.
+    pub fn face_down(&self) -> bool {
+        self.flip.to_radians().cos() < 0.0
+    }
+
+    /// How wide it is drawn, turned (`flip`): never quite nothing.
+    pub fn width(&self) -> f32 {
+        self.flip.to_radians().cos().abs().max(0.02)
+    }
 
     /// Two motions at once.
     pub fn with(self, o: Pose) -> Pose {
@@ -58,6 +93,12 @@ impl Pose {
             badge_lift: self.badge_lift + o.badge_lift,
             badge_scale: self.badge_scale * o.badge_scale,
             gleam: self.gleam.max(o.gleam),
+            flip: self.flip + o.flip,
+            sweep: self.sweep.or(o.sweep),
+            badge_spin: self.badge_spin.min(o.badge_spin),
+            lift: self.lift + o.lift,
+            shift: self.shift + o.shift,
+            fade: self.fade * o.fade,
         }
     }
 }
@@ -90,12 +131,40 @@ pub fn pose(kind: Kind, elapsed: u64) -> Option<Pose> {
             // Falls from above, lands at 45%, hops once and lands again.
             badge_lift: along(&[(0.0, 16.0), (0.45, 0.0), (0.66, 4.0), (0.86, 0.0), (1.0, 0.0)], t),
             badge_scale: along(&[(0.0, 1.35), (0.45, 1.0), (0.55, 0.85), (0.7, 1.05), (1.0, 1.0)], t),
+            // A coin spins as it falls (used by the casino).
+            badge_spin: along(&[(0.0, 0.0), (0.45, 1.0), (1.0, 1.0)], t),
             // The icon gives a little where the badge lands.
             scale: along(&[(0.0, 1.0), (0.42, 1.0), (0.52, 0.93), (0.7, 1.0), (1.0, 1.0)], t),
             ..rest
         },
         Kind::Pin => Pose { scale: along(&[(0.0, 0.6), (0.45, 1.18), (0.75, 0.97), (1.0, 1.0)], t), gleam: along(&[(0.0, 0.0), (0.3, 1.0), (1.0, 0.0)], t), ..rest },
         Kind::Gulp => Pose { scale: along(&[(0.0, 1.0), (0.14, 1.2), (0.36, 0.86), (0.62, 1.06), (1.0, 1.0)], t), gleam: along(&[(0.0, 0.0), (0.12, 0.7), (1.0, 0.0)], t), ..rest },
+        Kind::Flip => Pose {
+            // Gives under the finger, turns face down, rests a moment, turns up.
+            flip: along(&[(0.0, 0.0), (0.12, 0.0), (0.45, 180.0), (0.6, 180.0), (1.0, 360.0)], t),
+            scale: along(&[(0.0, 1.0), (0.12, 0.88), (0.45, 1.08), (1.0, 1.0)], t),
+            ..rest
+        },
+        Kind::Glint => {
+            let pass = |a: f32, b: f32| ((a..b).contains(&t)).then(|| (t - a) / (b - a));
+            Pose { sweep: pass(0.05, 0.5).or_else(|| pass(0.55, 1.0)), ..rest }
+        }
+        Kind::Deal => Pose {
+            // Thrown in from above and the side, spinning, face down; turned up once landed.
+            lift: along(&[(0.0, 46.0), (0.6, 0.0), (1.0, 0.0)], t),
+            shift: along(&[(0.0, 30.0), (0.6, 0.0), (1.0, 0.0)], t),
+            turn: along(&[(0.0, -200.0), (0.6, 0.0), (1.0, 0.0)], t),
+            flip: along(&[(0.0, 180.0), (0.62, 180.0), (0.95, 360.0), (1.0, 360.0)], t),
+            scale: along(&[(0.0, 1.3), (0.6, 1.0), (0.75, 1.08), (1.0, 1.0)], t),
+            ..rest
+        },
+        Kind::Leave => Pose {
+            flip: along(&[(0.0, 0.0), (0.35, 180.0), (1.0, 180.0)], t),
+            lift: along(&[(0.0, 0.0), (0.35, 0.0), (1.0, 56.0)], t),
+            turn: along(&[(0.0, 0.0), (0.35, 0.0), (1.0, 28.0)], t),
+            fade: along(&[(0.0, 1.0), (0.55, 1.0), (1.0, 0.0)], t),
+            ..rest
+        },
     })
 }
 
@@ -146,9 +215,11 @@ mod tests {
 
     #[test]
     fn every_motion_ends_where_the_icon_rests() {
-        for kind in [Kind::Bounce, Kind::Wiggle, Kind::Badge, Kind::Pin, Kind::Gulp] {
+        for kind in [Kind::Bounce, Kind::Wiggle, Kind::Badge, Kind::Pin, Kind::Gulp, Kind::Flip, Kind::Glint, Kind::Deal] {
             let last = pose(kind, kind.length_ms() - 1).unwrap();
-            assert!((last.scale - 1.0).abs() < 0.02 && last.turn.abs() < 0.5 && last.badge_lift.abs() < 0.2 && last.gleam < 0.05, "{kind:?}: {last:?}");
+            let rest = (last.scale - 1.0).abs() < 0.02 && last.turn.abs() < 0.5 && last.badge_lift.abs() < 0.2 && last.gleam < 0.05;
+            let upright = !last.face_down() && last.width() > 0.99 && last.lift.abs() < 0.2 && last.shift.abs() < 0.2;
+            assert!(rest && upright && last.fade == 1.0 && (last.badge_spin - 1.0).abs() < 1e-3, "{kind:?}: {last:?}");
             assert_eq!(pose(kind, kind.length_ms()), None);
         }
     }
@@ -168,6 +239,25 @@ mod tests {
         assert_eq!(pose(Kind::Badge, 0).unwrap().badge_lift, 16.0);
         let (_, gleam) = extremes(Kind::Pin, |p| p.gleam);
         assert!(gleam > 0.95);
+    }
+
+    #[test]
+    fn a_clicked_card_turns_face_down_and_up_again() {
+        let faces: Vec<bool> = (0..460).step_by(10).map(|ms| pose(Kind::Flip, ms).unwrap().face_down()).collect();
+        let downs = faces.windows(2).filter(|w| !w[0] && w[1]).count();
+        assert_eq!(downs, 1, "turns down once");
+        assert!(!faces[0] && !faces[faces.len() - 1]);
+    }
+
+    #[test]
+    fn a_glint_runs_over_twice_and_a_dealt_card_lands_face_up() {
+        let starts = (0..1300).filter_map(|ms| pose(Kind::Glint, ms)).map(|p| p.sweep).collect::<Vec<_>>();
+        let passes = starts.windows(2).filter(|w| w[0].is_none() && w[1].is_some()).count() + usize::from(starts[0].is_some());
+        assert_eq!(passes, 2);
+        let first = pose(Kind::Deal, 0).unwrap();
+        assert!(first.face_down() && first.lift > 40.0 && first.shift > 20.0);
+        let gone = pose(Kind::Leave, 639).unwrap();
+        assert!(gone.face_down() && gone.lift > 50.0 && gone.fade < 0.05);
     }
 
     #[test]

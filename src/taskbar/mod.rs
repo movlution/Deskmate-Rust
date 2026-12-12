@@ -432,6 +432,7 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
         PACE.with(|p| p.set(h.cfg.speed.pace()));
         h.bars.iter_mut().for_each(|b| {
             b.visual.set_pace(h.cfg.speed.pace());
+            b.style = bar::Style::of(&h.cfg);
             if !h.cfg.zoom {
                 b.lens = lens::Lens::default();
             }
@@ -730,6 +731,7 @@ impl Host {
         let news = motion::news(&self.bars[i].seen(), &bar::seen(&scene.tasks));
         self.bars[i].draw(&self.dev, &self.text, &self.theme, scene);
         for (key, kind) in news {
+            let kind = if kind == motion::Kind::Wiggle && self.bars[i].style.casino { motion::Kind::Glint } else { kind };
             self.move_icon(i, Some(key), kind);
         }
         if self.tray_bar() == Some(i) {
@@ -909,7 +911,9 @@ impl Host {
             },
             _ => return,
         };
-        self.move_icon(i, who, motion::Kind::Bounce);
+        // In the casino an app's icon turns over like a card; Start still bounces.
+        let kind = if who.is_some() && self.bars[i].style.casino { motion::Kind::Flip } else { motion::Kind::Bounce };
+        self.move_icon(i, who, kind);
     }
 
     fn on_motion_timer(&mut self, i: usize) {

@@ -675,4 +675,15 @@ What plays when an app's window opens or closes	Ce qui se joue quand la fenêtre
 Casino	Casino
 Glide	Glisser
 Zoom size	Taille du zoom
+Hover look	Aspect au survol
+Cards lift and fan out, or icons only grow	Les cartes se soulèvent en éventail, ou les icônes grandissent
+Cards	Cartes
+Zoom	Zoom
+Icon style	Style des icônes
+Cards, coins and gold, or the plain look	Cartes, pièces et or, ou l'aspect simple
+Plain	Simple
+Running marks	Marques d'exécution
+What shows under an app that runs	Ce qui s'affiche sous une app en cours
+Chips	Jetons
+Lines	Traits
 How large an icon grows under the pointer	Jusqu'où une icône grandit sous le pointeur

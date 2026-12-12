@@ -675,4 +675,15 @@ What plays when an app's window opens or closes	앱 창이 열리거나 닫힐 �
 Casino	카지노
 Glide	글라이드
 Zoom size	확대 크기
+Hover look	호버 모양
+Cards lift and fan out, or icons only grow	카드가 들려 펼쳐지거나 아이콘만 커집니다
+Cards	카드
+Zoom	확대
+Icon style	아이콘 스타일
+Cards, coins and gold, or the plain look	카드, 동전, 금색 또는 기본 모양
+Plain	기본
+Running marks	실행 표시
+What shows under an app that runs	실행 중인 앱 아래에 보이는 것
+Chips	칩
+Lines	선
 How large an icon grows under the pointer	포인터 아래에서 아이콘이 커지는 정도

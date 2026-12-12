@@ -675,4 +675,15 @@ What plays when an app's window opens or closes	O que aparece quando a janela de
 Casino	Cassino
 Glide	Deslizar
 Zoom size	Tamanho do zoom
+Hover look	Aparência ao passar
+Cards lift and fan out, or icons only grow	As cartas se erguem em leque, ou os ícones só crescem
+Cards	Cartas
+Zoom	Zoom
+Icon style	Estilo dos ícones
+Cards, coins and gold, or the plain look	Cartas, moedas e ouro, ou o visual simples
+Plain	Simples
+Running marks	Marcas de execução
+What shows under an app that runs	O que aparece sob um app em execução
+Chips	Fichas
+Lines	Linhas
 How large an icon grows under the pointer	Quanto um ícone cresce sob o ponteiro

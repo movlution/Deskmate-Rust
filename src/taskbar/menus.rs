@@ -606,7 +606,12 @@ impl Host {
     fn toggle_pin(&mut self, g: &Group) {
         let list = self.cfg.pinned.clone().unwrap_or_default();
         let new = match g.pin {
-            Some(slot) => pins::pinned_without(&list, slot),
+            Some(slot) => {
+                if g.windows.is_empty() {
+                    self.deal_out(&g.key);
+                }
+                pins::pinned_without(&list, slot)
+            }
             None => match self.launch_entry(g) {
                 Some(e) => pins::pinned_with(&list, &e),
                 None => return,
@@ -629,7 +634,24 @@ impl Host {
         let added: Vec<usize> = self.cfg.pinned.iter().flatten().enumerate().filter(|(_, p)| !before.contains(p)).map(|(slot, _)| slot).collect();
         for i in 0..self.bars.len() {
             for g in self.bar_groups(i).into_iter().filter(|g| g.pin.is_some_and(|slot| added.contains(&slot))) {
-                self.move_icon(i, Some(g.key), super::motion::Kind::Pin);
+                let kind = if self.bars[i].style.casino { super::motion::Kind::Deal } else { super::motion::Kind::Pin };
+                self.move_icon(i, Some(g.key), kind);
+            }
+        }
+    }
+
+    /// In the casino, an app's button about to go on unpinning leaves as a
+    /// card taken off the table.
+    fn deal_out(&mut self, key: &str) {
+        if !self.motion {
+            return;
+        }
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        for b in self.bars.iter_mut().filter(|b| b.style.casino && b.hiding.place() == super::hide::Place::Out) {
+            if b.leave(key, now) {
+                unsafe {
+                    SetTimer(Some(b.hwnd), super::TIMER_MOTION, super::motion::FRAME_MS, None);
+                }
             }
         }
     }

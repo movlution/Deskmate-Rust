@@ -97,6 +97,37 @@ pub enum WindowEffect {
     Off,
 }
 
+/// How the dock's icons act: the casino's (a card turned on a click, coins
+/// for badges, gold for attention, cards dealt in and taken out when
+/// pinned and unpinned) or the plain one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum IconStyle {
+    #[default]
+    Casino,
+    Plain,
+}
+
+/// How the icons under the pointer grow: lifted like cards and fanned out,
+/// or only larger.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum HoverLook {
+    #[default]
+    Cards,
+    Zoom,
+}
+
+/// What marks a running app: poker chips (gold for the app in front), or
+/// short lines.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RunningMarks {
+    #[default]
+    Chips,
+    Lines,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TaskbarCfg {
@@ -127,6 +158,9 @@ pub struct TaskbarCfg {
     pub speed: BarSpeed,
     /// What plays when an app's window opens or closes.
     pub window_effect: WindowEffect,
+    pub icon_style: IconStyle,
+    pub hover: HoverLook,
+    pub marks: RunningMarks,
     /// A thin strip at the end that shows the desktop.
     pub desktop: bool,
     /// The short line on the Show Desktop strip.
@@ -180,6 +214,9 @@ impl Default for TaskbarCfg {
             zoom: true,
             speed: BarSpeed::Normal,
             window_effect: WindowEffect::Casino,
+            icon_style: IconStyle::Casino,
+            hover: HoverLook::Cards,
+            marks: RunningMarks::Chips,
             desktop: false,
             desktop_line: true,
             _search: IgnoredAny,

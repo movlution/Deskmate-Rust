@@ -121,3 +121,22 @@ icon like a coin and hops once (520 ms), and a freshly pinned app pops in
 with a gleam (460 ms). The dock compares what it drew last with what it
 draws now (`motion::news`), so nothing is polled. None of it plays with
 animations off or while the dock is tucked.
+
+### The casino's icons
+
+`[taskbar] icon_style = "casino"` (the default; `"plain"` gives what is
+described above) plays the casino's motions instead: a clicked app icon turns
+over like a card and back (`Kind::Flip`, 460 ms; Start still bounces), an app
+asking for attention gets a gold highlight and ring while it asks and a glint
+of gold runs over it twice (`Kind::Glint`, 1.3 s), a badge is a gold coin
+that spins as it falls, a pinned app is dealt in face down and turned up
+(`Kind::Deal`, 720 ms), and an unpinned app without windows leaves as a card
+turned face down and taken off the table (`Kind::Leave`, 640 ms; `Bar::leave`
+keeps a picture of it, as its button is already gone). `[taskbar] hover =
+"cards"` (or `"zoom"`) lifts the icons under the pointer a little higher with
+a white card edge and fans them out about their feet. `[taskbar] marks =
+"chips"` (or `"lines"`) marks running apps with poker chips, three stacked
+for several windows and a glowing gold one for the app in front. While
+anything moves the icons are drawn in the click-through window over the dock
+(`bar/pop.rs`), so dealt and leaving cards can go past its glass. With
+animations off only the still parts show: chips, coins and gold.

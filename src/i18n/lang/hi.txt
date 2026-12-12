@@ -675,4 +675,15 @@ What plays when an app's window opens or closes	किसी ऐप की व�
 Casino	कैसीनो
 Glide	ग्लाइड
 Zoom size	ज़ूम का आकार
+Hover look	होवर रूप
+Cards lift and fan out, or icons only grow	पत्ते उठकर फैलते हैं, या आइकन केवल बड़े होते हैं
+Cards	पत्ते
+Zoom	ज़ूम
+Icon style	आइकन शैली
+Cards, coins and gold, or the plain look	पत्ते, सिक्के और सोना, या सादा रूप
+Plain	सादा
+Running marks	चलने के निशान
+What shows under an app that runs	चल रहे ऐप के नीचे क्या दिखे
+Chips	चिप्स
+Lines	रेखाएँ
 How large an icon grows under the pointer	पॉइंटर के नीचे आइकन कितना बड़ा होता है

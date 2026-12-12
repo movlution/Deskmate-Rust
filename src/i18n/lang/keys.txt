@@ -51,12 +51,16 @@ Camera
 Can't be read
 Cancel
 Caps Lock
+Cards
+Cards lift and fan out, or icons only grow
+Cards, coins and gold, or the plain look
 Casino
 Cast
 Change
 Changing…
 Check for updates
 Checking the link…
+Chips
 Choose files
 City
 Clear
@@ -185,6 +189,7 @@ Hide the dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.
 Hold it down and drag
 Hover
+Hover look
 Hover rests the pointer on it; a click lets it pass over
 How fast the dock moves
 How large an icon grows under the pointer
@@ -193,6 +198,7 @@ How long volume, caps lock… popups stay
 How quickly the island opens and closes
 How thick the dock is
 How thick the line is over maximised windows
+Icon style
 Icon zoom
 Icons grow under the pointer
 Images
@@ -232,6 +238,7 @@ LibreOffice isn't there any more
 LibreOffice took too long
 Light
 Line on Show desktop
+Lines
 Links
 Live captions
 Loading controls…
@@ -383,6 +390,7 @@ PixelPerch is still running and couldn't be closed: {}
 PixelPerch isn't in that folder any more
 PixelPerch needs Windows 11.
 PixelPerch's own dock
+Plain
 Popup time
 Popups
 Power and battery
@@ -415,6 +423,7 @@ Rest the pointer on the island at the top of the screen to open it. It starts wi
 Restart
 Right
 Rose
+Running marks
 Same as Windows
 Saved as {}
 Saved just now
@@ -576,6 +585,7 @@ Wallpapers
 Weather
 What drops down from the island
 What plays when an app's window opens or closes
+What shows under an app that runs
 What the closed island shows
 What you copy, kept for later
 Whatever you start shows up here
@@ -631,6 +641,7 @@ Your info
 Your {} minute timer
 Your {} timer
 Yours
+Zoom
 Zoom size
 admin
 min

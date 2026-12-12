@@ -675,4 +675,15 @@ What plays when an app's window opens or closes	Что показывается,
 Casino	Казино
 Glide	Скольжение
 Zoom size	Размер увеличения
+Hover look	Вид при наведении
+Cards lift and fan out, or icons only grow	Карты поднимаются веером или значки просто растут
+Cards	Карты
+Zoom	Увеличение
+Icon style	Стиль значков
+Cards, coins and gold, or the plain look	Карты, монеты и золото или простой вид
+Plain	Простой
+Running marks	Метки запуска
+What shows under an app that runs	Что видно под запущенным приложением
+Chips	Фишки
+Lines	Черточки
 How large an icon grows under the pointer	Насколько значок увеличивается под указателем

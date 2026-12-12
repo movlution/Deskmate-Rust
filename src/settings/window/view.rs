@@ -589,6 +589,10 @@ mod tests {
         narrow.size = (MIN_W, MIN_H - 32.0);
         let mut hits = Vec::new();
         crate::ui::painter::shot::take("settings-narrow", MIN_W as u32, (MIN_H - 32.0) as u32, |p| narrow.draw(p, true, &mut hits));
+        // The dock's look, at the narrowest: its longest descriptions.
+        narrow.scroll = 1150.0;
+        narrow.clamp_scroll();
+        crate::ui::painter::shot::take("settings-narrow-look", MIN_W as u32, (MIN_H - 32.0) as u32, |p| narrow.draw(p, true, &mut hits));
     }
 
     #[test]

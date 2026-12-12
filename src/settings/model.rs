@@ -4,8 +4,8 @@
 use std::ops::Range;
 
 use crate::config::{
-    Rgba, BarApps, BatteryOpens, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, WindowEffect, DOCK_MAX, DOCK_MIN, Dodge, FollowMode, Idle, OpenOn, PANELS, Shape,
-    SortBy, with_panel,
+    Rgba, BarApps, BatteryOpens, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, HoverLook, IconStyle, RunningMarks, WindowEffect, DOCK_MAX, DOCK_MIN, Dodge,
+    FollowMode, Idle, OpenOn, PANELS, Shape, SortBy, with_panel,
 };
 use crate::i18n::Lang;
 use crate::layout::{OPEN_WIDTH_MIN, SLIM_H_MAX, SLIM_H_MIN};
@@ -370,6 +370,19 @@ pub fn pages() -> Vec<Page> {
                 row(k!("Line on Show desktop"), k!("Without it, the strip lights up only under the pointer"), toggle("taskbar", "desktop_line", |c| c.taskbar.desktop_line)),
                 row(k!("Icon zoom"), k!("Icons grow under the pointer"), toggle("taskbar", "zoom", |c| c.taskbar.zoom)).apart(),
                 row(
+                    k!("Hover look"),
+                    k!("Cards lift and fan out, or icons only grow"),
+                    Control::Choice {
+                        table: "taskbar",
+                        key: "hover",
+                        options: &[("cards", k!("Cards")), ("zoom", k!("Zoom"))],
+                        get: |c| match c.taskbar.hover {
+                            HoverLook::Cards => "cards",
+                            HoverLook::Zoom => "zoom",
+                        },
+                    },
+                ),
+                row(
                     k!("Zoom size"),
                     k!("How large an icon grows under the pointer"),
                     slider("taskbar", "zoom_size", 110.0, 200.0, 5.0, "%", |c| c.taskbar.zoom_size.clamp(110.0, 200.0)),
@@ -399,6 +412,32 @@ pub fn pages() -> Vec<Page> {
                             WindowEffect::Casino => "casino",
                             WindowEffect::Glide => "glide",
                             WindowEffect::Off => "off",
+                        },
+                    },
+                ),
+                row(
+                    k!("Icon style"),
+                    k!("Cards, coins and gold, or the plain look"),
+                    Control::Choice {
+                        table: "taskbar",
+                        key: "icon_style",
+                        options: &[("casino", k!("Casino")), ("plain", k!("Plain"))],
+                        get: |c| match c.taskbar.icon_style {
+                            IconStyle::Casino => "casino",
+                            IconStyle::Plain => "plain",
+                        },
+                    },
+                ),
+                row(
+                    k!("Running marks"),
+                    k!("What shows under an app that runs"),
+                    Control::Choice {
+                        table: "taskbar",
+                        key: "marks",
+                        options: &[("chips", k!("Chips")), ("lines", k!("Lines"))],
+                        get: |c| match c.taskbar.marks {
+                            RunningMarks::Chips => "chips",
+                            RunningMarks::Lines => "lines",
                         },
                     },
                 ),
@@ -634,9 +673,12 @@ mod tests {
                 "desktop",
                 "desktop_line",
                 "zoom",
+                "hover",
                 "zoom_size",
                 "speed",
                 "window_effect",
+                "icon_style",
+                "marks",
                 "height",
                 "gap"
             ]

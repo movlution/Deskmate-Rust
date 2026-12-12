@@ -14,6 +14,7 @@ pub(super) struct Look<'a> {
     /// The app icons and the Windows logo are drawn elsewhere (`paint_lifted`),
     /// where they can stand out of the dock.
     pub(super) lifted: bool,
+    pub(super) style: Style,
 }
 
 impl Look<'_> {
@@ -27,6 +28,176 @@ impl Look<'_> {
     fn pose(&self, cell: RectF) -> Pose {
         self.poses.iter().filter(|(r, _)| *r == cell).fold(Pose::REST, |a, (_, p)| a.with(*p))
     }
+
+    /// The cell's middle along the dock, and its length.
+    fn along(&self, cell: RectF) -> (f32, f32) {
+        if self.side.is_vertical() { (cell.y + cell.h / 2.0, cell.h) } else { (cell.x + cell.w / 2.0, cell.w) }
+    }
+
+    /// How far the lens has lifted the icon in `cell` (0..1).
+    fn hovered(&self, cell: RectF) -> f32 {
+        let (centre, len) = self.along(cell);
+        if self.lens.growth <= 0.0 { 0.0 } else { ((self.lens.scale(centre, len) - 1.0) / self.lens.growth).clamp(0.0, 1.0) }
+    }
+
+    /// How far the icon in `cell` leans away from the pointer (degrees,
+    /// clockwise), fanned out like cards in a hand; none unless `cards`.
+    fn tilt(&self, cell: RectF) -> f32 {
+        if !self.style.cards || self.lens.strength <= 0.0 {
+            return 0.0;
+        }
+        let (centre, len) = self.along(cell);
+        let off = (centre - self.lens.at) / len;
+        // Fanning out: the foot stays, so the far sides of the docks turn the other way.
+        let sign = if matches!(self.side, Side::Top | Side::Right) { -1.0 } else { 1.0 };
+        let fade = 1.0 - (off.abs() - FAN_REACH).clamp(0.0, 1.0);
+        sign * off.clamp(-FAN_REACH, FAN_REACH) * FAN_DEG * self.lens.eased() * fade
+    }
+}
+
+/// How far the cards fan out, in buttons either side, and how much each leans.
+const FAN_REACH: f32 = 2.0;
+const FAN_DEG: f32 = 5.0;
+/// How much higher a card under the pointer is lifted (DIP).
+const CARD_RISE: f32 = 4.0;
+/// A card's white edge round a lifted icon (DIP), and the shadow under it.
+const CARD_EDGE: f32 = 1.5;
+const CARD_SHADOW: Rgba = Rgba(0, 0, 0, 0x50);
+/// A card's back, as the casino's deck has it.
+const CARD_BACK: Rgba = Rgba(0x35, 0x4A, 0x63, 0xFF);
+const CARD_GOLD: Rgba = Rgba(0xC9, 0xAA, 0x60, 0xFF);
+/// Gold for the casino's coins, chips and attention.
+const GOLD: Rgba = Rgba(0xE3, 0xB3, 0x41, 0xFF);
+const GOLD_LIGHT: Rgba = Rgba(0xFB, 0xE3, 0x9A, 0xFF);
+const COIN_TEXT: Rgba = Rgba(0x5A, 0x3D, 0x00, 0xFF);
+/// A running app's chip (DIP across), and the colours they come in.
+const CHIP: f32 = 5.5;
+const CHIPS: [Rgba; 5] = [Rgba(0xD6, 0x45, 0x45, 0xFF), Rgba(0x2F, 0x7D, 0xE1, 0xFF), Rgba(0x1C, 0x9C, 0x5A, 0xFF), Rgba(0x8B, 0x5C, 0xF6, 0xFF), Rgba(0xE0, 0x7B, 0x1A, 0xFF)];
+
+/// Towards the middle of the screen from `side`, and along the dock.
+fn ways(side: Side) -> ((f32, f32), (f32, f32)) {
+    match side {
+        Side::Bottom => ((0.0, -1.0), (1.0, 0.0)),
+        Side::Top => ((0.0, 1.0), (1.0, 0.0)),
+        Side::Left => ((1.0, 0.0), (0.0, 1.0)),
+        Side::Right => ((-1.0, 0.0), (0.0, 1.0)),
+    }
+}
+
+/// The middle of `r`'s side towards the screen's edge: where a card stands.
+fn foot(r: RectF, side: Side) -> (f32, f32) {
+    match side {
+        Side::Bottom => (r.x + r.w / 2.0, r.y + r.h),
+        Side::Top => (r.x + r.w / 2.0, r.y),
+        Side::Left => (r.x, r.y + r.h / 2.0),
+        Side::Right => (r.x + r.w, r.y + r.h / 2.0),
+    }
+}
+
+/// Where an icon `size` large in `cell` is drawn: grown, lifted like a card
+/// under the pointer and moved by its motion; and how far it leans about
+/// its foot (degrees).
+fn placed(cell: RectF, size: f32, look: &Look, pose: &Pose) -> (RectF, f32) {
+    let r = lifted(cell, look.side, size, look.zoom(cell));
+    let rise = if look.style.cards { CARD_RISE * look.hovered(cell) } else { 0.0 };
+    let ((ix, iy), (ax, ay)) = ways(look.side);
+    let (dx, dy) = (ix * (rise + pose.lift) + ax * pose.shift, iy * (rise + pose.lift) + ay * pose.shift);
+    (RectF { x: r.x + dx, y: r.y + dy, ..r }, look.tilt(cell))
+}
+
+/// Draws `f` for something at `r` leaning `tilt` about its foot, turned
+/// `pose.turn` about its middle and narrowed as it flips.
+fn posed(p: &mut Painter, r: RectF, tilt: f32, pose: &Pose, side: Side, f: impl FnOnce(&mut Painter)) {
+    let (fx, fy) = foot(r, side);
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    p.rotated(fx, fy, tilt, |p| p.rotated(cx, cy, pose.turn, |p| p.scaled(cx, cy, pose.width(), 1.0, f)));
+}
+
+/// A card's back filling `r`, `fade` of it showing.
+fn card_back(p: &mut Painter, r: RectF, fade: f32) {
+    let a = |c: Rgba| Rgba(c.0, c.1, c.2, (c.3 as f32 * fade) as u8);
+    let radius = r.w * 0.18;
+    p.round_rect(r, radius, a(CARD_BACK));
+    let edge = (r.w * 0.06).max(1.0);
+    p.round_rect_stroke(RectF { x: r.x + edge / 2.0, y: r.y + edge / 2.0, w: r.w - edge, h: r.h - edge }, radius, edge, a(CARD_GOLD));
+    let d = r.w * 0.28;
+    let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+    p.rotated(cx, cy, 45.0, |p| p.round_rect(RectF { x: cx - d / 2.0, y: cy - d / 2.0, w: d, h: d }, d * 0.15, a(CARD_GOLD)));
+}
+
+/// An app's picture at `icon`, as a card when the casino lifts it: a white
+/// edge and a shadow, `k` of them; its back when `face_down`.
+fn card_face(p: &mut Painter, icon: RectF, bmp: Option<&ID2D1Bitmap1>, pose: &Pose, k: f32, look: &Look) {
+    if pose.face_down() {
+        card_back(p, grown(icon, icon.w * 0.08), pose.fade);
+        return;
+    }
+    if k > 0.0 {
+        let ((ix, iy), _) = ways(look.side);
+        let edge = CARD_EDGE * icon.w / ICON;
+        let card = grown(icon, edge);
+        let radius = icon.w * 0.25 + edge;
+        let shadow = RectF { x: card.x - ix * 2.0 * k, y: card.y - iy * 2.0 * k, ..card };
+        p.round_rect(shadow, radius, Rgba(0, 0, 0, (CARD_SHADOW.3 as f32 * k) as u8));
+        p.round_rect(card, radius, Rgba(0xFB, 0xF7, 0xED, (0xF0 as f32 * k) as u8));
+    }
+    match bmp {
+        Some(bmp) => p.scaled_image(bmp, icon),
+        None => p.icon(GLYPH_APP, icon, icon.w * 0.8, look.theme.subtext),
+    }
+}
+
+/// `r` made `by` larger on every side.
+fn grown(r: RectF, by: f32) -> RectF {
+    RectF { x: r.x - by, y: r.y - by, w: r.w + 2.0 * by, h: r.h + 2.0 * by }
+}
+
+/// A glint of gold running over `icon`, `at` of the way across.
+fn glint(p: &mut Painter, icon: RectF, at: f32) {
+    p.push_clip(icon);
+    let w = icon.w * 0.22;
+    let x = icon.x - icon.w * 0.4 + at * icon.w * 1.8;
+    let cy = icon.y + icon.h / 2.0;
+    p.rotated(x, cy, 25.0, |p| {
+        p.round_rect(RectF { x: x - w, y: cy - icon.h, w: 2.0 * w, h: 2.0 * icon.h }, w, Rgba(0xFF, 0xF0, 0xBE, 0x46));
+        p.round_rect(RectF { x: x - w / 3.0, y: cy - icon.h, w: w * 2.0 / 3.0, h: 2.0 * icon.h }, w / 3.0, Rgba(0xFF, 0xF4, 0xD0, 0xC8));
+    });
+    p.pop_clip();
+}
+
+/// One poker chip, `d` across, centred on (`x`, `y`); gold ones glow.
+fn chip(p: &mut Painter, x: f32, y: f32, d: f32, c: Rgba, gold: bool) {
+    let r = d / 2.0;
+    if gold {
+        p.glow(x, y, r * 2.2, Rgba(GOLD.0, GOLD.1, GOLD.2, 0x60));
+    }
+    p.circle(x, y, r, c);
+    p.circle(x, y, r * 0.74, if gold { GOLD_LIGHT } else { Rgba(0xFF, 0xFF, 0xFF, 0xE6) });
+    p.circle(x, y, r * 0.52, c);
+}
+
+/// Where a running app's chips go: their middles, the last on top. One for
+/// a window, three stacked for more; inside the cell.
+pub(super) fn chip_spots(cell: RectF, side: Side, grouped: bool) -> Vec<(f32, f32)> {
+    let mark = pill_rect(cell, side, false, 1.0);
+    let (mut x, mut y) = (mark.x + mark.w / 2.0, mark.y + mark.h / 2.0);
+    let room = CHIP / 2.0 + 0.5;
+    x = x.clamp(cell.x + room, cell.x + cell.w - room);
+    y = y.clamp(cell.y + room, cell.y + cell.h - room);
+    let n = if grouped { 3 } else { 1 };
+    let (_, (ax, ay)) = ways(side);
+    (0..n)
+        .map(|j| {
+            let off = (j as f32 - (n - 1) as f32 / 2.0) * CHIP * 0.75;
+            (x + ax * off, y + ay * off)
+        })
+        .collect()
+}
+
+/// A chip colour of its own for each app.
+fn chip_colour(key: &str) -> Rgba {
+    let h = key.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+    CHIPS[h as usize % CHIPS.len()]
 }
 
 pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &BarScene, look: &Look) {
@@ -43,7 +214,7 @@ pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &Bar
         p.round_rect(mark, PILL_THICK / 2.0, scene.accent);
     }
     if !look.lifted {
-        windows_logo(p, parts.start, scene.accent, start_zoom, side);
+        start_logo(p, parts.start, scene.accent, look);
     }
     for (cell, t) in parts.tasks.iter().zip(&scene.tasks) {
         task(p, *cell, t, scene.accent, look);
@@ -105,7 +276,7 @@ fn desktop_mark(cell: RectF, side: Side) -> RectF {
 /// The app icons and the Windows logo on their own, for drawing above the
 /// dock (see `Look::lifted`).
 pub(super) fn paint_lifted(p: &mut Painter, parts: &DockParts, scene: &BarScene, look: &Look) {
-    windows_logo(p, parts.start, scene.accent, look.zoom(parts.start), look.side);
+    start_logo(p, parts.start, scene.accent, look);
     for (cell, t) in parts.tasks.iter().zip(&scene.tasks) {
         task_icon(p, *cell, t, look);
     }
@@ -130,7 +301,9 @@ pub(super) fn lifted(cell: RectF, side: Side, size: f32, zoom: f32) -> RectF {
 /// (or a plain app glyph), and the running pill.
 pub(super) fn task(p: &mut Painter, cell: RectF, t: &TaskCell, accent: Rgba, look: &Look) {
     let (theme, side) = (look.theme, look.side);
-    let back = if t.flashing {
+    let back = if t.flashing && look.style.casino {
+        Some(Rgba(GOLD.0, GOLD.1, GOLD.2, FLASH_ALPHA))
+    } else if t.flashing {
         Some(Rgba(accent.0, accent.1, accent.2, FLASH_ALPHA))
     } else if t.active {
         Some(Rgba(theme.text.0, theme.text.1, theme.text.2, ACTIVE_ALPHA))
@@ -141,10 +314,18 @@ pub(super) fn task(p: &mut Painter, cell: RectF, t: &TaskCell, accent: Rgba, loo
     if let Some(c) = back {
         p.round_rect(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, c);
     }
+    if t.flashing && look.style.casino {
+        p.round_rect_stroke(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, 1.2, GOLD);
+    }
     if !look.lifted {
         task_icon(p, cell, t, look);
     }
-    if t.running {
+    if t.running && look.style.chips {
+        // The chips stay put while the icon above them grows.
+        for (x, y) in chip_spots(cell, side, t.grouped) {
+            chip(p, x, y, CHIP, if t.active { GOLD } else { chip_colour(&t.key) }, t.active);
+        }
+    } else if t.running {
         let c = if t.active { accent } else { Rgba(theme.text.0, theme.text.1, theme.text.2, 0xAD) };
         let (first, second) = indicators(cell, side, t.active, t.grouped, zoom);
         p.round_rect(first, PILL_THICK / 2.0, c);
@@ -158,11 +339,13 @@ pub(super) fn task(p: &mut Painter, cell: RectF, t: &TaskCell, accent: Rgba, loo
 fn task_icon(p: &mut Painter, cell: RectF, t: &TaskCell, look: &Look) {
     let zoom = look.zoom(cell);
     let pose = look.pose(cell);
-    let icon = lifted(cell, look.side, ICON, zoom);
-    let (cx, cy) = (icon.x + icon.w / 2.0, icon.y + icon.h / 2.0);
-    p.rotated(cx, cy, pose.turn, |p| match &t.icon {
-        Some(bmp) => p.scaled_image(bmp, icon),
-        None => p.icon(GLYPH_APP, icon, ICON * 0.8 * zoom, look.theme.subtext),
+    let (icon, tilt) = placed(cell, ICON, look, &pose);
+    let k = if look.style.cards { look.hovered(cell) } else { 0.0 };
+    posed(p, icon, tilt, &pose, look.side, |p| {
+        card_face(p, icon, t.icon.as_ref(), &pose, k, look);
+        if let Some(at) = pose.sweep.filter(|_| !pose.face_down()) {
+            glint(p, icon, at);
+        }
     });
     if pose.gleam > 0.0 {
         let gleam = Rgba(0xFF, 0xFF, 0xFF, (pose.gleam * GLEAM_ALPHA) as u8);
@@ -171,14 +354,40 @@ fn task_icon(p: &mut Painter, cell: RectF, t: &TaskCell, look: &Look) {
         p.round_rect(centred(icon, size), HIGHLIGHT_RADIUS * zoom, gleam);
     }
     if let Some(n) = &t.badge {
-        let st = TextStyle { size: BADGE_TEXT, weight: 700, color: Rgba(0xFF, 0xFF, 0xFF, 0xFF), align: Align::Center, ..TextStyle::default() };
+        let coin = look.style.casino;
+        let text = if coin { COIN_TEXT } else { Rgba(0xFF, 0xFF, 0xFF, 0xFF) };
+        let st = TextStyle { size: BADGE_TEXT, weight: 700, color: text, align: Align::Center, ..TextStyle::default() };
         let r = badge_rect(icon, p.text_width(n, &st));
-        // A new badge drops in from above, larger, and settles.
+        // A new badge drops in from above, larger, and settles; a coin spins as it falls.
         let k = pose.badge_scale;
         let r = RectF { x: r.x + r.w * (1.0 - k) / 2.0, y: r.y - pose.badge_lift + r.h * (1.0 - k) / 2.0, w: r.w * k, h: r.h * k };
-        p.round_rect(r, r.h / 2.0, BADGE_COLOR);
-        p.text(n, r, &TextStyle { size: BADGE_TEXT * k, ..st });
+        let spin = if coin { (pose.badge_spin * 3.0 * std::f32::consts::PI).cos().abs().max(0.05) } else { 1.0 };
+        let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
+        p.scaled(cx, cy, spin, 1.0, |p| {
+            if coin {
+                p.round_rect(r, r.h / 2.0, GOLD_LIGHT);
+                p.round_rect(grown(r, -1.0), r.h / 2.0 - 1.0, GOLD);
+            } else {
+                p.round_rect(r, r.h / 2.0, BADGE_COLOR);
+            }
+            p.text(n, r, &TextStyle { size: BADGE_TEXT * k, ..st });
+        });
     }
+}
+
+/// An unpinned app's card leaving the dock from `cell`.
+pub(super) fn leaving(p: &mut Painter, cell: RectF, bmp: Option<&ID2D1Bitmap1>, pose: &Pose, look: &Look) {
+    let r = centred(cell, ICON);
+    let ((ix, iy), (ax, ay)) = ways(look.side);
+    let icon = RectF { x: r.x + ix * pose.lift + ax * pose.shift, y: r.y + iy * pose.lift + ay * pose.shift, ..r };
+    posed(p, icon, 0.0, pose, look.side, |p| card_face(p, icon, bmp, pose, 0.0, look));
+}
+
+/// The Windows logo in the Start cell, grown and lifted as an app icon is.
+fn start_logo(p: &mut Painter, cell: RectF, c: Rgba, look: &Look) {
+    let pose = look.pose(cell);
+    let (at, tilt) = placed(cell, LOGO, look, &pose);
+    posed(p, at, tilt, &pose, look.side, |p| windows_logo(p, at, c));
 }
 
 /// A badge with text `w` wide, on the top right corner of `icon`.
@@ -290,9 +499,8 @@ pub(super) fn indicators(cell: RectF, side: Side, active: bool, grouped: bool, z
     }
 }
 
-/// Four squares in the Start cell, grown as an app icon is.
-fn windows_logo(p: &mut Painter, cell: RectF, c: Rgba, zoom: f32, side: Side) {
-    let at = lifted(cell, side, LOGO, zoom);
+/// Four squares filling `at`.
+fn windows_logo(p: &mut Painter, at: RectF, c: Rgba) {
     let size = at.w;
     let sq = (size - LOGO_GAP) / 2.0;
     let (x0, y0) = (at.x, at.y);

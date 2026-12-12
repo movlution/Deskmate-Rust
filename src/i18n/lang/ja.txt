@@ -675,4 +675,15 @@ What plays when an app's window opens or closes	アプリのウィンドウが�
 Casino	カジノ
 Glide	グライド
 Zoom size	拡大の大きさ
+Hover look	ホバー時の見た目
+Cards lift and fan out, or icons only grow	カードが持ち上がって広がるか、アイコンが大きくなるだけ
+Cards	カード
+Zoom	ズーム
+Icon style	アイコンのスタイル
+Cards, coins and gold, or the plain look	カード、コイン、金色、またはシンプル
+Plain	シンプル
+Running marks	実行中のしるし
+What shows under an app that runs	実行中のアプリの下に表示するもの
+Chips	チップ
+Lines	線
 How large an icon grows under the pointer	ポインターの下でアイコンがどれだけ大きくなるか

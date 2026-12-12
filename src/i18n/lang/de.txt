@@ -675,4 +675,15 @@ What plays when an app's window opens or closes	Was abgespielt wird, wenn sich d
 Casino	Casino
 Glide	Gleiten
 Zoom size	Zoomgröße
+Hover look	Hover-Darstellung
+Cards lift and fan out, or icons only grow	Karten heben sich und fächern auf, oder Symbole wachsen nur
+Cards	Karten
+Zoom	Zoom
+Icon style	Symbolstil
+Cards, coins and gold, or the plain look	Karten, Münzen und Gold oder schlicht
+Plain	Schlicht
+Running marks	Laufmarken
+What shows under an app that runs	Was unter einer laufenden App angezeigt wird
+Chips	Chips
+Lines	Striche
 How large an icon grows under the pointer	Wie stark ein Symbol unter dem Zeiger wächst

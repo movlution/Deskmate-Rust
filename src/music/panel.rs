@@ -419,6 +419,8 @@ pub struct MusicPanel {
     art_src: Option<Arc<Vec<u8>>>,
     art: Option<ID2D1Bitmap1>,
     art_accent: Option<Rgba>,
+    /// The cover a new one turns over from, and since when.
+    art_turn: Option<(Option<ID2D1Bitmap1>, u64)>,
     /// Seek fraction while the user drags the bar.
     drag: Option<f32>,
     lyrics_on: bool,
@@ -449,6 +451,7 @@ impl MusicPanel {
             art_src: None,
             art: None,
             art_accent: None,
+            art_turn: None,
             drag: None,
             lyrics_on: false,
             lyrics: VecDeque::new(),
@@ -550,7 +553,7 @@ impl MusicPanel {
         if same {
             return;
         }
-        self.art = None;
+        let old = self.art.take();
         self.art_accent = None;
         if let Some(bytes) = &src {
             match decode_art(ctx.dev, bytes, ART_DECODE_PX) {
@@ -562,6 +565,16 @@ impl MusicPanel {
             }
         }
         self.art_src = src;
+        // Only one cover replacing another turns over, like a card.
+        if old.is_some() && self.art.is_some() && crate::window::motion::enabled() {
+            self.art_turn = Some((old, now_ms()));
+        }
+    }
+
+    /// The cover turning over from and how far, while it does.
+    fn turning(&self) -> Option<(Option<&ID2D1Bitmap1>, f32)> {
+        let (old, at) = self.art_turn.as_ref()?;
+        Some((old.as_ref(), crate::ui::turn::progress(now_ms().saturating_sub(*at))?))
     }
 
     /// Optimistic local update so buttons feel instant; the next snapshot
@@ -589,15 +602,21 @@ impl MusicPanel {
         if phase.is_some() {
             p.glow(art.x + art.w / 2.0, art.y + art.h / 2.0, art.w * 0.9, Rgba(accent.0, accent.1, accent.2, GLOW_ALPHA));
         }
-        match &self.art {
-            Some(bmp) => p.image(bmp, art, radius),
-            _ => {
-                p.round_rect(art, radius, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14));
-                p.icon(GLYPH_MUSIC, art, 28.0 * k, theme.subtext);
+        let cover = |p: &mut Painter, bmp: Option<&ID2D1Bitmap1>| {
+            match bmp {
+                Some(bmp) => p.image(bmp, art, radius),
+                _ => {
+                    p.round_rect(art, radius, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14));
+                    p.icon(GLYPH_MUSIC, art, 28.0 * k, theme.subtext);
+                }
             }
-        }
-        if phase.is_none() {
-            p.round_rect(art, radius, Rgba(0, 0, 0, PAUSED_SHADE));
+            if phase.is_none() {
+                p.round_rect(art, radius, Rgba(0, 0, 0, PAUSED_SHADE));
+            }
+        };
+        match self.turning() {
+            Some((old, t)) => crate::ui::turn::draw(p, art, t, |p| cover(p, old), |p| cover(p, self.art.as_ref())),
+            None => cover(p, self.art.as_ref()),
         }
         let (size, out) = ((30.0 * k).round(), (8.0 * k).round());
         let ring = RectF { x: art.x + art.w - size + out, y: art.y + art.h - size + out, w: size, h: size };
@@ -762,7 +781,7 @@ impl Panel for MusicPanel {
     fn tick_ms(&self) -> Option<u32> {
         let now = now_ms();
         let sliding = self.lyric_step.as_ref().is_some_and(|(_, _, t)| now.saturating_sub(*t) < LYRIC_SLIDE_MS);
-        let moving = sliding || self.snap.as_ref().is_some_and(|s| s.playing && s.duration_ms > 0);
+        let moving = sliding || self.turning().is_some() || self.snap.as_ref().is_some_and(|s| s.playing && s.duration_ms > 0);
         let age = self.pressed.map(|(_, at)| now.saturating_sub(at));
         frame_interval(moving, age)
     }

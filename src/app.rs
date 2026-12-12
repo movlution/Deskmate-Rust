@@ -53,6 +53,7 @@ use crate::window::hotkeys::{Hotkeys, JOBS, Job, Refused};
 use crate::window::{foreground, motion::enabled as windows_animates, overlay};
 
 mod flap;
+mod frames;
 mod messages;
 mod notices;
 mod placement;
@@ -96,8 +97,8 @@ const CONTENT_SWAP_MS: u32 = 80;
 const TIMER_SWITCH: usize = 14;
 /// Asks again for keys another program had.
 const TIMER_KEYS: usize = 10;
-/// Frames of the closed clock turning over (`flap`).
-const TIMER_FLAP: usize = 15;
+/// Frames of the closed island's redrawn animations (`frames`).
+const TIMER_FRAMES: usize = 15;
 const DAILY_MS: u32 = 30 * 60_000;
 /// The idle island while a timer runs.
 const COUNTDOWN_MS: u32 = 1000;
@@ -187,10 +188,8 @@ pub struct App {
     press_lit: Option<RectF>,
     /// The first half of a character that comes in two.
     half_char: Option<u16>,
-    /// The closed clock as last drawn, and when (tick ms).
-    clock_shown: (String, u64),
-    /// The time the closed clock is turning over from, and since when.
-    flap: Option<(String, u64)>,
+    /// The closed clock, a level's number and the cover, animated by redrawing.
+    frames: frames::Frames,
     /// A popup about work done well waits to be shown with confetti.
     cheer: bool,
     popups: PopupQueue,
@@ -433,8 +432,7 @@ impl App {
             pressed_in: false,
             press_lit: None,
             half_char: None,
-            clock_shown: (String::new(), 0),
-            flap: None,
+            frames: frames::Frames::default(),
             cheer: false,
             popups: PopupQueue::default(),
             waiting: Vec::new(),
@@ -615,12 +613,14 @@ impl App {
         }
         let theme = self.cfg.current.active_theme().clone();
         let (time, turning) = if size == SizeClass::Idle { self.idle_clock() } else { (String::new(), None) };
+        let rolling = if size == SizeClass::Level { self.level_roll(self.popups.peek().cloned().as_ref()) } else { None };
         let full = self.body_rect();
         let active = self.active;
         let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
         let popup_kind = self.popups.peek().cloned();
         let popup_icon = popup_kind.as_ref().and_then(|kind| self.panels.iter().find_map(|panel| panel.popup_icon(kind))).cloned();
         let live = self.panels.iter().find_map(|p| p.live());
+        let cover_turn = if size == SizeClass::Collapsed { live.as_ref().and_then(|l| self.cover_turn(l.art.as_ref())) } else { None };
         // Without a picture there is no colour of its own to take.
         self.follow_music_colour(live.as_ref().filter(|l| l.art.is_some()).map(|l| l.color));
         let panels = &mut self.panels;
@@ -645,7 +645,7 @@ impl App {
                 }
                 SizeClass::Level | SizeClass::Popup if popup_kind.is_some() => {
                     if let Some(k) = &popup_kind {
-                        popup::draw(p, full, k, popup_icon.as_ref());
+                        popup::draw(p, full, k, popup_icon.as_ref(), rolling.as_ref());
                         if let PopupKind::Notification { id, .. } = k {
                             hits.push(HitRegion { rect: full, action: Action::Notif(crate::notifications::panel::NotifAction::Open(*id)), drag: false });
                         }
@@ -655,10 +655,7 @@ impl App {
                     if let Some(l) = &live {
                         let art = live_sizes(full.h).0;
                         let r = RectF { x: full.x + LIVE_PAD, y: (full.h - art) / 2.0, w: art, h: art };
-                        match &l.art {
-                            Some(bmp) => p.image(bmp, r, 7.0),
-                            None => p.icon('\u{E8D6}', r, 13.0, l.color),
-                        }
+                        frames::draw_cover(p, r, l.art.as_ref(), l.color, cover_turn.as_ref());
                     }
                 }
                 // A popup on its way out has nothing left to show.
@@ -677,28 +674,8 @@ impl App {
             log::debug(&format!("redraw failed: {e}"));
         }
         self.hits = hits;
+        self.keep_frames(size);
         self.update_tick();
-    }
-
-    /// The closed clock's time, and the time it is turning over from and how
-    /// far, while it does (see `flap`).
-    fn idle_clock(&mut self) -> (String, Option<(String, f32)>) {
-        let time = clock::clock_text().0;
-        let now = Self::now_ms();
-        let (shown, at) = std::mem::replace(&mut self.clock_shown, (time.clone(), now));
-        if windows_animates() && flap::turns(&shown, &time, now.saturating_sub(at)) {
-            self.flap = Some((shown, now));
-            unsafe {
-                SetTimer(Some(self.hwnd()), TIMER_FLAP, flap::FRAME_MS, None);
-            }
-        }
-        let turning = self.flap.as_ref().and_then(|(old, from)| Some((old.clone(), flap::progress(now.saturating_sub(*from))?)));
-        if turning.is_none() && self.flap.take().is_some() {
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd()), TIMER_FLAP);
-            }
-        }
-        (time, turning)
     }
 
     /// Runs the redraw timer only while the open panel needs it, at its rate.

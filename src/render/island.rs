@@ -122,6 +122,10 @@ const PRESS_DAMPING: f32 = 0.5;
 const POP_SCALE: f32 = 0.92;
 const POP_IN_MS: i64 = 140;
 const POP_OUT_MS: i64 = 120;
+/// The nod for Caps Lock and the microphone: how far down it stretches,
+/// and how long it takes (ms).
+const NOD_STRETCH: f32 = 1.09;
+const NOD_MS: i64 = 330;
 /// The shortest an animation can be.
 const AT_ONCE: TimeSpan = TimeSpan { duration: 10_000 };
 /// A sliding dock's fade.
@@ -673,6 +677,21 @@ impl IslandVisual {
         a.SetDuration(span(duration_ms))?;
         a.SetDelayTime(span(delay_ms))?;
         self.content.StartAnimation(&HSTRING::from("Opacity"), &a)
+    }
+
+    /// A small nod, as a yes to a switch: the island stretches down a little
+    /// and back, hanging from the top of the window at `x` (px).
+    pub fn nod(&self, x: f32) -> Result<()> {
+        let c = &self.dev_compositor;
+        let at = |x: f32, y: f32| Vector3 { x, y, z: 1.0 };
+        self.root.SetCenterPoint(Vector3 { x, y: 0.0, z: 0.0 })?;
+        let a = c.CreateVector3KeyFrameAnimation()?;
+        a.InsertKeyFrame(0.0, at(1.0, 1.0))?;
+        a.InsertKeyFrame(0.3, at(0.97, NOD_STRETCH))?;
+        a.InsertKeyFrame(0.62, at(1.01, 0.97))?;
+        a.InsertKeyFrame(1.0, at(1.0, 1.0))?;
+        a.SetDuration(TimeSpan { duration: (NOD_MS as f32 * self.pace) as i64 * 10_000 })?;
+        self.root.StartAnimation(&HSTRING::from("Scale"), &a)
     }
 
     /// Throws a little confetti from `at` (px in the window), `scale` px a DIP.

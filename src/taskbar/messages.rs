@@ -56,7 +56,7 @@ impl Host {
             WM_TIMER if wp.0 == peekbar::TIMER_AIM => self.on_aim_timer(i),
             WM_TIMER if wp.0 == card::TIMER => self.card_tick(hwnd),
             WM_TIMER if wp.0 == TIMER_LENS => self.on_lens_timer(i),
-            WM_TIMER if wp.0 == TIMER_BOUNCE => self.on_bounce_timer(i),
+            WM_TIMER if wp.0 == TIMER_MOTION => self.on_motion_timer(i),
             WM_APP_NUMBER => self.on_number(wp.0, lp.0 != 0),
             WM_APP_START => self.on_start_key(wp.0, lp.0 as usize),
             // The end of a drag isn't a click.

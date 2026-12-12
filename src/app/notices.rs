@@ -25,8 +25,16 @@ impl App {
             popup::osd::keep_away(dur.max(OSD_AWAY_MS));
         }
         self.cheer |= k.celebrates();
+        let nods = matches!(k, PopupKind::Caps(_) | PopupKind::Mic(_));
         self.popups.push(k, Self::now_ms(), dur);
         self.show_current_popup();
+        // Caps Lock and the microphone get a nod, as a yes to the switch.
+        if nods && windows_animates() {
+            let x = ((self.target_rect.left + self.target_rect.right) / 2 - self.window_rect.left) as f32;
+            if let Err(e) = self.visual.nod(x) {
+                log::debug(&format!("nod failed: {e}"));
+            }
+        }
     }
 
     /// The island can be seen again, closed: what has waited for that.

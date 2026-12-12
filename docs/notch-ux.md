@@ -41,6 +41,16 @@ from under their popup (`render/island/confetti.rs`): 16 pieces in festive
 colours and the accent, animated by Windows in under a second. Errors and
 other popups don't. Both are skipped with Windows' animation effects off.
 
+A few more small motions make changes easy to see. In a volume or
+brightness popup, only the digits that change roll like an odometer, up when
+the value rises, and the bar glides to its new level (`popups/roll.rs`,
+260 ms). Caps Lock and the microphone make the island nod: it stretches a
+little and settles (`IslandVisual::nod`, 330 ms, by Windows). A new song's
+cover turns over like a card, in the closed island and in the open Music tab
+(`ui/turn.rs`, 420 ms): the old one narrows to its edge, the new one widens
+a little past its size. The closed island's redrawn motions share one timer
+(`app/frames.rs`) that runs only while one of them does.
+
 ## Press feedback
 
 A press on the open island shows at once. Tabs and the update button, lit by

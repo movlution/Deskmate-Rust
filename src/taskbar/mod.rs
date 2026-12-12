@@ -11,7 +11,7 @@
 //! the outer call returns.
 
 mod appbar;
-mod bounce;
+mod motion;
 mod windows_quick;
 pub mod badges;
 pub mod bar;
@@ -121,8 +121,8 @@ const TIMER_START_KEY: usize = 12;
 /// A work area change the guard held back, tried again (issue #9).
 const TIMER_SPACE: usize = 9;
 const TIMER_DEAD: usize = 13;
-/// Frames of a clicked icon's bounce.
-const TIMER_BOUNCE: usize = 18;
+/// Frames of the icons' motions (`motion`).
+const TIMER_MOTION: usize = 18;
 const DEAD_MS: u32 = 1000;
 const DEAD_LOOKS: u32 = 4;
 const LOOK_MS: u32 = 500;
@@ -733,7 +733,11 @@ impl Host {
             return;
         }
         let scene = self.scene(i);
+        let news = motion::news(&self.bars[i].seen(), &bar::seen(&scene.tasks));
         self.bars[i].draw(&self.dev, &self.text, &self.theme, scene);
+        for (key, kind) in news {
+            self.move_icon(i, Some(key), kind);
+        }
         if self.tray_bar() == Some(i) {
             self.publish_tray_rects();
         }
@@ -882,25 +886,38 @@ impl Host {
         }
     }
 
-    /// Bounces the clicked Start button or app icon, when Windows animates.
-    fn bounce(&mut self, i: usize, part: BarHit) {
-        if !self.motion {
+    /// Moves Start (`None`) or app `key` on dock `i`, when Windows animates
+    /// and the dock is out.
+    pub(super) fn move_icon(&mut self, i: usize, who: Option<String>, kind: motion::Kind) {
+        if !self.motion || self.bars[i].hiding.place() != Place::Out {
             return;
         }
-        self.bars[i].bounce = Some((part, unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }));
+        self.bars[i].start_motion(who, kind, unsafe { windows::Win32::System::SystemInformation::GetTickCount64() });
         unsafe {
-            SetTimer(Some(self.bars[i].hwnd), TIMER_BOUNCE, bounce::FRAME_MS, None);
+            SetTimer(Some(self.bars[i].hwnd), TIMER_MOTION, motion::FRAME_MS, None);
         }
         self.bars[i].repaint(&self.dev, &self.text, &self.theme);
     }
 
-    fn on_bounce_timer(&mut self, i: usize) {
+    /// Bounces the clicked Start button or app icon.
+    fn bounce(&mut self, i: usize, part: BarHit) {
+        let who = match part {
+            BarHit::Start => None,
+            BarHit::Task(g) => match self.bars[i].key_of(g) {
+                Some(key) => Some(key),
+                None => return,
+            },
+            _ => return,
+        };
+        self.move_icon(i, who, motion::Kind::Bounce);
+    }
+
+    fn on_motion_timer(&mut self, i: usize) {
         let b = &mut self.bars[i];
-        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
-        if b.bounce.is_some_and(|(_, at)| bounce::scale_at(now - at).is_none()) || b.hiding.place() != Place::Out {
-            b.bounce = None;
+        if !b.moving(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }) || b.hiding.place() != Place::Out {
+            b.stop_motions();
             unsafe {
-                let _ = KillTimer(Some(b.hwnd), TIMER_BOUNCE);
+                let _ = KillTimer(Some(b.hwnd), TIMER_MOTION);
             }
         }
         b.repaint(&self.dev, &self.text, &self.theme);

@@ -221,10 +221,29 @@ impl Painter<'_> {
     /// Draws what `f` draws squashed to `k` of its height about the line
     /// at `y`, as a flap seen turning.
     pub fn squashed(&mut self, y: f32, k: f32, f: impl FnOnce(&mut Self)) {
+        self.scaled(0.0, y, 1.0, k, f);
+    }
+
+    /// Draws what `f` draws scaled by (`kx`, `ky`) about (`x`, `y`).
+    pub fn scaled(&mut self, x: f32, y: f32, kx: f32, ky: f32, f: impl FnOnce(&mut Self)) {
         let mut was = Matrix3x2::default();
         unsafe { self.ctx.GetTransform(&mut was) };
-        let squash = Matrix3x2 { m11: 1.0, m12: 0.0, m21: 0.0, m22: k, m31: 0.0, m32: y * (1.0 - k) };
-        unsafe { self.ctx.SetTransform(&(squash * was)) };
+        let scale = Matrix3x2 { m11: kx, m12: 0.0, m21: 0.0, m22: ky, m31: x * (1.0 - kx), m32: y * (1.0 - ky) };
+        unsafe { self.ctx.SetTransform(&(scale * was)) };
+        f(self);
+        unsafe { self.ctx.SetTransform(&was) };
+    }
+
+    /// Draws what `f` draws turned `degrees` clockwise about (`x`, `y`).
+    pub fn rotated(&mut self, x: f32, y: f32, degrees: f32, f: impl FnOnce(&mut Self)) {
+        if degrees == 0.0 {
+            return f(self);
+        }
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let mut was = Matrix3x2::default();
+        unsafe { self.ctx.GetTransform(&mut was) };
+        let turn = Matrix3x2 { m11: cos, m12: sin, m21: -sin, m22: cos, m31: x - x * cos + y * sin, m32: y - x * sin - y * cos };
+        unsafe { self.ctx.SetTransform(&(turn * was)) };
         f(self);
         unsafe { self.ctx.SetTransform(&was) };
     }

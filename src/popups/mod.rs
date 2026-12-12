@@ -3,6 +3,7 @@
 //! the rest at `SizeClass::Popup`.
 
 pub mod osd;
+pub mod roll;
 pub mod sources;
 pub mod volume_keys;
 
@@ -231,7 +232,7 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
 }
 
 /// The small pill: an icon, then a bar and its number, or a name and a word.
-fn draw_small(p: &mut Painter, r: RectF, c: &PopupContent) {
+fn draw_small(p: &mut Painter, r: RectF, c: &PopupContent, roll: Option<&roll::Roll>) {
     let theme = p.theme.clone();
     let icon = RectF { x: r.x + 12.0, y: r.y, w: 20.0, h: r.h };
     p.icon(c.glyph, icon, 15.0, theme.text);
@@ -239,10 +240,16 @@ fn draw_small(p: &mut Painter, r: RectF, c: &PopupContent) {
     let (left, right) = (icon.x + icon.w + 10.0, r.x + r.w - 16.0);
     // Room for the word, however long it is in this language.
     let word_w = (p.text_width(&c.detail, &word).ceil() + 2.0).clamp(46.0, (right - left) / 2.0);
-    p.text(&c.detail, RectF { x: right - word_w, y: r.y, w: word_w, h: r.h }, &word);
+    let word_r = RectF { x: right - word_w, y: r.y, w: word_w, h: r.h };
+    match roll {
+        Some(roll) => roll::draw(p, word_r, &c.detail, roll, &word),
+        None => p.text(&c.detail, word_r, &word),
+    }
     let rest = RectF { x: left, y: r.y, w: right - word_w - 8.0 - left, h: r.h };
     match c.level {
         Some(level) => {
+            // The bar glides from where it was along with the number.
+            let level = roll.map_or(level, |w| w.level + (level - w.level) * roll::ease(w.t));
             let color = if c.muted { theme.subtext } else { theme.accent };
             p.progress(RectF { y: r.y + (r.h - 5.0) / 2.0, h: 5.0, ..rest }, level, color);
         }
@@ -250,11 +257,17 @@ fn draw_small(p: &mut Painter, r: RectF, c: &PopupContent) {
     }
 }
 
+/// What a level popup shows: its number and its level.
+pub fn level_of(k: &PopupKind) -> Option<(String, f32)> {
+    let c = popup_content(k);
+    Some((c.detail, c.level?))
+}
+
 /// Draws a popup filling `r` (the island at the popup's size).
-pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind, app_icon: Option<&ID2D1Bitmap1>) {
+pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind, app_icon: Option<&ID2D1Bitmap1>, roll: Option<&roll::Roll>) {
     let c = popup_content(k);
     if k.size() == SizeClass::Level {
-        return draw_small(p, r, &c);
+        return draw_small(p, r, &c, roll);
     }
     let theme = p.theme.clone();
     let accent = if matches!(k, PopupKind::Error(_)) { Rgba(0xFF, 0x6B, 0x6B, 0xFF) } else { theme.accent };
@@ -328,7 +341,7 @@ mod tests {
         let render = |with_icon: bool| {
             shot::drawn(&dev, (340, 60), 1.0, (0, 0), Rgba(32, 32, 34, 255), |p| {
                 let icon = with_icon.then(|| shot::app_icon(p, 32, '\u{E715}', Rgba(30, 110, 210, 255)));
-                draw(p, area, &kind, icon.as_ref());
+                draw(p, area, &kind, icon.as_ref(), None);
             })
         };
         let fallback = render(false);
@@ -352,7 +365,7 @@ mod tests {
         };
         crate::ui::painter::shot::take("notification-popup", 340, 60, |p| {
             let icon = crate::ui::painter::shot::app_icon(p, 32, '\u{E715}', Rgba(30, 110, 210, 255));
-            draw(p, area, &kind, Some(&icon));
+            draw(p, area, &kind, Some(&icon), None);
         });
     }
 

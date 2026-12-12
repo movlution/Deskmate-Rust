@@ -5,8 +5,6 @@
 use crate::layout::RectF;
 use crate::ui::painter::{Painter, TextStyle};
 
-/// One frame of the turn (ms).
-pub const FRAME_MS: u32 = 15;
 /// The whole turn (ms).
 const LENGTH_MS: u64 = 340;
 /// A clock last drawn longer ago than this comes back without turning.

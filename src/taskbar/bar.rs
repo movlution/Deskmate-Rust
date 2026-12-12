@@ -31,6 +31,7 @@ use super::hide::{self, Hiding, Place};
 use super::drop;
 use super::layout::{BUTTON_W, Contents, DockParts, layout_dock};
 use super::lens::{GROWTH, Lens};
+use super::motion::{self, Kind, Pose, Seen};
 use super::netwatch::NetIcon;
 use crate::config::{BarShape, Rgba, TaskbarCfg, Theme};
 use crate::controls::tiles::{WIFI_BARS, battery_color, battery_glyph, volume_glyph};
@@ -98,6 +99,8 @@ const FLASH_ALPHA: u8 = 0x42;
 const BADGE_H: f32 = 13.0;
 const BADGE_TEXT: f32 = 9.0;
 const BADGE_OVER: f32 = 5.0;
+/// The gleam over a freshly pinned app at its brightest.
+const GLEAM_ALPHA: f32 = 96.0;
 const BADGE_COLOR: Rgba = Rgba(0xE5, 0x39, 0x4B, 0xFF);
 /// An icon grown less than this is drawn as it is.
 /// Segoe Fluent Icons: "more" and a plain app, for one without an icon.
@@ -174,6 +177,8 @@ pub struct BarScene {
 
 /// One app's button.
 pub struct TaskCell {
+    /// Which app it is (its group's key).
+    pub key: String,
     pub icon: Option<ID2D1Bitmap1>,
     /// Unread notifications, as its badge says it.
     pub badge: Option<String>,
@@ -183,6 +188,11 @@ pub struct TaskCell {
     pub active: bool,
     /// One of its windows asks for attention.
     pub flashing: bool,
+}
+
+/// What the dock shows of each app, to tell what changed.
+pub fn seen(tasks: &[TaskCell]) -> Vec<Seen> {
+    tasks.iter().map(|t| Seen { key: t.key.clone(), badge: motion::badge_count(t.badge.as_deref()), flashing: t.flashing }).collect()
 }
 
 pub struct Bar {
@@ -233,8 +243,8 @@ pub struct Bar {
     /// Below the least thickness its contents need, the whole dock is drawn
     /// that thick and made this much smaller (1 otherwise).
     zoom: f32,
-    /// The part bouncing after a click, and when it was clicked (tick ms).
-    pub bounce: Option<(BarHit, u64)>,
+    /// Icons in motion: Start (`None`) or an app, how, and since when (tick ms).
+    motions: Vec<(Option<String>, Kind, u64)>,
 }
 
 fn register_class() {
@@ -382,7 +392,7 @@ impl Bar {
             gap,
             hang,
             zoom,
-            bounce: None,
+            motions: Vec::new(),
         };
         bar.place(dev)?;
         drop::accept(hwnd);
@@ -717,19 +727,49 @@ impl Bar {
         let at = offset_in(dock, self.rect);
         let (dx, dy) = self.body_start();
         let body = RectF { x: at.x / s + dx, y: at.y / s + dy, w: dock.width() as f32 / s - 2.0 * dx, h: dock.height() as f32 / s - 2.0 * dy };
-        let bounce = self.bounce.and_then(|(part, at)| {
-            let cell = match part {
-                BarHit::Start => Some(self.parts.start),
-                BarHit::Task(g) => self.parts.tasks.get(g).copied(),
-                _ => None,
-            }?;
-            Some((cell, super::bounce::scale_at(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }.saturating_sub(at))?))
-        });
-        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, icons: self.icons, bounce };
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        let poses = self
+            .motions
+            .iter()
+            .filter_map(|(who, kind, at)| {
+                let cell = match who {
+                    None => Some(self.parts.start),
+                    Some(key) => scene.tasks.iter().position(|t| &t.key == key).and_then(|g| self.parts.tasks.get(g).copied()),
+                }?;
+                Some((cell, motion::pose(*kind, now.saturating_sub(*at))?))
+            })
+            .collect();
+        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, icons: self.icons, poses };
         let res = draw_on(self.visual.content_surface(), &dev.dwrite, text, theme, s, |p| paint(p, &self.parts, body, scene, &look));
         if let Err(e) = res {
             log::debug(&format!("taskbar draw failed: {e}"));
         }
+    }
+
+    /// Starts `kind` on Start (`None`) or app `key`.
+    pub fn start_motion(&mut self, who: Option<String>, kind: Kind, now: u64) {
+        self.motions.retain(|(w, k, _)| !(w == &who && *k == kind));
+        self.motions.push((who, kind, now));
+    }
+
+    /// Drops the motions that are over; whether any still runs.
+    pub fn moving(&mut self, now: u64) -> bool {
+        self.motions.retain(|(_, kind, at)| motion::pose(*kind, now.saturating_sub(*at)).is_some());
+        !self.motions.is_empty()
+    }
+
+    pub fn stop_motions(&mut self) {
+        self.motions.clear();
+    }
+
+    /// What it shows of each app, to tell what changes next.
+    pub fn seen(&self) -> Vec<Seen> {
+        self.scene.as_ref().map_or_else(Vec::new, |s| seen(&s.tasks))
+    }
+
+    /// The app under a task button.
+    pub fn key_of(&self, g: usize) -> Option<String> {
+        Some(self.scene.as_ref()?.tasks.get(g)?.key.clone())
     }
 
     /// Lights up the part under the pointer at once (or fades the light out).
@@ -1167,7 +1207,7 @@ mod tests {
             desktop: false,
             desktop_line: true,
         };
-        let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, icons: 1.0, bounce: None };
+        let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, icons: 1.0, poses: Vec::new() };
         let px = shot::drawn(&shot::device(), (parts.len.ceil() as u32, thick.ceil() as u32), 1.0, (0, 0), Rgba(0x1C, 0x1C, 0x1E, 0xFF), |p| {
             paint(p, &parts, RectF { x: 0.0, y: 0.0, w: parts.len, h: thick }, &scene, &look);
         });
@@ -1183,8 +1223,8 @@ mod tests {
         let width = |lens| {
             let pix = shot::drawn(&dev, (64, 64), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
                 let icon = Some(shot::app_icon(p, 64, ' ', Rgba(220, 50, 30, 255)));
-                let cell_data = TaskCell { icon, badge: None, running: false, grouped: false, active: false, flashing: false };
-                let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, icons: 1.0, bounce: None };
+                let cell_data = TaskCell { key: String::new(), icon, badge: None, running: false, grouped: false, active: false, flashing: false };
+                let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, icons: 1.0, poses: Vec::new() };
                 task(p, cell, &cell_data, theme.text, &look);
             });
             let row = &pix[(32 * 64 * 4)..(33 * 64 * 4)];
@@ -1200,8 +1240,14 @@ mod tests {
 
     /// The dock with made-up apps, at the bottom of `h` DIP.
     fn picture(name: &str, h: f32, lens: impl Fn(f32) -> Lens) {
+        picture_moving(name, h, lens, |_| Vec::new());
+    }
+
+    /// The same with icons in motion.
+    fn picture_moving(name: &str, h: f32, lens: impl Fn(f32) -> Lens, poses: impl Fn(&DockParts) -> Vec<(RectF, Pose)>) {
         use crate::ui::painter::shot;
         let app = |p: &mut Painter, glyph, c, (running, active): (bool, bool), badge: Option<&str>| TaskCell {
+            key: String::new(),
             icon: Some(shot::app_icon(p, 40, glyph, c)),
             badge: badge.map(Into::into),
             running,
@@ -1241,7 +1287,7 @@ mod tests {
                 desktop: true,
                 desktop_line: true,
             };
-            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, icons: 1.0, bounce: None };
+            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, icons: 1.0, poses: poses(&parts) };
             paint(p, &parts, RectF { x: 0.0, y: h - thick, w, h: thick }, &scene, &look);
         });
     }
@@ -1250,6 +1296,26 @@ mod tests {
     #[ignore = "a picture for the README"]
     fn picture_dock() {
         picture("dock", THICK, |_| Lens::default());
+    }
+
+    /// A bounce, a wiggle, a badge dropping and a pin's gleam, part way in.
+    #[test]
+    #[ignore = "a picture of the icons' motions"]
+    fn picture_dock_motions() {
+        use motion::{Kind, pose};
+        picture_moving(
+            "dock-motions",
+            THICK + 20.0,
+            |_| Lens::default(),
+            |parts| {
+                vec![
+                    (parts.tasks[0], pose(Kind::Bounce, 190).unwrap()),
+                    (parts.tasks[1], pose(Kind::Wiggle, 40).unwrap()),
+                    (parts.tasks[2], pose(Kind::Badge, 120).unwrap()),
+                    (parts.tasks[4], pose(Kind::Pin, 140).unwrap()),
+                ]
+            },
+        );
     }
 
     /// The pointer going along the dock: from 0.08 to 0.68 of it.

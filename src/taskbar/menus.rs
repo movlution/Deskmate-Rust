@@ -622,9 +622,16 @@ impl Host {
             log::debug(&format!("taskbar: {e}"));
             return;
         }
-        self.cfg.pinned = Some(list);
+        let before = self.cfg.pinned.replace(list).unwrap_or_default();
         self.load_pins();
         self.redraw_all();
+        // What was just pinned pops in.
+        let added: Vec<usize> = self.cfg.pinned.iter().flatten().enumerate().filter(|(_, p)| !before.contains(p)).map(|(slot, _)| slot).collect();
+        for i in 0..self.bars.len() {
+            for g in self.bar_groups(i).into_iter().filter(|g| g.pin.is_some_and(|slot| added.contains(&slot))) {
+                self.move_icon(i, Some(g.key), super::motion::Kind::Pin);
+            }
+        }
     }
 }
 

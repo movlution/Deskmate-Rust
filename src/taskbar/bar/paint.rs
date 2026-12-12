@@ -11,16 +11,20 @@ pub(super) struct Look<'a> {
     pub(super) hair: f32,
     /// The icon size chosen (see `icon_scale`).
     pub(super) icons: f32,
-    /// The cell bouncing after a click, and how large it is just now.
-    pub(super) bounce: Option<(RectF, f32)>,
+    /// Cells in motion, and how each is drawn just now.
+    pub(super) poses: Vec<(RectF, Pose)>,
 }
 
 impl Look<'_> {
     /// How much an icon in `cell` has grown: its size, and the pointer.
     fn zoom(&self, cell: RectF) -> f32 {
         let (centre, len) = if self.side.is_vertical() { (cell.y + cell.h / 2.0, cell.h) } else { (cell.x + cell.w / 2.0, cell.w) };
-        let bounce = self.bounce.filter(|(r, _)| *r == cell).map_or(1.0, |(_, k)| k);
-        self.icons * self.lens.scale(centre, len) * bounce
+        self.icons * self.lens.scale(centre, len) * self.pose(cell).scale
+    }
+
+    /// How the icon in `cell` moves just now.
+    fn pose(&self, cell: RectF) -> Pose {
+        self.poses.iter().filter(|(r, _)| *r == cell).fold(Pose::REST, |a, (_, p)| a.with(*p))
     }
 }
 
@@ -110,16 +114,25 @@ pub(super) fn task(p: &mut Painter, cell: RectF, t: &TaskCell, accent: Rgba, loo
     if let Some(c) = back {
         p.round_rect(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, c);
     }
+    let pose = look.pose(cell);
     let icon = centred(cell, ICON * zoom);
-    match &t.icon {
+    let (cx, cy) = (icon.x + icon.w / 2.0, icon.y + icon.h / 2.0);
+    p.rotated(cx, cy, pose.turn, |p| match &t.icon {
         Some(bmp) => p.scaled_image(bmp, icon),
         None => p.icon(GLYPH_APP, icon, ICON * 0.8 * zoom, theme.subtext),
+    });
+    if pose.gleam > 0.0 {
+        let gleam = Rgba(0xFF, 0xFF, 0xFF, (pose.gleam * GLEAM_ALPHA) as u8);
+        p.round_rect(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, gleam);
     }
     if let Some(n) = &t.badge {
         let st = TextStyle { size: BADGE_TEXT, weight: 700, color: Rgba(0xFF, 0xFF, 0xFF, 0xFF), align: Align::Center, ..TextStyle::default() };
         let r = badge_rect(icon, p.text_width(n, &st));
-        p.round_rect(r, BADGE_H / 2.0, BADGE_COLOR);
-        p.text(n, r, &st);
+        // A new badge drops in from above, larger, and settles.
+        let k = pose.badge_scale;
+        let r = RectF { x: r.x + r.w * (1.0 - k) / 2.0, y: r.y - pose.badge_lift + r.h * (1.0 - k) / 2.0, w: r.w * k, h: r.h * k };
+        p.round_rect(r, r.h / 2.0, BADGE_COLOR);
+        p.text(n, r, &TextStyle { size: BADGE_TEXT * k, ..st });
     }
     if t.running {
         let c = if t.active { accent } else { Rgba(theme.text.0, theme.text.1, theme.text.2, 0xAD) };

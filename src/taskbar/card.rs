@@ -200,7 +200,8 @@ impl Host {
             None => (0..decks.len()).min_by_key(|&i| decks[i].until()).unwrap_or(0),
         };
         let b = &self.bars[bar];
-        if let Err(e) = decks[slot].play(&self.dev, &self.text, &self.theme, anchor, b.monitor.rect, b.monitor.scale, b.side, opening, now) {
+        if let Err(e) = decks[slot].play(&self.dev, &self.text, &self.theme, anchor, b.monitor.rect, b.monitor.scale, deck::card_size(self.cfg.height_set()), b.side, opening, now)
+        {
             crate::log::debug(&format!("dock deck rendering failed: {e}"));
         }
     }
@@ -610,7 +611,7 @@ mod tests {
         let a = RectI { left: bracket.left + 92, top: bracket.bottom - 18, right: bracket.left + 124, bottom: bracket.bottom + 6 };
         let mut mini = deck::Deck::new(&dev).expect("create the miniature card deck");
         for opening in [true, false] {
-            mini.play(&dev, &TextCache::default(), &theme, a, monitor.rect, monitor.scale, Side::Bottom, opening, 0).expect("show the deck");
+            mini.play(&dev, &TextCache::default(), &theme, a, monitor.rect, monitor.scale, 1.0, Side::Bottom, opening, 0).expect("show the deck");
             if opening {
                 pump(105);
                 let early = crate::tools::capture::grab(owned).unwrap().px;

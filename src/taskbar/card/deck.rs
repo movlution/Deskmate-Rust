@@ -21,6 +21,14 @@ use super::{Side, make_overlay};
 
 const W: f32 = 34.0;
 const H: f32 = 46.0;
+/// The dock thickness the cards' sizes above are made for (DIP).
+const MADE_FOR: f32 = 48.0;
+
+/// How much bigger or smaller the cards are drawn on a dock `thick` DIPs
+/// thick: in step with it, within reason.
+pub(super) fn card_size(thick: f32) -> f32 {
+    (thick / MADE_FOR).clamp(0.5, 1.5)
+}
 const DEAL_MS: u32 = 720;
 const GATHER_MS: u32 = 440;
 /// The part of a deal after which the cards rest in their fan.
@@ -229,7 +237,21 @@ impl Deck {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn play(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme, anchor: RectI, monitor: RectI, dpi: f32, side: Side, opening: bool, now: u64) -> Result<()> {
+    pub(super) fn play(
+        &mut self,
+        dev: &RenderDevice,
+        text: &TextCache,
+        theme: &Theme,
+        anchor: RectI,
+        monitor: RectI,
+        dpi: f32,
+        size: f32,
+        side: Side,
+        opening: bool,
+        now: u64,
+    ) -> Result<()> {
+        // Everything about the cards, their paths too, grows with the dock.
+        let dpi = dpi * size;
         // Still playing on this icon, the cards turn round from where they
         // are, at once: nothing waits, and nothing jumps back to the start.
         let carry = self.busy_on(anchor, now);
@@ -405,6 +427,14 @@ mod tests {
                 paint(p, i, 7.0 + i as f32 * 44.0, 10.0);
             }
         });
+    }
+
+    #[test]
+    fn cards_follow_the_dock_thickness_within_reason() {
+        assert_eq!(card_size(48.0), 1.0);
+        assert_eq!(card_size(32.0), 32.0 / 48.0);
+        assert_eq!(card_size(72.0), 1.5);
+        assert_eq!(card_size(10.0), 0.5);
     }
 
     #[test]

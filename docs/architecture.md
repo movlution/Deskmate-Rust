@@ -49,6 +49,10 @@ not a whole-crate dependency analyzer.
   the Shell adapter integration test for actual icon retrieval, or the installed
   dock/notch for input, focus and animation. A fixture render is not a desktop
   interaction test. Record which checks used fixtures and which were live.
+- Keep Windows 10 (build 19041 and later) working as well as Windows 11
+  (AGENTS.md rule 7): check when each new API or Shell detail arrived, decide
+  differences through `support::is_windows_11` or `support::system_backdrop`,
+  and test that decision for both builds.
 - If a boundary or compatibility behavior intentionally changes, record why,
   the affected consumers, and any migration or recovery plan.
 

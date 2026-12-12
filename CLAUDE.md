@@ -325,6 +325,17 @@ it.
 - **It has to work on every PC**: other drives, screens, scales, languages, no
   battery, no microphone, no Office. Missing things are greyed out or left out
   (`support.rs`).
+- **Windows 11 and Windows 10 (2004, build 19041, and later)** are both
+  supported, by the owner's decision (AGENTS.md rule 7). Nothing may assume
+  Windows 11. What differs is decided by `support::is_windows_11` and
+  `support::system_backdrop`, so far: Windows 10's fonts (`installed` in
+  `painter.rs`: Segoe UI and Segoe MDL2 Assets), its upright volume popup
+  (`popups/osd.rs`), its Action Center (`taskbar/windows_quick.rs`), glass as
+  a denser tint without blur (`render::blur_available`: a desktop window
+  can't have the blurred backdrop before Windows 11), tiles of apps it lacks
+  (Live captions, Voice access) shown as missing, and an opaque Settings and
+  setup. The setup refuses older builds, and the identity package asks for
+  19041 too.
 - Don't take code or layouts from other notch apps; several have licences that
   forbid it.
 
@@ -431,15 +442,8 @@ suggestions: fix what is reported, and build something new only when asked.
 - Converting while the user's own Office is open, and icons of administrator
   programs that identify themselves only by GUID.
 - Windows on ARM: the x64 build should run emulated; nobody has tried.
-- **Windows 10** as a whole: nothing has run on a real Windows 10 PC yet.
-  What differs is decided by `support::is_windows_11` and
-  `support::system_backdrop`: Windows 10's fonts (`installed` in
-  `painter.rs`), its volume popup (`popups/osd.rs`), its Action Center
-  (`taskbar/windows_quick.rs`), glass as a denser tint without blur
-  (`render::blur_available`: a desktop window can't have the blurred
-  backdrop before Windows 11), no Live captions tile, and an opaque Settings
-  and setup. The dock's
-  hiding of Explorer's taskbar, the tray and the Windows key are written for
-  Windows 11 and only assumed to work the same on Windows 10.
+- **Windows 10** has run on one PC so far (a friend's of the owner), without
+  trouble. Changes are usually checked on Windows 11 only: say so, and ask
+  for a Windows 10 try when Shell, dock or glass behaviour changes.
 - The dock's Start menu in the running app: the Windows key, the focus after
   it, and the power choices. Sleep is left out on PCs with only Modern Standby.

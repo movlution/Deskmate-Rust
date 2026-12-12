@@ -10,3 +10,5 @@ TM memory = private working set (what Task Manager shows). Private bytes = commi
 | T7 idle, music playing (slim) | 2026-12-06 15:53 | 30 | 37.6 | 38.3 | 63.9 | 0.008 |
 | T10 idle (notch shape, restyle) | 2026-12-06 16:23 | 20 | 42.8 | 43.2 | 71.1 | 0 |
 | 1.2.6 idle, dock on (second PC) | 2026-12-10 21:42 | 60 | 40.1 | 40.8 | 119.2 | 0.099 |
+| 1.2.7+ idle, dock on, before optimising | 2026-12-12 15:36 | 60 | 24.2 | 25.2 | 81.1 | 0.17 |
+| 1.2.7+ idle, dock on, after optimising | 2026-12-12 16:46 | 60 | 23.2 | 24.1 | 78.9 | 0.159 |

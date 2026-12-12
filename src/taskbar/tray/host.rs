@@ -24,6 +24,7 @@ use windows::core::{PCWSTR, w};
 
 use super::parse::{NIF_ICON, NIM_ADD, TrayId, TrayMsg, parse_icon_query, parse_tray};
 use super::store::{TrayIcon, TrayStore};
+use super::settings::IconSetting;
 use super::{held, settings};
 use super::wide_handle;
 use crate::events::{AppEvent, EventSender};
@@ -33,17 +34,55 @@ use crate::taskbar::explorer;
 
 /// An icon's picture: our own copy, destroyed with the last reference.
 #[derive(Debug)]
-pub struct OwnedIcon(isize);
+pub struct OwnedIcon {
+    handle: isize,
+    /// A fingerprint of its pixels (0: unknown).
+    picture: u64,
+}
 
 impl OwnedIcon {
     /// Takes over `h`, which must be ours to destroy.
     pub fn new(h: HICON) -> OwnedIcon {
-        OwnedIcon(h.0 as isize)
+        OwnedIcon { handle: h.0 as isize, picture: picture_of(h) }
     }
 
     pub fn handle(&self) -> HICON {
-        HICON(self.0 as *mut _)
+        HICON(self.handle as *mut _)
     }
+}
+
+/// Two copies of the same picture are the same icon: many apps send theirs
+/// again and again unchanged.
+impl PartialEq for OwnedIcon {
+    fn eq(&self, other: &Self) -> bool {
+        self.handle == other.handle || (self.picture != 0 && self.picture == other.picture)
+    }
+}
+
+/// A fingerprint of an icon's pixels and size; 0 when they can't be read.
+fn picture_of(h: HICON) -> u64 {
+    use windows::Win32::Graphics::Gdi::{BITMAP, DeleteObject, GetBitmapBits, GetObjectW};
+    use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+    let mut info = ICONINFO::default();
+    if unsafe { GetIconInfo(h, &mut info) }.is_err() {
+        return 0;
+    }
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for bmp in [info.hbmColor, info.hbmMask] {
+        if bmp.is_invalid() {
+            continue;
+        }
+        let mut b = BITMAP::default();
+        unsafe {
+            if GetObjectW(bmp.into(), size_of::<BITMAP>() as i32, Some((&mut b as *mut BITMAP).cast())) != 0 {
+                let mut bytes = vec![0u8; (b.bmWidthBytes.max(0) * b.bmHeight.max(0)) as usize];
+                let got = GetBitmapBits(bmp, bytes.len() as i32, bytes.as_mut_ptr().cast()).max(0) as usize;
+                hash = bytes[..got.min(bytes.len())].iter().fold(hash ^ ((b.bmWidth as u64) << 32 | b.bmHeight as u64), |h, x| (h ^ *x as u64).wrapping_mul(0x0100_0000_01b3));
+            }
+            let _ = DeleteObject(bmp.into());
+        }
+    }
+    hash.max(1)
 }
 
 impl Drop for OwnedIcon {
@@ -65,6 +104,49 @@ struct Shared {
     /// Set by `stop`; any other `WM_CLOSE` is not ours to act on.
     stopping: AtomicBool,
     tx: EventSender,
+    /// Windows' choices of icons. Reading them takes tens of milliseconds,
+    /// so it is done on a thread of its own, never on the UI's.
+    settings: Mutex<Arc<Vec<IconSetting>>>,
+    /// A read is under way, and another was asked for meanwhile.
+    reading: AtomicBool,
+    again: AtomicBool,
+}
+
+/// Reads Windows' choices again on a short thread, and says so when they
+/// changed. Asks that come while a read runs are folded into one more.
+fn reread_settings(shared: &Arc<Shared>) {
+    if shared.reading.swap(true, Ordering::SeqCst) {
+        shared.again.store(true, Ordering::SeqCst);
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("tray-settings".into()).spawn({
+        let shared = shared.clone();
+        move || {
+            loop {
+                shared.again.store(false, Ordering::SeqCst);
+                let read = settings::read_settings();
+                let changed = {
+                    let mut kept = lock(&shared.settings);
+                    let changed = **kept != read;
+                    if changed {
+                        *kept = Arc::new(read);
+                    }
+                    changed
+                };
+                if changed {
+                    shared.tx.send(AppEvent::TrayChanged);
+                }
+                shared.reading.store(false, Ordering::SeqCst);
+                if !shared.again.load(Ordering::SeqCst) || shared.reading.swap(true, Ordering::SeqCst) {
+                    break;
+                }
+            }
+        }
+    });
+    if let Err(e) = spawned {
+        shared.reading.store(false, Ordering::SeqCst);
+        log::debug(&format!("tray: settings not read: {e}"));
+    }
 }
 
 thread_local! {
@@ -99,7 +181,15 @@ pub struct TrayHost {
 impl TrayHost {
     /// Starts the tray thread and its window; returns once apps can reach it.
     pub fn start(tx: EventSender) -> Result<TrayHost, String> {
-        let shared = Arc::new(Shared { store: Mutex::new(TrayStore::default()), rects: Mutex::new(Vec::new()), stopping: AtomicBool::new(false), tx });
+        let shared = Arc::new(Shared {
+            store: Mutex::new(TrayStore::default()),
+            rects: Mutex::new(Vec::new()),
+            stopping: AtomicBool::new(false),
+            tx,
+            settings: Mutex::new(Arc::new(Vec::new())),
+            reading: AtomicBool::new(false),
+            again: AtomicBool::new(false),
+        });
         let (ready_tx, ready_rx) = mpsc::channel::<Result<isize, String>>();
         let theirs = shared.clone();
         let thread = std::thread::Builder::new().name("tray".into()).spawn(move || run(theirs, ready_tx)).map_err(|e| format!("tray thread: {e}"))?;
@@ -149,6 +239,17 @@ impl TrayHost {
     /// Windows' taskbar and its app hasn't answered.
     pub fn is_silent(&self, id: TrayId) -> bool {
         lock(&self.shared.store).silent().contains(&id)
+    }
+
+    /// Windows' choices of icons, as last read.
+    pub fn settings(&self) -> Arc<Vec<IconSetting>> {
+        lock(&self.shared.settings).clone()
+    }
+
+    /// Windows' choices may have changed: read them again, off this thread.
+    /// `AppEvent::TrayChanged` follows if they did.
+    pub fn reread_settings(&self) {
+        reread_settings(&self.shared);
     }
 
     /// Every icon, in the order apps added them.
@@ -259,10 +360,21 @@ fn adopt_missing(shared: &Shared) {
 fn adopt_from(shared: &Shared, explorer: HWND) {
     // Not under the lock: Explorer may be slow, and apps may be adding.
     let known: Vec<TrayId> = lock(&shared.store).icons().iter().map(|i| i.id).collect();
-    let found = held::missing_icons(&settings::read_settings(), explorer, &known);
+    let read = settings::read_settings();
+    let found = held::missing_icons(&read, explorer, &known);
     let added = found.into_iter().filter(|i| lock(&shared.store).adopt(i.clone())).count();
+    let changed = {
+        let mut kept = lock(&shared.settings);
+        let changed = **kept != read;
+        if changed {
+            *kept = Arc::new(read);
+        }
+        changed
+    };
     if added > 0 {
         log::debug(&format!("tray: {added} icon(s) taken from Windows' taskbar"));
+    }
+    if added > 0 || changed {
         shared.tx.send(AppEvent::TrayChanged);
     }
 }
@@ -280,6 +392,9 @@ fn run(shared: Arc<Shared>, ready: mpsc::Sender<Result<isize, String>>) {
     link_band(hwnd);
     bring_to_front(hwnd);
     let _ = ready.send(Ok(hwnd.0 as isize));
+    if let Some(s) = SHARED.with_borrow(|s| s.clone()) {
+        reread_settings(&s);
+    }
     let mut msg = MSG::default();
     unsafe {
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -393,13 +508,17 @@ fn on_icon(m: &TrayMsg, wp: WPARAM, lp: LPARAM) -> LRESULT {
     forward(WM_COPYDATA, wp, lp);
     if changed {
         SHARED.with_borrow(|s| s.iter().for_each(|s| s.tx.send(AppEvent::TrayChanged)));
+        // A new icon may have a choice of its own in Windows' list by now.
+        if m.op == NIM_ADD {
+            SHARED.with_borrow(|s| s.iter().for_each(reread_settings));
+        }
     }
     LRESULT(accepted as isize)
 }
 
 fn copy_icon(v: u32) -> Option<Arc<OwnedIcon>> {
     let copy = unsafe { CopyIcon(HICON(wide_handle(v) as *mut _)) }.ok()?;
-    Some(Arc::new(OwnedIcon(copy.0 as isize)))
+    Some(Arc::new(OwnedIcon::new(copy)))
 }
 
 /// The program of the window an icon belongs to.

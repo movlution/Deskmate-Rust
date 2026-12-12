@@ -160,6 +160,9 @@ pub struct App {
     target_rect: RectI,
     paused: bool,
     polling: bool,
+    /// The hover delay's timer is set: the pointer check runs often, and
+    /// setting or killing a timer each time costs more than the check.
+    dwell_armed: bool,
     /// When the pointer check next looks for windows over ours (tick ms).
     next_top_check: u64,
     tracking_leave: bool,
@@ -417,6 +420,7 @@ impl App {
             target_rect: RectI::default(),
             paused: false,
             polling: false,
+            dwell_armed: false,
             next_top_check: 0,
             tracking_leave: false,
             collapse_pending: false,
@@ -750,8 +754,8 @@ impl App {
         self.content_shown = true;
         unsafe {
             let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
-            let _ = KillTimer(Some(self.hwnd()), TIMER_DWELL);
         }
+        self.arm_dwell(None);
         overlay::set_click_through(self.hwnd(), false);
         self.clear_hover_highlight();
         let _ = self.visual.set_content_opacity(0.0);

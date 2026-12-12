@@ -108,9 +108,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_DWELL => {
-                unsafe {
-                    let _ = KillTimer(Some(self.hwnd()), TIMER_DWELL);
-                }
+                self.arm_dwell(None);
                 self.on_poll();
                 Some(LRESULT(0))
             }

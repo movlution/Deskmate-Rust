@@ -3,6 +3,7 @@
 //! name what the pointer rests on.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use windows::Win32::Foundation::{LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -30,13 +31,25 @@ pub(super) struct TrayView {
     pub more: Vec<Icon>,
     /// An app is using the microphone: what Windows says about it.
     pub mic_use: Option<String>,
-    /// Windows' choices, read again when the set of icons changes.
-    settings: Vec<IconSetting>,
+    /// Windows' choices, as the tray thread last read them.
+    settings: Arc<Vec<IconSetting>>,
     ids: Vec<TrayId>,
+    /// Whether each icon is on the dock by those choices, worked out once:
+    /// Windows keeps a long list, and apps change their icons often.
+    promoted: HashMap<TrayId, bool>,
     /// Pictures by icon, picture and size (a failed one is remembered).
     bitmaps: HashMap<(TrayId, isize, i32), Option<ID2D1Bitmap1>>,
     /// The left button's next release ends a double click already sent.
     swallow_up: bool,
+}
+
+impl TrayView {
+    /// What the dock draws of the tray: which icons, with which pictures,
+    /// and whether "^" has any. A new tooltip alone changes nothing here.
+    pub fn look(&self) -> (Vec<(TrayId, isize)>, bool) {
+        let shown = self.shown.iter().map(|i| (i.id, i.icon.as_ref().map_or(0, |p| p.handle().0 as isize))).collect();
+        (shown, self.more.is_empty())
+    }
 }
 
 fn guid_of(id: TrayId) -> Option<u128> {
@@ -87,20 +100,11 @@ fn add_overflow_anchors(rects: &mut Vec<(TrayId, RectI)>, ids: impl IntoIterator
 
 impl Host {
     /// Windows' choice of icons may have changed (the person was just in
-    /// Settings): read it again, and redraw if the dock's icons change.
+    /// Settings): read it again. The dock redraws through `TrayChanged` if
+    /// it changed.
     pub(super) fn recheck_tray_settings(&mut self) {
-        if self.tray.is_none() {
-            return;
-        }
-        let before: Vec<TrayId> = self.tray_view.shown.iter().map(|i| i.id).collect();
-        self.tray_view.ids.clear();
-        self.refresh_tray();
-        let after: Vec<TrayId> = self.tray_view.shown.iter().map(|i| i.id).collect();
-        if before != after {
-            self.refresh_overflow();
-            if let Some(i) = self.tray_bar() {
-                self.redraw(i);
-            }
+        if let Some(t) = &self.tray {
+            t.reread_settings();
         }
     }
 
@@ -118,14 +122,16 @@ impl Host {
             return;
         };
         let all = t.snapshot();
+        let read = t.settings();
         let view = &mut self.tray_view;
         let ids: Vec<TrayId> = all.iter().map(|i| i.id).collect();
-        if ids != view.ids {
-            view.settings = settings::read_settings();
+        if ids != view.ids || !Arc::ptr_eq(&read, &view.settings) {
+            view.settings = read;
             view.ids = ids;
+            view.promoted.clear();
         }
-        let s = &view.settings;
-        let (shown, more) = split_icons(&all, |i| settings::is_promoted(s, guid_of(i.id), i.uid, &i.exe));
+        let (s, promoted) = (&view.settings, &mut view.promoted);
+        let (shown, more) = split_icons(&all, |i| *promoted.entry(i.id).or_insert_with(|| settings::is_promoted(s, guid_of(i.id), i.uid, &i.exe)));
         view.mic_use = shown.iter().find(|i| is_mic_sign(i.id)).map(|i| i.tip.clone());
         view.shown = shown;
         view.more = more;

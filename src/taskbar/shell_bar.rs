@@ -32,11 +32,17 @@ impl Host {
 
     pub(super) fn on_tray_changed(&mut self) {
         let was = self.mic_button();
+        let looked = self.tray_view.look();
         self.refresh_tray();
         self.refresh_overflow();
         if self.mic_button() != was {
             // On every screen's dock.
             return self.redraw_all();
+        }
+        // Apps change tooltips and send the same icon often: draw only
+        // what looks different.
+        if self.tray_view.look() == looked {
+            return;
         }
         if let Some(i) = self.tray_bar() {
             self.redraw(i);

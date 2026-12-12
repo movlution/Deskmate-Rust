@@ -64,7 +64,7 @@ pub fn pin_entry(parsing: &str, parent: Option<&str>) -> String {
 
 /// Replaces a leading `{known folder GUID}` with its path when `resolve`
 /// knows it. Desktop apps in the Applications folder are named this way.
-pub fn expand_known_folder(path: &str, resolve: impl Fn(&str) -> Option<String>) -> String {
+pub fn expand_known_folder(path: &str, mut resolve: impl FnMut(&str) -> Option<String>) -> String {
     if path.starts_with('{')
         && let Some(end) = path.find('}')
         && let Some(dir) = resolve(&path[..=end])

@@ -58,7 +58,7 @@ pub fn windows_sign(id: parse::TrayId) -> Option<Sign> {
 
 /// The icons on the bar and those under "^", each in the order apps added
 /// them. Hidden icons show nowhere, nor do signs the notch replaces.
-pub fn split_icons<I: Clone>(icons: &[store::TrayIcon<I>], promoted: impl Fn(&store::TrayIcon<I>) -> bool) -> (Vec<store::TrayIcon<I>>, Vec<store::TrayIcon<I>>) {
+pub fn split_icons<I: Clone>(icons: &[store::TrayIcon<I>], mut promoted: impl FnMut(&store::TrayIcon<I>) -> bool) -> (Vec<store::TrayIcon<I>>, Vec<store::TrayIcon<I>>) {
     let visible = icons.iter().filter(|t| !t.hidden && windows_sign(t.id) != Some(Sign::Replaced));
     let (shown, more): (Vec<_>, Vec<_>) = visible.cloned().partition(|t| windows_sign(t.id) == Some(Sign::Privacy) || promoted(t));
     (shown, more)

@@ -36,7 +36,10 @@ impl<I> Default for TrayStore<I> {
 impl<I: Clone> TrayStore<I> {
     /// Applies one message: (whether Windows would accept it, whether what
     /// the bar shows changed).
-    pub fn apply(&mut self, m: &TrayMsg, icon: Option<I>, exe: &str) -> (bool, bool) {
+    pub fn apply(&mut self, m: &TrayMsg, icon: Option<I>, exe: &str) -> (bool, bool)
+    where
+        I: Clone + PartialEq,
+    {
         let id = m.id();
         let at = self.icons.iter().position(|t| t.id == id);
         match (m.op, at) {
@@ -52,8 +55,16 @@ impl<I: Clone> TrayStore<I> {
                 (true, true)
             }
             (NIM_MODIFY, Some(i)) => {
-                self.icons[i] = updated(self.icons[i].clone(), m, icon);
-                (true, true)
+                let old = &self.icons[i];
+                let mut new = updated(old.clone(), m, icon);
+                // The same picture again keeps the one there (and what was
+                // drawn from it); nothing new at all is no change.
+                if new.icon == old.icon {
+                    new.icon = old.icon.clone();
+                }
+                let changed = new != *old;
+                self.icons[i] = new;
+                (true, changed)
             }
             (NIM_DELETE, Some(i)) => {
                 self.icons.remove(i);
@@ -131,6 +142,8 @@ mod tests {
         assert_eq!(s.apply(&add, Some(3), "x.exe").0, false);
         let modify_missing = parse_tray(&nid(1, 956, 4, 9, 9, 0, 0, "b", 0, 0, 0, None)).unwrap();
         assert_eq!(s.apply(&modify_missing, None, "x.exe").0, false);
+        let same = parse_tray(&nid(1, 956, 2 | 4, 1, 1, 0, 3, "a", 0, 0, 0, None)).unwrap();
+        assert_eq!(s.apply(&same, Some(3), "x.exe"), (true, false), "the same again changes nothing");
         let del = parse_tray(&nid(2, 956, 0, 1, 1, 0, 0, "", 0, 0, 0, None)).unwrap();
         assert_eq!(s.apply(&del, None, "x.exe"), (true, true));
         assert!(s.icons().is_empty());

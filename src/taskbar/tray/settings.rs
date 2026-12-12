@@ -1,6 +1,8 @@
 //! Which icons the person keeps on the taskbar rather than under "^":
 //! Windows' own choices, from `HKCU\Control Panel\NotifyIconSettings`.
 
+use std::collections::HashMap;
+
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW};
 use windows::core::{HSTRING, PCWSTR, PWSTR, w};
@@ -27,6 +29,8 @@ pub fn read_settings() -> Vec<IconSetting> {
         return Vec::new();
     }
     let mut out = Vec::new();
+    // Windows keeps hundreds; most programs are in the same few folders.
+    let mut folders: HashMap<String, Option<String>> = HashMap::new();
     for i in 0.. {
         let mut name = [0u16; 256];
         let mut len = name.len() as u32;
@@ -34,15 +38,23 @@ pub fn read_settings() -> Vec<IconSetting> {
         if r != ERROR_SUCCESS {
             break;
         }
-        let sub = PCWSTR(name.as_ptr());
-        let exe = reg_text(root, sub, w!("ExecutablePath")).unwrap_or_default();
+        // Opened once for all its values, not once for each.
+        let mut key = HKEY::default();
+        if unsafe { RegOpenKeyExW(root, PCWSTR(name.as_ptr()), None, KEY_READ, &mut key) } != ERROR_SUCCESS {
+            continue;
+        }
+        let here = PCWSTR::null();
+        let exe = reg_text(key, here, w!("ExecutablePath")).unwrap_or_default();
         out.push(IconSetting {
             key: String::from_utf16_lossy(&name[..len as usize]),
-            guid: reg_guid(root, sub),
-            uid: reg_dword(root, sub, w!("UID")),
-            exe: expand_known_folder(&exe, known_folder),
-            promoted: reg_dword(root, sub, w!("IsPromoted")).is_some_and(|v| v != 0),
+            guid: reg_guid(key, here),
+            uid: reg_dword(key, here, w!("UID")),
+            exe: expand_known_folder(&exe, |g| folders.entry(g.to_string()).or_insert_with(|| known_folder(g)).clone()),
+            promoted: reg_dword(key, here, w!("IsPromoted")).is_some_and(|v| v != 0),
         });
+        unsafe {
+            let _ = RegCloseKey(key);
+        }
     }
     unsafe {
         let _ = RegCloseKey(root);

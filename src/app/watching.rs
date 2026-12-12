@@ -38,8 +38,25 @@ impl App {
                 SetTimer(Some(self.hwnd()), TIMER_POLL, POLL_MS, None);
             } else {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_POLL);
-                let _ = KillTimer(Some(self.hwnd()), TIMER_DWELL);
             }
+        }
+        if !on {
+            self.arm_dwell(None);
+        }
+    }
+
+    /// Sets the hover delay's timer to `ms`, or kills it; only when that
+    /// changes, as the delay runs down in step with the timer.
+    pub(super) fn arm_dwell(&mut self, ms: Option<u32>) {
+        match ms {
+            Some(ms) if !self.dwell_armed => unsafe {
+                self.dwell_armed = SetTimer(Some(self.hwnd()), TIMER_DWELL, ms.max(1), None) != 0;
+            },
+            None if self.dwell_armed => unsafe {
+                let _ = KillTimer(Some(self.hwnd()), TIMER_DWELL);
+                self.dwell_armed = false;
+            },
+            _ => {}
         }
     }
 
@@ -156,22 +173,11 @@ impl App {
         }
         let dwells = !notif_popup && !by_click;
         if dwells && self.dwell.update(inside, now, delay) {
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd()), TIMER_DWELL);
-            }
+            self.arm_dwell(None);
             self.open_from_pointer(now);
             return;
         }
-        unsafe {
-            match dwells.then(|| self.dwell.remaining_ms(now, delay)).flatten() {
-                Some(ms) => {
-                    SetTimer(Some(self.hwnd()), TIMER_DWELL, ms.max(1), None);
-                }
-                None => {
-                    let _ = KillTimer(Some(self.hwnd()), TIMER_DWELL);
-                }
-            }
-        }
+        self.arm_dwell(dwells.then(|| self.dwell.remaining_ms(now, delay)).flatten());
         if !self.waiting.is_empty() {
             self.show_waiting();
         }

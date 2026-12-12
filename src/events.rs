@@ -36,8 +36,10 @@ pub const WM_APP_QUIT: u32 = WM_APP + 11;
 /// Windows' news for a dock registered as an app bar.
 pub const WM_APP_APPBAR: u32 = WM_APP + 12;
 
-/// The Windows key was pressed alone: the dock's Start menu.
-pub const WM_APP_START: u32 = WM_APP + 12;
+/// The Windows key was pressed alone: the dock's Start menu. Its own
+/// number: sharing one with `WM_APP_APPBAR` made every app-bar notice
+/// toggle the menu.
+pub const WM_APP_START: u32 = WM_APP + 13;
 
 #[derive(Debug)]
 pub enum AppEvent {
@@ -161,6 +163,32 @@ impl EventSender {
             unsafe {
                 let _ = PostMessageW(Some(self.hwnd()), WM_APP_EVENT, WPARAM(0), LPARAM(0));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_app_message_has_a_number_of_its_own() {
+        let all = [
+            WM_APP_EVENT,
+            WM_APP_SHOW,
+            WM_APP_TRAY,
+            WM_APP_ANIM_DONE,
+            WM_APP_FOREGROUND,
+            WM_APP_TASKS,
+            WM_APP_NUMBER,
+            WM_APP_PREVIEW,
+            WM_APP_PICKER,
+            WM_APP_QUIT,
+            WM_APP_APPBAR,
+            WM_APP_START,
+        ];
+        for (i, a) in all.iter().enumerate() {
+            assert!(all[i + 1..].iter().all(|b| b != a), "{a:#x} is used twice");
         }
     }
 }

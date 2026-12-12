@@ -21,10 +21,17 @@ use super::{Side, make_overlay};
 
 const W: f32 = 34.0;
 const H: f32 = 46.0;
-const DEAL_MS: u32 = 600;
+const DEAL_MS: u32 = 720;
 const GATHER_MS: u32 = 440;
 /// The part of a deal after which the cards rest in their fan.
-const FANNED_AT: f32 = 0.77;
+const FANNED_AT: f32 = 0.80;
+/// Half turns a card makes on its way into the fan, as a dealer's flourish:
+/// odd, so it lands face up. A gather turns each card once.
+const DEAL_TURNS: usize = 3;
+/// When each card starts turning (the middle first) and how long its turns
+/// take, as parts of the deal.
+const DEAL_FROM: [f32; 3] = [0.20, 0.15, 0.10];
+const DEAL_SPIN: f32 = 0.40;
 /// Where a card is at the start of an animation that takes over: wherever
 /// the one before left it.
 const FROM_HERE: &str = "this.StartingValue";
@@ -56,28 +63,55 @@ fn direction(side: Side, lift: f32, fan: f32) -> (f32, f32) {
     }
 }
 
-fn reveal(open: bool, card: usize) -> f32 {
-    if open { [0.47, 0.38, 0.29][card] } else { [0.41, 0.50, 0.59][card] }
+/// When card `card` is edge-on, half way through each of its turns.
+fn turns(open: bool, card: usize) -> Vec<f32> {
+    if open {
+        let step = DEAL_SPIN / DEAL_TURNS as f32;
+        (0..DEAL_TURNS).map(|k| DEAL_FROM[card] + (k as f32 + 0.5) * step).collect()
+    } else {
+        vec![[0.41, 0.50, 0.59][card]]
+    }
 }
 
-fn keyframes(open: bool, card: usize) -> [(f32, Pose); 7] {
+/// Whether a card shows its face after `turned` half turns.
+fn face_up(open: bool, turned: usize) -> bool {
+    (turned % 2 == 1) == open
+}
+
+fn mix(a: Pose, b: Pose, t: f32) -> Pose {
+    let m = |x: f32, y: f32| x + (y - x) * t;
+    Pose { x: m(a.x, b.x), y: m(a.y, b.y), turn: m(a.turn, b.turn), scale: m(a.scale, b.scale), face: m(a.face, b.face), opacity: m(a.opacity, b.opacity) }
+}
+
+fn keyframes(open: bool, card: usize) -> Vec<(f32, Pose)> {
     let wing = [-1.0, 1.0, 0.0][card];
     let stack = Pose { x: (card as f32 - 1.0) * 1.3, y: 21.0 + card as f32 * 1.5, turn: (card as f32 - 1.0) * 2.5, scale: 0.70, face: 1.0, opacity: 1.0 };
     let fan = Pose { x: 32.0 * wing, y: if card == 2 { 61.0 } else { 51.0 }, turn: wing * 24.0, scale: 1.0, face: 1.0, opacity: 1.0 };
-    let flip = reveal(open, card);
-    let edge = Pose { x: fan.x * 0.54, y: 42.0, turn: fan.turn * 0.65, scale: 0.93, face: 0.055, opacity: 1.0 };
     if open {
-        [
-            (0.0, Pose { y: stack.y - 5.0, opacity: 0.0, ..stack }),
-            (0.09, stack),
-            (flip - 0.12, stack),
-            (flip, edge),
-            (flip + 0.15, Pose { y: fan.y + 4.0, turn: fan.turn * 1.12, ..fan }),
-            (FANNED_AT, fan),
-            (1.0, Pose { y: fan.y + 5.0, scale: 0.96, opacity: 0.0, ..fan }),
-        ]
+        // Off the stack, each card spins over and over on its way out, a
+        // little higher in the middle of its flight, and settles face up.
+        let from = DEAL_FROM[card];
+        let step = DEAL_SPIN / DEAL_TURNS as f32;
+        let along = |p: f32, face: f32| {
+            let lift = 9.0 * (p * std::f32::consts::PI).sin();
+            Pose { y: mix(stack, fan, p).y + lift, face, ..mix(stack, fan, p) }
+        };
+        let mut k = vec![(0.0, Pose { y: stack.y - 5.0, opacity: 0.0, ..stack }), (0.08, stack), (from, along(0.0, 1.0))];
+        for turn in 0..DEAL_TURNS {
+            let edge = (turn as f32 + 0.5) / DEAL_TURNS as f32;
+            k.push((from + (turn as f32 + 0.5) * step, along(edge, 0.055)));
+            k.push((from + (turn as f32 + 1.0) * step, along((turn as f32 + 1.0) / DEAL_TURNS as f32, 1.0)));
+        }
+        // The last turn ends on the fan: pop past it a little, then rest.
+        k.pop();
+        k.push((from + DEAL_SPIN, Pose { y: fan.y + 4.0, turn: fan.turn * 1.12, scale: 1.04, ..fan }));
+        k.push((FANNED_AT, fan));
+        k.push((1.0, Pose { y: fan.y + 5.0, scale: 0.96, opacity: 0.0, ..fan }));
+        k
     } else {
-        [
+        let flip = turns(false, card)[0];
+        let edge = Pose { x: fan.x * 0.54, y: 42.0, turn: fan.turn * 0.65, scale: 0.93, face: 0.055, opacity: 1.0 };
+        vec![
             (0.0, Pose { opacity: 0.0, ..fan }),
             (0.12, fan),
             (flip - 0.15, fan),
@@ -246,25 +280,32 @@ impl Deck {
             }
             group.SetSize(vec2(w, h))?;
             group.SetCenterPoint(vec3(w * 0.5, h * 0.5, 0.0))?;
-            let flip = reveal(opening, i);
+            let edges = turns(opening, i);
             for (visual, surface, is_front) in [(&card.front, &textures.fronts[i], true), (&card.back, &textures.back, false)] {
                 visual.SetBrush(&c.CreateSurfaceBrushWithSurface(surface)?)?;
                 visual.SetSize(vec2(w, h))?;
-                let (before, after) = if opening == is_front { (0.0, 1.0) } else { (1.0, 0.0) };
+                // Shown after `turned` half turns, or not.
+                let side = |turned: usize| if face_up(opening, turned) == is_front { 1.0 } else { 0.0 };
                 let show_side = c.CreateScalarKeyFrameAnimation()?;
                 show_side.SetDuration(duration)?;
                 if carry {
                     // The side showing now stays up until this card turns.
                     show_side.InsertExpressionKeyFrame(0.0, &here)?;
-                    show_side.InsertExpressionKeyFrame(flip - 0.003, &here)?;
+                    show_side.InsertExpressionKeyFrame(edges[0] - 0.003, &here)?;
                 } else {
                     visual.StopAnimation(&opacity)?;
-                    visual.SetOpacity(before)?;
-                    show_side.InsertKeyFrame(0.0, before)?;
-                    show_side.InsertKeyFrame(flip - 0.003, before)?;
+                    visual.SetOpacity(side(0))?;
+                    show_side.InsertKeyFrame(0.0, side(0))?;
+                    show_side.InsertKeyFrame(edges[0] - 0.003, side(0))?;
                 }
-                show_side.InsertKeyFrame(flip + 0.003, after)?;
-                show_side.InsertKeyFrame(1.0, after)?;
+                // Each time the card is edge-on, the other side comes up.
+                for (k, edge) in edges.iter().enumerate() {
+                    show_side.InsertKeyFrame(edge + 0.003, side(k + 1))?;
+                    if let Some(next) = edges.get(k + 1) {
+                        show_side.InsertKeyFrame(next - 0.003, side(k + 1))?;
+                    }
+                }
+                show_side.InsertKeyFrame(1.0, side(edges.len()))?;
                 visual.StartAnimation(&opacity, &show_side)?;
             }
             let alpha = c.CreateScalarKeyFrameAnimation()?;
@@ -328,22 +369,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn three_cards_fan_out_then_return_in_reverse_order() {
+    fn dealt_cards_spin_into_a_fan_face_up_and_gather_with_one_turn() {
         for i in 0..3 {
             let opened = keyframes(true, i);
             let closed = keyframes(false, i);
-            assert!(opened.windows(2).all(|s| s[0].0 < s[1].0));
+            assert!(opened.windows(2).all(|s| s[0].0 < s[1].0), "{i}: {:?}", opened.iter().map(|k| k.0).collect::<Vec<_>>());
             assert!(closed.windows(2).all(|s| s[0].0 < s[1].0));
-            assert_eq!(opened[5].1.x, closed[1].1.x);
-            assert_eq!(opened[3].0, reveal(true, i));
-            assert_eq!(closed[3].0, reveal(false, i));
-            assert!(opened[3].1.face < 0.06 && closed[3].1.face < 0.06);
+            // Edge-on exactly when the side shown changes.
+            for open in [true, false] {
+                let frames = keyframes(open, i);
+                for t in turns(open, i) {
+                    assert!(frames.iter().any(|(at, pose)| *at == t && pose.face < 0.06), "{open} {i} {t}");
+                }
+            }
+            assert_eq!(turns(true, i).len(), DEAL_TURNS);
+            assert!(face_up(true, DEAL_TURNS) && !face_up(true, 0));
+            assert!(face_up(false, 0) && !face_up(false, 1));
+            // The fan a deal rests in is the one a gather starts from.
+            let rest = opened.iter().find(|k| k.0 == FANNED_AT).unwrap().1;
+            assert_eq!((rest.x, rest.y, rest.turn), (closed[1].1.x, closed[1].1.y, closed[1].1.turn));
             assert!(closed[6].1.y < closed[1].1.y);
-            assert_eq!(opened[6].1.opacity, 0.0);
+            assert_eq!(opened.last().unwrap().1.opacity, 0.0);
             assert_eq!(closed[6].1.opacity, 0.0);
         }
-        assert!(reveal(true, 2) < reveal(true, 1) && reveal(true, 1) < reveal(true, 0));
-        assert!(reveal(false, 0) < reveal(false, 1) && reveal(false, 1) < reveal(false, 2));
+        // The middle card turns first on the way out, last on the way back.
+        assert!(turns(true, 2)[0] < turns(true, 1)[0] && turns(true, 1)[0] < turns(true, 0)[0]);
+        assert!(turns(false, 0)[0] < turns(false, 1)[0] && turns(false, 1)[0] < turns(false, 2)[0]);
     }
 
     #[test]

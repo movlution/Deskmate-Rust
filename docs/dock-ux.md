@@ -28,12 +28,14 @@ truthful. With Windows animation effects disabled, the dock uses static cues.
 
 The icon also gets its own three-card deck, based on the separate
 `DockWindowMotion` effect in Deskmate .NET. On launch or restore, the cards
-rise as a face-down stack, slide out, and flip one at a time into a fan.
+rise as a face-down stack, then spin out like a dealer's flourish: each
+card turns over three times in a small arc, the middle one first, and lands
+face up in a fan with a slight pop.
 After a confirmed close or minimize, the cards turn face down in reverse order
 and return to the icon. The fronts show ace ranks and suits, not app logos.
 The deck is independent of the window outline, works on all four dock edges,
 and respects the Windows animation setting. Nothing waits: a deal takes
-600 ms and a gather 440 ms, both start at the click or answer, and different
+720 ms and a gather 440 ms, both start at the click or answer, and different
 icons play at once (up to four decks). A new animation on an icon whose deck
 is still playing turns the cards round from where they are, without jumping
 back. A click on another app never drops an earlier app's answer.

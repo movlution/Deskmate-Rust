@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(card_rect(1, 0.0, w, false).x - card_rect(0, 0.0, w, false).x, STEP);
         assert!(card_rect(0, 0.0, w, true).y < card_rect(0, 0.0, w, false).y, "a picked card stands up");
         assert!(card_rect(5, 0.0, w, false).x >= w, "the sixth waits beyond the edge");
-        assert!(CAPTION_Y + CAPTION_H <= HAND_H);
+        const { assert!(CAPTION_Y + CAPTION_H <= HAND_H) };
     }
 
     #[test]

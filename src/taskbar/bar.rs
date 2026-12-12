@@ -1122,35 +1122,33 @@ mod tests {
     #[test]
     fn a_grown_icon_stays_inside_its_highlight_and_both_inside_the_dock() {
         // The dock is always laid out this thick and drawn larger or smaller.
-        for thick in [THICK] {
-            let cell = RectF { x: 0.0, y: 100.0, w: thick + Lens::full(0.0).swell(), h: BUTTON_W };
-            let grown = 1.0 + Lens::default().growth;
-            let hl = highlight_rect(cell, Side::Left, grown);
-            let icon = paint::lifted(cell, Side::Left, ICON, grown);
-            assert!(hl.x >= cell.x + HIGHLIGHT_EDGE && hl.x + hl.w <= cell.x + cell.w - HIGHLIGHT_EDGE, "{thick}");
-            assert!(icon.x >= hl.x + 3.0 && icon.y >= hl.y + 3.0, "{thick}");
-        }
+        let thick = THICK;
+        let cell = RectF { x: 0.0, y: 100.0, w: thick + Lens::full(0.0).swell(), h: BUTTON_W };
+        let grown = 1.0 + Lens::default().growth;
+        let hl = highlight_rect(cell, Side::Left, grown);
+        let icon = paint::lifted(cell, Side::Left, ICON, grown);
+        assert!(hl.x >= cell.x + HIGHLIGHT_EDGE && hl.x + hl.w <= cell.x + cell.w - HIGHLIGHT_EDGE, "{thick}");
+        assert!(icon.x >= hl.x + 3.0 && icon.y >= hl.y + 3.0, "{thick}");
     }
 
     #[test]
     fn the_highlight_is_a_square_around_the_icon_clear_of_the_pill() {
         // On every side of a dock as thick as it is laid out.
-        for thick in [THICK] {
-            for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
-                let cell = if side.is_vertical() { RectF { x: 0.0, y: 100.0, w: thick, h: BUTTON_W } } else { RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: thick } };
-                let (hl, icon) = (highlight_rect(cell, side, 1.0), centred(cell, ICON));
-                let mid = |r: RectF| (r.x + r.w / 2.0, r.y + r.h / 2.0);
-                assert_eq!((hl.w, mid(hl)), (hl.h, mid(icon)), "{thick} {side:?}");
-                assert!(hl.w >= ICON + 8.0);
-                // The icon nearly fills the dock: the same room on its two
-                // sides across it, the pill within the one at the edge.
-                let room = if side.is_vertical() { (icon.x - cell.x, cell.x + cell.w - icon.x - icon.w) } else { (icon.y - cell.y, cell.y + cell.h - icon.y - icon.h) };
-                assert!(room.0 == room.1 && room.0 <= 10.0, "{side:?}: {room:?}");
-                let pill = pill_rect(cell, side, true, 1.0);
-                let apart = pill.x + pill.w <= hl.x || hl.x + hl.w <= pill.x || pill.y + pill.h <= hl.y || hl.y + hl.h <= pill.y;
-                assert!(apart, "{thick} {side:?}: {pill:?} {hl:?}");
-                assert!(pill.x >= cell.x && pill.y >= cell.y && pill.x + pill.w <= cell.x + cell.w && pill.y + pill.h <= cell.y + cell.h);
-            }
+        let thick = THICK;
+        for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
+            let cell = if side.is_vertical() { RectF { x: 0.0, y: 100.0, w: thick, h: BUTTON_W } } else { RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: thick } };
+            let (hl, icon) = (highlight_rect(cell, side, 1.0), centred(cell, ICON));
+            let mid = |r: RectF| (r.x + r.w / 2.0, r.y + r.h / 2.0);
+            assert_eq!((hl.w, mid(hl)), (hl.h, mid(icon)), "{thick} {side:?}");
+            assert!(hl.w >= ICON + 8.0);
+            // The icon nearly fills the dock: the same room on its two
+            // sides across it, the pill within the one at the edge.
+            let room = if side.is_vertical() { (icon.x - cell.x, cell.x + cell.w - icon.x - icon.w) } else { (icon.y - cell.y, cell.y + cell.h - icon.y - icon.h) };
+            assert!(room.0 == room.1 && room.0 <= 10.0, "{side:?}: {room:?}");
+            let pill = pill_rect(cell, side, true, 1.0);
+            let apart = pill.x + pill.w <= hl.x || hl.x + hl.w <= pill.x || pill.y + pill.h <= hl.y || hl.y + hl.h <= pill.y;
+            assert!(apart, "{thick} {side:?}: {pill:?} {hl:?}");
+            assert!(pill.x >= cell.x && pill.y >= cell.y && pill.x + pill.w <= cell.x + cell.w && pill.y + pill.h <= cell.y + cell.h);
         }
         // Narrow tray cells keep a gap between neighbours, and the height of
         // the rest across the dock.
@@ -1162,17 +1160,16 @@ mod tests {
     fn an_icon_grows_from_its_foot_and_out_of_the_dock_when_set_large() {
         let rest = |cell| centred(cell, ICON);
         let mid = 100.0 + BUTTON_W / 2.0;
-        for thick in [THICK] {
-            for growth in [0.1, 0.5, 1.0] {
-                let lens = Lens { growth, ..Lens::full(mid) };
-                // The dock as thick as it gets under the pointer.
-                let across = thick + rest_swell() + bump(&lens);
-                let cell = RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: across };
-                let icon = paint::lifted(cell, Side::Bottom, ICON, lens.scale(mid, BUTTON_W));
-                assert_eq!(icon.y + icon.h, rest(cell).y + ICON, "on its foot");
-                assert_eq!(icon.x + icon.w / 2.0, mid, "in the middle along the dock");
-                assert!((icon.h - ICON * (1.0 + growth)).abs() < 1e-3);
-            }
+        let thick = THICK;
+        for growth in [0.1, 0.5, 1.0] {
+            let lens = Lens { growth, ..Lens::full(mid) };
+            // The dock as thick as it gets under the pointer.
+            let across = thick + rest_swell() + bump(&lens);
+            let cell = RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: across };
+            let icon = paint::lifted(cell, Side::Bottom, ICON, lens.scale(mid, BUTTON_W));
+            assert_eq!(icon.y + icon.h, rest(cell).y + ICON, "on its foot");
+            assert_eq!(icon.x + icon.w / 2.0, mid, "in the middle along the dock");
+            assert!((icon.h - ICON * (1.0 + growth)).abs() < 1e-3);
         }
         // A small zoom stays in the glass, a large one stands out of it.
         let cell = RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: THICK + rest_swell() + BUMP };
@@ -1213,19 +1210,18 @@ mod tests {
 
     #[test]
     fn the_battery_sits_in_the_middle_of_its_highlight() {
-        for thick in [THICK] {
-            let swollen = thick + Lens::full(0.0).swell();
-            let cell = RectF { x: 100.0, y: 0.0, w: super::super::layout::BATTERY_LEN, h: swollen };
-            let hl = wide_highlight(cell, Side::Bottom, HIGHLIGHT);
-            // As tall as the arrow's and the microphone's, at the same height.
-            let next = highlight_rect(RectF { w: 36.0, ..cell }, Side::Bottom, 1.0);
-            assert_eq!((hl.y, hl.h), (next.y, next.h), "{thick}");
-            // "7%", "78%", "100%".
-            for text_w in [17.0, 24.0, 31.0] {
-                let (icon, text) = battery_spots(cell, text_w);
-                let (before, after) = (icon.x - hl.x, hl.x + hl.w - text - text_w);
-                assert!((before - after).abs() < 0.01 && before >= 3.0, "{thick} {text_w}: {before} {after}");
-            }
+        let thick = THICK;
+        let swollen = thick + Lens::full(0.0).swell();
+        let cell = RectF { x: 100.0, y: 0.0, w: super::super::layout::BATTERY_LEN, h: swollen };
+        let hl = wide_highlight(cell, Side::Bottom, HIGHLIGHT);
+        // As tall as the arrow's and the microphone's, at the same height.
+        let next = highlight_rect(RectF { w: 36.0, ..cell }, Side::Bottom, 1.0);
+        assert_eq!((hl.y, hl.h), (next.y, next.h), "{thick}");
+        // "7%", "78%", "100%".
+        for text_w in [17.0, 24.0, 31.0] {
+            let (icon, text) = battery_spots(cell, text_w);
+            let (before, after) = (icon.x - hl.x, hl.x + hl.w - text - text_w);
+            assert!((before - after).abs() < 0.01 && before >= 3.0, "{thick} {text_w}: {before} {after}");
         }
         // On a dock at the side the highlight doesn't swell either.
         let cell = RectF { x: 0.0, y: 100.0, w: 46.0, h: 40.0 };
@@ -1305,26 +1301,25 @@ mod tests {
 
     #[test]
     fn quick_settings_hover_pill_groups_wifi_sound_and_battery() {
-        for thick in [THICK] {
-            let cell_h = thick + rest_swell();
-            let parts = layout_dock(cell_h, 1536.0, false, Contents { wifi: true, sound: true, battery: true, clock: true, ..Contents::default() }, BUTTON_W);
-            let w_hl = hover_for(&parts, parts.wifi.unwrap(), BarHit::Wifi, Side::Bottom, thick, &Lens::default());
-            let s_hl = hover_for(&parts, parts.sound.unwrap(), BarHit::Volume, Side::Bottom, thick, &Lens::default());
-            let b_hl = hover_for(&parts, parts.battery.unwrap(), BarHit::Battery, Side::Bottom, thick, &Lens::default());
-            assert_eq!(w_hl, s_hl);
-            assert_eq!(s_hl, b_hl);
-            assert_eq!(w_hl.x, parts.wifi.unwrap().x + WIDE_INSET);
-            assert_eq!(w_hl.x + w_hl.w, parts.battery.unwrap().x + parts.battery.unwrap().w - WIDE_INSET);
-            assert_eq!(w_hl.h, HIGHLIGHT);
-            // The clock's highlight is tall enough for its two lines, fits in
-            // its cell, and is as tall as every other one.
-            let c_cell = parts.clock.unwrap();
-            let c_hl = hover_for(&parts, c_cell, BarHit::Clock, Side::Bottom, thick, &Lens::default());
-            assert!(c_hl.h >= 2.0 * LINE_H && c_hl.y >= c_cell.y && c_hl.y + c_hl.h <= c_cell.y + c_cell.h, "{thick}: {c_hl:?}");
-            assert_eq!((c_hl.y, c_hl.h), (w_hl.y, w_hl.h));
-            let app = highlight_rect(RectF { x: 0.0, w: BUTTON_W, ..c_cell }, Side::Bottom, 1.0);
-            assert_eq!((app.y, app.h), (w_hl.y, w_hl.h), "apps and the rest line up");
-        }
+        let thick = THICK;
+        let cell_h = thick + rest_swell();
+        let parts = layout_dock(cell_h, 1536.0, false, Contents { wifi: true, sound: true, battery: true, clock: true, ..Contents::default() }, BUTTON_W);
+        let w_hl = hover_for(&parts, parts.wifi.unwrap(), BarHit::Wifi, Side::Bottom, thick, &Lens::default());
+        let s_hl = hover_for(&parts, parts.sound.unwrap(), BarHit::Volume, Side::Bottom, thick, &Lens::default());
+        let b_hl = hover_for(&parts, parts.battery.unwrap(), BarHit::Battery, Side::Bottom, thick, &Lens::default());
+        assert_eq!(w_hl, s_hl);
+        assert_eq!(s_hl, b_hl);
+        assert_eq!(w_hl.x, parts.wifi.unwrap().x + WIDE_INSET);
+        assert_eq!(w_hl.x + w_hl.w, parts.battery.unwrap().x + parts.battery.unwrap().w - WIDE_INSET);
+        assert_eq!(w_hl.h, HIGHLIGHT);
+        // The clock's highlight is tall enough for its two lines, fits in
+        // its cell, and is as tall as every other one.
+        let c_cell = parts.clock.unwrap();
+        let c_hl = hover_for(&parts, c_cell, BarHit::Clock, Side::Bottom, thick, &Lens::default());
+        assert!(c_hl.h >= 2.0 * LINE_H && c_hl.y >= c_cell.y && c_hl.y + c_hl.h <= c_cell.y + c_cell.h, "{thick}: {c_hl:?}");
+        assert_eq!((c_hl.y, c_hl.h), (w_hl.y, w_hl.h));
+        let app = highlight_rect(RectF { x: 0.0, w: BUTTON_W, ..c_cell }, Side::Bottom, 1.0);
+        assert_eq!((app.y, app.h), (w_hl.y, w_hl.h), "apps and the rest line up");
         // Desktop PC (no battery): Wi-Fi and Sound still share a pill.
         let no_bat = layout_dock(42.0, 1536.0, false, Contents { wifi: true, sound: true, clock: true, ..Contents::default() }, BUTTON_W);
         let w_hl = hover_for(&no_bat, no_bat.wifi.unwrap(), BarHit::Wifi, Side::Bottom, 32.0, &Lens::default());

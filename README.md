@@ -111,7 +111,7 @@ takes its colour from your desktop picture and changes with it.
 | Alt+Space | Search. Enter opens, Ctrl+Enter shows the file's folder, Esc closes |
 | Ctrl+Print Screen | Screenshot: drag over an area or click a window; Enter takes the whole screen, Esc nothing |
 | Space on a file in Explorer | Preview |
-| Windows key | The dock's Start menu, while the dock is on |
+| Windows key | Opens the dock's Start menu while the dock is on; pressed again, closes it |
 | Win+1 to Win+9 | The dock's apps, while the dock is on |
 
 Search and screenshots can have other keys, or none, in Settings. Alt+Space

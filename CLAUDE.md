@@ -443,6 +443,8 @@ suggestions: fix what is reported, and build something new only when asked.
 ## Not proven yet
 
 - An update of the Store's copy through the Store.
+- A whole update through the fork's own releases (first: 1.2.9, 1.2.10):
+  offered, fetched, checked and installed on a PC, with the fork's key.
 - Two screens with different scales have only been tested as logic.
 - Converting while the user's own Office is open, and icons of administrator
   programs that identify themselves only by GUID.
@@ -452,3 +454,6 @@ suggestions: fix what is reported, and build something new only when asked.
   for a Windows 10 try when Shell, dock or glass behaviour changes.
 - The dock's Start menu in the running app: the Windows key, the focus after
   it, and the power choices. Sleep is left out on PCs with only Modern Standby.
+  On the owner's PC the Windows key pressed while the menu is open sometimes
+  never reaches our hook (Raycast and AnyDesk run there with hooks of their
+  own); the menu's window masks it as a backstop (`win_key`).

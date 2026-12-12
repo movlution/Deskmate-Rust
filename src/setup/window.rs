@@ -33,7 +33,7 @@ use crate::settings::widgets::{self, switch};
 use crate::settings::window::{aurora, glass, raise};
 use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 
-const CLASS: PCWSTR = w!("PixelPerchSetup");
+const CLASS: PCWSTR = w!("DeskmateSetup");
 const W: f32 = 520.0;
 const H: f32 = 372.0;
 const PAD: f32 = 28.0;
@@ -72,7 +72,7 @@ pub enum Page {
 impl Page {
     pub fn install() -> Page {
         if build() < WINDOWS_11 {
-            return Page::Trouble(tr("PixelPerch needs Windows 11.").into());
+            return Page::Trouble(tr("Deskmate needs Windows 11.").into());
         }
         Page::Install { dir: install::default_dir(), notifications: true }
     }
@@ -103,7 +103,7 @@ fn build() -> u32 {
 fn installed_page(done: std::result::Result<Option<Outcome>, String>) -> Page {
     let how = tr("Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.");
     let later = |why: &str| format!("{how}\n\n{}", trf("Notifications aren't set up: {}. You can do it later in the Notifications tab.", &[&why]));
-    let running = || tr("PixelPerch is running").to_string();
+    let running = || tr("Deskmate is running").to_string();
     match done {
         Ok(None | Some(Outcome::Done)) => Page::Done(running(), how.into()),
         Ok(Some(Outcome::Declined)) => Page::Done(running(), later(tr("permission wasn't given"))),
@@ -114,8 +114,8 @@ fn installed_page(done: std::result::Result<Option<Outcome>, String>) -> Page {
 
 fn removed_page(done: std::result::Result<(), String>, data: bool) -> Page {
     match done {
-        Ok(()) if data => Page::Done(tr("PixelPerch is removed").into(), tr("Its settings and history are gone too.").into()),
-        Ok(()) => Page::Done(tr("PixelPerch is removed").into(), tr("Its settings are kept for the next time.").into()),
+        Ok(()) if data => Page::Done(tr("Deskmate is removed").into(), tr("Its settings and history are gone too.").into()),
+        Ok(()) => Page::Done(tr("Deskmate is removed").into(), tr("Its settings are kept for the next time.").into()),
         Err(e) => Page::Trouble(e),
     }
 }
@@ -144,7 +144,7 @@ struct Win {
 pub fn show(page: Page) -> std::result::Result<(), String> {
     run(page).map_err(|e| {
         let text = HSTRING::from(format!("{}\n{}", tr("The window couldn't be opened."), e.message()));
-        unsafe { MessageBoxW(None, &text, w!("PixelPerch"), MB_OK | MB_ICONERROR) };
+        unsafe { MessageBoxW(None, &text, w!("Deskmate"), MB_OK | MB_ICONERROR) };
         e.to_string()
     })
 }
@@ -178,7 +178,7 @@ fn create(page: Page) -> Result<HWND> {
             ..Default::default()
         };
         RegisterClassExW(&wc);
-        let title = HSTRING::from(if matches!(page, Page::Remove { .. }) { tr("Remove PixelPerch") } else { tr("PixelPerch Setup") });
+        let title = HSTRING::from(if matches!(page, Page::Remove { .. }) { tr("Remove Deskmate") } else { tr("Deskmate Setup") });
         let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, CLASS, &title, STYLE, CW_USEDEFAULT, CW_USEDEFAULT, W as i32, H as i32, None, None, Some(instance.into()), None)?;
         let dpi = GetDpiForWindow(hwnd);
         centre(hwnd, dpi);
@@ -270,7 +270,7 @@ fn pick_folder(owner: HWND) -> Result<PathBuf> {
     unsafe {
         let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
         dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
-        dialog.SetTitle(&HSTRING::from(tr("Where PixelPerch goes")))?;
+        dialog.SetTitle(&HSTRING::from(tr("Where Deskmate goes")))?;
         // Fails too when it is closed without a choice.
         dialog.Show(Some(owner))?;
         let p = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
@@ -429,7 +429,7 @@ fn draw(p: &mut Painter, page: &Page, hits: &mut Vec<(RectF, Hit)>) {
             note(p, tr("It starts with Windows, for this account only."));
         }
         Page::Remove { dir, data } => {
-            draw_text(p, body, tr("Remove PixelPerch from this PC?"), &trf("It is in {}", &[&dir.display()]));
+            draw_text(p, body, tr("Remove Deskmate from this PC?"), &trf("It is in {}", &[&dir.display()]));
             let r = RectF { y: body.y + 84.0, h: 64.0, ..body };
             draw_switch(p, r, tr("Delete settings and history too"), tr("Clipboard history, screenshots and wallpapers"), *data, hits);
         }
@@ -455,7 +455,7 @@ fn draw_head(p: &mut Painter) {
     p.round_rect(RectF { x: PAD, y: 38.0, w: 46.0, h: 18.0 }, 9.0, Rgba(0, 0, 0, 0xFF));
     p.circle(PAD + 37.0, 47.0, 3.4, accent);
     let title = TextStyle { size: 22.0, weight: 700, color: WHITE, ..TextStyle::default() };
-    p.text("PixelPerch", RectF { x: PAD + 60.0, y: 26.0, w: 240.0, h: 30.0 }, &title);
+    p.text("Deskmate", RectF { x: PAD + 60.0, y: 26.0, w: 240.0, h: 30.0 }, &title);
     let sub = TextStyle { size: 12.0, color: faint(0x96), ..TextStyle::default() };
     p.text(&trf("Version {}", &[&env!("CARGO_PKG_VERSION")]), RectF { x: PAD + 60.0, y: 55.0, w: 240.0, h: 18.0 }, &sub);
 }
@@ -520,7 +520,7 @@ mod tests {
     /// Run with NP_SHOTS set to look at them.
     #[test]
     fn each_page_offers_what_can_be_done() {
-        let dir = PathBuf::from(r"C:\Users\You\AppData\Local\Programs\PixelPerch");
+        let dir = PathBuf::from(r"C:\Users\You\AppData\Local\Programs\Deskmate");
         assert_eq!(hits("setup-install", &Page::Install { dir: dir.clone(), notifications: true }), [Hit::Folder, Hit::Switch, Hit::Main]);
         assert_eq!(hits("setup-remove", &Page::remove(dir)), [Hit::Switch, Hit::Main]);
         assert_eq!(hits("setup-busy", &Page::Busy("Installing…")), []);

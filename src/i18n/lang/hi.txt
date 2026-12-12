@@ -1,10 +1,10 @@
-# PixelPerch translations: हिन्दी (Hindi) (hi)
+# Deskmate translations: हिन्दी (Hindi) (hi)
 #
 # One entry per line: the English text, exactly as in keys.txt, then ONE TAB, then the translation.
 # Keep every {} : a number or a name goes there. You may move it within the sentence,
 # or write {0}, {1}... to put the values in another order.
 # Lines starting with # are comments. Text with no line here shows in English.
-# Don't translate PixelPerch, Windows, or names of other products.
+# Don't translate Deskmate, Windows, or names of other products.
 
 +{} background	+{} बैकग्राउंड
 +{} more	+{} और
@@ -351,12 +351,12 @@ On GitHub, every 10 minutes; they are installed when you say so	GitHub पर, �
 On the island, 10 minutes before each one starts	आइलैंड पर, हर इवेंट शुरू होने से 10 मिनट पहले
 On the left, under “Settings for my calendars”, pick a calendar.	बाईं ओर, “Settings for my calendars” के नीचे एक कैलेंडर चुनें।
 One moment	एक क्षण
-Only read: PixelPerch never changes your calendar.	केवल पढ़ता है: PixelPerch आपका कैलेंडर कभी नहीं बदलता।
+Only read: Deskmate never changes your calendar.	केवल पढ़ता है: Deskmate आपका कैलेंडर कभी नहीं बदलता।
 Only that screen's	केवल उस स्क्रीन के
 Open	खोलें
 Open Google Calendar's settings with the button below.	नीचे दिए बटन से Google Calendar की सेटिंग्स खोलें।
 Open Outlook's shared calendar settings with the button below.	नीचे दिए बटन से Outlook की साझा कैलेंडर सेटिंग्स खोलें।
-Open PixelPerch when you sign in	साइन इन करने पर PixelPerch खोलें
+Open Deskmate when you sign in	साइन इन करने पर Deskmate खोलें
 Open Todoist's integration settings with the button below.	नीचे दिए बटन से Todoist की इंटीग्रेशन सेटिंग्स खोलें।
 Open after hovering	होवर करने के बाद खोलें
 Open config file	कॉन्फ़िग फ़ाइल खोलें
@@ -381,15 +381,15 @@ Photos	फ़ोटो
 Pick an area or a window, from any app	किसी भी ऐप से क्षेत्र या विंडो चुनें
 Pin to taskbar	टास्कबार पर पिन करें
 Pinned items are always kept	पिन किए गए आइटम हमेशा रखे जाते हैं
-PixelPerch Settings	PixelPerch सेटिंग्स
-PixelPerch Setup	PixelPerch सेटअप
-PixelPerch is removed	PixelPerch हटा दिया गया
-PixelPerch is running	PixelPerch चल रहा है
-PixelPerch is still in use: {}	PixelPerch अभी भी उपयोग में है: {}
-PixelPerch is still running and couldn't be closed: {}	PixelPerch अभी भी चल रहा है और बंद नहीं हो सका: {}
-PixelPerch isn't in that folder any more	PixelPerch अब उस फ़ोल्डर में नहीं है
-PixelPerch needs Windows 11.	PixelPerch के लिए Windows 11 चाहिए।
-PixelPerch's own dock	PixelPerch का अपना डॉक
+Deskmate Settings	Deskmate सेटिंग्स
+Deskmate Setup	Deskmate सेटअप
+Deskmate is removed	Deskmate हटा दिया गया
+Deskmate is running	Deskmate चल रहा है
+Deskmate is still in use: {}	Deskmate अभी भी उपयोग में है: {}
+Deskmate is still running and couldn't be closed: {}	Deskmate अभी भी चल रहा है और बंद नहीं हो सका: {}
+Deskmate isn't in that folder any more	Deskmate अब उस फ़ोल्डर में नहीं है
+Deskmate needs Windows 11.	Deskmate के लिए Windows 11 चाहिए।
+Deskmate's own dock	Deskmate का अपना डॉक
 Popup time	पॉपअप समय
 Popups	पॉपअप
 Power and battery	पावर और बैटरी
@@ -413,8 +413,8 @@ Recovery	पुनर्प्राप्ति
 Reminder	रिमाइंडर
 Remote Desktop	रिमोट डेस्कटॉप
 Remove	हटाएँ
-Remove PixelPerch	PixelPerch हटाएँ
-Remove PixelPerch from this PC?	इस PC से PixelPerch हटाएँ?
+Remove Deskmate	Deskmate हटाएँ
+Remove Deskmate from this PC?	इस PC से Deskmate हटाएँ?
 Removing. Windows may ask for your permission…	हटाया जा रहा है। Windows आपकी अनुमति माँग सकता है…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.	इसे खोलने के लिए स्क्रीन के ऊपर आइलैंड पर पॉइंटर रखें। यह Windows के साथ शुरू होता है; यह और बाकी सब इसकी सेटिंग्स में है।
 Restart	पुनः प्रारंभ करें
@@ -529,7 +529,7 @@ This file can't be made into that format	यह फ़ाइल उस फ़ॉ
 This file can't be read: {}	यह फ़ाइल पढ़ी नहीं जा सकती: {}
 This file couldn't be converted	यह फ़ाइल कन्वर्ट नहीं हो सकी
 This file isn't whole ({} names)	यह फ़ाइल पूरी नहीं है ({} नाम)
-This is PixelPerch {}	यह PixelPerch {} है
+This is Deskmate {}	यह Deskmate {} है
 This is the newest	यह नवीनतम है
 This needs Microsoft Office or LibreOffice	इसके लिए Microsoft Office या LibreOffice चाहिए
 Thunderstorm	आँधी-तूफ़ान
@@ -566,7 +566,7 @@ Update ready	अपडेट तैयार है
 Updated	अपडेट हो गया
 Updates	अपडेट
 Updates come from the Microsoft Store	अपडेट Microsoft Store से आते हैं
-Use PixelPerch's taskbar	PixelPerch का टास्कबार उपयोग करें
+Use Deskmate's taskbar	Deskmate का टास्कबार उपयोग करें
 VPN	VPN
 Version {}	संस्करण {}
 Violet	बैंगनी
@@ -583,7 +583,7 @@ What the closed island shows	बंद आइलैंड क्या दिख
 What you copy, kept for later	आप जो कॉपी करते हैं, वह बाद के लिए रखा जाता है
 Whatever you start shows up here	आप जो भी चलाएँगे, वह यहाँ दिखेगा
 When nothing is playing	जब कुछ नहीं चल रहा हो
-Where PixelPerch goes	PixelPerch कहाँ इंस्टॉल हो
+Where Deskmate goes	Deskmate कहाँ इंस्टॉल हो
 Where things are kept, and the version	चीज़ें कहाँ रखी हैं, और संस्करण
 Which monitor shows the island	आइलैंड किस मॉनिटर पर दिखे
 Which tabs the open island has, in what order, and their keys	खुले आइलैंड में कौन-से टैब हों, किस क्रम में, और उनकी कुंजियाँ
@@ -596,7 +596,7 @@ Windows	Windows
 Windows Security	Windows सुरक्षा
 Windows Update	Windows अपडेट
 Windows asks for your permission once	Windows एक बार आपकी अनुमति माँगता है
-Windows asks once; PixelPerch then restarts	Windows एक बार पूछता है; फिर PixelPerch पुनः प्रारंभ होता है
+Windows asks once; Deskmate then restarts	Windows एक बार पूछता है; फिर Deskmate पुनः प्रारंभ होता है
 Windows behind don't show through; music colours still do	पीछे की विंडो नहीं झलकतीं; संगीत के रंग फिर भी दिखते हैं
 Windows can't read that picture	Windows वह चित्र नहीं पढ़ सकता
 Windows couldn't join {}	Windows {} से कनेक्ट नहीं हो सका

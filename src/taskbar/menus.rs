@@ -112,7 +112,7 @@ pub(super) fn windows_offers_end_task() -> bool {
 }
 
 /// The programs to end, each once, from the app's windows' (process id,
-/// program path). Never PixelPerch (`own`), and never Explorer: that would
+/// program path). Never Deskmate (`own`), and never Explorer: that would
 /// take the desktop and taskbar down; its windows are closed instead.
 pub(super) fn to_end(running: &[(u32, &str)], own: u32) -> Vec<u32> {
     let mut v: Vec<u32> = Vec::new();
@@ -702,8 +702,8 @@ mod tests {
     }
 
     #[test]
-    fn end_task_never_ends_pixelperch_or_explorer_and_ends_each_program_once() {
-        let running = [(10, "C:\\A\\app.exe"), (10, "C:\\A\\app.exe"), (11, "C:\\A\\app.exe"), (7, "C:\\Windows\\Explorer.EXE"), (5, "E:\\pp\\pixelperch.exe")];
+    fn end_task_never_ends_deskmate_or_explorer_and_ends_each_program_once() {
+        let running = [(10, "C:\\A\\app.exe"), (10, "C:\\A\\app.exe"), (11, "C:\\A\\app.exe"), (7, "C:\\Windows\\Explorer.EXE"), (5, "E:\\pp\\deskmate.exe")];
         assert_eq!(to_end(&running, 5), [10, 11]);
     }
 }

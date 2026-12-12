@@ -52,7 +52,7 @@ impl Stage {
         let dev = RenderDevice::new().unwrap();
         let at = RectI { left: 40, top: 200, right: 40 + W, bottom: 200 + H };
         let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP;
-        let hwnd = unsafe { CreateWindowExW(ex, w!("Static"), w!("PixelPerch test"), WS_POPUP, at.left, at.top, W, H, None, None, None, None).unwrap() };
+        let hwnd = unsafe { CreateWindowExW(ex, w!("Static"), w!("Deskmate test"), WS_POPUP, at.left, at.top, W, H, None, None, None, None).unwrap() };
         let mut v = IslandVisual::new(&dev, hwnd).unwrap();
         v.resize_content(&dev, W as f32, H as f32).unwrap();
         unsafe {
@@ -241,7 +241,7 @@ fn live_shape_is_where_it_was_put() {
 #[ignore = "moves the pointer onto the running app's island"]
 fn live_the_running_island_opens_where_it_is() {
     use windows::Win32::Foundation::{POINT, RECT};
-    let hwnd = unsafe { FindWindowW(crate::window::overlay::CLASS_NAME, None) }.expect("PixelPerch is running");
+    let hwnd = unsafe { FindWindowW(crate::window::overlay::CLASS_NAME, None) }.expect("Deskmate is running");
     let mut r = RECT::default();
     unsafe { GetWindowRect(hwnd, &mut r).unwrap() };
     let at = RectI { left: r.left - 40, top: r.top, right: r.right + 40, bottom: r.top + 70 };

@@ -87,7 +87,7 @@ impl Tray {
             if let Ok(inst) = GetModuleHandleW(None) {
                 nid.hIcon = LoadIconW(Some(inst.into()), PCWSTR(1 as _)).unwrap_or_default();
             }
-            let tip: Vec<u16> = "PixelPerch".encode_utf16().collect();
+            let tip: Vec<u16> = "Deskmate".encode_utf16().collect();
             nid.szTip[..tip.len()].copy_from_slice(&tip);
             let _ = Shell_NotifyIconW(NIM_ADD, &nid);
         }

@@ -657,11 +657,11 @@ mod tests {
 
     #[test]
     fn our_own_windows_take_the_icon_from_our_program() {
-        let own = r"E:\app\pixelperch.exe";
-        let pkg = r"shell:AppsFolder\PixelPerch!App".to_string();
+        let own = r"E:\app\deskmate.exe";
+        let pkg = r"shell:AppsFolder\Deskmate!App".to_string();
         // Someone else's app: pin, then its app id, then its program.
         assert_eq!(icon_order(Some("pin".into()), Some(pkg.clone()), r"C:\x.exe", own), ["pin".to_string(), pkg.clone(), r"C:\x.exe".to_string()]);
         // Ours (any letter case): the program first.
-        assert_eq!(icon_order(None, Some(pkg), r"e:\APP\PixelPerch.exe", own)[0], r"e:\APP\PixelPerch.exe");
+        assert_eq!(icon_order(None, Some(pkg), r"e:\APP\Deskmate.exe", own)[0], r"e:\APP\Deskmate.exe");
     }
 }

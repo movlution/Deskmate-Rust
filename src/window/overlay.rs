@@ -18,7 +18,7 @@ use windows::core::{PCWSTR, Result, w};
 use crate::app::App;
 use crate::events::{WM_APP_EVENT, WM_APP_QUIT};
 
-pub const CLASS_NAME: PCWSTR = w!("PixelPerchOverlay");
+pub const CLASS_NAME: PCWSTR = w!("DeskmateOverlay");
 
 thread_local! {
     /// True while `App::handle_message` runs. Modal loops (tray menu) can
@@ -48,7 +48,7 @@ pub fn create() -> Result<HWND> {
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED,
             CLASS_NAME,
-            w!("PixelPerch"),
+            w!("Deskmate"),
             WS_POPUP,
             0,
             0,

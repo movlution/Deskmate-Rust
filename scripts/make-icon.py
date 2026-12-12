@@ -1,5 +1,5 @@
 # Draws the app icon: a blue-violet glass tile with a black island pill near
-# the top (a small cyan light at its right end). Writes res/pixelperch.ico
+# the top (a small cyan light at its right end). Writes res/deskmate.ico
 # (every size Windows asks for, each drawn on its own so small ones stay
 # crisp) and the package logos.
 #
@@ -67,7 +67,7 @@ def draw(size):
 def main():
     frames = [draw(s) for s in ICO_SIZES]
     big = frames[-1]
-    big.save(os.path.join(ROOT, "res", "pixelperch.ico"), sizes=[(s, s) for s in ICO_SIZES], append_images=frames[:-1])
+    big.save(os.path.join(ROOT, "res", "deskmate.ico"), sizes=[(s, s) for s in ICO_SIZES], append_images=frames[:-1])
     assets = os.path.join(ROOT, "package", "content", "Assets")
     draw(150).save(os.path.join(assets, "logo.png"))
     draw(256).save(os.path.join(assets, "logo44.png"))

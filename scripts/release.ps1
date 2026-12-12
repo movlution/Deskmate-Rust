@@ -19,7 +19,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-if (-not $Keys) { $Keys = Join-Path (Split-Path $root) 'PixelPerch-Keys' }
+if (-not $Keys) { $Keys = Join-Path (Split-Path $root) 'Deskmate-Keys' }
 # The owner's Rust; elsewhere the usual one is used.
 if (Test-Path 'E:\Rust\cargo\bin') {
     $env:RUSTUP_HOME = 'E:\Rust\rustup'; $env:CARGO_HOME = 'E:\Rust\cargo'
@@ -32,7 +32,7 @@ function Step([string]$what, [scriptblock]$do) {
     if ($LASTEXITCODE -ne 0) { throw "$what failed" }
 }
 # A test feed must never end up in a release.
-Remove-Item Env:PIXELPERCH_FEED -ErrorAction SilentlyContinue
+Remove-Item Env:DESKMATE_FEED -ErrorAction SilentlyContinue
 Push-Location $root
 try {
     # The same file sign-update.ps1 reads. Only looked for, never read.
@@ -66,9 +66,9 @@ try {
 
     $dist = Join-Path $root 'dist'
     New-Item -ItemType Directory -Force $dist | Out-Null
-    $setup = Join-Path $dist 'PixelPerch-Setup.exe'
+    $setup = Join-Path $dist 'Deskmate-Setup.exe'
     $offer = Join-Path $dist 'update.json'
-    Copy-Item 'target\release\pixelperch.exe' $setup -Force
+    Copy-Item 'target\release\deskmate.exe' $setup -Force
     & (Join-Path $PSScriptRoot 'sign-update.ps1') -File $setup -Version $Version -Out $offer -Keys $Keys
     Write-Host "Ready: $setup"
 
@@ -80,6 +80,6 @@ try {
     Step 'Push' { git push origin HEAD "v$Version" }
     # Both files at once: "latest" must never have one without the other.
     $text = Join-Path $dist 'notes.md'
-    [IO.File]::WriteAllText($text, $(if ($Notes) { $Notes } else { "PixelPerch $Version" }))
-    Step 'Release' { & $Gh release create "v$Version" $setup $offer --repo $slug --title "PixelPerch $Version" --notes-file $text --latest }
+    [IO.File]::WriteAllText($text, $(if ($Notes) { $Notes } else { "Deskmate $Version" }))
+    Step 'Release' { & $Gh release create "v$Version" $setup $offer --repo $slug --title "Deskmate $Version" --notes-file $text --latest }
 } finally { Pop-Location }

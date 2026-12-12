@@ -464,7 +464,7 @@ mod tests {
 
     #[test]
     fn a_process_that_cannot_be_opened_has_no_app_id() {
-        // PixelPerch itself has a package identity on the owner's PC (for
+        // Deskmate itself has a package identity on the owner's PC (for
         // notifications), so only processes that can't be opened are
         // certain to have none.
         assert_eq!(process_aumid(0), None);

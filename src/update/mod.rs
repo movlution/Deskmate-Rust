@@ -23,11 +23,11 @@ use offer::{Found, Offer};
 pub const PAGE: &str = "https://github.com/movlution/Deskmate-Rust";
 /// Where the newest release keeps its files. Set while building to try
 /// updates without GitHub.
-const FEED: &str = match option_env!("PIXELPERCH_FEED") {
+const FEED: &str = match option_env!("DESKMATE_FEED") {
     Some(f) => f,
     None => "https://github.com/movlution/Deskmate-Rust/releases/latest/download/",
 };
-const SETUP: &str = "PixelPerch-Setup.exe";
+const SETUP: &str = "Deskmate-Setup.exe";
 const EVERY: Duration = Duration::from_secs(10 * 60);
 /// After signing in, the network takes a moment.
 const FIRST: Duration = Duration::from_secs(20);

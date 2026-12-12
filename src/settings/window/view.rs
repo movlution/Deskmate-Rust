@@ -332,7 +332,7 @@ fn draw_brand(p: &mut Painter) {
     p.round_rect(RectF { x: 22.0, y: 30.0, w: 34.0, h: 13.0 }, 6.5, Rgba(0, 0, 0, 0xFF));
     p.circle(49.0, 36.5, 2.6, accent);
     let title = TextStyle { size: 17.0, weight: 700, color: WHITE, ..TextStyle::default() };
-    p.text("PixelPerch", RectF { x: 66.0, y: 24.0, w: 150.0, h: 24.0 }, &title);
+    p.text("Deskmate", RectF { x: 66.0, y: 24.0, w: 150.0, h: 24.0 }, &title);
     let sub = TextStyle { size: 11.5, color: faint(0x88), ..TextStyle::default() };
     p.text(tr("Settings"), RectF { x: 66.0, y: 45.0, w: 150.0, h: 16.0 }, &sub);
 }

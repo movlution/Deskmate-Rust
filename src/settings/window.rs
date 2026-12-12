@@ -46,7 +46,7 @@ mod view;
 pub(crate) use view::aurora;
 use view::View;
 
-const CLASS: PCWSTR = w!("PixelPerchSettings");
+const CLASS: PCWSTR = w!("DeskmateSettings");
 const START_W: f32 = 940.0;
 const START_H: f32 = 660.0;
 const MIN_W: f32 = 780.0;
@@ -179,7 +179,7 @@ fn create(dev: &RenderDevice) -> Result<()> {
         let hwnd = CreateWindowExW(
             WS_EX_NOREDIRECTIONBITMAP,
             CLASS,
-            &HSTRING::from(tr("PixelPerch Settings")),
+            &HSTRING::from(tr("Deskmate Settings")),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -573,7 +573,7 @@ impl Win {
     /// The title bar, in the current language.
     fn retitle(&self) {
         unsafe {
-            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(tr("PixelPerch Settings")));
+            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(tr("Deskmate Settings")));
         }
     }
 
@@ -596,7 +596,7 @@ fn read_config() -> Config {
     config::parse(&text).unwrap_or_default()
 }
 
-/// Opens the window that removes PixelPerch; it asks before doing anything
+/// Opens the window that removes Deskmate; it asks before doing anything
 /// and offers to keep the settings.
 fn uninstall() {
     if crate::store::STORE {

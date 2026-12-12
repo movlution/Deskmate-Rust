@@ -57,6 +57,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
+name = "deskmate"
+version = "1.2.7"
+dependencies = [
+ "chrono",
+ "embed-resource",
+ "serde",
+ "serde_json",
+ "toml",
+ "windows",
+ "windows-core 0.101.0",
+]
+
+[[package]]
 name = "embed-resource"
 version = "3.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -195,19 +208,6 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
-
-[[package]]
-name = "pixelperch"
-version = "1.2.7"
-dependencies = [
- "chrono",
- "embed-resource",
- "serde",
- "serde_json",
- "toml",
- "windows",
- "windows-core 0.101.0",
-]
 
 [[package]]
 name = "proc-macro2"

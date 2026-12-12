@@ -123,6 +123,15 @@ Default apps
 Delete it?
 Delete settings and history too
 Deleted
+Deskmate Settings
+Deskmate Setup
+Deskmate is removed
+Deskmate is running
+Deskmate is still in use: {}
+Deskmate is still running and couldn't be closed: {}
+Deskmate isn't in that folder any more
+Deskmate needs Windows 11.
+Deskmate's own dock
 Disconnect
 Display
 Dock
@@ -353,12 +362,12 @@ On GitHub, every 10 minutes; they are installed when you say so
 On the island, 10 minutes before each one starts
 On the left, under “Settings for my calendars”, pick a calendar.
 One moment
-Only read: PixelPerch never changes your calendar.
+Only read: Deskmate never changes your calendar.
 Only that screen's
 Open
+Open Deskmate when you sign in
 Open Google Calendar's settings with the button below.
 Open Outlook's shared calendar settings with the button below.
-Open PixelPerch when you sign in
 Open Todoist's integration settings with the button below.
 Open after hovering
 Open config file
@@ -385,15 +394,6 @@ Photos
 Pick an area or a window, from any app
 Pin to taskbar
 Pinned items are always kept
-PixelPerch Settings
-PixelPerch Setup
-PixelPerch is removed
-PixelPerch is running
-PixelPerch is still in use: {}
-PixelPerch is still running and couldn't be closed: {}
-PixelPerch isn't in that folder any more
-PixelPerch needs Windows 11.
-PixelPerch's own dock
 Plain
 Popup time
 Popups
@@ -420,8 +420,8 @@ Reminder deleted
 Remote Desktop
 Removal not confirmed
 Remove
-Remove PixelPerch
-Remove PixelPerch from this PC?
+Remove Deskmate
+Remove Deskmate from this PC?
 Removed
 Removing notifications…
 Removing. Windows may ask for your permission…
@@ -540,7 +540,7 @@ This file can't be made into that format
 This file can't be read: {}
 This file couldn't be converted
 This file isn't whole ({} names)
-This is PixelPerch {}
+This is Deskmate {}
 This is the newest
 This needs Microsoft Office or LibreOffice
 Thunderstorm
@@ -581,7 +581,7 @@ Update ready
 Updated
 Updates
 Updates come from the Microsoft Store
-Use PixelPerch's taskbar
+Use Deskmate's taskbar
 VPN
 Version {}
 Violet
@@ -601,7 +601,7 @@ What you copy, kept for later
 Whatever you start shows up here
 When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist
 When nothing is playing
-Where PixelPerch goes
+Where Deskmate goes
 Where things are kept, and the version
 Which monitor shows the island
 Which tabs the open island has, in what order, and their keys
@@ -615,7 +615,7 @@ Windows
 Windows Security
 Windows Update
 Windows asks for your permission once
-Windows asks once; PixelPerch then restarts
+Windows asks once; Deskmate then restarts
 Windows behind don't show through; music colours still do
 Windows can't read that picture
 Windows couldn't join {}

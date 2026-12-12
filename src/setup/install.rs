@@ -15,18 +15,19 @@ use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_Programs, IShell
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId, PostMessageW};
 use windows::core::{GUID, HSTRING, Interface, PCWSTR, w};
 
+use super::former;
 use super::identity::{self, Outcome};
 use crate::events::WM_APP_QUIT;
 use crate::log;
 use crate::window::overlay::CLASS_NAME;
 
-pub const EXE: &str = "pixelperch.exe";
-const NEW: &str = "pixelperch.new";
+pub const EXE: &str = "deskmate.exe";
+const NEW: &str = "deskmate.new";
 /// What an update took the place of.
-const OLD: &str = "pixelperch.old";
-const NAME: &str = "PixelPerch";
+const OLD: &str = "deskmate.old";
+const NAME: &str = "Deskmate";
 /// How Windows' list of apps knows it.
-const APPS_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PixelPerch");
+const APPS_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Deskmate");
 /// The app has this long to end by itself.
 const ENDING: Duration = Duration::from_secs(10);
 
@@ -40,10 +41,15 @@ fn known(folder: &GUID) -> Option<PathBuf> {
 }
 
 /// Where it was installed before.
+/// PixelPerch's place counts too: Deskmate takes it.
 fn installed() -> Option<PathBuf> {
+    location(APPS_KEY).or_else(|| location(former::APPS_KEY))
+}
+
+fn location(key: PCWSTR) -> Option<PathBuf> {
     let mut buf = [0u16; 1024];
     let mut len = size_of_val(&buf) as u32;
-    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, APPS_KEY, w!("InstallLocation"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len)) };
+    let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, key, w!("InstallLocation"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len)) };
     let n = buf.iter().position(|c| *c == 0)?;
     (r.is_ok() && n > 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..n])))
 }
@@ -68,7 +74,7 @@ fn same_folder(a: &Path, b: &Path) -> bool {
 }
 
 pub fn default_dir() -> PathBuf {
-    let usual = || known(&FOLDERID_LocalAppData).unwrap_or_else(|| PathBuf::from(r"C:\")).join(r"Programs\PixelPerch");
+    let usual = || known(&FOLDERID_LocalAppData).unwrap_or_else(|| PathBuf::from(r"C:\")).join(r"Programs\Deskmate");
     installed().filter(|d| d.is_absolute()).unwrap_or_else(usual)
 }
 
@@ -79,19 +85,24 @@ pub fn folder_in(picked: &Path) -> PathBuf {
 }
 
 /// Ends the running app, wherever it was started from.
+/// Deskmate, or PixelPerch as it was called before.
 fn quit_running() -> Result<(), String> {
-    let Ok(app) = (unsafe { FindWindowW(CLASS_NAME, None) }) else { return Ok(()) };
-    end(app).map_err(|e| trf("PixelPerch is still running and couldn't be closed: {}", &[&e]))
+    for class in [CLASS_NAME, former::CLASS_NAME] {
+        if let Ok(app) = unsafe { FindWindowW(class, None) } {
+            end(app, class).map_err(|e| trf("Deskmate is still running and couldn't be closed: {}", &[&e]))?;
+        }
+    }
+    Ok(())
 }
 
-fn end(app: HWND) -> windows::core::Result<()> {
+fn end(app: HWND, class: PCWSTR) -> windows::core::Result<()> {
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(app, Some(&mut pid));
         let process = match OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) {
             Ok(p) => p,
             // It has ended meanwhile.
-            Err(_) if FindWindowW(CLASS_NAME, None).is_err() => return Ok(()),
+            Err(_) if FindWindowW(class, None).is_err() => return Ok(()),
             Err(e) => return Err(e),
         };
         let _ = PostMessageW(Some(app), WM_APP_QUIT, WPARAM(0), LPARAM(0));
@@ -134,7 +145,7 @@ fn swap(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn patiently(act: impl Fn() -> io::Result<()>) -> io::Result<()> {
+pub(super) fn patiently(act: impl Fn() -> io::Result<()>) -> io::Result<()> {
     let since = Instant::now();
     loop {
         match act() {
@@ -177,6 +188,7 @@ pub fn install(dir: &Path, notifications: bool) -> Result<Option<Outcome>, Strin
         }
         return Err(unfit(e));
     }
+    former::clear(dir, known(&FOLDERID_Programs).as_deref());
     if let Err(e) = list(dir, program.len()) {
         log::debug(&format!("setup: not in the list of apps: {e}"));
     }
@@ -198,6 +210,7 @@ pub fn update(dir: &Path) -> Result<(), String> {
         stage(&program, dir).map_err(|e| e.to_string())?;
         quit_running()?;
         swap(dir).map_err(|e| e.to_string())?;
+        former::clear(dir, known(&FOLDERID_Programs).as_deref());
         // Copies that were only unpacked aren't in Windows' list.
         if installed().is_some_and(|d| d == dir) {
             let _ = list(dir, program.len()).inspect_err(|e| log::debug(&format!("setup: {e}")));
@@ -247,7 +260,7 @@ fn list(dir: &Path, size: usize) -> windows::core::Result<()> {
 }
 
 fn shortcut_file() -> Option<PathBuf> {
-    known(&FOLDERID_Programs).map(|d| d.join("PixelPerch.lnk"))
+    known(&FOLDERID_Programs).map(|d| d.join("Deskmate.lnk"))
 }
 
 /// In the Start menu. The app has no window to show, so it opens Settings.
@@ -268,7 +281,7 @@ fn shortcut(dir: &Path) -> windows::core::Result<()> {
 pub fn leave_and_uninstall() -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let dir = exe.parent().ok_or("no folder")?;
-    let copy = std::env::temp_dir().join("PixelPerch-Uninstall.exe");
+    let copy = std::env::temp_dir().join("Deskmate-Uninstall.exe");
     std::fs::write(&copy, this_as(false)?).map_err(|e| e.to_string())?;
     start_setup(&copy, super::UNINSTALL_FROM, dir)
 }
@@ -282,13 +295,13 @@ pub fn start_setup(exe: &Path, what: &str, dir: &Path) -> Result<(), String> {
 /// Takes everything back; settings and history only if `data`.
 pub fn uninstall(dir: &Path, data: bool) -> Result<(), String> {
     if !dir.join(EXE).is_file() {
-        return Err(tr("PixelPerch isn't in that folder any more").into());
+        return Err(tr("Deskmate isn't in that folder any more").into());
     }
     quit_running()?;
     // All or nothing: its watchdog, or a scanner, can still hold it.
     if let Err(e) = patiently(|| free(&dir.join(EXE))) {
         let _ = start(dir);
-        return Err(trf("PixelPerch is still in use: {}", &[&e]));
+        return Err(trf("Deskmate is still in use: {}", &[&e]));
     }
     identity::unregister();
     if let Err(e) = crate::autostart::remove() {
@@ -297,6 +310,7 @@ pub fn uninstall(dir: &Path, data: bool) -> Result<(), String> {
     if let Some(link) = shortcut_file() {
         let _ = std::fs::remove_file(link);
     }
+    former::clear(dir, known(&FOLDERID_Programs).as_deref());
     remove_files(dir, data).map_err(|e| trf("Some files are still in use: {}", &[&e]))?;
     let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, APPS_KEY) };
     Ok(())
@@ -334,15 +348,15 @@ mod tests {
 
     #[test]
     fn a_folder_is_the_same_whatever_its_case_or_last_backslash() {
-        assert!(same_folder(Path::new(r"C:\Users\A\AppData\Local\Programs\PixelPerch"), Path::new(r"c:\users\a\appdata\local\programs\pixelperch\")));
-        assert!(!same_folder(Path::new(r"D:\Code\target\release"), Path::new(r"D:\Apps\PixelPerch")));
+        assert!(same_folder(Path::new(r"C:\Users\A\AppData\Local\Programs\Deskmate"), Path::new(r"c:\users\a\appdata\local\programs\deskmate\")));
+        assert!(!same_folder(Path::new(r"D:\Code\target\release"), Path::new(r"D:\Apps\Deskmate")));
     }
 
     #[test]
     fn it_gets_a_folder_of_its_own() {
-        assert_eq!(folder_in(Path::new(r"D:\Apps")), Path::new(r"D:\Apps\PixelPerch"));
-        assert_eq!(folder_in(Path::new(r"D:\")), Path::new(r"D:\PixelPerch"));
-        assert_eq!(folder_in(Path::new(r"D:\Apps\pixelperch")), Path::new(r"D:\Apps\pixelperch"));
+        assert_eq!(folder_in(Path::new(r"D:\Apps")), Path::new(r"D:\Apps\Deskmate"));
+        assert_eq!(folder_in(Path::new(r"D:\")), Path::new(r"D:\Deskmate"));
+        assert_eq!(folder_in(Path::new(r"D:\Apps\deskmate")), Path::new(r"D:\Apps\deskmate"));
         let d = folder("own");
         std::fs::write(d.join(EXE), "x").unwrap();
         assert_eq!(folder_in(&d), d);
@@ -357,13 +371,13 @@ mod tests {
     fn a_folder_it_cant_be_in_shows_before_anything_is_closed() {
         let d = folder("unfit");
         std::fs::write(d.join("file"), "x").unwrap();
-        assert!(stage(b"one", &d.join("file").join("PixelPerch")).is_err());
+        assert!(stage(b"one", &d.join("file").join("Deskmate")).is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn a_new_version_takes_the_place_and_settings_stay() {
-        let d = folder("put").join("PixelPerch");
+        let d = folder("put").join("Deskmate");
         put(b"one", &d).unwrap();
         std::fs::create_dir_all(d.join("data")).unwrap();
         std::fs::write(d.join("data").join("config.toml"), "theme").unwrap();

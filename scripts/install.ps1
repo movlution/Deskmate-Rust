@@ -20,11 +20,12 @@ try {
 
 $appDir = Join-Path $root 'app'
 $appData = Join-Path $appDir 'data'
+# Where the setup put it while the app was still called PixelPerch.
 $legacyData = Join-Path $env:LOCALAPPDATA 'Programs\PixelPerch\data'
 if (-not (Test-Path (Join-Path $appData 'config.toml')) -and (Test-Path $legacyData)) {
     New-Item -ItemType Directory -Force $appData | Out-Null
     Copy-Item (Join-Path $legacyData '*') $appData -Recurse -Force
 }
-$setup = Start-Process (Join-Path $root 'target\release\pixelperch.exe') -ArgumentList '--install-to', "`"$appDir`"" -PassThru -Wait:$false
+$setup = Start-Process (Join-Path $root 'target\release\deskmate.exe') -ArgumentList '--install-to', "`"$appDir`"" -PassThru -Wait:$false
 if (-not $setup.WaitForExit(60000) -or $setup.ExitCode -ne 0) { throw "installing failed" }
-Write-Host "Installed to $appDir\pixelperch.exe"
+Write-Host "Installed to $appDir\deskmate.exe"

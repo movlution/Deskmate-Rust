@@ -51,7 +51,7 @@ mod pop;
 
 use paint::{Look, hover_for, paint, paint_lifted, union_rects};
 
-pub const CLASS: PCWSTR = w!("PixelPerchBar");
+pub const CLASS: PCWSTR = w!("DeskmateBar");
 
 /// The dock's corner radius (DIP).
 const DOCK_RADIUS: f32 = 14.0;
@@ -307,7 +307,7 @@ fn create_window(r: RectI) -> Result<HWND> {
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED,
             CLASS,
-            w!("PixelPerch taskbar"),
+            w!("Deskmate taskbar"),
             WS_POPUP,
             r.left,
             r.top,

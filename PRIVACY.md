@@ -1,10 +1,10 @@
 # Privacy
 
-Last changed: 11 December 2026. This is for PixelPerch from the Microsoft Store
+Last changed: 11 December 2026. This is for Deskmate from the Microsoft Store
 and from GitHub.
 
-**In short:** PixelPerch has no account, no advertising and no tracking. Its
-maker, Rover1218, receives nothing about you. What the app keeps stays on your
+**In short:** Deskmate has no account, no advertising and no tracking. Its
+maker, movlution, receives nothing about you. What the app keeps stays on your
 PC.
 
 ## What the app uses on your PC
@@ -65,5 +65,5 @@ but not who you are.
 
 ## Questions
 
-[Open an issue](https://github.com/Rover1218/PixelPerch/issues). Don't put
+[Open an issue](https://github.com/movlution/Deskmate-Rust/issues). Don't put
 anything private in it: everyone can read it.

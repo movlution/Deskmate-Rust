@@ -47,7 +47,7 @@ pub fn run(pid: u32) {
         }
     }
     if let Some(m) = explorer::read_marker() {
-        log::debug("watchdog: PixelPerch stopped with Windows' taskbar hidden; restoring it");
+        log::debug("watchdog: Deskmate stopped with Windows' taskbar hidden; restoring it");
         explorer::restore(&m, &[]);
     }
 }

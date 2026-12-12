@@ -6,7 +6,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=res/app.rc");
     println!("cargo:rerun-if-changed=res/app.manifest");
-    println!("cargo:rerun-if-changed=res/pixelperch.ico");
+    println!("cargo:rerun-if-changed=res/deskmate.ico");
     // The version comes from here.
     println!("cargo:rerun-if-changed=Cargo.toml");
     // Its DLLs come from System32 only: the setup runs in the downloads
@@ -29,7 +29,7 @@ fn resources(store: bool) -> std::path::PathBuf {
         manifest
     };
     std::fs::write(out.join("app.manifest"), manifest).expect("app.manifest");
-    std::fs::copy("res/pixelperch.ico", out.join("pixelperch.ico")).expect("pixelperch.ico");
+    std::fs::copy("res/deskmate.ico", out.join("deskmate.ico")).expect("deskmate.ico");
     let rc = std::fs::read_to_string("res/app.rc").expect("app.rc") + &version_info();
     std::fs::write(out.join("app.rc"), rc).expect("app.rc");
     out.join("app.rc")
@@ -53,10 +53,10 @@ fn version_info() -> String {
     rc.push_str(&value("CompanyName", authors.clone()));
     rc.push_str(&value("FileDescription", env("CARGO_PKG_DESCRIPTION")));
     rc.push_str(&value("FileVersion", version.replace(',', ".")));
-    rc.push_str(&value("InternalName", "pixelperch".into()));
+    rc.push_str(&value("InternalName", "deskmate".into()));
     rc.push_str(&value("LegalCopyright", format!("Copyright (c) {authors}. MIT licence.")));
-    rc.push_str(&value("OriginalFilename", "pixelperch.exe".into()));
-    rc.push_str(&value("ProductName", "PixelPerch".into()));
+    rc.push_str(&value("OriginalFilename", "deskmate.exe".into()));
+    rc.push_str(&value("ProductName", "Deskmate".into()));
     rc.push_str(&value("ProductVersion", env("CARGO_PKG_VERSION")));
     rc.push_str("        }\n    }\n    BLOCK \"VarFileInfo\"\n    {\n        VALUE \"Translation\", 0x0409, 0x04b0\n    }\n}\n");
     rc

@@ -1,6 +1,6 @@
 //! Windows shows an app's notifications only to apps with a *package
-//! identity*. A tiny signed package (package\pixelperch.msix, in this exe)
-//! gives pixelperch.exe one while it stays in its own folder. Windows takes
+//! identity*. A tiny signed package (package\deskmate.msix, in this exe)
+//! gives deskmate.exe one while it stays in its own folder. Windows takes
 //! the package once its certificate is trusted on this PC: the one thing
 //! that asks for an administrator.
 //!
@@ -27,17 +27,17 @@ use windows::core::{Error, HRESULT, HSTRING, PCWSTR, Result, w};
 
 use crate::log;
 
-const PACKAGE: &[u8] = include_bytes!("../../package/pixelperch.msix");
-const CERTIFICATE: &[u8] = include_bytes!("../../package/pixelperch.cer");
+const PACKAGE: &[u8] = include_bytes!("../../package/deskmate.msix");
+const CERTIFICATE: &[u8] = include_bytes!("../../package/deskmate.cer");
 /// As in package\content\AppxManifest.xml.
-const NAME: &str = "PixelPerch.Personal";
-const PUBLISHER: &str = "CN=PixelPerch Dev";
+pub(super) const NAME: &str = "Deskmate.Personal";
+const PUBLISHER: &str = "CN=Deskmate Dev";
 const VERSION: (u16, u16, u16, u16) = (1, 0, 2, 0);
 /// Part of the certificate's subject.
-const SUBJECT: PCWSTR = w!("PixelPerch Dev");
+const SUBJECT: PCWSTR = w!("Deskmate Dev");
 
 /// In front of the name in the manifest, and the two ends it can have.
-const NAMED: &[u8] = b"packageName=\"PixelPerch.";
+const NAMED: &[u8] = b"packageName=\"Deskmate.";
 const APP: &[u8; 8] = b"Personal";
 const SETUP: &[u8; 8] = b"SetupApp";
 
@@ -86,12 +86,30 @@ impl Store {
         }
     }
 
-    /// Takes every certificate of PixelPerch's out (earlier ones too).
+    /// Whether one with `subject` is there.
+    fn has_subject(&self, subject: PCWSTR) -> bool {
+        unsafe {
+            let found = CertFindCertificateInStore(self.0, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SUBJECT_STR_W, Some(subject.as_ptr().cast()), None);
+            let there = !found.is_null();
+            if there {
+                let _ = CertFreeCertificateContext(Some(found));
+            }
+            there
+        }
+    }
+
+    /// Takes every certificate of Deskmate's out (earlier ones too), and
+    /// PixelPerch's, as it was called before.
     fn clear(&self) -> Result<()> {
+        self.clear_subject(SUBJECT)?;
+        self.clear_subject(super::former::SUBJECT)
+    }
+
+    fn clear_subject(&self, subject: PCWSTR) -> Result<()> {
         unsafe {
             let mut last: Option<*const CERT_CONTEXT> = None;
             loop {
-                let found = CertFindCertificateInStore(self.0, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SUBJECT_STR_W, Some(SUBJECT.as_ptr().cast()), last);
+                let found = CertFindCertificateInStore(self.0, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0, CERT_FIND_SUBJECT_STR_W, Some(subject.as_ptr().cast()), last);
                 if found.is_null() {
                     return Ok(());
                 }
@@ -146,8 +164,27 @@ fn as_admin(arg: &str) -> Outcome {
 }
 
 fn registered() -> Vec<Package> {
-    let all = PackageManager::new().and_then(|m| m.FindPackagesByUserSecurityIdNamePublisher(&HSTRING::new(), &NAME.into(), &PUBLISHER.into()));
+    named(NAME, PUBLISHER)
+}
+
+fn named(name: &str, publisher: &str) -> Vec<Package> {
+    let all = PackageManager::new().and_then(|m| m.FindPackagesByUserSecurityIdNamePublisher(&HSTRING::new(), &name.into(), &publisher.into()));
     all.map(|v| v.into_iter().collect()).unwrap_or_default()
+}
+
+fn remove(packages: Vec<Package>) {
+    for p in packages {
+        let gone = p.Id().and_then(|i| i.FullName()).and_then(|n| PackageManager::new()?.RemovePackageAsync(&n)?.join());
+        if let Err(e) = gone {
+            log::debug(&format!("identity: {e}"));
+        }
+    }
+}
+
+/// PixelPerch's package, as Deskmate was called before. Taking it away ends
+/// its programs, so only once PixelPerch has been closed.
+pub fn remove_former() {
+    remove(named(super::former::PACKAGE, super::former::PUBLISHER));
 }
 
 /// This package, for the exe in `dir`.
@@ -166,7 +203,7 @@ fn add(dir: &Path) -> Result<()> {
     for p in registered() {
         PackageManager::new()?.RemovePackageAsync(&p.Id()?.FullName()?)?.join()?;
     }
-    let file = std::env::temp_dir().join(format!("PixelPerch-{}.msix", std::process::id()));
+    let file = std::env::temp_dir().join(format!("Deskmate-{}.msix", std::process::id()));
     std::fs::write(&file, PACKAGE).map_err(|e| Error::new(HRESULT(-1), e.to_string()))?;
     let uri = |p: &Path| Uri::CreateUri(&HSTRING::from(crate::tools::libre::address(p)));
     let done = (|| {
@@ -210,13 +247,9 @@ pub fn refresh(dir: &Path) {
 
 /// Takes it all back. The certificate stays if the administrator says No.
 pub fn unregister() {
-    for p in registered() {
-        let gone = p.Id().and_then(|i| i.FullName()).and_then(|n| PackageManager::new()?.RemovePackageAsync(&n)?.join());
-        if let Err(e) = gone {
-            log::debug(&format!("identity: {e}"));
-        }
-    }
-    if trusted() {
+    remove(registered());
+    remove_former();
+    if trusted() || Store::open(false).is_ok_and(|s| s.has_subject(super::former::SUBJECT)) {
         as_admin(super::UNTRUST);
     }
 }
@@ -249,7 +282,7 @@ mod tests {
 
     #[test]
     fn folders_are_the_same_whatever_their_case() {
-        assert!(same_folder(r"C:\A\PixelPerch\", r"c:\a\pixelperch"));
-        assert!(!same_folder(r"C:\A\PixelPerch", r"C:\A"));
+        assert!(same_folder(r"C:\A\Deskmate\", r"c:\a\deskmate"));
+        assert!(!same_folder(r"C:\A\Deskmate", r"C:\A"));
     }
 }

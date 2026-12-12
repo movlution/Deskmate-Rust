@@ -322,6 +322,8 @@ Couldn't copy	コピーできませんでした
 Deleted	削除しました
 Undo	元に戻す
 Uninstall	アンインストール
+Tray icon	トレイ アイコン
+Settings, pause and quit; without it, open Settings from the Start menu	設定、一時停止、終了。なしの場合はスタート メニューから設定を開きます
 Removed	外しました
 {} removed	{} 件を外しました
 Reminder deleted	リマインダーを削除しました

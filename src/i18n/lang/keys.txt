@@ -452,6 +452,7 @@ Setting up
 Settings
 Settings and clipboard history live here
 Settings error
+Settings, pause and quit; without it, open Settings from the Start menu
 Shape
 Show Windows taskbar
 Show Windows' taskbar
@@ -556,6 +557,7 @@ Top
 Total: {}
 Touchpad
 Town or city
+Tray icon
 Troubleshoot
 Try again
 Try another word, or another tab

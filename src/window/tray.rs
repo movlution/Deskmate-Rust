@@ -48,17 +48,37 @@ pub fn menu_items(paused: bool, taskbar: bool, update: bool) -> Vec<(u32, &'stat
 
 pub struct Tray {
     hwnd: HWND,
+    shown: bool,
 }
 
 impl Tray {
-    /// Adds the icon. Call again after Explorer restarts (`TaskbarCreated`).
-    pub fn add(hwnd: HWND) -> Tray {
-        let tray = Tray { hwnd };
+    /// Adds the icon, unless it is to be hidden.
+    pub fn add(hwnd: HWND, shown: bool) -> Tray {
+        let tray = Tray { hwnd, shown };
         tray.readd();
         tray
     }
 
+    /// Shows or hides the icon (`[general] show_tray_icon`).
+    pub fn set_shown(&mut self, shown: bool) {
+        if shown == self.shown {
+            return;
+        }
+        self.shown = shown;
+        if shown {
+            self.readd();
+        } else {
+            unsafe {
+                let _ = Shell_NotifyIconW(NIM_DELETE, &self.data());
+            }
+        }
+    }
+
+    /// Call again after Explorer restarts (`TaskbarCreated`).
     pub fn readd(&self) {
+        if !self.shown {
+            return;
+        }
         unsafe {
             let mut nid = self.data();
             nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;

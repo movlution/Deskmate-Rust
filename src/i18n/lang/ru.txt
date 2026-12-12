@@ -322,6 +322,8 @@ Couldn't copy	Не удалось скопировать
 Deleted	Удалено
 Undo	Отменить
 Uninstall	Удалить
+Tray icon	Значок в трее
+Settings, pause and quit; without it, open Settings from the Start menu	Настройки, пауза и выход; без него настройки открываются из меню «Пуск»
 Removed	Убрано
 {} removed	Убрано: {}
 Reminder deleted	Напоминание удалено

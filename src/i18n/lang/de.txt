@@ -322,6 +322,8 @@ Couldn't copy	Kopieren fehlgeschlagen
 Deleted	Gelöscht
 Undo	Rückgängig
 Uninstall	Deinstallieren
+Tray icon	Infobereich-Symbol
+Settings, pause and quit; without it, open Settings from the Start menu	Einstellungen, Pause und Beenden; ohne es öffnet das Startmenü die Einstellungen
 Removed	Entfernt
 {} removed	{} entfernt
 Reminder deleted	Erinnerung gelöscht

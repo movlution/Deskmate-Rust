@@ -322,6 +322,8 @@ Couldn't copy	복사할 수 없음
 Deleted	삭제됨
 Undo	실행 취소
 Uninstall	제거
+Tray icon	트레이 아이콘
+Settings, pause and quit; without it, open Settings from the Start menu	설정, 일시 중지, 종료. 없으면 시작 메뉴에서 설정을 여세요
 Removed	제거됨
 {} removed	{}개 제거됨
 Reminder deleted	알림이 삭제됨

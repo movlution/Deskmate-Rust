@@ -139,6 +139,11 @@ pub fn pages() -> Vec<Page> {
                 row(k!("Start with Windows"), k!("Open PixelPerch when you sign in"), toggle("general", "start_with_windows", |c| c.general.start_with_windows)),
                 row(k!("Look for updates"), k!("On GitHub, every 10 minutes; they are installed when you say so"), toggle("general", "updates", |c| c.general.updates)),
                 row(
+                    k!("Tray icon"),
+                    k!("Settings, pause and quit; without it, open Settings from the Start menu"),
+                    toggle("general", "show_tray_icon", |c| c.general.show_tray_icon),
+                ),
+                row(
                     k!("Screen"),
                     k!("Which monitor shows the island"),
                     Control::Choice {
@@ -728,7 +733,7 @@ mod tests {
 
     #[test]
     fn rows_are_grouped_into_cards() {
-        assert_eq!(cards_of("General"), [0..2, 2..6, 6..8, 8..9]);
+        assert_eq!(cards_of("General"), [0..3, 3..7, 7..9, 9..10]);
         // The theme cards stand alone; sizes and corners each have their own card.
         assert_eq!(cards_of("Appearance"), [0..1, 1..3, 3..7, 7..10]);
         let behaviour = cards_of("Behaviour");

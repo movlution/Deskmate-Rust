@@ -124,6 +124,9 @@ pub struct General {
     pub start_with_windows: bool,
     /// Look for new versions on GitHub.
     pub updates: bool,
+    /// The icon in the notification area; Settings also opens from the
+    /// Start menu without it.
+    pub show_tray_icon: bool,
     pub follow: FollowMode,
     pub fixed_monitor: Option<String>,
     /// The words' language: `system` (Windows' own), or `en`, `pt-BR`,
@@ -134,7 +137,7 @@ pub struct General {
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_with_windows: true, updates: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string() }
+        Self { start_with_windows: true, updates: true, show_tray_icon: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string() }
     }
 }
 
@@ -726,6 +729,12 @@ speed = \"quick\"
         assert!(!room(""), "auto-hide gives windows the whole screen");
         assert!(room("[taskbar]\nautohide = false"));
         assert!(!room("[taskbar]\nautohide = false\nunder = true"));
+    }
+
+    #[test]
+    fn the_tray_icon_key_of_newer_versions_is_known() {
+        assert!(parse("").unwrap().general.show_tray_icon);
+        assert!(!parse("[general]\nshow_tray_icon = false\n").unwrap().general.show_tray_icon);
     }
 
     #[test]

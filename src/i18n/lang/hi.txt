@@ -322,6 +322,8 @@ Couldn't copy	कॉपी नहीं हो सका
 Deleted	हटाया गया
 Undo	पूर्ववत करें
 Uninstall	अनइंस्टॉल करें
+Tray icon	ट्रे आइकन
+Settings, pause and quit; without it, open Settings from the Start menu	सेटिंग्स, रोकें और बंद करें; इसके बिना, सेटिंग्स स्टार्ट मेनू से खोलें
 Removed	हटाया गया
 {} removed	{} हटाए गए
 Reminder deleted	रिमाइंडर हटाया गया

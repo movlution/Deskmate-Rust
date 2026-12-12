@@ -322,6 +322,8 @@ Couldn't copy	无法复制
 Deleted	已删除
 Undo	撤销
 Uninstall	卸载
+Tray icon	托盘图标
+Settings, pause and quit; without it, open Settings from the Start menu	设置、暂停和退出；没有它时，从开始菜单打开设置
 Removed	已移除
 {} removed	已移除 {} 项
 Reminder deleted	提醒已删除

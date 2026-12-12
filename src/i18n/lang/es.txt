@@ -322,6 +322,8 @@ Couldn't copy	No se pudo copiar
 Deleted	Eliminado
 Undo	Deshacer
 Uninstall	Desinstalar
+Tray icon	Icono de la bandeja
+Settings, pause and quit; without it, open Settings from the Start menu	Ajustes, pausa y salir; sin él, abre los ajustes desde el menú Inicio
 Removed	Quitado
 {} removed	{} quitados
 Reminder deleted	Recordatorio eliminado

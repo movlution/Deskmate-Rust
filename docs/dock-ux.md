@@ -23,7 +23,12 @@ the window's middle on a curve, spinning, lands face down and turns face up
 with a little pop: the dealer's reveal. It becomes a thin gold frame that
 springs out to the window's edges, its corners glint one after another, and
 it is gone by 900 ms. If the app was started, the ace comes off the dealt fan
-and the other cards go home. On close or minimise a gold line folds the
+and the other cards go home. A window that is already there (focus, or
+restore from minimised) waits for the show: the cards are dealt at the
+click, the ace is thrown once the fan rests, onto where the window will be,
+and the window is brought forward only as the ace lands (`Throw` in
+`card.rs`). A new click drops a waiting throw. A starting app's window can't
+be held back, so its ace is thrown when the window appears. On close or minimise a gold line folds the
 window into the card, which turns face down and is drawn into the icon,
 faster and faster, spinning back. The icon swallows it (`motion::Kind::Gulp`)
 and gold coins spring out, spinning, and fall back under gravity. The ace's

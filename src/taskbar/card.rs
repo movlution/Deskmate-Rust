@@ -10,6 +10,7 @@ use windows::UI::{
     Composition::{CompositionColorBrush, CompositionRoundedRectangleGeometry, ContainerVisual, ShapeVisual, Desktop::DesktopWindowTarget},
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows::Win32::System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount64, WinRT::Composition::ICompositorDesktopInterop};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -33,6 +34,9 @@ fn darker(c: Rgba) -> Rgba {
 }
 
 pub(super) const TIMER: usize = 17;
+/// The steps of a casino focus: the fan has come to rest, then the ace is
+/// nearly on the window.
+pub(super) const TIMER_THROW: usize = 21;
 const WAIT_MS: u64 = 2_000;
 const LAUNCH_MS: u64 = 5_000;
 const CLOSE_MS: u64 = 1_350;
@@ -62,6 +66,24 @@ pub(super) struct Feedback {
     decks: Vec<deck::Deck>,
     /// Clicks still waiting for Windows' answer, at most one per app.
     pending: Vec<Request>,
+    /// A window brought forward only once the ace has been thrown onto it.
+    throw: Option<Throw>,
+}
+
+/// A casino focus: the cards are dealt at the click, the ace is thrown
+/// once they rest, and the window comes as it lands.
+struct Throw {
+    h: isize,
+    bar: HWND,
+    anchor: RectI,
+    key: String,
+    thrown: bool,
+}
+
+/// When a casino focus brings its window forward, from the click and from
+/// the throw: the fan rests first, and the window comes in as the ace lands.
+fn throw_steps(pace: f32) -> (u32, u32) {
+    (deck::FANNED_MS as u32, (casino::FLY_MS * 0.7 * pace) as u32)
 }
 
 struct Request {
@@ -131,6 +153,7 @@ impl Host {
     }
 
     pub(super) fn cancel_card(&mut self) {
+        self.drop_throw();
         for p in self.card.pending.drain(..) {
             unsafe {
                 let _ = KillTimer(Some(p.bar), TIMER);
@@ -176,7 +199,9 @@ impl Host {
             }
             match result {
                 Resolution::Confirmed(Some(frame), opening) if self.motion => match self.cfg.window_effect {
-                    WindowEffect::Casino => self.play_casino(frame, &p, bar, opening),
+                    WindowEffect::Casino => {
+                        self.play_casino(frame, p.anchor, &p.key, bar, opening);
+                    }
                     WindowEffect::Glide => self.play_glide(frame, &p, bar, opening),
                     WindowEffect::Off => {}
                 },
@@ -245,16 +270,16 @@ impl Host {
 
     /// The ace off the icon (or off its dealt fan, which is gathered) onto
     /// `frame` (`opening`), or back into the icon, which swallows it.
-    fn play_casino(&mut self, frame: RectI, p: &Request, bar: usize, opening: bool) {
+    fn play_casino(&mut self, frame: RectI, anchor: RectI, key: &str, bar: usize, opening: bool) -> bool {
         if self.bars[bar].hiding.place() != super::hide::Place::Out {
-            return;
+            return false;
         }
         if self.card.casino.is_none() {
             match casino::Casino::new(&self.dev) {
                 Ok(c) => self.card.casino = Some(c),
                 Err(e) => {
                     crate::log::debug(&format!("dock casino creation failed: {e}"));
-                    return;
+                    return false;
                 }
             }
         }
@@ -265,24 +290,25 @@ impl Host {
         let now = unsafe { GetTickCount64() };
         // Dealt while the app started: the ace comes off the fan, and the
         // other cards go home.
-        let fan = opening && self.card.decks.iter().any(|d| d.busy_on(p.anchor, now));
+        let fan = opening && self.card.decks.iter().any(|d| d.busy_on(anchor, now));
         let from = fan.then(|| {
-            let icon = (((p.anchor.left + p.anchor.right) / 2) as f32, ((p.anchor.top + p.anchor.bottom) / 2) as f32);
+            let icon = (((anchor.left + anchor.right) / 2) as f32, ((anchor.top + anchor.bottom) / 2) as f32);
             let (x, y) = casino::fan_top(icon, side, scale * size);
             (x as i32, y as i32)
         });
         if fan {
-            self.play_deck(bar, p.anchor, false);
+            self.play_deck(bar, anchor, false);
         }
-        let ink = self.icons.accent(&p.key).map(darker).unwrap_or(Rgba(157, 25, 51, 255));
-        let played = self.card.casino.as_mut().map(|c| c.play(&self.dev, &self.text, &self.theme, frame, p.anchor, from, screens, scale, size, side, ink, opening, pace));
+        let ink = self.icons.accent(key).map(darker).unwrap_or(Rgba(157, 25, 51, 255));
+        let played = self.card.casino.as_mut().map(|c| c.play(&self.dev, &self.text, &self.theme, frame, anchor, from, screens, scale, size, side, ink, opening, pace));
         if let Some(Err(e)) = played {
             crate::log::debug(&format!("dock casino failed: {e}"));
-            return;
+            return false;
         }
         if !opening {
-            self.move_icon_later(bar, Some(p.key.clone()), super::motion::Kind::Gulp, (casino::HOME_MS * pace) as u64);
+            self.move_icon_later(bar, Some(key.to_string()), super::motion::Kind::Gulp, (casino::HOME_MS * pace) as u64);
         }
+        true
     }
 
     /// The light out of the icon onto `frame` (`opening`), or back into it,
@@ -349,8 +375,75 @@ impl Host {
     }
 
     pub(super) fn focus_with_card(&mut self, h: isize) {
+        // The latest click wins: an earlier throw no longer brings its window.
+        self.drop_throw();
+        if self.motion && self.cfg.window_effect == WindowEffect::Casino && self.deal_for(h) {
+            return;
+        }
         self.card_for_window(h, Action::Focus(h), Vec::new());
         winwatch::activate(h);
+    }
+
+    /// Deals the cards on `h`'s icon and holds its window back until the
+    /// ace has been thrown, as in the casino's picture; false when there is
+    /// no icon in view to deal from.
+    fn deal_for(&mut self, h: isize) -> bool {
+        let Some((bar, anchor, key)) = self.icon_of(h) else { return false };
+        let hwnd = self.bars[bar].hwnd;
+        let (rest, _) = throw_steps(super::pace());
+        if unsafe { SetTimer(Some(hwnd), TIMER_THROW, rest, None) } == 0 {
+            return false;
+        }
+        self.card.pending.retain(|p| p.key != key);
+        self.play_deck(bar, anchor, true);
+        self.card.throw = Some(Throw { h, bar: hwnd, anchor, key, thrown: false });
+        true
+    }
+
+    /// The next step of a casino focus: throw the ace, then bring the window.
+    pub(super) fn throw_tick(&mut self, hwnd: HWND) {
+        unsafe {
+            let _ = KillTimer(Some(hwnd), TIMER_THROW);
+        }
+        let Some(t) = self.card.throw.take() else { return };
+        let bar = self.bar_index(t.bar);
+        let thrown = !t.thrown && bar.is_some_and(|bar| target_of(t.h).is_some_and(|frame| self.play_casino(frame, t.anchor, &t.key, bar, true)));
+        if thrown {
+            let (_, land) = throw_steps(super::pace());
+            if unsafe { SetTimer(Some(t.bar), TIMER_THROW, land.max(1), None) } != 0 {
+                self.card.throw = Some(Throw { thrown: true, ..t });
+                return;
+            }
+        } else if !t.thrown {
+            // Nothing to throw onto: the cards go home and the window comes.
+            if let Some(bar) = bar {
+                self.play_deck(bar, t.anchor, false);
+            }
+        }
+        winwatch::activate(t.h);
+    }
+
+    /// Forgets a casino focus that has not brought its window yet.
+    fn drop_throw(&mut self) {
+        if let Some(t) = self.card.throw.take() {
+            unsafe {
+                let _ = KillTimer(Some(t.bar), TIMER_THROW);
+            }
+        }
+    }
+
+    /// The dock showing `h`'s icon, where the icon is, and its app's key.
+    fn icon_of(&self, h: isize) -> Option<(usize, RectI, String)> {
+        let group = &self.tasks.groups()[self.tasks.group_of(h)?];
+        let (bar, index) = self
+            .bars
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.hiding.place() == super::hide::Place::Out)
+            .find_map(|(i, _)| self.bar_groups(i).iter().position(|g| g.key == group.key).map(|n| (i, n)))?;
+        let b = &self.bars[bar];
+        let anchor = b.part_on_screen(BarHit::Task(index)).or_else(|| b.part_on_screen(BarHit::More))?;
+        Some((bar, anchor, group.key.clone()))
     }
 
     pub(super) fn minimize_with_card(&mut self, h: isize) {
@@ -373,6 +466,34 @@ fn visible(h: isize) -> bool {
 
 fn owned_by(foreground: isize, owner: isize) -> bool {
     unsafe { GetAncestor(HWND(foreground as *mut _), GA_ROOTOWNER).0 as isize == owner }
+}
+
+/// Where `h` is, or, while minimised, where it comes back to.
+fn target_of(h: isize) -> Option<RectI> {
+    if !winwatch::is_minimized(h) {
+        return frame_of(h);
+    }
+    let hwnd = HWND(h as *mut _);
+    let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+    unsafe { GetWindowPlacement(hwnd, &mut place).ok()? };
+    let normal = place.rcNormalPosition;
+    // The normal place is in work-area terms; it comes back maximised
+    // when it went down so.
+    let mon = unsafe { MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST) };
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let info = unsafe { GetMonitorInfoW(mon, &mut info).as_bool() }.then_some(info)?;
+    let r = restored_rect(normal, info.rcWork, info.rcMonitor, place.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0);
+    (r.width() >= 48 && r.height() >= 48).then_some(r)
+}
+
+/// The screen rectangle a minimised window comes back to, from its normal
+/// place in work-area terms.
+fn restored_rect(normal: RECT, work: RECT, monitor: RECT, maximised: bool) -> RectI {
+    if maximised {
+        return RectI { left: work.left, top: work.top, right: work.right, bottom: work.bottom };
+    }
+    let (dx, dy) = (work.left - monitor.left, work.top - monitor.top);
+    RectI { left: normal.left + dx, top: normal.top + dy, right: normal.right + dx, bottom: normal.bottom + dy }
 }
 
 fn frame_of(h: isize) -> Option<RectI> {
@@ -888,6 +1009,25 @@ mod tests {
             pump(620);
             assert!(!unsafe { IsWindowVisible(mini.hwnd()).as_bool() }, "deck must hide after animation");
         }
+    }
+
+    #[test]
+    fn a_casino_focus_rests_the_fan_then_brings_the_window_as_the_ace_lands() {
+        let (rest, land) = throw_steps(1.0);
+        assert_eq!(rest, deck::FANNED_MS as u32);
+        assert!(land > 0 && (land as f32) < casino::FLY_MS, "the window comes before the ace has landed");
+        assert!(throw_steps(2.0).1 > land, "a slower dock waits longer");
+    }
+
+    #[test]
+    fn a_minimised_window_is_aimed_at_where_it_comes_back() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        // Work area below a dock at the top: normal places are 40 px higher.
+        let (work, monitor) = (r(0, 40, 1920, 1080), r(0, 0, 1920, 1080));
+        let back = restored_rect(r(100, 100, 900, 700), work, monitor, false);
+        assert_eq!((back.left, back.top, back.right, back.bottom), (100, 140, 900, 740));
+        let full = restored_rect(r(100, 100, 900, 700), work, monitor, true);
+        assert_eq!((full.left, full.top, full.right, full.bottom), (0, 40, 1920, 1080));
     }
 
     #[test]

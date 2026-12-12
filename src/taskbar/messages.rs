@@ -55,6 +55,7 @@ impl Host {
             WM_TIMER if wp.0 == peekbar::TIMER_PEEK => self.on_peek_timer(i),
             WM_TIMER if wp.0 == peekbar::TIMER_AIM => self.on_aim_timer(i),
             WM_TIMER if wp.0 == card::TIMER => self.card_tick(hwnd),
+            WM_TIMER if wp.0 == card::TIMER_THROW => self.throw_tick(hwnd),
             WM_TIMER if wp.0 == TIMER_LENS => self.on_lens_timer(i),
             WM_TIMER if wp.0 == TIMER_MOTION => self.on_motion_timer(i),
             WM_APP_NUMBER => self.on_number(wp.0, lp.0 != 0),

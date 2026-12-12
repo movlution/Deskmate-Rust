@@ -37,7 +37,7 @@ const COIN_RIM: Rgba = Rgba(184, 134, 43, 255);
 const BIG: f32 = 2.0;
 
 /// The open (ms): thrown, turned face up, then the frame.
-const FLY_MS: f32 = 260.0;
+pub(super) const FLY_MS: f32 = 260.0;
 const REVEAL_MS: f32 = 380.0;
 const OPEN_MS: f32 = 950.0;
 /// The close: folded into the card, turned, drawn home by `HOME_MS`.

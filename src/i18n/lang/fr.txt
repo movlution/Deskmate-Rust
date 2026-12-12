@@ -670,3 +670,5 @@ Hover rests the pointer on it; a click lets it pass over	Le survol l'ouvre quand
 Hover	Survol
 Click	Clic
 Full width	Pleine largeur
+10, 1:30, 2h	10, 1:30, 2h
+Your {} timer	Votre minuteur de {}

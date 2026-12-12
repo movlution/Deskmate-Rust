@@ -670,3 +670,5 @@ Hover rests the pointer on it; a click lets it pass over	悬停时指针停留�
 Hover	悬停
 Click	点击
 Full width	全宽
+10, 1:30, 2h	10, 1:30, 2h
+Your {} timer	你的 {} 计时器

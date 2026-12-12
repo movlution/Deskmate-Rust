@@ -33,7 +33,8 @@ pub enum PopupKind {
     Error(String),
     /// The Widgets tab's timer ran out.
     Timer {
-        minutes: u32,
+        /// Its length (s).
+        secs: u64,
     },
     /// A reminder from the Calendar tab.
     Reminder {
@@ -176,6 +177,11 @@ pub struct PopupContent {
     pub muted: bool,
 }
 
+/// "Your 5 minute timer", or "Your 1:30 timer" for one set to the second.
+fn timer_words(secs: u64) -> String {
+    if secs % 60 == 0 { trf("Your {} minute timer", &[&(secs / 60)]) } else { trf("Your {} timer", &[&crate::widgets::timer::left_text(secs * 1000)]) }
+}
+
 fn on_off(b: bool) -> String {
     if b { tr("On").into() } else { tr("Off").into() }
 }
@@ -208,7 +214,7 @@ pub fn popup_content(k: &PopupKind) -> PopupContent {
             ('\u{E702}', name.clone(), detail, None)
         }
         PopupKind::Error(msg) => ('\u{E783}', tr("Settings error").into(), msg.clone(), None),
-        PopupKind::Timer { minutes } => ('\u{E916}', tr("Time's up").into(), trf("Your {} minute timer", &[minutes]), None),
+        PopupKind::Timer { secs } => ('\u{E916}', tr("Time's up").into(), timer_words(*secs), None),
         PopupKind::Reminder { what, when } => ('\u{E787}', what.clone(), when.clone(), None),
         PopupKind::Notification { app, title, body, .. } => {
             let app = app.trim();
@@ -304,7 +310,7 @@ mod tests {
     #[test]
     fn only_work_done_well_is_cheered() {
         let note = |glyph| PopupKind::Note { glyph, title: "Converted".into(), detail: String::new() };
-        assert!(PopupKind::Timer { minutes: 5 }.celebrates());
+        assert!(PopupKind::Timer { secs: 300 }.celebrates());
         assert!(note(DONE_GLYPH).celebrates());
         assert!(!note('\u{E7BA}').celebrates());
         assert!(!PopupKind::Error("No".into()).celebrates());
@@ -428,7 +434,7 @@ mod tests {
         let r = |what: &str| PopupKind::Reminder { what: what.into(), when: "Today, 18:00".into() };
         let mut q = PopupQueue::default();
         q.push(r("seen"), 0, 1000);
-        q.push(PopupKind::Timer { minutes: 5 }, 0, 1000);
+        q.push(PopupKind::Timer { secs: 300 }, 0, 1000);
         q.push(r("next"), 0, 1000);
         assert_eq!(q.clear(), [r("next")]);
         assert_eq!(q.current(0), None);

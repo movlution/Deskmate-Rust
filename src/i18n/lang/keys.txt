@@ -2,6 +2,7 @@
 +{} more
 0 min
 1 event
+10, 1:30, 2h
 7 days
 A note before events
 A thin strip at the end of the dock
@@ -625,6 +626,7 @@ You're all caught up
 Your calendars
 Your info
 Your {} minute timer
+Your {} timer
 Yours
 admin
 min

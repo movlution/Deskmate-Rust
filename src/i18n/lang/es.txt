@@ -670,3 +670,5 @@ Hover rests the pointer on it; a click lets it pass over	Con pasar el puntero se
 Hover	Pasar el puntero
 Click	Clic
 Full width	Ancho completo
+10, 1:30, 2h	10, 1:30, 2h
+Your {} timer	Tu temporizador de {}

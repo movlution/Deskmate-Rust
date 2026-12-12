@@ -670,3 +670,5 @@ Hover rests the pointer on it; a click lets it pass over	Наведение от
 Hover	Наведением
 Click	Щелчком
 Full width	Во всю ширину
+10, 1:30, 2h	10, 1:30, 2h
+Your {} timer	Ваш таймер на {}

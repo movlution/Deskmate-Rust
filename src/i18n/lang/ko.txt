@@ -670,3 +670,5 @@ Hover rests the pointer on it; a click lets it pass over	호버는 포인터를 
 Hover	호버
 Click	클릭
 Full width	전체 너비
+10, 1:30, 2h	10, 1:30, 2h
+Your {} timer	{} 타이머

@@ -670,3 +670,5 @@ Hover rests the pointer on it; a click lets it pass over	ホバーはポイン�
 Hover	ホバー
 Click	クリック
 Full width	全幅
+10, 1:30, 2h	10, 1:30, 2h
+Your {} timer	{} のタイマー

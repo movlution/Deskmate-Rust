@@ -670,3 +670,5 @@ Hover rests the pointer on it; a click lets it pass over	होवर में 
 Hover	होवर
 Click	क्लिक
 Full width	पूरी चौड़ाई
+10, 1:30, 2h	10, 1:30, 2h
+Your {} timer	आपका {} का टाइमर

@@ -37,6 +37,8 @@ const RETRY_MS: u64 = 20_000;
 const RING: f32 = 104.0;
 const RING_W: f32 = 6.0;
 const MINUTES: [u32; 4] = [5, 15, 25, 60];
+/// The timer's typed length, after one that couldn't be read.
+const BAD: Rgba = Rgba(0xFF, 0x6B, 0x6B, 0x40);
 
 const GLYPH_EDIT: char = '\u{E70F}';
 const GLYPH_PAUSE: char = '\u{E769}';
@@ -49,9 +51,18 @@ pub enum WidgetAction {
     /// Type (another) place for the weather.
     EditPlace,
     SwitchUnit,
-    Start(u32),
+    /// Start a timer this many seconds long.
+    Start(u64),
+    /// Type the timer's length.
+    SetTimer,
     PauseOrGoOn,
     Stop,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Typing {
+    Place,
+    Timer,
 }
 
 #[derive(Default)]
@@ -60,7 +71,10 @@ pub struct WidgetsPanel {
     place: String,
     units: TempUnit,
     field: Field,
-    editing: bool,
+    /// What the field is for while it is typed into.
+    typing: Option<Typing>,
+    /// The typed timer length couldn't be read.
+    bad: bool,
     report: Option<Report>,
     trouble: Option<Trouble>,
     /// When the weather was last asked for, and whether an answer is due.
@@ -130,8 +144,24 @@ impl WidgetsPanel {
     }
 
     fn stop_editing(&mut self) {
-        self.editing = false;
+        self.typing = None;
+        self.bad = false;
         self.field.release();
+    }
+
+    /// Takes the keyboard for `what`, empty unless it was for it already.
+    fn type_into(&mut self, what: Typing, ctx: &Ctx) {
+        if self.typing != Some(what) {
+            self.typing = Some(what);
+            self.bad = false;
+            self.field.text.clear();
+        }
+        self.field.focus(ctx.hwnd);
+    }
+
+    fn start(&mut self, secs: u64, ctx: &Ctx) {
+        self.timer = self.timer.start(secs, now_ms());
+        timer::wait(self.timer, ctx.tx.clone());
     }
 
     fn draw_weather(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -139,7 +169,7 @@ impl WidgetsPanel {
         p.round_rect(r, RADIUS, faint(theme.text, TILE_ALPHA));
         let inner = r.inset(PAD);
         match &self.report {
-            Some(w) if !self.editing => self.draw_report(p, inner, w, &theme, hits),
+            Some(w) if self.typing != Some(Typing::Place) => self.draw_report(p, inner, w, &theme, hits),
             _ => self.draw_ask(p, inner, &theme, hits),
         }
     }
@@ -178,10 +208,11 @@ impl WidgetsPanel {
         sky::draw(p, RectF { y: r.y + 4.0, h: 56.0, ..r }, Sky::Partly, true);
         let mid = |size, weight, color| TextStyle { align: Align::Center, ..style(size, weight, color) };
         p.text(tr("Weather"), RectF { y: r.y + 66.0, h: 20.0, ..r }, &mid(14.0, 600, theme.text));
-        let loading = self.waiting && !self.editing;
+        let editing = self.typing == Some(Typing::Place);
+        let loading = self.waiting && !editing;
         let note = match self.trouble {
             _ if loading => tr("Looking outside…"),
-            _ if self.editing => tr("Press Enter to save"),
+            _ if editing => tr("Press Enter to save"),
             Some(Trouble::NoSuchPlace) => tr("No place by that name"),
             Some(Trouble::Offline) => tr("The weather service didn't answer"),
             None => tr("Type your town to see it here"),
@@ -191,9 +222,13 @@ impl WidgetsPanel {
             return;
         }
         let f = RectF { y: r.y + 120.0, h: 30.0, ..r };
-        p.round_rect(f, f.h / 2.0, faint(theme.text, if self.field.active() { 0x2C } else { BUTTON_ALPHA }));
+        p.round_rect(f, f.h / 2.0, faint(theme.text, if editing { 0x2C } else { BUTTON_ALPHA }));
         let hint = if self.place.is_empty() { tr("Town or city") } else { self.place.as_str() };
-        self.field.draw(p, RectF { x: f.x + 14.0, w: f.w - 28.0, ..f }, hint, 12.5);
+        if editing {
+            self.field.draw(p, RectF { x: f.x + 14.0, w: f.w - 28.0, ..f }, hint, 12.5);
+        } else {
+            p.text(hint, RectF { x: f.x + 14.0, w: f.w - 28.0, ..f }, &style(12.5, 400, if self.place.is_empty() { theme.subtext } else { theme.text }));
+        }
         hits.push(HitRegion { rect: f, action: Action::Widget(WidgetAction::EditPlace), drag: false });
     }
 
@@ -228,7 +263,7 @@ impl WidgetsPanel {
         let inner = r.inset(PAD);
         let mid = |size, weight, color| TextStyle { align: Align::Center, ..style(size, weight, color) };
         if self.timer.state == State::Idle {
-            p.text(tr("Timer"), RectF { h: 18.0, ..inner }, &mid(13.0, 600, theme.text));
+            self.draw_set(p, RectF { y: inner.y - 4.0, h: 26.0, ..inner }, hits);
             let (w, h) = ((inner.w - GAP) / 2.0, (inner.h - 28.0 - GAP) / 2.0);
             for (i, m) in MINUTES.into_iter().enumerate() {
                 let (col, row) = ((i % 2) as f32, (i / 2) as f32);
@@ -236,7 +271,7 @@ impl WidgetsPanel {
                 p.round_rect(b, 14.0, faint(theme.text, BUTTON_ALPHA));
                 p.text(&m.to_string(), RectF { y: b.y + b.h / 2.0 - 20.0, h: 24.0, ..b }, &mid(18.0, 600, theme.text));
                 p.text(tr("min"), RectF { y: b.y + b.h / 2.0 + 3.0, h: 14.0, ..b }, &mid(10.5, 400, theme.subtext));
-                hits.push(HitRegion { rect: b, action: Action::Widget(WidgetAction::Start(m)), drag: false });
+                hits.push(HitRegion { rect: b, action: Action::Widget(WidgetAction::Start(u64::from(m) * 60)), drag: false });
             }
             return;
         }
@@ -266,6 +301,38 @@ impl WidgetsPanel {
             p.icon(if running { GLYPH_PAUSE } else { GLYPH_PLAY }, b(cx - 22.0), 13.0, theme.text);
             button(p, b(cx + 22.0), WidgetAction::Stop, hits);
             p.icon(GLYPH_STOP, b(cx + 22.0), 12.0, theme.text);
+        }
+    }
+
+    /// The idle timer's top row: its title with a pencil, or the length
+    /// being typed (tinted after one that couldn't be read).
+    fn draw_set(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
+        let theme = p.theme.clone();
+        hits.push(HitRegion { rect: r, action: Action::Widget(WidgetAction::SetTimer), drag: false });
+        if self.typing != Some(Typing::Timer) {
+            let title = style(13.0, 600, theme.text);
+            let tw = p.text_width(tr("Timer"), &title).ceil();
+            let x = r.x + (r.w - tw - 18.0) / 2.0;
+            p.text(tr("Timer"), RectF { x, w: tw + 1.0, ..r }, &title);
+            p.icon(GLYPH_EDIT, RectF { x: x + tw + 4.0, w: 14.0, ..r }, 10.0, theme.subtext);
+            return;
+        }
+        p.round_rect(r, r.h / 2.0, if self.bad { BAD } else { faint(theme.text, 0x2C) });
+        let f = RectF { x: r.x + 10.0, w: r.w - 20.0, ..r };
+        if self.field.text.is_empty() {
+            p.text(tr("10, 1:30, 2h"), RectF { x: f.x + 4.0, w: f.w - 4.0, ..f }, &style(11.5, 400, theme.subtext));
+        }
+        self.field.draw(p, f, "", 12.5);
+    }
+
+    /// Enter in the timer's field: starts it, or says it can't be read.
+    fn set_timer(&mut self, ctx: &Ctx) {
+        match timer::parse_length(&self.field.text) {
+            Some(secs) => {
+                self.stop_editing();
+                self.start(secs, ctx);
+            }
+            None => self.bad = true,
         }
     }
 
@@ -310,13 +377,8 @@ impl Panel for WidgetsPanel {
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         let Action::Widget(a) = a else { return false };
         match a {
-            WidgetAction::EditPlace => {
-                if !self.editing {
-                    self.editing = true;
-                    self.field.text.clear();
-                }
-                self.field.focus(ctx.hwnd);
-            }
+            WidgetAction::EditPlace => self.type_into(Typing::Place, ctx),
+            WidgetAction::SetTimer => self.type_into(Typing::Timer, ctx),
             WidgetAction::SwitchUnit => {
                 let country = self.report.as_ref().map_or("", |r| r.country.as_str());
                 let to = if weather::fahrenheit(self.units, country) { TempUnit::Celsius } else { TempUnit::Fahrenheit };
@@ -325,9 +387,11 @@ impl Panel for WidgetsPanel {
                     Err(e) => log::debug(&e),
                 }
             }
-            WidgetAction::Start(m) => {
-                self.timer = self.timer.start(*m, now_ms());
-                timer::wait(self.timer, ctx.tx.clone());
+            WidgetAction::Start(secs) => {
+                if self.typing == Some(Typing::Timer) {
+                    self.stop_editing();
+                }
+                self.start(*secs, ctx);
             }
             WidgetAction::PauseOrGoOn => {
                 self.timer = self.timer.pause_or_go_on(now_ms());
@@ -354,7 +418,7 @@ impl Panel for WidgetsPanel {
             AppEvent::TimerEnded(run) => {
                 let Some(t) = self.timer.ended(*run) else { return false };
                 self.timer = t;
-                self.popups.push(PopupKind::Timer { minutes: t.minutes });
+                self.popups.push(PopupKind::Timer { secs: t.secs });
                 unsafe {
                     let _ = MessageBeep(MB_ICONINFORMATION);
                 }
@@ -369,19 +433,21 @@ impl Panel for WidgetsPanel {
     }
 
     fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
-        if !self.field.active() {
-            return false;
-        }
-        match c {
-            '\r' => {
+        let Some(what) = self.typing.filter(|_| self.field.active()) else { return false };
+        match (c, what) {
+            ('\r', Typing::Place) => {
                 let text = self.field.text.trim().to_string();
                 self.stop_editing();
                 if !text.is_empty() {
                     self.save_place(text, ctx);
                 }
             }
-            '\u{1b}' => self.stop_editing(),
-            c => self.field.type_char(c),
+            ('\r', Typing::Timer) => self.set_timer(ctx),
+            ('\u{1b}', _) => self.stop_editing(),
+            (c, _) => {
+                self.bad = false;
+                self.field.type_char(c);
+            }
         }
         true
     }
@@ -428,5 +494,16 @@ mod tests {
         let mut w = WidgetsPanel { report: Some(report), place: "Lisbon".into(), ..WidgetsPanel::new() };
         w.drives = vec![drive('C', "182 GB", 0.62), drive('D', "640 GB", 0.34)];
         crate::ui::painter::shot::tab(PanelId::Widgets, |p, area, hits| w.draw(p, area, hits));
+    }
+
+    /// The timer's own length being typed, once fine and once unreadable.
+    #[test]
+    #[ignore = "a picture of typing the timer's length"]
+    fn picture_widgets_timer_typed() {
+        for (name, text, bad) in [("widgets-timer-typed", "1h 30", false), ("widgets-timer-bad", "1:75", true)] {
+            let mut w = WidgetsPanel { typing: Some(Typing::Timer), bad, ..WidgetsPanel::new() };
+            w.field.text = text.into();
+            crate::ui::painter::shot::tab_as(name, PanelId::Widgets, |p, area, hits| w.draw(p, area, hits));
+        }
     }
 }

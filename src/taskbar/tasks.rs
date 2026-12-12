@@ -60,9 +60,14 @@ fn same(a: &str, b: &str) -> bool {
     !a.is_empty() && a.to_lowercase() == b.to_lowercase()
 }
 
+/// Whether `w` belongs to pin `p`. A window that names its own app id joins
+/// only a pin with the same id, as on Windows' taskbar: each browser profile
+/// sets one of its own, and gets a button of its own.
 pub fn matches_pin(w: &TaskWindow, p: &PinKeys) -> bool {
-    let by_id = matches!((p.aumid.as_deref(), w.aumid.as_deref()), (Some(a), Some(b)) if same(a, b));
-    by_id || p.exe.as_deref().is_some_and(|e| same(e, &w.exe))
+    match (p.aumid.as_deref().filter(|a| !a.is_empty()), w.aumid.as_deref().filter(|b| !b.is_empty())) {
+        (Some(a), Some(b)) => same(a, b),
+        _ => p.exe.as_deref().is_some_and(|e| same(e, &w.exe)),
+    }
 }
 
 /// The group an unpinned window joins.
@@ -212,8 +217,16 @@ impl TaskList {
 
     fn rebuild(&mut self) {
         let mut groups: Vec<Group> = self.pins.iter().enumerate().map(|(i, p)| Group { key: pin_key(i, p), pin: Some(i), windows: Vec::new(), flashing: false }).collect();
+        // A pin known only by its program takes the app id of its first
+        // window, so a second profile of the same browser stays apart.
+        let mut claimed: Vec<Option<String>> = vec![None; self.pins.len()];
         for w in &self.windows {
-            if let Some(i) = self.pins.iter().position(|p| matches_pin(w, p)) {
+            let id = w.aumid.as_deref().filter(|a| !a.is_empty()).map(str::to_lowercase);
+            let fits = |i: usize, p: &PinKeys| matches_pin(w, p) && (p.aumid.is_some() || id.is_none() || claimed[i].is_none() || claimed[i] == id);
+            if let Some(i) = self.pins.iter().enumerate().position(|(i, p)| fits(i, p)) {
+                if claimed[i].is_none() {
+                    claimed[i] = id;
+                }
                 groups[i].windows.push(w.hwnd);
                 continue;
             }
@@ -437,6 +450,32 @@ mod tests {
         assert_eq!(window_key(&w(77, "", None)), "hwnd:77");
         assert_eq!(window_key(&w(5, "C:\\X.exe", Some("Pkg!App"))), "pkg!app");
         assert_eq!(window_key(&w(5, "C:\\X.exe", None)), "c:\\x.exe");
+    }
+
+    #[test]
+    fn each_browser_profile_gets_a_button_of_its_own() {
+        let mut t = TaskList::new();
+        t.set_pins(vec![PinKeys { aumid: Some("Chrome".into()), exe: Some("C:\\chrome.exe".into()) }]);
+        t.upsert(w(1, "C:\\chrome.exe", Some("Chrome")));
+        t.upsert(w(2, "C:\\chrome.exe", Some("Chrome.UserData.Profile 1")));
+        t.upsert(w(3, "C:\\chrome.exe", Some("Chrome.UserData.Profile 1")));
+        let g = t.groups();
+        assert_eq!(g.len(), 2);
+        assert_eq!((g[0].pin, g[0].windows.clone()), (Some(0), vec![1]));
+        assert_eq!((g[1].pin, g[1].windows.clone()), (None, vec![2, 3]));
+    }
+
+    #[test]
+    fn a_pin_known_by_its_program_keeps_to_one_profile() {
+        let mut t = TaskList::new();
+        t.set_pins(vec![pin_exe("C:\\chrome.exe")]);
+        t.upsert(w(1, "C:\\chrome.exe", Some("Chrome.UserData.Profile 2")));
+        t.upsert(w(2, "C:\\chrome.exe", Some("Chrome")));
+        t.upsert(w(3, "C:\\chrome.exe", None));
+        let g = t.groups();
+        assert_eq!(g.len(), 2);
+        assert_eq!(g[0].windows, vec![1, 3]);
+        assert_eq!(g[1].windows, vec![2]);
     }
 
     #[test]

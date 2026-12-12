@@ -95,7 +95,12 @@ impl Host {
         if self.motion && matches!(action, Action::Launch | Action::Focus(_)) {
             self.play_deck(bar, anchor, true);
         }
-        self.play_card(anchor, anchor, bar, true, Cue::Pending);
+        // No outline on the icon while waiting: the press and the deck show
+        // the click, and an outline that stayed until the app answered
+        // looked stuck. An earlier one goes now.
+        if let Some(outline) = &self.card.outline {
+            outline.hide();
+        }
         if unsafe { SetTimer(Some(hwnd), TIMER, 40, None) } != 0 {
             self.card.pending = Some(request);
         }
@@ -252,7 +257,6 @@ fn frame_of(h: isize) -> Option<RectI> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cue {
-    Pending,
     Confirmed,
     Unconfirmed,
     Window,
@@ -413,7 +417,6 @@ impl Outline {
         let origin = Vector3 { x: (frame.left - bounds.left) as f32, y: (frame.top - bounds.top) as f32, z: 0.0 };
         self.frame.SetOpacity(match cue {
             Cue::Window => 0.0,
-            Cue::Pending => 0.70,
             _ => 1.0,
         })?;
         self.frame.SetOffset(origin)?;
@@ -429,7 +432,6 @@ impl Outline {
         let ms = match cue {
             Cue::Window if opening => OPEN_MS,
             Cue::Window => CLOSE_MOTION_MS,
-            Cue::Pending => LAUNCH_MS as u32,
             Cue::Unconfirmed => HINT_MS,
             Cue::Confirmed => 180,
         };
@@ -614,8 +616,8 @@ mod tests {
     #[test]
     fn confirmed_window_feedback_outlives_a_tucked_dock() {
         assert!(allows_cue(false, Cue::Window));
-        assert!(!allows_cue(false, Cue::Pending));
-        assert!(allows_cue(true, Cue::Pending));
+        assert!(!allows_cue(false, Cue::Confirmed));
+        assert!(allows_cue(true, Cue::Confirmed));
     }
 
     #[test]

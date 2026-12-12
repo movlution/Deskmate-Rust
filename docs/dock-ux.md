@@ -19,8 +19,10 @@ corners on open (320 ms) and draw inward toward the dock on close (280 ms).
 The center stays completely clear; no accent-colored fill, glow, or bright
 rim covers the window. The outline is click-through and survives the dock
 tucking away. Windows still owns focus and close-to-tray behavior.
-The dock acknowledges the request at the app icon first. It then animates
-the window outline only after it observes the native result. A timeout is
+The dock acknowledges the request at the app icon first, by its press and
+the deck; no outline waits on the icon, as one that stayed until the app
+answered looked stuck. It then animates the window outline only after it
+observes the native result. A timeout is
 unconfirmed, not a successful close, so the native running marker stays
 truthful. With Windows animation effects disabled, the dock uses static cues.
 

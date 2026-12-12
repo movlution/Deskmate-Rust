@@ -334,6 +334,9 @@ impl Laid {
 /// The open menu.
 pub struct StartMenu {
     pub field: Field,
+    /// The Windows key went down while this window had the keyboard, with
+    /// no other key since: its release closes the menu.
+    pub win_held: bool,
     /// Drawn as the casino: recent apps as cards, gold marks, a coin for
     /// power. It follows the dock's `icon_style`.
     pub casino: bool,
@@ -377,6 +380,7 @@ impl StartMenu {
     pub fn new(height: f32) -> StartMenu {
         StartMenu {
             field: Field::default(),
+            win_held: false,
             casino: false,
             moving: false,
             pins: Vec::new(),

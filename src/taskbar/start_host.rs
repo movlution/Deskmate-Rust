@@ -3,9 +3,9 @@
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
-use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_LWIN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_LWIN, VK_RWIN};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, KillTimer, SetTimer, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+    GetCursorPos, KillTimer, SetTimer, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
 };
 use super::buttons::{OpenFlyout, now_ms};
@@ -27,6 +27,37 @@ pub(super) const TIMER_FLIP: usize = 16;
 const FLIP_FRAME_MS: u32 = 15;
 
 /// Windows' own Start menu, when ours can't open.
+/// What the Windows key does to the open menu, as its own window sees it.
+#[derive(Debug, PartialEq)]
+enum WinKey {
+    /// Down: keep Windows' Start shut when it comes up.
+    Mask,
+    /// Up, alone: close ours.
+    Close,
+    Nothing,
+}
+
+/// The key `vk` went down or `up` in the menu's window. A backstop for the
+/// dock's keyboard hook: another app's hook (a launcher, remote desktop)
+/// can keep the key from it, but not from the window that has the keyboard.
+fn win_key(vk: u16, up: bool, held: &mut bool) -> WinKey {
+    let win = vk == VK_LWIN.0 || vk == VK_RWIN.0;
+    match (win, up) {
+        (true, false) if *held => WinKey::Nothing,
+        (true, false) => {
+            *held = true;
+            WinKey::Mask
+        }
+        (true, true) if std::mem::take(held) => WinKey::Close,
+        // Our own mask key is no other key.
+        (false, false) if vk != 0xE8 => {
+            *held = false;
+            WinKey::Nothing
+        }
+        _ => WinKey::Nothing,
+    }
+}
+
 pub(super) fn windows_start() {
     send_keys(&[VK_LWIN.0]);
 }
@@ -242,6 +273,18 @@ impl Host {
     pub(super) fn on_start_flyout(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         let hwnd = self.flyout.as_ref()?.flyout.hwnd;
         self.flyout.as_mut()?.start.as_mut()?.now = now_ms();
+        if msg == WM_KEYDOWN || msg == WM_KEYUP {
+            let m = self.flyout.as_mut()?.start.as_mut()?;
+            match win_key(wp.0 as u16, msg == WM_KEYUP, &mut m.win_held) {
+                WinKey::Mask => super::numkeys::mask_start(),
+                WinKey::Close => self.close_flyout(),
+                WinKey::Nothing if msg == WM_KEYUP => return None,
+                WinKey::Nothing => {}
+            }
+            if msg == WM_KEYUP || matches!(VIRTUAL_KEY(wp.0 as u16), VK_LWIN | VK_RWIN) {
+                return Some(LRESULT(0));
+            }
+        }
         match msg {
             WM_TIMER if wp.0 == TIMER_FLIP => self.draw_start(),
             WM_MOUSEMOVE => {
@@ -336,5 +379,31 @@ impl Host {
         if redraw && open {
             self.draw_start();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LWIN: u16 = VK_LWIN.0;
+
+    #[test]
+    fn the_windows_key_alone_in_the_menu_shuts_windows_start_and_closes_ours() {
+        let mut held = false;
+        assert_eq!(win_key(LWIN, false, &mut held), WinKey::Mask);
+        assert_eq!(win_key(LWIN, false, &mut held), WinKey::Nothing, "a repeat masks once");
+        assert_eq!(win_key(0xE8, false, &mut held), WinKey::Nothing, "our own mask key");
+        assert_eq!(win_key(LWIN, true, &mut held), WinKey::Close);
+        assert!(!held);
+    }
+
+    #[test]
+    fn the_windows_key_with_another_key_does_not_close_the_menu() {
+        let mut held = false;
+        assert_eq!(win_key(LWIN, false, &mut held), WinKey::Mask);
+        assert_eq!(win_key(u16::from(b'E'), false, &mut held), WinKey::Nothing);
+        assert_eq!(win_key(LWIN, true, &mut held), WinKey::Nothing);
+        assert_eq!(win_key(LWIN, true, &mut false), WinKey::Nothing, "a release seen without its press");
     }
 }

@@ -161,7 +161,10 @@ Every file starts with a `//!` comment saying what it is for. Read that first.
   front window stays put after a brief settle timer does `numkeys.rs` keep
   Windows' Start shut (VK 0xE8 + release on key-up) and open ours. While
   ours is open the key is ours: 0xE8 goes out as it goes down, and its
-  release closes ours whatever other hooks say. Apps and
+  release closes ours whatever other hooks say. Another app's hook (a
+  launcher, remote desktop) can keep the key from ours, so the menu's own
+  window does the same with the key it is sent (`win_key` in
+  `start_host.rs`). Apps and
   files come through the Search tab's `Shell` and `Files` (`AppEvent::Start`);
   their threads end when the menu closes. Opened apps go into
   `data\start.json`. Power choices only ask Windows, never force: an app with

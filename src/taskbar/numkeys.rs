@@ -246,6 +246,11 @@ fn key_input(vk: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: flags, dwExtraInfo: OWN_INPUT, ..Default::default() } } }
 }
 
+/// Keeps Windows' Start shut when the held Windows key comes up.
+pub fn mask_start() {
+    press_nothing();
+}
+
 fn press_nothing() {
     let inputs = [key_input(VK_NOTHING, KEYBD_EVENT_FLAGS(0)), key_input(VK_NOTHING, KEYEVENTF_KEYUP)];
     unsafe {

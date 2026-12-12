@@ -185,13 +185,11 @@ Hide the dock	ドックを隠す
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	オンの間は Windows のタスクバーを隠します。ドックを右クリックすると [Windows タスクバーを表示] を選べます。
 Hold it down and drag	押したままドラッグ
 How fast the dock moves	ドックが動く速さ
-How large the app icons are	アプリ アイコンの大きさ
 How long the pointer rests before it opens	開くまでポインターを置いておく時間
 How long volume, caps lock… popups stay	音量や Caps Lock などのポップアップの表示時間
 How quickly the island opens and closes	アイランドが開閉する速さ
 How thick the dock is	ドックの太さ
 How thick the line is over maximised windows	最大化ウィンドウ上での線の太さ
-Icon size	アイコンのサイズ
 Icon zoom	アイコンの拡大
 Icons grow under the pointer	ポインターの下のアイコンが大きくなります
 Images	画像
@@ -676,3 +674,5 @@ Window effect	ウィンドウ効果
 What plays when an app's window opens or closes	アプリのウィンドウが開いたり閉じたりするときに再生される効果
 Casino	カジノ
 Glide	グライド
+Zoom size	拡大の大きさ
+How large an icon grows under the pointer	ポインターの下でアイコンがどれだけ大きくなるか

@@ -185,13 +185,11 @@ Hide the dock	독 숨기기
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	켜져 있는 동안 Windows 작업 표시줄을 숨깁니다. 독을 마우스 오른쪽 단추로 클릭해 Windows 작업 표시줄 표시를 선택하세요.
 Hold it down and drag	누른 채로 끌어 놓으세요
 How fast the dock moves	독이 움직이는 속도
-How large the app icons are	앱 아이콘 크기
 How long the pointer rests before it opens	열리기 전 포인터를 올려 둘 시간
 How long volume, caps lock… popups stay	볼륨, Caps Lock… 팝업이 표시되는 시간
 How quickly the island opens and closes	아일랜드가 열리고 닫히는 속도
 How thick the dock is	독 두께
 How thick the line is over maximised windows	최대화된 창 위에 표시되는 선의 두께
-Icon size	아이콘 크기
 Icon zoom	아이콘 확대
 Icons grow under the pointer	포인터 아래의 아이콘이 커집니다
 Images	이미지
@@ -676,3 +674,5 @@ Window effect	창 효과
 What plays when an app's window opens or closes	앱 창이 열리거나 닫힐 때 재생되는 효과
 Casino	카지노
 Glide	글라이드
+Zoom size	확대 크기
+How large an icon grows under the pointer	포인터 아래에서 아이콘이 커지는 정도

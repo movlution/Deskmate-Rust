@@ -31,7 +31,7 @@ use super::geometry::{self, Side};
 use super::hide::{self, Hiding, Place};
 use super::drop;
 use super::layout::{BUTTON_W, Contents, DockParts, layout_dock};
-use super::lens::{GROWTH, Lens};
+use super::lens::Lens;
 use super::motion::{self, Kind, Pose, Seen};
 use super::netwatch::NetIcon;
 use crate::config::{BarShape, Rgba, TaskbarCfg, Theme};
@@ -48,7 +48,7 @@ use crate::window::overlay;
 
 mod paint;
 
-use paint::{Look, hover_for, icon_scale, paint, union_rects};
+use paint::{Look, hover_for, paint, union_rects};
 
 pub const CLASS: PCWSTR = w!("PixelPerchBar");
 
@@ -80,8 +80,6 @@ const BATTERY_ICON: f32 = 16.0;
 const BATTERY_GAP: f32 = 3.0;
 /// App icons (DIP).
 pub const ICON: f32 = 20.0;
-/// Space between a larger icon and the edge of its highlight, together.
-const ICON_ROOM: f32 = 6.0;
 /// A tray icon (Windows' small icon size) and the "^" arrow.
 pub const TRAY_ICON: f32 = 16.0;
 const CHEVRON: f32 = 12.0;
@@ -236,8 +234,6 @@ pub struct Bar {
     pub side: Side,
     /// Thickness and gap from the screen edge (DIP).
     thick: f32,
-    /// How large the app icons are, as far as the thickness allows.
-    icons: f32,
     gap: f32,
     /// The edge a notch dock hangs from; `None` for an island.
     hang: Option<Edge>,
@@ -391,7 +387,6 @@ impl Bar {
             edge_touched: false,
             side,
             thick,
-            icons: icon_scale(cfg.icon_scale(), thick),
             gap,
             hang,
             zoom,
@@ -681,7 +676,7 @@ impl Bar {
             desktop: scene.desktop,
         };
         let swell = rest_swell() + bump(&self.lens);
-        let parts = layout_dock(self.thick + swell, span, vertical, contents, BUTTON_W * self.icons);
+        let parts = layout_dock(self.thick + swell, span, vertical, contents, BUTTON_W);
         let parts = if self.full { parts.stretched(span, vertical) } else { parts };
         let dock = self.dock_for(parts.len, swell);
         let rest = self.dock_for(parts.len, rest_swell());
@@ -744,7 +739,7 @@ impl Bar {
                 Some((cell, motion::pose(*kind, now.saturating_sub(*at))?))
             })
             .collect();
-        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, icons: self.icons, poses };
+        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, poses };
         let res = draw_on(self.visual.content_surface(), &dev.dwrite, text, theme, s, |p| paint(p, &self.parts, body, scene, &look));
         if let Err(e) = res {
             log::debug(&format!("taskbar draw failed: {e}"));
@@ -781,7 +776,7 @@ impl Bar {
     pub fn show_hover(&mut self, part: Option<BarHit>, theme: &Theme) {
         let s = self.scale();
         let cell = part.and_then(|hv| self.hits.iter().find(|(_, h)| *h == hv)).map(|(r, hit)| {
-            let r = hover_for(&self.parts, *r, *hit, self.side, self.thick, self.icons, &self.lens);
+            let r = hover_for(&self.parts, *r, *hit, self.side, self.thick, &self.lens);
             RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s }
         });
         let c = Rgba(theme.text.0, theme.text.1, theme.text.2, HOVER_ALPHA);
@@ -1014,8 +1009,9 @@ mod tests {
     fn a_grown_icon_stays_inside_its_highlight_and_both_inside_the_dock() {
         for thick in [32.0, 36.0, 48.0, 72.0] {
             let cell = RectF { x: 0.0, y: 100.0, w: thick + Lens::full(0.0).swell(), h: 36.0 };
-            let hl = highlight_rect(cell, Side::Left, 1.0 + GROWTH);
-            let icon = centred(cell, ICON * (1.0 + GROWTH));
+            let grown = 1.0 + Lens::default().growth;
+            let hl = highlight_rect(cell, Side::Left, grown);
+            let icon = centred(cell, ICON * grown);
             assert!(hl.x >= cell.x + HIGHLIGHT_EDGE && hl.x + hl.w <= cell.x + cell.w - HIGHLIGHT_EDGE, "{thick}");
             assert!(icon.x >= hl.x + 3.0 && icon.y >= hl.y + 3.0, "{thick}");
         }
@@ -1042,20 +1038,15 @@ mod tests {
     }
 
     #[test]
-    fn larger_icons_fit_in_the_dock_and_their_highlight() {
-        assert_eq!(icon_scale(1.0, 48.0), 1.0);
-        assert_eq!(icon_scale(1.3, 48.0), 1.3);
-        // A thin dock has no room for them; never smaller than usual.
-        assert_eq!(icon_scale(1.5, 32.0), 1.0);
-        for thick in [32.0, 40.0, 48.0, 72.0] {
-            for chosen in [1.0, 1.2, 1.5] {
-                let k = icon_scale(chosen, thick);
-                let cell = RectF { x: 100.0, y: 0.0, w: BUTTON_W * k, h: thick };
-                let (hl, icon) = (highlight_rect(cell, Side::Bottom, k), centred(cell, ICON * k));
-                assert!(hl.y >= HIGHLIGHT_EDGE && hl.y + hl.h <= thick - HIGHLIGHT_EDGE, "{thick} {chosen}");
-                if k > 1.0 {
-                    assert!(icon.x >= hl.x + 2.9 && icon.y >= hl.y + 2.9, "{thick} {chosen}: {hl:?} {icon:?}");
-                }
+    fn an_icon_zoomed_as_far_as_settings_allow_stays_inside_the_dock() {
+        for thick in [24.0, 32.0, 48.0, 72.0] {
+            for growth in [0.1, 0.25, 0.5] {
+                let lens = Lens { growth, ..Lens::full(118.0) };
+                // The dock as thick as it gets under the pointer.
+                let across = thick + rest_swell() + bump(&lens);
+                let cell = RectF { x: 100.0, y: 0.0, w: BUTTON_W, h: across };
+                let icon = centred(cell, ICON * lens.scale(118.0, BUTTON_W));
+                assert!(icon.y >= 0.0 && icon.y + icon.h <= across, "{thick} {growth}: {icon:?}");
             }
         }
     }
@@ -1131,14 +1122,14 @@ mod tests {
     fn hover_highlight_stays_centred_on_offset_cells_and_grows_with_lens() {
         for side in [Side::Bottom, Side::Top, Side::Left, Side::Right] {
             let cell = if side.is_vertical() { RectF { x: 4.0, y: 100.0, w: 58.0, h: 36.0 } } else { RectF { x: 100.0, y: 4.0, w: 36.0, h: 58.0 } };
-            let rest = hover_rect(cell, BarHit::Task(0), side, 48.0, 1.0, &Lens::default());
-            let full = hover_rect(cell, BarHit::Task(0), side, 48.0, 1.0, &Lens::full(118.0));
+            let rest = hover_rect(cell, BarHit::Task(0), side, 48.0, &Lens::default());
+            let full = hover_rect(cell, BarHit::Task(0), side, 48.0, &Lens::full(118.0));
             let mid = |r: RectF| (r.x + r.w / 2.0, r.y + r.h / 2.0);
             assert_eq!(mid(rest), mid(cell), "{side:?} rest");
             assert_eq!(mid(full), mid(cell), "{side:?} full");
             assert!(full.w > rest.w && full.h > rest.h, "{side:?}");
             // Non-zooming parts stay centred on the cell too.
-            let tray = hover_rect(cell, BarHit::Tray(0), side, 48.0, 1.0, &Lens::full(118.0));
+            let tray = hover_rect(cell, BarHit::Tray(0), side, 48.0, &Lens::full(118.0));
             assert_eq!((mid(tray), tray.w), (mid(cell), rest.w), "{side:?} tray");
         }
     }
@@ -1156,9 +1147,9 @@ mod tests {
         for thick in [32.0, 48.0] {
             let cell_h = thick + rest_swell();
             let parts = layout_dock(cell_h, 1536.0, false, Contents { wifi: true, sound: true, battery: true, clock: true, ..Contents::default() }, BUTTON_W);
-            let w_hl = hover_for(&parts, parts.wifi.unwrap(), BarHit::Wifi, Side::Bottom, thick, 1.0, &Lens::default());
-            let s_hl = hover_for(&parts, parts.sound.unwrap(), BarHit::Volume, Side::Bottom, thick, 1.0, &Lens::default());
-            let b_hl = hover_for(&parts, parts.battery.unwrap(), BarHit::Battery, Side::Bottom, thick, 1.0, &Lens::default());
+            let w_hl = hover_for(&parts, parts.wifi.unwrap(), BarHit::Wifi, Side::Bottom, thick, &Lens::default());
+            let s_hl = hover_for(&parts, parts.sound.unwrap(), BarHit::Volume, Side::Bottom, thick, &Lens::default());
+            let b_hl = hover_for(&parts, parts.battery.unwrap(), BarHit::Battery, Side::Bottom, thick, &Lens::default());
             assert_eq!(w_hl, s_hl);
             assert_eq!(s_hl, b_hl);
             assert_eq!(w_hl.x, parts.wifi.unwrap().x + WIDE_INSET);
@@ -1166,23 +1157,23 @@ mod tests {
             assert_eq!(w_hl.h, HIGHLIGHT);
             // Clock highlight at height=32 stays tall enough for its two lines and fits in the cell.
             let c_cell = parts.clock.unwrap();
-            let c_hl = hover_for(&parts, c_cell, BarHit::Clock, Side::Bottom, thick, 1.0, &Lens::default());
+            let c_hl = hover_for(&parts, c_cell, BarHit::Clock, Side::Bottom, thick, &Lens::default());
             assert!(c_hl.h >= 2.0 * LINE_H && c_hl.y >= c_cell.y && c_hl.y + c_hl.h <= c_cell.y + c_cell.h, "{thick}: {c_hl:?}");
         }
         // Desktop PC (no battery): Wi-Fi and Sound still share a pill.
         let no_bat = layout_dock(42.0, 1536.0, false, Contents { wifi: true, sound: true, clock: true, ..Contents::default() }, BUTTON_W);
-        let w_hl = hover_for(&no_bat, no_bat.wifi.unwrap(), BarHit::Wifi, Side::Bottom, 32.0, 1.0, &Lens::default());
-        let s_hl = hover_for(&no_bat, no_bat.sound.unwrap(), BarHit::Volume, Side::Bottom, 32.0, 1.0, &Lens::default());
+        let w_hl = hover_for(&no_bat, no_bat.wifi.unwrap(), BarHit::Wifi, Side::Bottom, 32.0, &Lens::default());
+        let s_hl = hover_for(&no_bat, no_bat.sound.unwrap(), BarHit::Volume, Side::Bottom, 32.0, &Lens::default());
         assert_eq!(w_hl, s_hl);
         assert_eq!(w_hl.w, no_bat.wifi.unwrap().w + no_bat.sound.unwrap().w - 2.0 * WIDE_INSET);
         // Only one Quick Settings icon present: falls back to its own square highlight.
         let wifi_only = layout_dock(42.0, 1536.0, false, Contents { wifi: true, ..Contents::default() }, BUTTON_W);
-        let single = hover_for(&wifi_only, wifi_only.wifi.unwrap(), BarHit::Wifi, Side::Bottom, 32.0, 1.0, &Lens::default());
+        let single = hover_for(&wifi_only, wifi_only.wifi.unwrap(), BarHit::Wifi, Side::Bottom, 32.0, &Lens::default());
         assert_eq!(single, highlight_rect(wifi_only.wifi.unwrap(), Side::Bottom, 1.0));
         // Vertical dock groups vertically too.
         let vert = layout_dock(48.0, 900.0, true, Contents { wifi: true, sound: true, battery: true, ..Contents::default() }, BUTTON_W);
-        let vw = hover_for(&vert, vert.wifi.unwrap(), BarHit::Wifi, Side::Left, 48.0, 1.0, &Lens::default());
-        let vb = hover_for(&vert, vert.battery.unwrap(), BarHit::Battery, Side::Left, 48.0, 1.0, &Lens::default());
+        let vw = hover_for(&vert, vert.wifi.unwrap(), BarHit::Wifi, Side::Left, 48.0, &Lens::default());
+        let vb = hover_for(&vert, vert.battery.unwrap(), BarHit::Battery, Side::Left, 48.0, &Lens::default());
         assert_eq!(vw, vb);
     }
 
@@ -1212,7 +1203,7 @@ mod tests {
             desktop: false,
             desktop_line: true,
         };
-        let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, icons: 1.0, poses: Vec::new() };
+        let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, poses: Vec::new() };
         let px = shot::drawn(&shot::device(), (parts.len.ceil() as u32, thick.ceil() as u32), 1.0, (0, 0), Rgba(0x1C, 0x1C, 0x1E, 0xFF), |p| {
             paint(p, &parts, RectF { x: 0.0, y: 0.0, w: parts.len, h: thick }, &scene, &look);
         });
@@ -1229,7 +1220,7 @@ mod tests {
             let pix = shot::drawn(&dev, (64, 64), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
                 let icon = Some(shot::app_icon(p, 64, ' ', Rgba(220, 50, 30, 255)));
                 let cell_data = TaskCell { key: String::new(), icon, badge: None, running: false, grouped: false, active: false, flashing: false };
-                let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, icons: 1.0, poses: Vec::new() };
+                let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, poses: Vec::new() };
                 task(p, cell, &cell_data, theme.text, &look);
             });
             let row = &pix[(32 * 64 * 4)..(33 * 64 * 4)];
@@ -1238,7 +1229,7 @@ mod tests {
             x.len() as f32
         };
         assert!((width(Lens::default()) - ICON).abs() <= 2.0);
-        assert!((width(Lens::full(32.0)) - ICON * (1.0 + GROWTH)).abs() <= 2.0);
+        assert!((width(Lens::full(32.0)) - ICON * (1.0 + Lens::default().growth)).abs() <= 2.0);
     }
 
     const THICK: f32 = 48.0;
@@ -1293,7 +1284,7 @@ mod tests {
                 desktop: true,
                 desktop_line: true,
             };
-            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, icons: 1.0, poses: poses(&parts) };
+            let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 0.5, poses: poses(&parts) };
             paint(p, &parts, RectF { x: 0.0, y: h - thick, w, h: thick }, &scene, &look);
         });
     }
@@ -1338,7 +1329,7 @@ mod tests {
         const FRAMES: u32 = 44;
         for i in 0..FRAMES {
             let strength = (i.min(FRAMES - 1 - i) as f32 / 4.0).min(1.0);
-            picture(&format!("film-dock-{i:03}"), THICK + 10.0, |w| Lens { at: w * (0.08 + 0.6 * i as f32 / (FRAMES - 1) as f32), strength, on: true });
+            picture(&format!("film-dock-{i:03}"), THICK + 10.0, |w| Lens { at: w * (0.08 + 0.6 * i as f32 / (FRAMES - 1) as f32), strength, ..Lens::full(0.0) });
         }
     }
 }

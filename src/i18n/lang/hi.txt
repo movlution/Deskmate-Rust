@@ -185,13 +185,11 @@ Hide the dock	डॉक छिपाएँ
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	चालू होने पर Windows का टास्कबार छिपाता है। Windows टास्कबार दिखाएँ के लिए डॉक पर राइट-क्लिक करें।
 Hold it down and drag	दबाए रखें और खींचें
 How fast the dock moves	डॉक कितनी तेज़ी से चलता है
-How large the app icons are	ऐप आइकन कितने बड़े हों
 How long the pointer rests before it opens	खुलने से पहले पॉइंटर कितनी देर रुके
 How long volume, caps lock… popups stay	वॉल्यूम, Caps Lock… पॉपअप कितनी देर दिखें
 How quickly the island opens and closes	आइलैंड कितनी जल्दी खुलता और बंद होता है
 How thick the dock is	डॉक कितना मोटा हो
 How thick the line is over maximised windows	अधिकतम विंडो पर लाइन कितनी मोटी हो
-Icon size	आइकन का आकार
 Icon zoom	आइकन ज़ूम
 Icons grow under the pointer	पॉइंटर के नीचे आइकन बड़े होते हैं
 Images	चित्र
@@ -676,3 +674,5 @@ Window effect	विंडो इफ़ेक्ट
 What plays when an app's window opens or closes	किसी ऐप की विंडो खुलने या बंद होने पर क्या चलता है
 Casino	कैसीनो
 Glide	ग्लाइड
+Zoom size	ज़ूम का आकार
+How large an icon grows under the pointer	पॉइंटर के नीचे आइकन कितना बड़ा होता है

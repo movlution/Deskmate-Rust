@@ -335,9 +335,9 @@ impl TaskbarCfg {
         (self.height_set() / DOCK_FULL).min(1.0)
     }
 
-    /// How much larger than usual the app icons are drawn (1..=1.5).
-    pub fn icon_scale(&self) -> f32 {
-        self.icons.clamp(100.0, 150.0) / 100.0
+    /// How much larger the icon under the pointer grows (0.1..=0.5).
+    pub fn zoom_growth(&self) -> f32 {
+        self.zoom_size.clamp(110.0, 150.0) / 100.0 - 1.0
     }
 
     /// The space between the dock and its edge: none for a notch.

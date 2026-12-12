@@ -185,13 +185,11 @@ Hide the dock	Dock ausblenden
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Blendet die Windows-Taskleiste aus, solange aktiv. Rechtsklick auf das Dock für „Windows-Taskleiste anzeigen“.
 Hold it down and drag	Gedrückt halten und ziehen
 How fast the dock moves	Wie schnell sich das Dock bewegt
-How large the app icons are	Größe der App-Symbole
 How long the pointer rests before it opens	Verweildauer des Zeigers vor dem Öffnen
 How long volume, caps lock… popups stay	Anzeigedauer der Popups (Lautstärke, Feststelltaste…)
 How quickly the island opens and closes	Wie schnell die Insel öffnet und schließt
 How thick the dock is	Dicke des Docks
 How thick the line is over maximised windows	Dicke der Linie über maximierten Fenstern
-Icon size	Symbolgröße
 Icon zoom	Symbolzoom
 Icons grow under the pointer	Symbole vergrößern sich unter dem Zeiger
 Images	Bilder
@@ -676,3 +674,5 @@ Window effect	Fenstereffekt
 What plays when an app's window opens or closes	Was abgespielt wird, wenn sich das Fenster einer App öffnet oder schließt
 Casino	Casino
 Glide	Gleiten
+Zoom size	Zoomgröße
+How large an icon grows under the pointer	Wie stark ein Symbol unter dem Zeiger wächst

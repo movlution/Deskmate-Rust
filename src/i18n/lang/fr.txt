@@ -185,13 +185,11 @@ Hide the dock	Masquer le dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Masque la barre des tâches Windows quand activé. Clic droit sur le dock pour Afficher la barre des tâches Windows.
 Hold it down and drag	Maintenez enfoncé et faites glisser
 How fast the dock moves	Vitesse de déplacement du dock
-How large the app icons are	Taille des icônes d'application
 How long the pointer rests before it opens	Durée de survol avant l'ouverture
 How long volume, caps lock… popups stay	Durée d'affichage des popups (volume, Verr. Maj…)
 How quickly the island opens and closes	Vitesse d'ouverture et de fermeture de l'îlot
 How thick the dock is	Épaisseur du dock
 How thick the line is over maximised windows	Épaisseur de la ligne sur les fenêtres agrandies
-Icon size	Taille des icônes
 Icon zoom	Zoom des icônes
 Icons grow under the pointer	Les icônes grossissent sous le pointeur
 Images	Images
@@ -676,3 +674,5 @@ Window effect	Effet de fenêtre
 What plays when an app's window opens or closes	Ce qui se joue quand la fenêtre d'une app s'ouvre ou se ferme
 Casino	Casino
 Glide	Glisser
+Zoom size	Taille du zoom
+How large an icon grows under the pointer	Jusqu'où une icône grandit sous le pointeur

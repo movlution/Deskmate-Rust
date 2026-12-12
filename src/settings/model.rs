@@ -370,6 +370,11 @@ pub fn pages() -> Vec<Page> {
                 row(k!("Line on Show desktop"), k!("Without it, the strip lights up only under the pointer"), toggle("taskbar", "desktop_line", |c| c.taskbar.desktop_line)),
                 row(k!("Icon zoom"), k!("Icons grow under the pointer"), toggle("taskbar", "zoom", |c| c.taskbar.zoom)).apart(),
                 row(
+                    k!("Zoom size"),
+                    k!("How large an icon grows under the pointer"),
+                    slider("taskbar", "zoom_size", 110.0, 150.0, 5.0, "%", |c| c.taskbar.zoom_size.clamp(110.0, 150.0)),
+                ),
+                row(
                     k!("Animation speed"),
                     k!("How fast the dock moves"),
                     Control::Choice {
@@ -398,7 +403,6 @@ pub fn pages() -> Vec<Page> {
                     },
                 ),
                 row(k!("Size"), k!("How thick the dock is"), slider("taskbar", "height", DOCK_MIN, DOCK_MAX, 2.0, "", |c| c.taskbar.height_set())),
-                row(k!("Icon size"), k!("How large the app icons are"), slider("taskbar", "icons", 100.0, 150.0, 10.0, "%", |c| c.taskbar.icons.clamp(100.0, 150.0))),
                 row(k!("Gap from edge"), k!("Space between an island dock and the screen edge"), slider("taskbar", "gap", 0.0, 24.0, 1.0, "", |c| c.taskbar.gap.clamp(0.0, 24.0))),
             ],
         },
@@ -630,10 +634,10 @@ mod tests {
                 "desktop",
                 "desktop_line",
                 "zoom",
+                "zoom_size",
                 "speed",
                 "window_effect",
                 "height",
-                "icons",
                 "gap"
             ]
         );

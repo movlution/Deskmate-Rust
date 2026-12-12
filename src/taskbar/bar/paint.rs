@@ -9,8 +9,6 @@ pub(super) struct Look<'a> {
     pub(super) side: Side,
     pub(super) lens: Lens,
     pub(super) hair: f32,
-    /// The icon size chosen (see `icon_scale`).
-    pub(super) icons: f32,
     /// Cells in motion, and how each is drawn just now.
     pub(super) poses: Vec<(RectF, Pose)>,
 }
@@ -19,7 +17,7 @@ impl Look<'_> {
     /// How much an icon in `cell` has grown: its size, and the pointer.
     fn zoom(&self, cell: RectF) -> f32 {
         let (centre, len) = if self.side.is_vertical() { (cell.y + cell.h / 2.0, cell.h) } else { (cell.x + cell.w / 2.0, cell.w) };
-        self.icons * self.lens.scale(centre, len) * self.pose(cell).scale
+        self.lens.scale(centre, len) * self.pose(cell).scale
     }
 
     /// How the icon in `cell` moves just now.
@@ -46,7 +44,7 @@ pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &Bar
         task(p, *cell, t, scene.accent, look);
     }
     if let Some(more) = parts.more {
-        p.icon(GLYPH_MORE, more, ICON * 0.75 * look.icons, theme.text);
+        p.icon(GLYPH_MORE, more, ICON * 0.75, theme.text);
     }
     let faint = Rgba(theme.subtext.0, theme.subtext.1, theme.subtext.2, 0x50);
     let d = parts.divider;
@@ -175,26 +173,26 @@ fn quick_pill(parts: &DockParts, side: Side, thick: f32) -> Option<RectF> {
     Some(wide_highlight(joined, side, h))
 }
 
-pub(super) fn hover_for(parts: &DockParts, cell: RectF, hit: BarHit, side: Side, thick: f32, icons: f32, lens: &Lens) -> RectF {
+pub(super) fn hover_for(parts: &DockParts, cell: RectF, hit: BarHit, side: Side, thick: f32, lens: &Lens) -> RectF {
     if matches!(hit, BarHit::Wifi | BarHit::Volume | BarHit::Battery)
         && let Some(pill) = quick_pill(parts, side, thick)
     {
         return pill;
     }
-    hover_rect(cell, hit, side, thick, icons, lens)
+    hover_rect(cell, hit, side, thick, lens)
 }
 
 /// The hover highlight rectangle (DIP) for `hit` in `cell`, staying
 /// centred on the cell as the dock swells and the icon grows.
-pub(super) fn hover_rect(cell: RectF, hit: BarHit, side: Side, thick: f32, icons: f32, lens: &Lens) -> RectF {
+pub(super) fn hover_rect(cell: RectF, hit: BarHit, side: Side, thick: f32, lens: &Lens) -> RectF {
     let vertical = side.is_vertical();
-    let zoom = 1.0 + GROWTH * lens.eased();
+    let zoom = 1.0 + lens.growth * lens.eased();
     let app = matches!(hit, BarHit::Start | BarHit::Task(_));
     match hit {
         BarHit::Battery | BarHit::Desktop if !vertical => wide_highlight(cell, side, HIGHLIGHT),
         BarHit::Clock if !vertical => wide_highlight(cell, side, (thick - 2.0 * WIDE_INSET).max(2.0 * LINE_H + 2.0).min(cell.h - 2.0 * WIDE_INSET)),
         BarHit::Battery | BarHit::Clock | BarHit::Desktop => wide_highlight(cell, side, thick - 2.0 * WIDE_INSET),
-        _ => highlight_rect(cell, side, if app { zoom * icons } else { 1.0 }),
+        _ => highlight_rect(cell, side, if app { zoom } else { 1.0 }),
     }
 }
 
@@ -220,13 +218,6 @@ pub(super) fn wide_highlight(cell: RectF, side: Side, thick: f32) -> RectF {
 pub(super) fn battery_spots(cell: RectF, text_w: f32) -> (RectF, f32) {
     let x = cell.x + (cell.w - BATTERY_ICON - BATTERY_GAP - text_w) / 2.0;
     (RectF { x, w: BATTERY_ICON, ..cell }, x + BATTERY_ICON + BATTERY_GAP)
-}
-
-/// The icon size chosen, made smaller where the dock is too thin for it:
-/// the grown icon keeps a little space inside its highlight.
-pub(super) fn icon_scale(chosen: f32, thick: f32) -> f32 {
-    let room = (thick - 2.0 * HIGHLIGHT_EDGE - ICON_ROOM) / ICON;
-    chosen.min(room).max(1.0)
 }
 
 /// The running pill: centred along the cell, midway between the screen-edge

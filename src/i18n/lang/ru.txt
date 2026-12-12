@@ -185,13 +185,11 @@ Hide the dock	Скрывать док
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Скрывает панель задач Windows. Вернуть: правый щелчок по доку › «Показать панель задач Windows».
 Hold it down and drag	Зажмите и перетащите
 How fast the dock moves	Как быстро движется док
-How large the app icons are	Размер значков приложений
 How long the pointer rests before it opens	Сколько держать указатель до открытия
 How long volume, caps lock… popups stay	Сколько видны окна громкости, Caps Lock…
 How quickly the island opens and closes	Как быстро остров открывается и закрывается
 How thick the dock is	Толщина дока
 How thick the line is over maximised windows	Толщина линии над развернутыми окнами
-Icon size	Размер значков
 Icon zoom	Увеличение значков
 Icons grow under the pointer	Значки увеличиваются под указателем
 Images	Изображения
@@ -676,3 +674,5 @@ Window effect	Эффект окна
 What plays when an app's window opens or closes	Что показывается, когда окно приложения открывается или закрывается
 Casino	Казино
 Glide	Скольжение
+Zoom size	Размер увеличения
+How large an icon grows under the pointer	Насколько значок увеличивается под указателем

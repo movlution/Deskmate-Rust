@@ -185,13 +185,11 @@ Hide the dock	隐藏程序坞
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	开启后会隐藏 Windows 任务栏。右键单击程序坞可选择“显示 Windows 任务栏”。
 Hold it down and drag	按住并拖动
 How fast the dock moves	程序坞的移动速度
-How large the app icons are	应用图标的大小
 How long the pointer rests before it opens	指针停留多久后打开
 How long volume, caps lock… popups stay	音量、大写锁定等弹窗的显示时长
 How quickly the island opens and closes	灵动岛打开和关闭的速度
 How thick the dock is	程序坞的粗细
 How thick the line is over maximised windows	窗口最大化时细线的粗细
-Icon size	图标大小
 Icon zoom	图标放大
 Icons grow under the pointer	指针下方的图标会放大
 Images	图片
@@ -676,3 +674,5 @@ Window effect	窗口效果
 What plays when an app's window opens or closes	应用窗口打开或关闭时播放的效果
 Casino	赌场
 Glide	滑翔
+Zoom size	放大大小
+How large an icon grows under the pointer	指针下的图标放大多少

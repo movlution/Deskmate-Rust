@@ -199,6 +199,8 @@ Windows' taskbar:
 - hanging from the edge like the island, floating, or along the whole edge
   like Windows' own taskbar
 - hidden while a window is maximised, always, or never
+- a little show when an app's window opens or closes: an ace dealt onto it
+  and gold coins on the way back, a line of light, or nothing
 
 Drag apps to reorder them. Drop a file on an app to open it there. The Windows
 key opens the dock's Start menu too unless another app already claims it;

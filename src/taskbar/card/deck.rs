@@ -19,8 +19,8 @@ use crate::{
 };
 use super::{Side, make_overlay};
 
-const W: f32 = 34.0;
-const H: f32 = 46.0;
+pub(super) const W: f32 = 34.0;
+pub(super) const H: f32 = 46.0;
 /// The dock thickness the cards' sizes above are made for (DIP).
 const MADE_FOR: f32 = 48.0;
 
@@ -154,7 +154,21 @@ fn paint(p: &mut Painter, suit: usize, x: f32, y: f32) {
     p.text(glyph, RectF { x: x + 5.0, y: y + 7.0, w: W - 10.0, h: 31.0 }, &pip);
 }
 
-fn paint_back(p: &mut Painter) {
+/// The ace a casino deal turns over on a window: its suit in `ink`.
+pub(super) fn paint_ace(p: &mut Painter, ink: Rgba) {
+    let face = RectF { x: 1.4, y: 1.4, w: W - 2.8, h: H - 4.4 };
+    p.round_rect(RectF { y: face.y + 2.8, ..face }, 6.0, Rgba(0, 0, 0, 100));
+    p.round_rect(face, 6.0, Rgba(251, 247, 237, 255));
+    p.round_rect_stroke(face, 6.0, 1.2, Rgba(201, 170, 96, 255));
+    p.round_rect_stroke(face.inset(2.4), 4.2, 0.7, Rgba(224, 212, 192, 255));
+    let rank = TextStyle { size: 8.0, weight: 700, color: ink, align: Align::Center, ..TextStyle::default() };
+    p.text("A", RectF { x: 4.0, y: 3.5, w: 8.0, h: 10.0 }, &rank);
+    p.text("A", RectF { x: W - 12.0, y: H - 16.0, w: 8.0, h: 10.0 }, &rank);
+    let pip = TextStyle { size: 21.0, weight: 600, color: ink, align: Align::Center, ..TextStyle::default() };
+    p.text("\u{2665}", RectF { x: 5.0, y: 7.0, w: W - 10.0, h: 31.0 }, &pip);
+}
+
+pub(super) fn paint_back(p: &mut Painter) {
     let back = RectF { x: 1.4, y: 1.4, w: W - 2.8, h: H - 4.4 };
     p.round_rect(RectF { y: back.y + 2.8, ..back }, 6.0, Rgba(0, 0, 0, 100));
     p.round_rect(back, 6.0, Rgba(53, 74, 99, 255));

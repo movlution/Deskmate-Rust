@@ -672,3 +672,7 @@ Click	Щелчком
 Full width	Во всю ширину
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	Ваш таймер на {}
+Window effect	Эффект окна
+What plays when an app's window opens or closes	Что показывается, когда окно приложения открывается или закрывается
+Casino	Казино
+Glide	Скольжение

@@ -51,6 +51,7 @@ Camera
 Can't be read
 Cancel
 Caps Lock
+Casino
 Cast
 Change
 Changing…
@@ -170,6 +171,7 @@ Getting today's pictures…
 Ghibli
 GitHub couldn't be asked
 Glass
+Glide
 Google Calendar, Outlook or Todoist, by their secret link
 Graphite
 Hang from the edge like the notch, float above it, or fill the whole edge
@@ -574,6 +576,7 @@ Wallpaper
 Wallpapers
 Weather
 What drops down from the island
+What plays when an app's window opens or closes
 What the closed island shows
 What you copy, kept for later
 Whatever you start shows up here
@@ -588,6 +591,7 @@ Wi-Fi
 Wi-Fi is off
 Wi-Fi on the dock
 Widgets
+Window effect
 Windows
 Windows Security
 Windows Update

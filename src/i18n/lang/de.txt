@@ -672,3 +672,7 @@ Click	Klick
 Full width	Volle Breite
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	Ihr {}-Timer
+Window effect	Fenstereffekt
+What plays when an app's window opens or closes	Was abgespielt wird, wenn sich das Fenster einer App öffnet oder schließt
+Casino	Casino
+Glide	Gleiten

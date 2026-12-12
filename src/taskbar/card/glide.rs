@@ -31,7 +31,7 @@ const FLY_MS: f32 = 440.0;
 const OPEN_MS: f32 = 560.0;
 /// An open this soon after the last glide is left to Windows alone, so
 /// quick clicks don't flash.
-const CALM_MS: u64 = 400;
+pub(super) const CALM_MS: u64 = 400;
 /// The close: drawn into the icon by `SUCK_MS`, sparks until `GATHER_MS`.
 pub(super) const SUCK_MS: f32 = 320.0;
 const GATHER_MS: f32 = 860.0;
@@ -53,15 +53,15 @@ pub(super) struct Rect {
 }
 
 impl Rect {
-    fn of(r: RectI, origin: RectI) -> Rect {
+    pub(super) fn of(r: RectI, origin: RectI) -> Rect {
         Rect { x: (r.left - origin.left) as f32, y: (r.top - origin.top) as f32, w: r.width() as f32, h: r.height() as f32 }
     }
 
-    fn centre(self) -> (f32, f32) {
+    pub(super) fn centre(self) -> (f32, f32) {
         (self.x + self.w / 2.0, self.y + self.h / 2.0)
     }
 
-    fn mix(a: Rect, b: Rect, t: f32) -> Rect {
+    pub(super) fn mix(a: Rect, b: Rect, t: f32) -> Rect {
         let m = |p: f32, q: f32| p + (q - p) * t;
         Rect { x: m(a.x, b.x), y: m(a.y, b.y), w: m(a.w, b.w), h: m(a.h, b.h) }
     }
@@ -80,7 +80,7 @@ pub(super) fn spring(t: f32, zeta: f32, omega: f32) -> f32 {
     1.0 - (-zeta * omega * t).exp() * ((wd * t).cos() + (zeta * omega / wd) * (wd * t).sin())
 }
 
-fn out_cubic(t: f32) -> f32 {
+pub(super) fn out_cubic(t: f32) -> f32 {
     1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
 }
 
@@ -89,7 +89,7 @@ fn out_quart(t: f32) -> f32 {
 }
 
 /// The way from the dock edge into the screen.
-fn inward(side: Side) -> (f32, f32) {
+pub(super) fn inward(side: Side) -> (f32, f32) {
     match side {
         Side::Bottom => (0.0, -1.0),
         Side::Top => (0.0, 1.0),
@@ -167,21 +167,21 @@ pub(super) fn bounds(frame: RectI, cell: RectI, screens: RectI, pad: i32) -> Rec
     RectI { left: r.left.max(screens.left), top: r.top.max(screens.top), right: r.right.min(screens.right), bottom: r.bottom.min(screens.bottom) }
 }
 
-fn color(c: Rgba, a: u8) -> Color {
+pub(super) fn color(c: Rgba, a: u8) -> Color {
     Color { A: a, R: c.0, G: c.1, B: c.2 }
 }
 
-fn v2(x: f32, y: f32) -> Vector2 {
+pub(super) fn v2(x: f32, y: f32) -> Vector2 {
     Vector2 { x, y }
 }
 
 /// Starts key frames on one property; times in ms of `total`.
-struct Keys<'a> {
-    c: &'a Compositor,
-    linear: CompositionEasingFunction,
+pub(super) struct Keys<'a> {
+    pub c: &'a Compositor,
+    pub linear: CompositionEasingFunction,
     /// The length at the usual pace (ms); key times are given in it.
-    total: f32,
-    pace: f32,
+    pub total: f32,
+    pub pace: f32,
 }
 
 impl Keys<'_> {
@@ -193,7 +193,7 @@ impl Keys<'_> {
         (ms / self.total).clamp(0.0, 1.0)
     }
 
-    fn scalar(&self, on: &impl Interface, prop: &str, keys: &[(f32, f32)]) -> Result<()> {
+    pub(super) fn scalar(&self, on: &impl Interface, prop: &str, keys: &[(f32, f32)]) -> Result<()> {
         let a = self.c.CreateScalarKeyFrameAnimation()?;
         a.SetDuration(self.duration())?;
         for &(ms, v) in keys {
@@ -202,7 +202,7 @@ impl Keys<'_> {
         on.cast::<CompositionObject>()?.StartAnimation(&HSTRING::from(prop), &a)
     }
 
-    fn vec2(&self, on: &impl Interface, prop: &str, keys: &[(f32, Vector2)]) -> Result<()> {
+    pub(super) fn vec2(&self, on: &impl Interface, prop: &str, keys: &[(f32, Vector2)]) -> Result<()> {
         let a = self.c.CreateVector2KeyFrameAnimation()?;
         a.SetDuration(self.duration())?;
         for &(ms, v) in keys {
@@ -212,7 +212,7 @@ impl Keys<'_> {
     }
 
     /// A rounded rectangle along `keys`.
-    fn rect(&self, geo: &CompositionRoundedRectangleGeometry, keys: &[(f32, Rect)]) -> Result<()> {
+    pub(super) fn rect(&self, geo: &CompositionRoundedRectangleGeometry, keys: &[(f32, Rect)]) -> Result<()> {
         self.vec2(geo, "Offset", &keys.iter().map(|(t, r)| (*t, v2(r.x, r.y))).collect::<Vec<_>>())?;
         self.vec2(geo, "Size", &keys.iter().map(|(t, r)| (*t, v2(r.w.max(1.0), r.h.max(1.0)))).collect::<Vec<_>>())
     }

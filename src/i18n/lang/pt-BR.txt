@@ -672,3 +672,7 @@ Click	Clique
 Full width	Largura total
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	Seu temporizador de {}
+Window effect	Efeito de janela
+What plays when an app's window opens or closes	O que aparece quando a janela de um app abre ou fecha
+Casino	Cassino
+Glide	Deslizar

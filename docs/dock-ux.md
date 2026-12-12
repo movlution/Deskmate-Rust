@@ -14,6 +14,22 @@ Right-click an app in Recent, All apps or search, or use the keyboard context-me
 
 ## Window card feedback
 
+`[taskbar] window_effect` (Settings: Window effect) picks what plays between
+an icon and its window once Windows confirms the window opened, closed or was
+minimised: `casino` (the default), `glide`, or `off`.
+
+**Casino** (`taskbar/card/casino.rs`). An ace is thrown from the icon onto
+the window's middle on a curve, spinning, lands face down and turns face up
+with a little pop: the dealer's reveal. It becomes a thin gold frame that
+springs out to the window's edges, its corners glint one after another, and
+it is gone by 900 ms. If the app was started, the ace comes off the dealt fan
+and the other cards go home. On close or minimise a gold line folds the
+window into the card, which turns face down and is drawn into the icon,
+faster and faster, spinning back. The icon swallows it (`motion::Kind::Gulp`)
+and gold coins spring out, spinning, and fall back under gravity. The ace's
+suit is in the app's own colour.
+
+**Glide**:
 When Windows confirms that a window opened or came back, a thin line of
 light in the app's own colour (taken from its icon, lightened; the accent
 colour for grey icons) flies out of the dock icon onto the window

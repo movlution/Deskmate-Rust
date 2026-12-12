@@ -672,3 +672,7 @@ Click	クリック
 Full width	全幅
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	{} のタイマー
+Window effect	ウィンドウ効果
+What plays when an app's window opens or closes	アプリのウィンドウが開いたり閉じたりするときに再生される効果
+Casino	カジノ
+Glide	グライド

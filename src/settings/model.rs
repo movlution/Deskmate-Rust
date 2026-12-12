@@ -4,7 +4,8 @@
 use std::ops::Range;
 
 use crate::config::{
-    Rgba, BarApps, BatteryOpens, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, DOCK_MAX, DOCK_MIN, Dodge, FollowMode, Idle, OpenOn, PANELS, Shape, SortBy, with_panel,
+    Rgba, BarApps, BatteryOpens, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, WindowEffect, DOCK_MAX, DOCK_MIN, Dodge, FollowMode, Idle, OpenOn, PANELS, Shape,
+    SortBy, with_panel,
 };
 use crate::i18n::Lang;
 use crate::layout::{OPEN_WIDTH_MIN, SLIM_H_MAX, SLIM_H_MIN};
@@ -382,6 +383,20 @@ pub fn pages() -> Vec<Page> {
                         },
                     },
                 ),
+                row(
+                    k!("Window effect"),
+                    k!("What plays when an app's window opens or closes"),
+                    Control::Choice {
+                        table: "taskbar",
+                        key: "window_effect",
+                        options: &[("casino", k!("Casino")), ("glide", k!("Glide")), ("off", k!("Off"))],
+                        get: |c| match c.taskbar.window_effect {
+                            WindowEffect::Casino => "casino",
+                            WindowEffect::Glide => "glide",
+                            WindowEffect::Off => "off",
+                        },
+                    },
+                ),
                 row(k!("Size"), k!("How thick the dock is"), slider("taskbar", "height", DOCK_MIN, DOCK_MAX, 2.0, "", |c| c.taskbar.height_set())),
                 row(k!("Icon size"), k!("How large the app icons are"), slider("taskbar", "icons", 100.0, 150.0, 10.0, "%", |c| c.taskbar.icons.clamp(100.0, 150.0))),
                 row(k!("Gap from edge"), k!("Space between an island dock and the screen edge"), slider("taskbar", "gap", 0.0, 24.0, 1.0, "", |c| c.taskbar.gap.clamp(0.0, 24.0))),
@@ -616,6 +631,7 @@ mod tests {
                 "desktop_line",
                 "zoom",
                 "speed",
+                "window_effect",
                 "height",
                 "icons",
                 "gap"

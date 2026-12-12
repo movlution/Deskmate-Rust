@@ -672,3 +672,7 @@ Click	点击
 Full width	全宽
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	你的 {} 计时器
+Window effect	窗口效果
+What plays when an app's window opens or closes	应用窗口打开或关闭时播放的效果
+Casino	赌场
+Glide	滑翔

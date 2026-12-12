@@ -84,6 +84,19 @@ pub enum BarShape {
     Full,
 }
 
+/// What plays between a dock icon and its window when the window opens,
+/// closes or is minimised.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowEffect {
+    /// An ace thrown onto the window, a gold frame, coins on the way back.
+    #[default]
+    Casino,
+    /// A line of light in the app's colour, sparks on the way back.
+    Glide,
+    Off,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TaskbarCfg {
@@ -112,6 +125,8 @@ pub struct TaskbarCfg {
     pub zoom: bool,
     /// How fast it moves.
     pub speed: BarSpeed,
+    /// What plays when an app's window opens or closes.
+    pub window_effect: WindowEffect,
     /// A thin strip at the end that shows the desktop.
     pub desktop: bool,
     /// The short line on the Show Desktop strip.
@@ -159,6 +174,7 @@ impl Default for TaskbarCfg {
             start_menu: true,
             zoom: true,
             speed: BarSpeed::Normal,
+            window_effect: WindowEffect::Casino,
             desktop: false,
             desktop_line: true,
             _search: IgnoredAny,

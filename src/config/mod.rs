@@ -8,7 +8,7 @@ mod taskbar;
 mod theme;
 pub mod watch;
 
-pub use taskbar::{BarApps, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, BatteryOpens, TaskbarCfg};
+pub use taskbar::{BarApps, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, BatteryOpens, TaskbarCfg, WindowEffect};
 pub use theme::{Theme, WALLPAPER_THEME, set_wallpaper_theme};
 use theme::builtin_themes;
 

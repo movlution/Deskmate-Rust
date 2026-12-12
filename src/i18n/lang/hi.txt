@@ -672,3 +672,7 @@ Click	क्लिक
 Full width	पूरी चौड़ाई
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	आपका {} का टाइमर
+Window effect	विंडो इफ़ेक्ट
+What plays when an app's window opens or closes	किसी ऐप की विंडो खुलने या बंद होने पर क्या चलता है
+Casino	कैसीनो
+Glide	ग्लाइड

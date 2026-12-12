@@ -111,17 +111,6 @@ impl ClipStore {
         self.items.remove(at).image_file
     }
 
-    pub fn clear_unpinned(&mut self) -> Vec<String> {
-        let mut dropped = Vec::new();
-        self.items.retain(|i| {
-            if !i.pinned {
-                dropped.extend(i.image_file.clone());
-            }
-            i.pinned
-        });
-        dropped
-    }
-
     /// Items whose text or file names contain `q` (any case), in `tab`.
     pub fn search(&self, q: &str, tab: Option<ClipKind>) -> Vec<&ClipItem> {
         let q = q.trim().to_lowercase();
@@ -297,14 +286,11 @@ mod tests {
     }
 
     #[test]
-    fn remove_and_clear_return_image_files() {
+    fn remove_returns_its_image_file() {
         let mut s = ClipStore::new(10);
         s.add(image(1, "a.png"));
-        s.add(image(2, "b.png"));
-        s.add(text(3, "keep"));
-        s.pin(3, true);
+        s.add(text(2, "keep"));
         assert_eq!(s.remove(1), Some("a.png".into()));
-        assert_eq!(s.clear_unpinned(), vec!["b.png".to_string()]);
         assert_eq!(s.items.len(), 1);
     }
 

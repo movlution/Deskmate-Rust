@@ -316,6 +316,11 @@ Not there now	अब यहाँ नहीं है
 Notch	नॉच
 Notes	नोट्स
 Nothing came out of that file	उस फ़ाइल से कुछ नहीं निकला
+Copied	कॉपी हुआ
+Pasted	पेस्ट हुआ
+Couldn't copy	कॉपी नहीं हो सका
+Deleted	हटाया गया
+Undo	पूर्ववत करें
 Nothing copied yet	अभी तक कुछ कॉपी नहीं किया गया
 Nothing counted here yet	अभी तक यहाँ कुछ गिना नहीं गया
 Nothing on this day	इस दिन कुछ नहीं

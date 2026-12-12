@@ -316,6 +316,11 @@ Not there now	Nicht mehr da
 Notch	Notch
 Notes	Notizen
 Nothing came out of that file	Aus dieser Datei kam nichts heraus
+Copied	Kopiert
+Pasted	Eingefügt
+Couldn't copy	Kopieren fehlgeschlagen
+Deleted	Gelöscht
+Undo	Rückgängig
 Nothing copied yet	Noch nichts kopiert
 Nothing counted here yet	Hier wurde noch nichts gezählt
 Nothing on this day	Nichts an diesem Tag

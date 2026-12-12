@@ -316,6 +316,11 @@ Not there now	已不在原处
 Notch	刘海
 Notes	笔记
 Nothing came out of that file	该文件未生成任何内容
+Copied	已复制
+Pasted	已粘贴
+Couldn't copy	无法复制
+Deleted	已删除
+Undo	撤销
 Nothing copied yet	尚未复制任何内容
 Nothing counted here yet	这里尚未统计任何内容
 Nothing on this day	这一天没有日程

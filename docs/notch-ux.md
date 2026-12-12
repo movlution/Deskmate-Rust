@@ -73,3 +73,19 @@ LRCLIB is asked, it says "Looking for lyrics…"; when it has none, "No lyrics
 for this track". With lyrics off, or a track without a title, the head is
 bigger and centred as before. App ids that end in a made-up hash
 ("Browseros.4mmq…") are shown by their name only.
+
+## Clipboard
+
+Every action shows its result on the card it touched. A click copies the
+item back and the card says "Copied" for a moment ("Pasted" when it was
+pasted, "Couldn't copy" in red when Windows refused), and the strip goes back
+to the start, where the item now is. Deleting or clearing takes items out at
+once and shows a pill, "Deleted" or "3 cleared", with Undo for five seconds;
+pictures are removed from disk only after that. "Clear unpinned?" asks again
+and gives up by itself after a moment.
+
+The filters show how many items each has, and empty ones are faint. Pinned
+cards have an accent outline. Text starts at the top of its card. When there
+is more to either side, a round arrow at that end moves by most of a page; the
+wheel still scrolls. Paused copying shows as a pill that says so. In the
+search field, Enter copies the first match.

@@ -316,6 +316,11 @@ Not there now	Ya no está ahí
 Notch	Muesca
 Notes	Notas
 Nothing came out of that file	No salió nada de ese archivo
+Copied	Copiado
+Pasted	Pegado
+Couldn't copy	No se pudo copiar
+Deleted	Eliminado
+Undo	Deshacer
 Nothing copied yet	Aún no has copiado nada
 Nothing counted here yet	Aún no hay nada contado aquí
 Nothing on this day	Nada este día

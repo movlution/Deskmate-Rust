@@ -316,6 +316,11 @@ Not there now	Больше нет на месте
 Notch	Вырез
 Notes	Заметки
 Nothing came out of that file	Из этого файла ничего не получилось
+Copied	Скопировано
+Pasted	Вставлено
+Couldn't copy	Не удалось скопировать
+Deleted	Удалено
+Undo	Отменить
 Nothing copied yet	Пока ничего не скопировано
 Nothing counted here yet	Здесь пока ничего не подсчитано
 Nothing on this day	В этот день ничего нет

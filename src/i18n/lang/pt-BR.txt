@@ -316,6 +316,11 @@ Not there now	Não está mais lá
 Notch	Notch
 Notes	Notas
 Nothing came out of that file	Nada saiu desse arquivo
+Copied	Copiado
+Pasted	Colado
+Couldn't copy	Não foi possível copiar
+Deleted	Excluído
+Undo	Desfazer
 Nothing copied yet	Nada copiado ainda
 Nothing counted here yet	Nada contado aqui ainda
 Nothing on this day	Nada neste dia

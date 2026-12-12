@@ -316,6 +316,11 @@ Not there now	元の場所にありません
 Notch	ノッチ
 Notes	メモ
 Nothing came out of that file	そのファイルからは何も出力されませんでした
+Copied	コピーしました
+Pasted	貼り付けました
+Couldn't copy	コピーできませんでした
+Deleted	削除しました
+Undo	元に戻す
 Nothing copied yet	まだ何もコピーしていません
 Nothing counted here yet	まだ何も記録されていません
 Nothing on this day	この日の予定はありません

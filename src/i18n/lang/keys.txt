@@ -95,6 +95,7 @@ Connected, secured
 Convert
 Convert files
 Converted
+Copied
 Copied, and kept in the Tools tab
 Copy
 Copy screenshots
@@ -104,6 +105,7 @@ Copy the link, then press Paste link.
 Copy “Secret address in iCal format”, then press Paste link.
 Could not mute app
 Couldn't be opened
+Couldn't copy
 Couldn't keep a copy of your own wallpaper, so nothing was changed
 Couldn't save the picture
 Couldn't save the picture: {}
@@ -120,6 +122,7 @@ Date and time
 Default apps
 Delete it?
 Delete settings and history too
+Deleted
 Disconnect
 Display
 Dock
@@ -374,6 +377,7 @@ Paired
 Partly cloudy
 Paste link
 Paste on click
+Pasted
 Pause notch
 Paused
 Permission wasn't given
@@ -560,6 +564,7 @@ Turn on the color filter shortcut in Settings once
 Type your town to see it here
 Typing
 Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.
+Undo
 Unknown title
 Unpin from taskbar
 Unread badges

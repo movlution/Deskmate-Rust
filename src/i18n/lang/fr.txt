@@ -316,6 +316,11 @@ Not there now	Introuvable
 Notch	Encoche
 Notes	Notes
 Nothing came out of that file	Ce fichier n'a rien produit
+Copied	Copié
+Pasted	Collé
+Couldn't copy	Copie impossible
+Deleted	Supprimé
+Undo	Annuler
 Nothing copied yet	Rien n'a encore été copié
 Nothing counted here yet	Rien n'a encore été compté ici
 Nothing on this day	Rien ce jour-là

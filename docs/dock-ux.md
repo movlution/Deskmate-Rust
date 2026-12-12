@@ -32,7 +32,10 @@ rise as a face-down stack, slide out, and flip one at a time into a fan.
 After a confirmed close or minimize, the cards turn face down in reverse order
 and return to the icon. The fronts show ace ranks and suits, not app logos.
 The deck is independent of the window outline, works on all four dock edges,
-and respects the Windows animation setting.
+and respects the Windows animation setting. No deck cuts another short:
+different icons play at once (up to four decks), and on one icon the next
+waits its turn. A close after an open starts the moment the fan rests, from
+that same fan. A click on another app never drops an earlier app's answer.
 
 ## Press feedback
 

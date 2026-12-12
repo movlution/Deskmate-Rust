@@ -28,6 +28,8 @@ const OPEN_MS: u32 = 320;
 const CLOSE_MOTION_MS: u32 = 280;
 const WINDOW_INK: Color = Color { A: 230, R: 79, G: 80, B: 83 };
 const HINT_MS: u32 = 850;
+/// Decks that may play at once, on different icons or one after another.
+const MAX_DECKS: usize = 4;
 const CLASS: windows::core::PCWSTR = w!("DeskmateDockCard");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,8 +43,9 @@ pub(super) enum Action {
 #[derive(Default)]
 pub(super) struct Feedback {
     outline: Option<Outline>,
-    deck: Option<deck::Deck>,
-    pending: Option<Request>,
+    decks: Vec<deck::Deck>,
+    /// Clicks still waiting for Windows' answer, at most one per app.
+    pending: Vec<Request>,
 }
 
 struct Request {
@@ -65,7 +68,9 @@ enum Resolution {
 
 impl Host {
     pub(super) fn start_card(&mut self, bar: usize, group: &Group, action: Action, closing: Vec<isize>) {
-        self.cancel_card();
+        // A newer click on the same app replaces its older one; clicks on
+        // other apps keep waiting for their own answer and animation.
+        self.card.pending.retain(|p| p.key != group.key);
         let Some(b) = self.bars.get(bar) else { return };
         let Some(index) = self.bar_groups(bar).iter().position(|g| g.key == group.key) else { return };
         let Some(anchor) = b.part_on_screen(BarHit::Task(index)).or_else(|| b.part_on_screen(BarHit::More)) else { return };
@@ -97,21 +102,18 @@ impl Host {
         }
         // No outline on the icon while waiting: the press and the deck show
         // the click, and an outline that stayed until the app answered
-        // looked stuck. An earlier one goes now.
-        if let Some(outline) = &self.card.outline {
-            outline.hide();
-        }
+        // looked stuck.
         if unsafe { SetTimer(Some(hwnd), TIMER, 40, None) } != 0 {
-            self.card.pending = Some(request);
+            self.card.pending.push(request);
         }
     }
 
     pub(super) fn close_pending(&self, windows: &[isize]) -> bool {
-        self.card.pending.as_ref().is_some_and(|p| p.action == Action::Close && windows.iter().any(|h| p.closing.contains(h)))
+        self.card.pending.iter().any(|p| p.action == Action::Close && windows.iter().any(|h| p.closing.contains(h)))
     }
 
     pub(super) fn cancel_card(&mut self) {
-        if let Some(p) = self.card.pending.take() {
+        for p in self.card.pending.drain(..) {
             unsafe {
                 let _ = KillTimer(Some(p.bar), TIMER);
             }
@@ -119,19 +121,46 @@ impl Host {
         if let Some(outline) = &self.card.outline {
             outline.hide();
         }
-        if let Some(deck) = &self.card.deck {
+        for deck in &mut self.card.decks {
             deck.hide();
         }
     }
 
     pub(super) fn card_tick(&mut self, hwnd: HWND) {
-        let Some(p) = self.card.pending.as_ref().filter(|p| p.bar == hwnd) else {
+        let front = winwatch::foreground();
+        let now = unsafe { GetTickCount64() };
+        let mut answered = Vec::new();
+        let mut i = 0;
+        while i < self.card.pending.len() {
+            let p = &self.card.pending[i];
+            let result = if p.bar == hwnd { self.resolve(p, front, now) } else { Resolution::Waiting };
+            if matches!(result, Resolution::Waiting) {
+                i += 1;
+            } else {
+                answered.push((self.card.pending.remove(i), result));
+            }
+        }
+        if !self.card.pending.iter().any(|p| p.bar == hwnd) {
             unsafe {
                 let _ = KillTimer(Some(hwnd), TIMER);
             }
-            return;
-        };
-        let front = winwatch::foreground();
+        }
+        let Some(bar) = self.bar_index(hwnd) else { return };
+        for (p, result) in answered {
+            if self.motion && matches!(result, Resolution::Confirmed(_, false)) {
+                self.play_deck(bar, p.anchor, false);
+            }
+            match result {
+                Resolution::Confirmed(Some(frame), opening) if self.motion => self.play_card(frame, p.anchor, bar, opening, Cue::Window),
+                Resolution::Confirmed(_, opening) => self.play_card(p.anchor, p.anchor, bar, opening, Cue::Confirmed),
+                Resolution::Unconfirmed => self.play_card(p.anchor, p.anchor, bar, false, Cue::Unconfirmed),
+                Resolution::Waiting => {}
+            }
+        }
+    }
+
+    /// What Windows has done about click `p` so far.
+    fn resolve(&self, p: &Request, front: Option<isize>, now: u64) -> Resolution {
         let result = match p.action {
             Action::Focus(h) if front.is_some_and(|f| f == h || owned_by(f, h)) && !winwatch::is_minimized(h) => Resolution::Confirmed(frame_of(h), true),
             Action::Minimize(h) if winwatch::is_minimized(h) => Resolution::Confirmed(p.frame, false),
@@ -145,40 +174,33 @@ impl Host {
             }
             _ => Resolution::Waiting,
         };
-        let result = if matches!(result, Resolution::Waiting) && unsafe { GetTickCount64() } >= p.cutoff { Resolution::Unconfirmed } else { result };
-        if matches!(result, Resolution::Waiting) {
-            return;
-        }
-        let p = self.card.pending.take().unwrap();
-        unsafe {
-            let _ = KillTimer(Some(hwnd), TIMER);
-        }
-        let Some(bar) = self.bar_index(hwnd) else { return };
-        if self.motion && matches!(result, Resolution::Confirmed(_, false)) {
-            self.play_deck(bar, p.anchor, false);
-        }
-        match result {
-            Resolution::Confirmed(Some(frame), opening) if self.motion => self.play_card(frame, p.anchor, bar, opening, Cue::Window),
-            Resolution::Confirmed(_, opening) => self.play_card(p.anchor, p.anchor, bar, opening, Cue::Confirmed),
-            Resolution::Unconfirmed => self.play_card(p.anchor, p.anchor, bar, false, Cue::Unconfirmed),
-            Resolution::Waiting => {}
-        }
+        if matches!(result, Resolution::Waiting) && now >= p.cutoff { Resolution::Unconfirmed } else { result }
     }
 
+    /// Deals (`opening`) or gathers the cards at `anchor`. Each icon's
+    /// decks play one after another; different icons' at the same time.
     fn play_deck(&mut self, bar: usize, anchor: RectI, opening: bool) {
-        if self.card.deck.is_none() {
-            match deck::Deck::new(&self.dev) {
-                Ok(deck) => self.card.deck = Some(deck),
+        let now = unsafe { GetTickCount64() };
+        let decks = &mut self.card.decks;
+        let begin = decks.iter_mut().filter(|d| d.busy_on(anchor, now)).max_by_key(|d| d.until()).map_or(now, |d| d.hand_over(opening, now));
+        let free = match decks.iter().position(|d| !d.busy(now)) {
+            Some(i) => i,
+            None if decks.len() < MAX_DECKS => match deck::Deck::new(&self.dev) {
+                Ok(deck) => {
+                    decks.push(deck);
+                    decks.len() - 1
+                }
                 Err(e) => {
                     crate::log::debug(&format!("dock deck creation failed: {e}"));
                     return;
                 }
-            }
-        }
+            },
+            // All busy: the one nearest its end makes way.
+            None => (0..decks.len()).min_by_key(|&i| decks[i].until()).unwrap_or(0),
+        };
         let b = &self.bars[bar];
-        if let Some(deck) = &mut self.card.deck
-            && let Err(e) = deck.play(&self.dev, &self.text, &self.theme, anchor, b.monitor.rect, b.monitor.scale, b.side, opening)
-        {
+        let delay = (begin - now) as u32;
+        if let Err(e) = decks[free].play(&self.dev, &self.text, &self.theme, anchor, b.monitor.rect, b.monitor.scale, b.side, opening, now, delay) {
             crate::log::debug(&format!("dock deck rendering failed: {e}"));
         }
     }
@@ -588,7 +610,7 @@ mod tests {
         let a = RectI { left: bracket.left + 92, top: bracket.bottom - 18, right: bracket.left + 124, bottom: bracket.bottom + 6 };
         let mut mini = deck::Deck::new(&dev).expect("create the miniature card deck");
         for opening in [true, false] {
-            mini.play(&dev, &TextCache::default(), &theme, a, monitor.rect, monitor.scale, Side::Bottom, opening).expect("show the deck");
+            mini.play(&dev, &TextCache::default(), &theme, a, monitor.rect, monitor.scale, Side::Bottom, opening, 0, 0).expect("show the deck");
             if opening {
                 pump(105);
                 let early = crate::tools::capture::grab(owned).unwrap().px;

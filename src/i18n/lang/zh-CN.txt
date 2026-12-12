@@ -174,7 +174,7 @@ GitHub couldn't be asked	无法连接 GitHub
 Glass	玻璃
 Google Calendar, Outlook or Todoist, by their secret link	通过私密链接添加 Google 日历、Outlook 或 Todoist
 Graphite	石墨
-Hang from the edge like the notch, or float above it	像刘海一样贴住边缘，或悬浮在边缘上方
+Hang from the edge like the notch, float above it, or fill the whole edge	像刘海一样贴着边缘、悬浮在边缘上方，或铺满整条边缘
 Hanging	贴边
 Hanging joins the top edge like a laptop notch	贴边时会像笔记本电脑的刘海一样连接顶部边缘
 Heavy rain	大雨
@@ -669,3 +669,4 @@ Open with	打开方式
 Hover rests the pointer on it; a click lets it pass over	悬停时指针停留即打开；点击时指针可直接经过
 Hover	悬停
 Click	点击
+Full width	全宽

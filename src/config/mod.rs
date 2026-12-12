@@ -343,7 +343,7 @@ impl TaskbarCfg {
     /// The space between the dock and its edge: none for a notch.
     pub fn gap_dip(&self) -> f32 {
         match self.shape {
-            BarShape::Notch => 0.0,
+            BarShape::Notch | BarShape::Full => 0.0,
             BarShape::Island => self.gap.clamp(0.0, 24.0),
         }
     }
@@ -631,6 +631,8 @@ mod tests {
         let t = TaskbarCfg::default();
         assert_eq!((t.shape, t.gap_dip()), (BarShape::Notch, 0.0));
         assert_eq!(parse("[taskbar]\nshape = \"island\"\n").unwrap().taskbar.shape, BarShape::Island);
+        let full = parse("[taskbar]\nshape = \"full\"\ngap = 8\n").unwrap().taskbar;
+        assert_eq!((full.shape, full.gap_dip()), (BarShape::Full, 0.0));
     }
 
     #[test]

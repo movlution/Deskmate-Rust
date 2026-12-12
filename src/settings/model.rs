@@ -269,14 +269,15 @@ pub fn pages() -> Vec<Page> {
                 ),
                 row(
                     k!("Shape"),
-                    k!("Hang from the edge like the notch, or float above it"),
+                    k!("Hang from the edge like the notch, float above it, or fill the whole edge"),
                     Control::Choice {
                         table: "taskbar",
                         key: "shape",
-                        options: &[("notch", k!("Notch")), ("island", "Dock")],
+                        options: &[("notch", k!("Notch")), ("island", "Dock"), ("full", k!("Full width"))],
                         get: |c| match c.taskbar.shape {
                             BarShape::Notch => "notch",
                             BarShape::Island => "island",
+                            BarShape::Full => "full",
                         },
                     },
                 )

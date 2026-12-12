@@ -174,7 +174,7 @@ GitHub couldn't be asked	GitHub ist nicht erreichbar
 Glass	Glas
 Google Calendar, Outlook or Todoist, by their secret link	Google Kalender, Outlook oder Todoist über ihren geheimen Link
 Graphite	Graphit
-Hang from the edge like the notch, or float above it	Am Rand hängend wie die Notch oder darüber schwebend
+Hang from the edge like the notch, float above it, or fill the whole edge	Am Rand hängend wie die Notch, darüber schwebend oder über den ganzen Rand
 Hanging	Hängend
 Hanging joins the top edge like a laptop notch	Hängend: am oberen Rand wie die Notch eines Laptops
 Heavy rain	Starkregen
@@ -669,3 +669,4 @@ Open with	Öffnen mit
 Hover rests the pointer on it; a click lets it pass over	Mit Hover öffnet es, wenn der Zeiger ruht; mit Klick kann er darüber hinweg
 Hover	Hover
 Click	Klick
+Full width	Volle Breite

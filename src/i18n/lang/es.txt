@@ -174,7 +174,7 @@ GitHub couldn't be asked	No se pudo consultar GitHub
 Glass	Cristal
 Google Calendar, Outlook or Todoist, by their secret link	Google Calendar, Outlook o Todoist, con su vínculo secreto
 Graphite	Grafito
-Hang from the edge like the notch, or float above it	Pegado al borde como la muesca, o flotando sobre él
+Hang from the edge like the notch, float above it, or fill the whole edge	Pegado al borde como la muesca, flotando sobre él o a lo largo de todo el borde
 Hanging	Colgante
 Hanging joins the top edge like a laptop notch	Colgante se une al borde superior como la muesca de un portátil
 Heavy rain	Lluvia intensa
@@ -669,3 +669,4 @@ Open with	Abrir con
 Hover rests the pointer on it; a click lets it pass over	Con pasar el puntero se abre al detenerlo; con clic puede pasar por encima
 Hover	Pasar el puntero
 Click	Clic
+Full width	Ancho completo

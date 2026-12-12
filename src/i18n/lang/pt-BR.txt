@@ -174,7 +174,7 @@ GitHub couldn't be asked	Não foi possível consultar o GitHub
 Glass	Vidro
 Google Calendar, Outlook or Todoist, by their secret link	Google Calendar, Outlook ou Todoist, pelo link secreto
 Graphite	Grafite
-Hang from the edge like the notch, or float above it	Preso à borda como o notch, ou flutuando acima dela
+Hang from the edge like the notch, float above it, or fill the whole edge	Preso à borda como o entalhe, flutuando acima dela ou ocupando a borda inteira
 Hanging	Suspensa
 Hanging joins the top edge like a laptop notch	Suspensa se une à borda superior como o notch de um notebook
 Heavy rain	Chuva forte
@@ -669,3 +669,4 @@ Open with	Abrir com
 Hover rests the pointer on it; a click lets it pass over	Passar o ponteiro abre quando ele para; com clique ele pode passar por cima
 Hover	Passar o ponteiro
 Click	Clique
+Full width	Largura total

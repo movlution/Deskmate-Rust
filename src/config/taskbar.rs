@@ -80,6 +80,8 @@ pub enum BarShape {
     Notch,
     /// A rounded pill floating `gap` away from the edge.
     Island,
+    /// Along the whole edge, square, like Windows' own taskbar.
+    Full,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

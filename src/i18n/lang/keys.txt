@@ -157,6 +157,7 @@ Found 1 event in {} ✓
 Found {} events in {} ✓
 From the Start button and the Windows key unless another app takes it; off opens Windows' own
 From the section you switch "Daily" on for in the Wallpapers tab
+Full width
 GPU
 Game Mode
 Games and videos get the whole screen
@@ -170,7 +171,7 @@ GitHub couldn't be asked
 Glass
 Google Calendar, Outlook or Todoist, by their secret link
 Graphite
-Hang from the edge like the notch, or float above it
+Hang from the edge like the notch, float above it, or fill the whole edge
 Hanging
 Hanging joins the top edge like a laptop notch
 Heavy rain

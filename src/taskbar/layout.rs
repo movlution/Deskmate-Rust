@@ -112,6 +112,37 @@ pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents,
 }
 
 impl DockParts {
+    /// The same parts on a dock `full` long, like Windows' taskbar: Start and
+    /// the apps in its middle (or as far towards it as the rest allows), and
+    /// the rest at its far end.
+    pub fn stretched(&self, full: f32, vertical: bool) -> DockParts {
+        if full <= self.len {
+            return self.clone();
+        }
+        let at = |r: RectF| if vertical { r.y } else { r.x };
+        let by = |d: f32| move |r: RectF| if vertical { RectF { y: r.y + d, ..r } } else { RectF { x: r.x + d, ..r } };
+        let end = |r: RectF| at(r) + if vertical { r.h } else { r.w };
+        let head_end = self.more.or(self.tasks.last().copied()).map_or(end(self.start), end);
+        let (head, tail) = (head_end - at(self.start), full - self.len);
+        let middle = ((full - head) / 2.0).min(at(self.divider) + tail - head).max(at(self.start));
+        let (h, t) = (by(middle - at(self.start)), by(tail));
+        DockParts {
+            len: full,
+            start: h(self.start),
+            tasks: self.tasks.iter().copied().map(h).collect(),
+            more: self.more.map(h),
+            divider: t(self.divider),
+            chevron: self.chevron.map(t),
+            tray: self.tray.iter().copied().map(t).collect(),
+            mic: self.mic.map(t),
+            wifi: self.wifi.map(t),
+            sound: self.sound.map(t),
+            battery: self.battery.map(t),
+            clock: self.clock.map(t),
+            desktop: self.desktop.map(t),
+        }
+    }
+
     /// The same parts with every cell moved by (`dx`, `dy`): from the dock's
     /// corner to its place in a larger window.
     pub fn moved(&self, dx: f32, dy: f32) -> DockParts {
@@ -201,6 +232,23 @@ mod tests {
     #[test]
     fn no_battery_means_no_battery_cell() {
         assert!(layout_dock(48.0, 1536.0, false, Contents::default(), BUTTON_W).battery.is_none());
+    }
+
+    #[test]
+    fn a_full_width_dock_centres_the_apps_and_ends_with_the_rest() {
+        let c = Contents { tasks: 3, tray: 2, clock: true, ..Contents::default() };
+        let parts = layout_dock(48.0, 2000.0, false, c, BUTTON_W);
+        let full = parts.stretched(1600.0, false);
+        assert_eq!(full.len, 1600.0);
+        let head = full.tasks[2].x + BUTTON_W - full.start.x;
+        assert!((full.start.x - (1600.0 - head) / 2.0).abs() < 0.01);
+        let clock = full.clock.unwrap();
+        assert!((clock.x + clock.w - (1600.0 - DOCK_PAD)).abs() < 0.01);
+        assert_eq!(full.tray[1].w, parts.tray[1].w);
+        // Too short to centre: the apps stay clear of the rest.
+        let tight = parts.stretched(parts.len + 20.0, false);
+        assert!(tight.tasks[2].x + BUTTON_W <= tight.divider.x + 0.01);
+        assert_eq!(parts.stretched(parts.len - 5.0, false), parts);
     }
 
     #[test]

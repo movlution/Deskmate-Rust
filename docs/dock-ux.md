@@ -40,6 +40,14 @@ icons play at once (up to four decks). A new animation on an icon whose deck
 is still playing turns the cards round from where they are, without jumping
 back. A click on another app never drops an earlier app's answer.
 
+## Full width
+
+`[taskbar] shape = "full"` lays the dock along the whole edge, square and
+flush, like Windows' own taskbar (`DockParts::stretched`): Start and the apps
+in the middle, moved back only as far as the tray needs, and the tray, clock
+and Show desktop at the far end. It keeps the same length, so it never
+springs; the zoom, presses and icon motions work as on the other shapes.
+
 ## Press feedback
 
 Every part the dock, its menus, Start, Quick Settings and the window

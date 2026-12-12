@@ -195,7 +195,8 @@ Windows' taskbar:
 - tray icons, battery, microphone, and a clock if you want one
 - unread notifications counted on the apps
 - at the bottom, top, left or right, on one screen or all
-- hanging from the edge like the island, or floating
+- hanging from the edge like the island, floating, or along the whole edge
+  like Windows' own taskbar
 - hidden while a window is maximised, always, or never
 
 Drag apps to reorder them. Drop a file on an app to open it there. The Windows

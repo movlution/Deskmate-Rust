@@ -174,7 +174,7 @@ GitHub couldn't be asked	GitHub से पूछा नहीं जा सक�
 Glass	ग्लास
 Google Calendar, Outlook or Todoist, by their secret link	Google Calendar, Outlook या Todoist, उनके गुप्त लिंक से
 Graphite	ग्रेफ़ाइट
-Hang from the edge like the notch, or float above it	नॉच की तरह किनारे से लटकाएँ या उसके ऊपर तैराएँ
+Hang from the edge like the notch, float above it, or fill the whole edge	नॉच की तरह किनारे से लटकाएँ, उसके ऊपर तैराएँ या पूरे किनारे पर फैलाएँ
 Hanging	लटका हुआ
 Hanging joins the top edge like a laptop notch	लटका हुआ आकार लैपटॉप नॉच की तरह ऊपरी किनारे से जुड़ता है
 Heavy rain	भारी बारिश
@@ -669,3 +669,4 @@ Open with	खोलने का तरीका
 Hover rests the pointer on it; a click lets it pass over	होवर में पॉइंटर रुकने पर खुलता है; क्लिक में पॉइंटर ऊपर से गुज़र सकता है
 Hover	होवर
 Click	क्लिक
+Full width	पूरी चौड़ाई

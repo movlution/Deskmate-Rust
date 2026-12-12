@@ -174,7 +174,7 @@ GitHub couldn't be asked	GitHub に問い合わせできませんでした
 Glass	ガラス
 Google Calendar, Outlook or Todoist, by their secret link	Google カレンダー、Outlook、Todoist を非公開リンクで追加
 Graphite	グラファイト
-Hang from the edge like the notch, or float above it	ノッチのように端に付けるか、端から浮かせるか
+Hang from the edge like the notch, float above it, or fill the whole edge	ノッチのように端に付けるか、端から浮かせるか、端いっぱいに広げるか
 Hanging	吊り下げ
 Hanging joins the top edge like a laptop notch	吊り下げはノート PC のノッチのように上端につながります
 Heavy rain	大雨
@@ -669,3 +669,4 @@ Open with	開き方
 Hover rests the pointer on it; a click lets it pass over	ホバーはポインターを置くと開き、クリックなら上を通っても開きません
 Hover	ホバー
 Click	クリック
+Full width	全幅

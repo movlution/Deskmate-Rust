@@ -174,7 +174,7 @@ GitHub couldn't be asked	GitHub에 확인할 수 없습니다
 Glass	유리
 Google Calendar, Outlook or Todoist, by their secret link	Google Calendar, Outlook, Todoist의 비공개 링크로
 Graphite	그래파이트
-Hang from the edge like the notch, or float above it	노치처럼 가장자리에 붙이거나 위에 띄웁니다
+Hang from the edge like the notch, float above it, or fill the whole edge	노치처럼 가장자리에 붙이거나, 위에 띄우거나, 가장자리 전체를 채웁니다
 Hanging	매달기
 Hanging joins the top edge like a laptop notch	매달기는 노트북 노치처럼 위쪽 가장자리에 붙습니다
 Heavy rain	폭우
@@ -669,3 +669,4 @@ Open with	여는 방법
 Hover rests the pointer on it; a click lets it pass over	호버는 포인터를 올려 두면 열리고, 클릭은 지나가도 열리지 않습니다
 Hover	호버
 Click	클릭
+Full width	전체 너비

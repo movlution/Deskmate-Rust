@@ -2,7 +2,8 @@
 //! side, drawn from a `BarScene`, and hit-tested for clicks. As a notch it
 //! hangs flush from the edge with curved shoulders at both ends (the window
 //! includes them; the buttons sit in the body between); as an island it is
-//! a rounded pill floating off the edge.
+//! a rounded pill floating off the edge; full width, a square strip along
+//! the whole edge like Windows' taskbar.
 //!
 //! The dock is only as long as its contents. When that length changes it
 //! springs to the new one the way the island does: growing moves the window
@@ -243,6 +244,8 @@ pub struct Bar {
     /// Below the least thickness its contents need, the whole dock is drawn
     /// that thick and made this much smaller (1 otherwise).
     zoom: f32,
+    /// Along the whole edge, square, with the apps in the middle.
+    full: bool,
     /// Icons in motion: Start (`None`) or an app, how, and since when (tick ms).
     motions: Vec<(Option<String>, Kind, u64)>,
 }
@@ -392,6 +395,7 @@ impl Bar {
             gap,
             hang,
             zoom,
+            full: cfg.shape == BarShape::Full,
             motions: Vec::new(),
         };
         bar.place(dev)?;
@@ -429,7 +433,7 @@ impl Bar {
     }
 
     fn radius_px(&self) -> f32 {
-        DOCK_RADIUS * self.scale()
+        if self.full { 0.0 } else { DOCK_RADIUS * self.scale() }
     }
 
     /// The notch's shoulder width at each end (DIP); 0 for an island.
@@ -678,6 +682,7 @@ impl Bar {
         };
         let swell = rest_swell() + bump(&self.lens);
         let parts = layout_dock(self.thick + swell, span, vertical, contents, BUTTON_W * self.icons);
+        let parts = if self.full { parts.stretched(span, vertical) } else { parts };
         let dock = self.dock_for(parts.len, swell);
         let rest = self.dock_for(parts.len, rest_swell());
         self.rest = Some(rest);
@@ -1240,11 +1245,12 @@ mod tests {
 
     /// The dock with made-up apps, at the bottom of `h` DIP.
     fn picture(name: &str, h: f32, lens: impl Fn(f32) -> Lens) {
-        picture_moving(name, h, lens, |_| Vec::new());
+        picture_moving(name, h, 0.0, lens, |_| Vec::new());
     }
 
     /// The same with icons in motion.
-    fn picture_moving(name: &str, h: f32, lens: impl Fn(f32) -> Lens, poses: impl Fn(&DockParts) -> Vec<(RectF, Pose)>) {
+    /// A dock `full` long, or as long as its contents for 0.
+    fn picture_moving(name: &str, h: f32, full: f32, lens: impl Fn(f32) -> Lens, poses: impl Fn(&DockParts) -> Vec<(RectF, Pose)>) {
         use crate::ui::painter::shot;
         let app = |p: &mut Painter, glyph, c, (running, active): (bool, bool), badge: Option<&str>| TaskCell {
             key: String::new(),
@@ -1256,10 +1262,10 @@ mod tests {
             flashing: false,
         };
         let contents = Contents { tasks: 8, tray: 0, chevron: true, mic: true, wifi: true, sound: true, battery: true, clock: true, desktop: true };
-        let w = layout_dock(THICK, 1200.0, false, contents, BUTTON_W).len.ceil();
+        let w = layout_dock(THICK, 1200.0, false, contents, BUTTON_W).len.max(full).ceil();
         let lens = lens(w);
         let thick = THICK + lens.swell();
-        let parts = layout_dock(thick, 1200.0, false, contents, BUTTON_W).moved(0.0, h - thick);
+        let parts = layout_dock(thick, 1200.0, false, contents, BUTTON_W).stretched(w, false).moved(0.0, h - thick);
         shot::clear(name, w as u32, h as u32, |p| {
             let tasks = vec![
                 app(p, '\u{E8B7}', Rgba(0xEA, 0xB3, 0x08, 0xFF), (true, false), None),
@@ -1298,6 +1304,12 @@ mod tests {
         picture("dock", THICK, |_| Lens::default());
     }
 
+    #[test]
+    #[ignore = "a picture of a full-width dock"]
+    fn picture_dock_full_width() {
+        picture_moving("dock-full", THICK, 1600.0, |_| Lens::default(), |_| Vec::new());
+    }
+
     /// A bounce, a wiggle, a badge dropping and a pin's gleam, part way in.
     #[test]
     #[ignore = "a picture of the icons' motions"]
@@ -1306,6 +1318,7 @@ mod tests {
         picture_moving(
             "dock-motions",
             THICK + 20.0,
+            0.0,
             |_| Lens::default(),
             |parts| {
                 vec![

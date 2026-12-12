@@ -388,7 +388,7 @@ Deskmate is running	Deskmate は実行中です
 Deskmate is still in use: {}	Deskmate はまだ使用中です：{}
 Deskmate is still running and couldn't be closed: {}	Deskmate はまだ実行中で、閉じられませんでした：{}
 Deskmate isn't in that folder any more	Deskmate はそのフォルダーにありません
-Deskmate needs Windows 11.	Deskmate には Windows 11 が必要です。
+Deskmate needs Windows 10 version 2004 or later.	Deskmate には Windows 10 バージョン 2004 以降が必要です。
 Deskmate's own dock	Deskmate 独自のドック
 Popup time	ポップアップの表示時間
 Popups	ポップアップ

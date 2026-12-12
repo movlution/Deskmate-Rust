@@ -1,7 +1,7 @@
 # Deskmate: notes for coding agents and contributors
 
 A Dynamic-Island-style notch and a taskbar replacement ("the dock") for
-Windows 11. One Rust program of about 2 MB, no framework, no web view. The
+Windows 11, and Windows 10 from version 2004 (build 19041). One Rust program of about 2 MB, no framework, no web view. The
 [README](README.md) says what it does for people; this file says how it works
 and what to watch out for. Keep it true: when you change something described
 here, change it here too.
@@ -431,5 +431,12 @@ suggestions: fix what is reported, and build something new only when asked.
 - Converting while the user's own Office is open, and icons of administrator
   programs that identify themselves only by GUID.
 - Windows on ARM: the x64 build should run emulated; nobody has tried.
+- **Windows 10** as a whole: nothing has run on a real Windows 10 PC yet.
+  What differs is decided by `support::is_windows_11` and
+  `support::system_backdrop`: Windows 10's fonts (`installed` in
+  `painter.rs`), its volume popup (`popups/osd.rs`), its Action Center
+  (`taskbar/windows_quick.rs`), and an opaque Settings and setup. The dock's
+  hiding of Explorer's taskbar, the tray and the Windows key are written for
+  Windows 11 and only assumed to work the same on Windows 10.
 - The dock's Start menu in the running app: the Windows key, the focus after
   it, and the power choices. Sleep is left out on PCs with only Modern Standby.

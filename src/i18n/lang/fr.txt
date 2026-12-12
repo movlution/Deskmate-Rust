@@ -388,7 +388,7 @@ Deskmate is running	Deskmate est en cours d'exécution
 Deskmate is still in use: {}	Deskmate est toujours utilisé : {}
 Deskmate is still running and couldn't be closed: {}	Deskmate est toujours en cours d'exécution et n'a pas pu être fermé : {}
 Deskmate isn't in that folder any more	Deskmate n'est plus dans ce dossier
-Deskmate needs Windows 11.	Deskmate nécessite Windows 11.
+Deskmate needs Windows 10 version 2004 or later.	Deskmate nécessite Windows 10 version 2004 ou ultérieure.
 Deskmate's own dock	Le dock de Deskmate
 Popup time	Durée des popups
 Popups	Popups

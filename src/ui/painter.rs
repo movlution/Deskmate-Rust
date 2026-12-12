@@ -24,7 +24,7 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::System::WinRT::Composition::ICompositionDrawingSurfaceInterop;
 use windows::Win32::UI::Shell::SHCreateMemStream;
-use windows::core::{HSTRING, Interface, Result, w};
+use windows::core::{HSTRING, Interface, Result};
 
 use crate::config::{Rgba, Theme};
 use crate::i18n::Lang;
@@ -155,6 +155,31 @@ fn draw<F: FnOnce(&mut Painter)>(
     }
 }
 
+/// Windows 11's fonts first; Windows 10 has the older ones, whose icons sit
+/// at the same code points.
+const TEXT_FONTS: [&str; 2] = ["Segoe UI Variable Text", "Segoe UI"];
+const ICON_FONTS: [&str; 2] = ["Segoe Fluent Icons", "Segoe MDL2 Assets"];
+
+/// The first of `names` this PC has, looked up once for each list; the last
+/// when it has none (DirectWrite then falls back on its own).
+fn installed(dwrite: &IDWriteFactory, names: &'static [&'static str; 2]) -> &'static str {
+    static FOUND: std::sync::Mutex<Vec<(usize, &'static str)>> = std::sync::Mutex::new(Vec::new());
+    let key = names.as_ptr() as usize;
+    let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, name)) = found.iter().find(|(k, _)| *k == key) {
+        return name;
+    }
+    let mut fonts = None;
+    let _ = unsafe { dwrite.GetSystemFontCollection(&mut fonts, false) };
+    let has = |name: &str| {
+        let (mut at, mut yes) = (0u32, windows::core::BOOL(0));
+        fonts.as_ref().is_some_and(|c| unsafe { c.FindFamilyName(&HSTRING::from(name), &mut at, &mut yes) }.is_ok() && yes.as_bool())
+    };
+    let name = names.iter().copied().find(|n| has(n)).unwrap_or(names[names.len() - 1]);
+    found.push((key, name));
+    name
+}
+
 impl Painter<'_> {
     fn set(&self, c: Rgba) {
         unsafe { self.brush.SetColor(&d2d_color(c)) }
@@ -167,14 +192,14 @@ impl Painter<'_> {
             return Some(f.clone());
         }
         let family = match fam {
-            Family::Text => w!("Segoe UI Variable Text"),
-            Family::Icon => w!("Segoe Fluent Icons"),
-            Family::Mono => w!("Consolas"),
+            Family::Text => HSTRING::from(installed(self.dwrite, &TEXT_FONTS)),
+            Family::Icon => HSTRING::from(installed(self.dwrite, &ICON_FONTS)),
+            Family::Mono => HSTRING::from("Consolas"),
         };
         unsafe {
             let f = self
                 .dwrite
-                .CreateTextFormat(family, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from(lang.locale()))
+                .CreateTextFormat(&family, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &HSTRING::from(lang.locale()))
                 .ok()?;
             let _ = f.SetTextAlignment(match align {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,

@@ -67,7 +67,7 @@ PRIVATE
 No account, no ads, no tracking. Your clipboard, notes and screen time stay on your PC, and their text is encrypted for your Windows account. Notifications are only shown, never saved; switch the tab off and they aren't read. The code is open for everyone to read.
 
 GOOD TO KNOW
-• For Windows 11
+• For Windows 11, and Windows 10 version 2004 or later
 • Converting documents needs Microsoft Office or LibreOffice on the PC; pictures, sound and video need nothing
 • Weather, wallpapers and lyrics need the internet
 • Deskmate isn't made by or connected with Microsoft

@@ -463,7 +463,8 @@ impl Win {
         let surface = self.surface.clone();
         let dwrite = self.dev.dwrite.clone();
         self.view.clamp_scroll();
-        let blur = crate::render::transparency_enabled();
+        // Before Windows 11 22H2 there is no acrylic behind a whole window.
+        let blur = crate::render::transparency_enabled() && crate::support::system_backdrop();
         let view = &self.view;
         let res = draw_on(&surface, &dwrite, &self.text, &theme, self.scale, |p| view.draw(p, !blur, &mut hits));
         if let Err(e) = res {

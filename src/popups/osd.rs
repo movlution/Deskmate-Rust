@@ -3,9 +3,10 @@
 //!
 //! Most volume keys never reach Windows (see `volume_keys`), but a headset,
 //! a touchpad gesture or the brightness keys still bring up its popup: a
-//! small Explorer window near the bottom of the screen. It is hidden as it
-//! comes, and only while the notch shows a level itself, so every other use
-//! of that window (aeroplane mode, for one) stays.
+//! small Explorer window near the bottom of the screen (on Windows 10, at the
+//! top left). It is hidden as it comes, and only while the notch shows a
+//! level itself, so every other use of that window (aeroplane mode, for one)
+//! stays.
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,11 +21,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{PCWSTR, w};
 
-const CLASS: PCWSTR = w!("XamlExplorerHostIslandWindow");
+/// The popup's window on Windows 11, and on Windows 10.
+const CLASS_11: PCWSTR = w!("XamlExplorerHostIslandWindow");
+const CLASS_10: PCWSTR = w!("NativeHWNDHost");
 /// Windows' popup is smaller than this (DIP). The same class also carries
-/// Alt+Tab and Task View, which are far larger.
-const MAX_W: i32 = 420;
-const MAX_H: i32 = 130;
+/// Alt+Tab and Task View, which are far larger. Windows 10's stands upright,
+/// and grows sideways when media plays.
+const MAX_11: (i32, i32) = (420, 130);
+const MAX_10: (i32, i32) = (420, 220);
+
+fn class() -> PCWSTR {
+    if crate::support::is_windows_11() { CLASS_11 } else { CLASS_10 }
+}
 
 /// Until when (ms) the notch shows a level.
 static UNTIL: AtomicU64 = AtomicU64::new(0);
@@ -34,9 +42,10 @@ thread_local! {
 }
 
 /// Whether a window of that class and size (px) is the popup.
-fn is_popup_size(w: i32, h: i32, dpi: u32) -> bool {
+fn is_popup_size(w: i32, h: i32, dpi: u32, win11: bool) -> bool {
     let dip = |v: i32| v * 96 / dpi.max(96) as i32;
-    w > 0 && h > 0 && dip(w) <= MAX_W && dip(h) <= MAX_H
+    let (max_w, max_h) = if win11 { MAX_11 } else { MAX_10 };
+    w > 0 && h > 0 && dip(w) <= max_w && dip(h) <= max_h
 }
 
 fn shell_process() -> u32 {
@@ -75,7 +84,7 @@ pub fn keep_away(ms: u64) {
     let mut at = None;
     // Explorer has a handful of these; the bound only guards against a loop.
     for _ in 0..64 {
-        let Ok(h) = (unsafe { FindWindowExW(None, at, CLASS, None) }) else { break };
+        let Ok(h) = (unsafe { FindWindowExW(None, at, class(), None) }) else { break };
         hide_if_popup(h, pid);
         at = Some(h);
     }
@@ -88,7 +97,7 @@ fn hide_if_popup(h: HWND, pid: u32) {
         if owner != pid || !IsWindowVisible(h).as_bool() || GetWindowRect(h, &mut r).is_err() {
             return;
         }
-        if is_popup_size(r.right - r.left, r.bottom - r.top, GetDpiForWindow(h)) {
+        if is_popup_size(r.right - r.left, r.bottom - r.top, GetDpiForWindow(h), crate::support::is_windows_11()) {
             let _ = ShowWindowAsync(h, SW_HIDE);
         }
     }
@@ -100,8 +109,9 @@ unsafe extern "system" fn on_show(_hook: HWINEVENTHOOK, _event: u32, hwnd: HWND,
     }
     let mut buf = [0u16; 64];
     let n = unsafe { GetClassNameW(hwnd, &mut buf) } as usize;
-    // SAFETY: CLASS is a static string literal.
-    if buf[..n.min(buf.len())] == *unsafe { CLASS.as_wide() } {
+    let class = class();
+    // SAFETY: both classes are static string literals.
+    if buf[..n.min(buf.len())] == *unsafe { class.as_wide() } {
         hide_if_popup(hwnd, shell_process());
     }
 }
@@ -113,9 +123,17 @@ mod tests {
     #[test]
     fn only_the_small_popup_is_hidden_never_alt_tab() {
         // As measured at 125%.
-        assert!(is_popup_size(211, 76, 120));
-        assert!(!is_popup_size(1920, 1080, 120));
-        assert!(!is_popup_size(0, 0, 120));
-        assert!(is_popup_size(800, 240, 192) && !is_popup_size(800, 300, 192));
+        assert!(is_popup_size(211, 76, 120, true));
+        assert!(!is_popup_size(1920, 1080, 120, true));
+        assert!(!is_popup_size(0, 0, 120, true));
+        assert!(is_popup_size(800, 240, 192, true) && !is_popup_size(800, 300, 192, true));
+    }
+
+    #[test]
+    fn windows_10s_upright_popup_is_hidden_too() {
+        // Its volume alone, and with a song playing beside it (100%).
+        assert!(is_popup_size(65, 140, 96, false) && is_popup_size(360, 140, 96, false));
+        assert!(!is_popup_size(65, 140, 96, true), "taller than Windows 11's");
+        assert!(!is_popup_size(1920, 1080, 96, false));
     }
 }

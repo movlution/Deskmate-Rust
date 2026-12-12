@@ -1,6 +1,6 @@
 [package]
 name = "deskmate"
-version = "1.2.10"
+version = "1.2.11"
 authors = ["movlution"]
 description = "A light Dynamic-Island-style notch and dock for Windows 11"
 license = "MIT"

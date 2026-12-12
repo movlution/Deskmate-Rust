@@ -86,6 +86,9 @@ struct Throw {
     bar: HWND,
     anchor: RectI,
     key: String,
+    /// The window in front at the click: another coming in front means the
+    /// user has moved on.
+    front: Option<isize>,
     /// Set once the ace is on its way.
     flight: Option<Flight>,
 }
@@ -111,6 +114,13 @@ const MIN_RECT_MS: u64 = 1_000;
 /// front: until the window is there, and at most this.
 const SWAP_MS: u64 = 600;
 
+/// Whether window `now` in front, while a show for `target` plays (begun
+/// with `then` in front), means the user went elsewhere. Our own windows
+/// and the target's own don't count.
+fn moved_on(now: isize, target: isize, then: Option<isize>, ours_or_target: bool) -> bool {
+    now != target && Some(now) != then && !ours_or_target
+}
+
 /// What of a thrown ace's show is due `since` ms after it left: its reveal,
 /// and the window growing out of it.
 fn throw_due(since: f32, pace: f32) -> (bool, bool) {
@@ -130,8 +140,9 @@ struct Request {
     /// When the click came (tick ms).
     started: u64,
     /// Whether the ace already waits where a starting app's window is
-    /// likely to come.
+    /// likely to come, and since when it was thrown there.
     landed: bool,
+    landed_at: u64,
 }
 
 enum Resolution {
@@ -166,6 +177,7 @@ impl Host {
             previous_front: winwatch::foreground(),
             started: now,
             landed: false,
+            landed_at: 0,
             cutoff: now
                 + match action {
                     Action::Close => CLOSE_MS,
@@ -191,7 +203,7 @@ impl Host {
     }
 
     pub(super) fn cancel_card(&mut self) {
-        self.drop_throw();
+        self.finish_throw();
         for p in self.card.pending.drain(..) {
             unsafe {
                 let _ = KillTimer(Some(p.bar), TIMER);
@@ -282,6 +294,9 @@ impl Host {
             // Only one ace waits at a time: an earlier one is gone now.
             for p in &mut self.card.pending {
                 p.landed = landed && p.key == key;
+                if p.landed {
+                    p.landed_at = now;
+                }
             }
         }
     }
@@ -303,6 +318,9 @@ impl Host {
             Action::Focus(h) if front.is_some_and(|f| f == h || owned_by(f, h)) && !winwatch::is_minimized(h) => Resolution::Confirmed(frame_of(h), true),
             Action::Minimize(h) if winwatch::is_minimized(h) => Resolution::Confirmed(p.frame, false),
             Action::Close if !p.closing.is_empty() && p.closing.iter().all(|h| !visible(*h)) => Resolution::Confirmed(p.frame, false),
+            // A window that comes while its ace is still on the way waits
+            // for it to land and turn, so it grows out of the card.
+            Action::Launch if p.landed && (now.saturating_sub(p.landed_at) as f32) < casino::GROW_AT * super::pace() => Resolution::Waiting,
             Action::Launch => {
                 let group = self.tasks.groups().iter().find(|g| g.key == p.key);
                 match group.and_then(|g| g.windows.iter().copied().find(|h| (Some(*h) == front && front != p.previous_front) || !p.previous.contains(h))) {
@@ -377,6 +395,10 @@ impl Host {
         // other cards go home.
         if part != casino::Part::Land {
             self.card.last_frames.insert(key.to_string(), frame);
+        }
+        // There is one ace: any other show takes the waiting one away.
+        if matches!(part, casino::Part::Whole | casino::Part::Throw) {
+            self.card.pending.iter_mut().for_each(|p| p.landed = false);
         }
         let fan = opening && !matches!(part, casino::Part::Reveal | casino::Part::Grow) && self.card.decks.iter().any(|d| d.busy_on(anchor, now));
         let from = fan.then(|| {
@@ -463,6 +485,10 @@ impl Host {
     }
 
     pub(super) fn focus_with_card(&mut self, h: isize) {
+        // Clicked again while its show plays: the window comes now.
+        if self.card.throw.as_ref().is_some_and(|t| t.h == h) {
+            return self.finish_throw();
+        }
         // The latest click wins: an earlier throw no longer brings its window.
         self.drop_throw();
         if self.motion && self.cfg.window_effect == WindowEffect::Casino && self.deal_for(h) {
@@ -483,7 +509,7 @@ impl Host {
         }
         self.card.pending.retain(|p| p.key != key);
         self.play_deck(bar, anchor, true);
-        self.card.throw = Some(Throw { h, bar: hwnd, anchor, key, flight: None });
+        self.card.throw = Some(Throw { h, bar: hwnd, anchor, key, front: winwatch::foreground(), flight: None });
         true
     }
 
@@ -597,17 +623,40 @@ impl Host {
     }
 
     /// Forgets a casino focus that has not finished; an ace still waiting
-    /// face down goes with it.
-    fn drop_throw(&mut self) {
-        if let Some(t) = self.card.throw.take() {
-            unsafe {
-                let _ = KillTimer(Some(t.bar), TIMER_THROW);
-            }
-            if t.flight.is_some()
-                && let Some(c) = &self.card.casino
-            {
-                c.hide();
-            }
+    /// face down goes with it. Its window doesn't come.
+    fn drop_throw(&mut self) -> Option<Throw> {
+        let t = self.card.throw.take()?;
+        unsafe {
+            let _ = KillTimer(Some(t.bar), TIMER_THROW);
+        }
+        if t.flight.is_some()
+            && let Some(c) = &self.card.casino
+        {
+            c.hide();
+        }
+        Some(t)
+    }
+
+    /// Ends a casino focus at once and brings its window, unless that has
+    /// been done: the show must never keep a window away.
+    fn finish_throw(&mut self) {
+        let Some(t) = self.drop_throw() else { return };
+        let asked = t.flight.as_ref().is_some_and(|f| f.growth.as_ref().is_some_and(|g| g.2.is_some()));
+        if !asked {
+            winwatch::activate(t.h);
+        }
+    }
+
+    /// Another window came in front while a casino focus plays: the user
+    /// has moved on, and the show ends without bringing its window.
+    pub(super) fn throw_front_changed(&mut self, front: Option<isize>) {
+        let Some(t) = &self.card.throw else { return };
+        let asked = t.flight.as_ref().is_some_and(|f| f.growth.as_ref().is_some_and(|g| g.2.is_some()));
+        if let Some(f) = front
+            && !asked
+            && moved_on(f, t.h, t.front, self.is_ours(f) || owned_by(f, t.h))
+        {
+            self.drop_throw();
         }
     }
 
@@ -1316,6 +1365,17 @@ mod tests {
             pump(620);
             assert!(!unsafe { IsWindowVisible(mini.hwnd()).as_bool() }, "deck must hide after animation");
         }
+    }
+
+    #[test]
+    fn only_another_window_in_front_ends_a_show_without_its_window() {
+        // The window that was in front at the click stays there meanwhile.
+        assert!(!moved_on(1, 9, Some(1), false));
+        // Ours, or the target (or its own dialog), coming in front is no move.
+        assert!(!moved_on(9, 9, Some(1), true));
+        assert!(!moved_on(5, 9, Some(1), true));
+        // Something else: the user went there.
+        assert!(moved_on(5, 9, Some(1), false));
     }
 
     #[test]

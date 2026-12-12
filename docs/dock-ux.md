@@ -35,7 +35,13 @@ the gold frame, on the frame's spring (`casino::grown`):
 - any other as its live picture (`card/grow.rs`, a DWM thumbnail on a
   click-through window just under the casino's); where the picture ends,
   the window itself is brought in front, the same, and the picture goes.
-The app's window is never moved or resized. A new click drops a waiting throw. A starting app's window can't
+The app's window is never moved or resized. The show never keeps a window away: a second
+click on the same icon brings it at once, and so does anything that stops
+the show (animations switched off, screens changed). Another window coming
+in front meanwhile means the user moved on: the show ends and its window
+stays where it is. For a starting app, a window that comes while its ace is
+still on the way waits until the ace has turned, and any other show takes a
+waiting ace away. A new click drops a waiting throw. A starting app's window can't
 be held back, so its ace goes first: once the fan rests it is thrown to
 where the app's window last was (or the middle of the screen), turns face
 up and waits there (`casino::Part::Land`), and when the window comes,

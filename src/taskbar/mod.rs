@@ -793,6 +793,7 @@ impl Host {
         }
         if front != self.front {
             self.front = front;
+            self.throw_front_changed(front);
             if let Some(h) = front
                 && !self.is_ours(h)
                 && self.tasks.window(h).is_some()

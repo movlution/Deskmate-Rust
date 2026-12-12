@@ -665,3 +665,7 @@ Removing notifications…	알림 삭제 중…
 {} cleared; others remain	{}개 삭제됨. 다른 알림은 남아 있습니다
 Backup lyrics source	가사 예비 소스
 When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	LRCLIB에 없으면 같은 제목과 아티스트로 NetEase Cloud Music에 물어봅니다
+Open with	여는 방법
+Hover rests the pointer on it; a click lets it pass over	호버는 포인터를 올려 두면 열리고, 클릭은 지나가도 열리지 않습니다
+Hover	호버
+Click	클릭

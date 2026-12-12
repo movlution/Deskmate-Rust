@@ -665,3 +665,7 @@ Removing notifications…	Удаление уведомлений…
 {} cleared; others remain	Удалено: {}; остальные остались
 Backup lyrics source	Запасной источник текстов
 When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	Если в LRCLIB нет текста, спрашиваем NetEase Cloud Music по тому же названию и исполнителю
+Open with	Открывать
+Hover rests the pointer on it; a click lets it pass over	Наведение открывает, когда указатель задержится; по щелчку можно проводить над ним
+Hover	Наведением
+Click	Щелчком

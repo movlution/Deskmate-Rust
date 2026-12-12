@@ -20,6 +20,16 @@ The notch is peripheral until intentionally opened. Keep its existing silhouette
 - Check 100%, 125%, 150%, and 200% scale. Check full tab order, a short order, and update availability.
 - Turn off Windows animation effects and confirm the notch switches without sliding or fading.
 
+## Opening
+
+The closed island opens on hover by default: the pointer rests on it for
+`hover_delay_ms`. With `[island] open_on = "click"` (Settings, Behaviour, "Open
+with") only a click opens it, so the pointer can cross it on the way to a tab
+or a menu. Then the closed island takes clicks on its own shape only, and
+every other click still reaches the window behind it. A notification's popup
+still opens its app when clicked. Closing is the same in both: the pointer
+leaves, or a click lands outside.
+
 ## Press feedback
 
 A press on the open island shows at once. Tabs and the update button, lit by

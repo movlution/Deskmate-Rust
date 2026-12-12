@@ -63,6 +63,7 @@ Clear all?
 Clear sky
 Clear unpinned?
 Clear?
+Click
 Clicking an item also pastes it where you were typing
 Clipboard
 Clipboard history
@@ -179,6 +180,8 @@ Hide in fullscreen
 Hide the dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.
 Hold it down and drag
+Hover
+Hover rests the pointer on it; a click lets it pass over
 How fast the dock moves
 How large the app icons are
 How long the pointer rests before it opens
@@ -351,6 +354,7 @@ Open data folder
 Open height
 Open network
 Open width
+Open with
 Open {}
 Opens the Search tab from any app
 Over maximised windows

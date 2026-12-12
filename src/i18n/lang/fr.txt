@@ -665,3 +665,7 @@ Removing notifications…	Suppression des notifications…
 {} cleared; others remain	{} supprimée(s) ; d’autres restent
 Backup lyrics source	Source de paroles de secours
 When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	Si LRCLIB n'en a pas, NetEase Cloud Music est interrogé avec le même titre et artiste
+Open with	Ouvrir par
+Hover rests the pointer on it; a click lets it pass over	Le survol l'ouvre quand le pointeur s'arrête ; le clic le laisse passer dessus
+Hover	Survol
+Click	Clic

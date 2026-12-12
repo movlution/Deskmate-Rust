@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{Result, w};
 
 use crate::i18n::{tr, trf};
-use crate::config::{self, Config, ConfigHolder, Dodge, FollowMode, Rgba};
+use crate::config::{self, Config, ConfigHolder, Dodge, FollowMode, OpenOn, Rgba};
 use crate::events::{AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_EVENT, WM_APP_FOREGROUND, WM_APP_PICKER, WM_APP_PREVIEW, WM_APP_QUIT, WM_APP_SHOW, WM_APP_TRAY};
 use crate::layout::{RectF, RectI, SizeClass, corner_radius, frame_rect, island_rect, island_size_dip};
 use crate::log;
@@ -235,6 +235,12 @@ fn should_redraw_panel_update(
 
 fn can_select_tab(size: SizeClass) -> bool {
     size == SizeClass::Expanded
+}
+
+/// Whether a press on the island opens it: only while closed, when it opens
+/// on click, and not on a notification, whose press opens its app.
+fn press_opens(open_on: OpenOn, size: SizeClass, notification: bool) -> bool {
+    open_on == OpenOn::Click && size != SizeClass::Expanded && !notification
 }
 
 /// Whether panel hit regions, actions, and hover highlights are active.
@@ -1260,6 +1266,15 @@ mod tests {
     fn tabs_only_switch_while_expanded() {
         for size in SizeClass::ALL {
             assert_eq!(can_select_tab(size), size == SizeClass::Expanded, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn a_press_opens_the_closed_island_only_when_it_opens_on_click() {
+        for size in SizeClass::ALL {
+            assert_eq!(press_opens(OpenOn::Click, size, false), size != SizeClass::Expanded, "{size:?}");
+            assert!(!press_opens(OpenOn::Hover, size, false), "{size:?}");
+            assert!(!press_opens(OpenOn::Click, size, true), "{size:?}");
         }
     }
 

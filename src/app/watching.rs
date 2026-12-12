@@ -148,21 +148,22 @@ impl App {
             return;
         }
         let notif_popup = self.size == SizeClass::Popup && matches!(self.popups.peek(), Some(PopupKind::Notification { .. }));
-        if notif_popup {
+        // Opened by a click, the island takes clicks on itself only, so the
+        // windows around it still get theirs.
+        let by_click = self.cfg.current.island.open_on == OpenOn::Click;
+        if notif_popup || by_click {
             overlay::set_click_through(self.hwnd(), !self.target_rect.contains(pt.x, pt.y));
         }
-        if !notif_popup && self.dwell.update(inside, now, delay) {
+        let dwells = !notif_popup && !by_click;
+        if dwells && self.dwell.update(inside, now, delay) {
             unsafe {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_DWELL);
             }
-            self.pick_first_tab();
-            let ids: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
-            self.active = tab_on_open(self.popups.current(now), &ids, self.active);
-            self.expand();
+            self.open_from_pointer(now);
             return;
         }
         unsafe {
-            match (!notif_popup).then(|| self.dwell.remaining_ms(now, delay)).flatten() {
+            match dwells.then(|| self.dwell.remaining_ms(now, delay)).flatten() {
                 Some(ms) => {
                     SetTimer(Some(self.hwnd()), TIMER_DWELL, ms.max(1), None);
                 }
@@ -194,6 +195,14 @@ impl App {
     }
 
     /// The area that counts as "on the island" right now.
+    /// Opens the closed island on the tab a popup points at, or the first.
+    pub(super) fn open_from_pointer(&mut self, now: u64) {
+        self.pick_first_tab();
+        let ids: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
+        self.active = tab_on_open(self.popups.current(now), &ids, self.active);
+        self.expand();
+    }
+
     fn hot_zone(&self) -> RectI {
         if self.size == SizeClass::Expanded { hover_zone(self.target_rect, self.monitor.rect.top) } else { self.target_rect }
     }

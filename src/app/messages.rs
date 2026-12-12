@@ -134,6 +134,11 @@ impl App {
             }
             WM_LBUTTONDOWN => {
                 if !can_interact_with_panel(self.size, self.content_shown) {
+                    let notification = self.size == SizeClass::Popup && matches!(self.popups.peek(), Some(PopupKind::Notification { .. }));
+                    if press_opens(self.cfg.current.island.open_on, self.size, notification) {
+                        self.open_from_pointer(unsafe { GetTickCount64() });
+                        return Some(LRESULT(0));
+                    }
                     // A notification's popup opens its app when clicked.
                     if self.size == SizeClass::Popup {
                         let (x, y) = self.dip_from_lparam(lparam);

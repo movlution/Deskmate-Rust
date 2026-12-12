@@ -665,3 +665,7 @@ Removing notifications…	正在移除通知…
 {} cleared; others remain	已清除 {} 条；仍有其他通知
 Backup lyrics source	备用歌词来源
 When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	LRCLIB 没有歌词时，用相同的歌名和歌手查询网易云音乐
+Open with	打开方式
+Hover rests the pointer on it; a click lets it pass over	悬停时指针停留即打开；点击时指针可直接经过
+Hover	悬停
+Click	点击

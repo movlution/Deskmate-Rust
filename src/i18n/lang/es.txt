@@ -665,3 +665,7 @@ Removing notifications…	Eliminando notificaciones…
 {} cleared; others remain	{} eliminadas; quedan otras
 Backup lyrics source	Fuente de letras de respaldo
 When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	Si LRCLIB no tiene, se pregunta a NetEase Cloud Music con el mismo título y artista
+Open with	Abrir con
+Hover rests the pointer on it; a click lets it pass over	Con pasar el puntero se abre al detenerlo; con clic puede pasar por encima
+Hover	Pasar el puntero
+Click	Clic

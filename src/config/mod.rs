@@ -91,6 +91,17 @@ pub enum Dodge {
     Off,
 }
 
+/// What opens the closed island.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum OpenOn {
+    /// Resting the pointer on it for `hover_delay_ms`.
+    #[default]
+    Hover,
+    /// A click on it; the pointer passes over it without opening it.
+    Click,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Backdrop {
@@ -143,6 +154,7 @@ pub struct IslandCfg {
     pub collapse_delay_ms: u32,
     /// How long the pointer must rest on the closed island before it opens.
     pub hover_delay_ms: u32,
+    pub open_on: OpenOn,
     pub hide_in_fullscreen: bool,
     pub dodge: Dodge,
     pub idle: Idle,
@@ -168,6 +180,7 @@ impl Default for IslandCfg {
             top_offset: 8.0,
             collapse_delay_ms: 350,
             hover_delay_ms: 250,
+            open_on: OpenOn::Hover,
             hide_in_fullscreen: true,
             dodge: Dodge::Slim,
             idle: Idle::Clock,
@@ -760,6 +773,8 @@ speed = \"quick\"
         let i = parse("").unwrap().island;
         assert_eq!(i.hover_delay_ms, 250);
         assert_eq!(i.dodge, Dodge::Slim);
+        assert_eq!(i.open_on, OpenOn::Hover);
+        assert_eq!(parse("[island]\nopen_on = \"click\"").unwrap().island.open_on, OpenOn::Click);
         assert_eq!((i.slim_w, i.slim_h), (120.0, 6.0));
         assert_eq!(
             parse(

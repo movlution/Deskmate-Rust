@@ -665,3 +665,7 @@ Removing notifications…	Benachrichtigungen werden entfernt…
 {} cleared; others remain	{} entfernt; weitere bleiben
 Backup lyrics source	Ersatzquelle für Songtexte
 When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	Hat LRCLIB keinen, wird NetEase Cloud Music mit Titel und Interpret gefragt
+Open with	Öffnen mit
+Hover rests the pointer on it; a click lets it pass over	Mit Hover öffnet es, wenn der Zeiger ruht; mit Klick kann er darüber hinweg
+Hover	Hover
+Click	Klick

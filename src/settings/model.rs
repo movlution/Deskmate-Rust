@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use crate::config::{Rgba, BarApps, BatteryOpens, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, Dodge, FollowMode, Idle, PANELS, Shape, SortBy, with_panel};
+use crate::config::{Rgba, BarApps, BatteryOpens, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, Dodge, FollowMode, Idle, OpenOn, PANELS, Shape, SortBy, with_panel};
 use crate::i18n::Lang;
 use crate::layout::{OPEN_WIDTH_MIN, SLIM_H_MAX, SLIM_H_MIN};
 use crate::panels::PanelId;
@@ -221,6 +221,16 @@ pub fn pages() -> Vec<Page> {
             subtitle: k!("How quickly the island opens and closes"),
             colour: Rgba(0xF5, 0x82, 0x2A, 0xFF),
             rows: vec![
+                row(
+                    k!("Open with"),
+                    k!("Hover rests the pointer on it; a click lets it pass over"),
+                    Control::Choice {
+                        table: "island",
+                        key: "open_on",
+                        options: &[("hover", k!("Hover")), ("click", k!("Click"))],
+                        get: |c| if c.island.open_on == OpenOn::Click { "click" } else { "hover" },
+                    },
+                ),
                 row(
                     k!("Open after hovering"),
                     k!("How long the pointer rests before it opens"),
@@ -616,7 +626,7 @@ mod tests {
         // The theme cards stand alone; sizes and corners each have their own card.
         assert_eq!(cards_of("Appearance"), [0..1, 1..3, 3..7, 7..10]);
         let behaviour = cards_of("Behaviour");
-        assert_eq!((behaviour.len(), behaviour[0].clone()), (1, 0..3));
+        assert_eq!((behaviour.len(), behaviour[0].clone()), (1, 0..4));
         assert_eq!(cards_of("Data & about"), [0..1, 1..2]);
         let tabs = cards_of("Tabs");
         assert_eq!(tabs[0], 0..PANELS.len(), "tabs on and off share the first card");

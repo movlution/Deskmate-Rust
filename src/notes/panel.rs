@@ -15,6 +15,7 @@ use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::scroll::{THUMB_W, thumb};
 use crate::ui::textbox::TextBox;
 
 const LIST_W: f32 = 158.0;
@@ -29,6 +30,8 @@ const WHEEL_STEP: f32 = 33.0;
 /// What was written is kept this long after at the latest.
 const SAVE_MS: u64 = 1000;
 const DANGER: Rgba = Rgba(0xFF, 0x6B, 0x62, 0xFF);
+/// How dark the markers that say there is more are.
+const THUMB_ALPHA: u8 = 0x66;
 
 const GLYPH_NEW: char = '\u{E710}';
 const GLYPH_DELETE: char = '\u{E74D}';
@@ -73,7 +76,8 @@ impl NotesPanel {
         self.open_note(0);
     }
 
-    /// There always is an open one: a blank one when there are none.
+    /// There always is an open one: a blank one when there are none. It
+    /// shows from its top.
     fn open_note(&mut self, i: usize) {
         if self.notes.is_empty() {
             self.notes.push(Note { text: String::new(), at_ms: now_unix_ms() });
@@ -159,6 +163,10 @@ impl NotesPanel {
             hits.push(HitRegion { rect: seen, action: Action::Note(NoteAction::Open(i)), drag: false });
         }
         p.pop_clip();
+        // More notes than fit: a marker at the side says so, clear of the titles.
+        if let Some((y, h)) = thumb(list.h, all, self.scroll) {
+            p.round_rect(RectF { x: list.x + list.w - THUMB_W - 2.0, y: list.y + y, w: THUMB_W, h }, THUMB_W / 2.0, faint(theme.text, THUMB_ALPHA));
+        }
     }
 
     fn draw_note(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -167,6 +175,11 @@ impl NotesPanel {
         let foot = RectF { x: r.x + PAD, y: r.y + r.h - FOOT_H - 6.0, w: r.w - 2.0 * PAD, h: FOOT_H };
         let area = RectF { x: r.x + PAD, y: r.y + PAD - 2.0, w: r.w - 2.0 * PAD, h: foot.y - r.y - PAD - 2.0 };
         self.text.draw(p, area, tr("Write something down…"), TEXT);
+        // A note longer than shows: a marker in the margin at its right says
+        // how much more there is, and which part this is.
+        if let Some((y, h)) = self.text.thumb() {
+            p.round_rect(RectF { x: r.x + r.w - THUMB_W - 4.5, y: area.y + y, w: THUMB_W, h }, THUMB_W / 2.0, faint(theme.text, THUMB_ALPHA));
+        }
         let Some(n) = self.notes.get(self.open).filter(|n| !n.is_blank()) else { return };
         let small = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
         let now = now_unix_ms();
@@ -298,6 +311,7 @@ impl Drop for NotesPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::painter::shot;
     use windows::Win32::Foundation::HWND;
 
     fn panel(name: &str) -> NotesPanel {
@@ -313,6 +327,20 @@ mod tests {
 
     fn titles(n: &NotesPanel) -> Vec<&str> {
         n.notes.iter().map(Note::title).collect()
+    }
+
+    /// Drawn as in the island; the regions that take clicks.
+    fn drawn(n: &mut NotesPanel) -> Vec<HitRegion> {
+        let mut hits = Vec::new();
+        let area = RectF { x: 0.0, y: 0.0, w: 496.0, h: 200.0 };
+        shot::drawn(&shot::device(), (496, 200), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| n.draw(p, area, &mut hits));
+        hits
+    }
+
+    fn many() -> NotesPanel {
+        let mut n = NotesPanel::new();
+        n.notes = (0..12).map(|i| Note { text: format!("Note {i}\n{}", "more\n".repeat(i * 5)), at_ms: 100 - i as i64 }).collect();
+        n
     }
 
     #[test]
@@ -354,6 +382,21 @@ mod tests {
         n.delete();
         assert_eq!((n.notes.len(), n.text.text()), (1, ""));
         std::fs::remove_file(kept::test_file("notes-delete")).unwrap();
+    }
+
+    #[test]
+    fn a_long_note_opens_at_its_top_each_time() {
+        let mut n = many();
+        n.open_note(11);
+        drawn(&mut n);
+        assert_eq!(n.text.thumb().map(|(y, _)| y), Some(3.0));
+        n.text.on_wheel(-120 * 10);
+        drawn(&mut n);
+        assert!(n.text.thumb().unwrap().0 > 3.0);
+        n.open_note(0);
+        n.open_note(11);
+        drawn(&mut n);
+        assert_eq!(n.text.thumb().map(|(y, _)| y), Some(3.0));
     }
 
     #[test]

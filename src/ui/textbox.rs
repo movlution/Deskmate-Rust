@@ -8,7 +8,7 @@ use windows::core::BOOL;
 
 use super::edit::{Text, from_utf16, to_utf16};
 use super::field::Keyboard;
-use super::scroll::into_view;
+use super::scroll::{self, into_view};
 use crate::clipboard::watch::{self, Payload};
 use crate::config::Rgba;
 use crate::layout::RectF;
@@ -51,9 +51,11 @@ impl TextBox {
         self.text.as_str()
     }
 
-    /// Another text, with the caret at its end.
+    /// Another text, shown from its top with the caret at its start, as a
+    /// page is read: a long note opens at its first lines, not its last.
     pub fn set(&mut self, text: &str) {
         self.text = Text::new(text);
+        self.text.go_to(0, false);
         self.lines = None;
         self.scroll = 0.0;
         self.moved();
@@ -119,6 +121,12 @@ impl TextBox {
         let mut m = Default::default();
         unsafe { self.lines.as_ref()?.GetMetrics(&mut m).ok()? };
         Some(m.height)
+    }
+
+    /// The marker of a text longer than its area, as drawn last: its top
+    /// below the area's and its height. None when all of it shows.
+    pub fn thumb(&self) -> Option<(f32, f32)> {
+        scroll::thumb(self.area.h, self.height()?, self.scroll)
     }
 
     /// The start or the end of the line the caret is in, as it is drawn.
@@ -256,6 +264,15 @@ mod tests {
         b
     }
 
+    /// With the caret moved to the end, as after Ctrl+End.
+    fn at_end(text: &str) -> TextBox {
+        let mut b = with(text);
+        b.text.go_to(b.text().len(), false);
+        b.moved();
+        drawn(&mut b);
+        b
+    }
+
     #[test]
     fn a_click_puts_the_caret_there_and_dragging_selects() {
         let mut b = with("one\ntwo\nthree");
@@ -270,7 +287,7 @@ mod tests {
 
     #[test]
     fn up_and_down_keep_to_their_column() {
-        let mut b = with("long line\nx\nlong line");
+        let mut b = at_end("long line\nx\nlong line");
         let end = b.text.caret();
         b.step(false, false);
         assert_eq!(b.text.caret(), "long line\nx".len());
@@ -288,7 +305,7 @@ mod tests {
 
     #[test]
     fn an_empty_last_line_has_the_caret() {
-        let mut b = with("one\n");
+        let mut b = at_end("one\n");
         let (x, y, h) = b.caret().unwrap();
         assert!(x < 1.0 && y >= h * 0.9, "{x} {y} {h}");
         b.on_char('\r', HWND::default());
@@ -298,7 +315,7 @@ mod tests {
 
     #[test]
     fn home_and_end_go_by_the_lines_on_show() {
-        let mut b = with("a sentence that needs several lines here");
+        let mut b = at_end("a sentence that needs several lines here");
         b.line_end(false, false);
         let start = b.text.caret();
         assert!(start > 0);
@@ -308,8 +325,19 @@ mod tests {
     }
 
     #[test]
-    fn long_texts_scroll_to_where_one_writes() {
+    fn a_long_text_opens_at_its_top_with_a_marker_that_says_there_is_more() {
         let b = with(&"line\n".repeat(40));
+        assert_eq!((b.scroll, b.text.caret()), (0.0, 0));
+        let (y, h) = b.thumb().expect("a marker");
+        assert!(y == 3.0 && h < AREA.h - 6.0, "{y} {h}");
+        assert!(with("one\ntwo").thumb().is_none());
+    }
+
+    #[test]
+    fn long_texts_scroll_to_where_one_writes() {
+        let b = at_end(&"line\n".repeat(40));
         assert!(b.scroll > 400.0);
+        let (y, h) = b.thumb().unwrap();
+        assert!(y + h > AREA.h - 3.5, "{y} {h}");
     }
 }

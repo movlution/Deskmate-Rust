@@ -90,6 +90,17 @@ is more to either side, a round arrow at that end moves by most of a page; the
 wheel still scrolls. Paused copying shows as a pill that says so. In the
 search field, Enter copies the first match.
 
+## Notes
+
+A note opens at its top, with the caret at its start, however it comes up:
+picked in the list, next after a deleted one, or when the island opens
+again. Its row comes into view in the list with it. A note longer than its
+space has a thin marker in the margin at its right, as the Start menu's list
+has, that shows how much more there is and which part is in view; the list
+has one when more notes are kept than fit. The wheel scrolls either. Page Up
+and Page Down go through a note by what shows, less a line, and Ctrl+End
+goes to its end.
+
 ## Taking things off
 
 What is taken off a list can be put back for five seconds, in every tab:

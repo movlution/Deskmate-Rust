@@ -15,7 +15,7 @@ use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
-use crate::ui::scroll::{THUMB_W, thumb};
+use crate::ui::scroll::{THUMB_W, into_view, thumb};
 use crate::ui::textbox::TextBox;
 
 const LIST_W: f32 = 158.0;
@@ -56,6 +56,8 @@ pub struct NotesPanel {
     saved_at: u64,
     delete_armed: Option<u64>,
     scroll: f32,
+    /// A note was opened: show its row in the list when it is drawn next.
+    reveal: bool,
     /// The list as drawn last, to know what the wheel is over.
     list: RectF,
     over_list: bool,
@@ -77,7 +79,7 @@ impl NotesPanel {
     }
 
     /// There always is an open one: a blank one when there are none. It
-    /// shows from its top.
+    /// shows from its top, and its row in the list shows too.
     fn open_note(&mut self, i: usize) {
         if self.notes.is_empty() {
             self.notes.push(Note { text: String::new(), at_ms: now_unix_ms() });
@@ -85,6 +87,7 @@ impl NotesPanel {
         self.open = i.min(self.notes.len() - 1);
         self.text.set(&self.notes[self.open].text);
         self.delete_armed = None;
+        self.reveal = true;
     }
 
     /// Takes what is in the text box over into the open note.
@@ -114,7 +117,6 @@ impl NotesPanel {
         }
         self.notes.retain(|n| !n.is_blank());
         self.notes.insert(0, Note { text: String::new(), at_ms: now_unix_ms() });
-        self.scroll = 0.0;
         self.open_note(0);
     }
 
@@ -145,6 +147,10 @@ impl NotesPanel {
         let list = RectF { y: r.y + ROW_H + 6.0, h: r.h - ROW_H - 6.0, ..r };
         self.list = list;
         let all = self.notes.len() as f32 * (ROW_H + ROW_GAP) - ROW_GAP;
+        if std::mem::take(&mut self.reveal) {
+            let top = self.open as f32 * (ROW_H + ROW_GAP);
+            self.scroll = into_view(self.scroll, top, top + ROW_H, list.h);
+        }
         self.scroll = self.scroll.min(all - list.h).max(0.0);
         p.push_clip(list);
         for (i, n) in self.notes.iter().enumerate() {
@@ -337,6 +343,10 @@ mod tests {
         hits
     }
 
+    fn row(hits: &[HitRegion], i: usize) -> Option<RectF> {
+        hits.iter().find(|h| h.action == Action::Note(NoteAction::Open(i))).map(|h| h.rect)
+    }
+
     fn many() -> NotesPanel {
         let mut n = NotesPanel::new();
         n.notes = (0..12).map(|i| Note { text: format!("Note {i}\n{}", "more\n".repeat(i * 5)), at_ms: 100 - i as i64 }).collect();
@@ -397,6 +407,24 @@ mod tests {
         n.open_note(11);
         drawn(&mut n);
         assert_eq!(n.text.thumb().map(|(y, _)| y), Some(3.0));
+    }
+
+    #[test]
+    fn the_open_note_is_always_in_view_in_the_list() {
+        let mut n = many();
+        n.open_note(11);
+        let hits = drawn(&mut n);
+        let r = row(&hits, 11).expect("its row shows");
+        assert!(r.h == ROW_H && r.y + r.h <= n.list.y + n.list.h + 0.01, "{r:?} {:?}", n.list);
+        // Scrolled by hand, the list stays where it was put.
+        n.over_list = true;
+        n.on_wheel(120 * 10);
+        assert!(row(&drawn(&mut n), 11).is_none());
+        n.on_wheel(-120 * 10);
+        assert!(row(&drawn(&mut n), 0).is_none());
+        // A new note is at the top, and the list goes there with it.
+        n.new_note();
+        assert_eq!(row(&drawn(&mut n), 0).map(|r| r.y), Some(n.list.y));
     }
 
     #[test]

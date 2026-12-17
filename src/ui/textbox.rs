@@ -3,7 +3,7 @@
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::DirectWrite::{DWRITE_HIT_TEST_METRICS, IDWriteTextLayout};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_UP};
 use windows::core::BOOL;
 
 use super::edit::{Text, from_utf16, to_utf16};
@@ -103,11 +103,28 @@ impl TextBox {
         }
     }
 
-    /// Up or down by lines.
+    /// Up or down by a line.
     fn step(&mut self, down: bool, select: bool) {
+        let Some((_, _, h)) = self.caret() else { return };
+        self.go_by(down, h, select);
+    }
+
+    /// Up or down by what shows less a line, as in Notepad. The view goes
+    /// along, so the caret keeps its place on the screen.
+    fn page(&mut self, down: bool, select: bool) {
+        let Some((_, _, h)) = self.caret() else { return };
+        let by = (self.area.h - h).max(h);
+        self.go_by(down, by, select);
+        self.scroll += if down { by } else { -by };
+    }
+
+    /// To the line `by` below the caret's, or above it, in the same column;
+    /// past the first or the last line, to that end.
+    fn go_by(&mut self, down: bool, by: f32, select: bool) {
         let Some((x, y, h)) = self.caret() else { return };
         let column = self.column.unwrap_or(x);
-        let to = if down { y + h * 1.5 } else { y - h * 0.5 };
+        let middle = y + h / 2.0;
+        let to = if down { middle + by } else { middle - by };
         let edge = if down { self.text().len() } else { 0 };
         let at = if to < 0.0 { Some(edge) } else { self.at(column, to) };
         // On the last line there is nothing below it: to its end.
@@ -149,6 +166,10 @@ impl TextBox {
             VK_END if word => self.text.go_to(self.text().len(), select),
             VK_UP | VK_DOWN => {
                 self.step(key == VK_DOWN, select);
+                return true;
+            }
+            VK_PRIOR | VK_NEXT => {
+                self.page(key == VK_NEXT, select);
                 return true;
             }
             VK_HOME | VK_END => {
@@ -339,5 +360,22 @@ mod tests {
         assert!(b.scroll > 400.0);
         let (y, h) = b.thumb().unwrap();
         assert!(y + h > AREA.h - 3.5, "{y} {h}");
+    }
+
+    #[test]
+    fn page_keys_go_by_what_shows_and_keep_the_caret_in_view() {
+        let mut b = with(&"line\n".repeat(40));
+        b.page(true, false);
+        drawn(&mut b);
+        let (_, y, h) = b.caret().unwrap();
+        assert!(y > 1.5 * h && b.scroll > 0.0, "{y} {h} {}", b.scroll);
+        assert!(y >= b.scroll && y + h <= b.scroll + AREA.h, "{y} {h} {}", b.scroll);
+        b.page(false, false);
+        drawn(&mut b);
+        assert_eq!((b.text.caret(), b.scroll), (0, 0.0));
+        let end = b.text().len();
+        (0..20).for_each(|_| b.page(true, false));
+        drawn(&mut b);
+        assert_eq!(b.text.caret(), end);
     }
 }

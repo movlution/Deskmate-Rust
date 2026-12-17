@@ -8,6 +8,7 @@ use windows::core::BOOL;
 
 use super::edit::{Text, from_utf16, to_utf16};
 use super::field::Keyboard;
+use super::scroll::into_view;
 use crate::clipboard::watch::{self, Payload};
 use crate::config::Rgba;
 use crate::layout::RectF;
@@ -43,11 +44,6 @@ pub struct TextBox {
 
 fn held(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key.0.into()) < 0 }
-}
-
-/// How far to scroll so that `top..bottom` shows in a view `h` high.
-fn into_view(scroll: f32, top: f32, bottom: f32, h: f32) -> f32 {
-    scroll.max(bottom - h).min(top).max(0.0)
 }
 
 impl TextBox {
@@ -258,13 +254,6 @@ mod tests {
         b.set(text);
         drawn(&mut b);
         b
-    }
-
-    #[test]
-    fn scrolling_shows_the_caret_and_no_more_than_needed() {
-        assert_eq!(into_view(0.0, 10.0, 26.0, 60.0), 0.0);
-        assert_eq!(into_view(0.0, 80.0, 96.0, 60.0), 36.0);
-        assert_eq!(into_view(50.0, 10.0, 26.0, 60.0), 10.0);
     }
 
     #[test]

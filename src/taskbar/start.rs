@@ -770,7 +770,6 @@ fn draw_row(p: &mut Painter, r: RectF, f: &Found, icon: Option<&ID2D1Bitmap1>, d
 
 #[cfg(test)]
 mod tests {
-    use super::draw::scroll_thumb;
     use super::*;
     use crate::ui::painter::shot;
 
@@ -1003,14 +1002,6 @@ mod tests {
         assert_eq!(m.context_app(None, &cat).map(|(f, _)| f.name), Some("Paint".into()));
         let r = m.hits.iter().find(|h| h.action == StartAction::Settings).unwrap().rect;
         assert!(m.context_app(Some((r.x + 4.0, r.y + 4.0)), &cat).is_none());
-    }
-
-    #[test]
-    fn scrollbar_marker_exists_only_for_a_long_list() {
-        assert!(scroll_thumb(220.0, 220.0, 0.0).is_none());
-        let a = scroll_thumb(220.0, 620.0, 0.0).unwrap();
-        let b = scroll_thumb(220.0, 620.0, 400.0).unwrap();
-        assert!(a.0 < b.0 && a.1 == b.1 && b.0 + b.1 <= 220.0);
     }
 
     #[test]

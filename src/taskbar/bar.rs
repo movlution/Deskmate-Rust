@@ -121,6 +121,7 @@ const STATUS_ICON: f32 = 18.0;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BarHit {
     Start,
+    Notes,
     Task(usize),
     More,
     Tray(usize),
@@ -156,6 +157,9 @@ pub struct BarScene {
     pub accent: Rgba,
     pub hover: Option<BarHit>,
     pub start_open: bool,
+    /// The built-in Notes app button and its open state.
+    pub notes: Option<bool>,
+    pub notes_icon: Option<ID2D1Bitmap1>,
     /// `None` on a PC without one, or when its button is off.
     pub mic: Option<Mic>,
     /// Network / Wi-Fi button, when enabled.
@@ -917,6 +921,7 @@ impl Bar {
         let area = self.draw_area();
         let span = if vertical { area.height() } else { area.width() } as f32 / s - 2.0 * self.shoulder();
         let contents = Contents {
+            notes: scene.notes.is_some(),
             tasks: scene.tasks.len(),
             tray: scene.tray.len(),
             chevron: scene.chevron.is_some(),
@@ -1239,6 +1244,7 @@ impl Drop for Bar {
 /// Every clickable part, in DIPs.
 fn hits_of(p: &DockParts) -> Vec<(RectF, BarHit)> {
     let mut v = vec![(p.start, BarHit::Start)];
+    v.extend(p.notes.map(|r| (r, BarHit::Notes)));
     v.extend(p.tasks.iter().enumerate().map(|(i, r)| (*r, BarHit::Task(i))));
     v.extend(p.more.map(|r| (r, BarHit::More)));
     v.extend(p.chevron.map(|r| (r, BarHit::Chevron)));
@@ -1368,6 +1374,30 @@ mod tests {
         assert_eq!(hit_at(&hits, 1.0, 24.0), None);
         let parts = layout_dock(48.0, 1536.0, false, Contents { desktop: true, ..Contents::default() }, BUTTON_W);
         assert_eq!(hit_at(&hits_of(&parts), parts.desktop.unwrap().x + 1.0, 24.0), Some(BarHit::Desktop));
+    }
+
+    #[test]
+    fn notes_launcher_is_distinct_from_its_neighbors_at_each_dpi_and_orientation() {
+        let content = Contents { notes: true, tasks: 2, ..Contents::default() };
+        for side in [Side::Bottom, Side::Top, Side::Left, Side::Right] {
+            let parts = layout_dock(THICK, 980.0, side.is_vertical(), content, BUTTON_W);
+            let hits = hits_of(&parts);
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let target = |r: RectF| {
+                    let x = ((r.x + r.w / 2.0) * scale).round() / scale;
+                    let y = ((r.y + r.h / 2.0) * scale).round() / scale;
+                    hit_at(&hits, x, y)
+                };
+                assert_eq!(target(parts.start), Some(BarHit::Start));
+                let cell = parts.notes.unwrap();
+                assert_eq!(target(cell), Some(BarHit::Notes));
+                assert_eq!(target(parts.tasks[0]), Some(BarHit::Task(0)));
+                let icon = paint::lifted(cell, side, ICON, 1.0);
+                assert!((icon.w * scale - 28.0 * scale).abs() < 0.01);
+                assert!(icon.x >= cell.x && icon.x + icon.w <= cell.x + cell.w);
+                assert!(icon.y >= cell.y && icon.y + icon.h <= cell.y + cell.h);
+            }
+        }
     }
 
     #[test]
@@ -1592,7 +1622,7 @@ mod tests {
     fn compact_dock_draws_wifi_and_sound_at_height_32() {
         use crate::ui::painter::shot;
         let thick = 32.0 + rest_swell();
-        let contents = Contents { tasks: 3, tray: 0, chevron: true, mic: true, wifi: true, sound: true, battery: true, clock: true, desktop: false };
+        let contents = Contents { notes: false, tasks: 3, tray: 0, chevron: true, mic: true, wifi: true, sound: true, battery: true, clock: true, desktop: false };
         let parts = layout_dock(thick, 1200.0, false, contents, BUTTON_W);
         let hits = hits_of(&parts);
         assert!(hits.iter().any(|(_, h)| *h == BarHit::Wifi));
@@ -1600,6 +1630,8 @@ mod tests {
         assert!(hits.iter().any(|(_, h)| *h == BarHit::Battery));
         let theme = Theme::default();
         let scene = BarScene {
+            notes: None,
+            notes_icon: None,
             clock: Some(("00:23".into(), "11/12/2026".into())),
             accent: theme.accent,
             hover: Some(BarHit::Volume),
@@ -1666,6 +1698,8 @@ mod tests {
         let surface = |lifted| {
             shot::drawn(&dev, (240, 48), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
                 let scene = BarScene {
+                    notes: None,
+                    notes_icon: None,
                     clock: None,
                     accent: theme.accent,
                     hover: None,
@@ -1715,7 +1749,7 @@ mod tests {
             active,
             flashing: false,
         };
-        let contents = Contents { tasks: 8, tray: 0, chevron: true, mic: true, wifi: true, sound: true, battery: true, clock: true, desktop: true };
+        let contents = Contents { notes: false, tasks: 8, tray: 0, chevron: true, mic: true, wifi: true, sound: true, battery: true, clock: true, desktop: true };
         let w = layout_dock(THICK, 1200.0, false, contents, BUTTON_W).len.max(full).ceil();
         let lens = lens(w);
         let thick = THICK + lens.swell();
@@ -1733,6 +1767,8 @@ mod tests {
             ];
             let theme = Theme::default();
             let scene = BarScene {
+                notes: None,
+                notes_icon: None,
                 clock: Some(super::super::clock::clock_text()),
                 accent: theme.accent,
                 hover: None,

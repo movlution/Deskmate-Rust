@@ -46,9 +46,11 @@ Bluetooth	Bluetooth
 Bluetooth and devices	Bluetooth とデバイス
 Bluetooth devices	Bluetooth デバイス
 Bluetooth is off	Bluetooth はオフです
+Bold	太字
 Bottom	下
 Brightness	明るさ
 Brightness can't be changed on this screen	この画面では明るさを変更できません
+Bulleted list	箇条書き
 Busy	予定あり
 CPU	CPU
 Calendar	カレンダー
@@ -63,6 +65,7 @@ Change temperature unit	温度の単位を変更
 Changing…	変更中…
 Check for updates	更新の確認
 Checking the link…	リンクを確認中…
+Checklist	チェックリスト
 Choose files	ファイルを選択
 City	都市
 Clear	クリア
@@ -109,6 +112,8 @@ Copy the link, then press Paste link.	リンクをコピーして、[リンク�
 Copy “Secret address in iCal format”, then press Paste link.	「iCal 形式の非公開 URL」をコピーして、[リンクを貼り付け] を押します。
 Couldn't be opened	開けませんでした
 Couldn't keep a copy of your own wallpaper, so nothing was changed	元の壁紙のコピーを保存できなかったため、何も変更していません
+Couldn't open the Notes window.	ノートウィンドウを開けませんでした。
+Couldn't paste image	画像を貼り付けられませんでした
 Couldn't save the picture	画像を保存できませんでした
 Couldn't save the picture: {}	画像を保存できませんでした：{}
 Counts an app's new notifications on its icon	アプリのアイコンに新しい通知の数を表示
@@ -139,11 +144,14 @@ Drop files here	ここにファイルをドロップ
 Drop pictures, videos or documents here	ここに画像、動画、ドキュメントをドロップ
 Duplicate	複製
 Dynamic Island and dock	Dynamic Island とドック
+Edit	編集
 Empty pill	空のピル
 End	終了
 End task	タスクの終了
 Energy saver	省エネ機能
+Enter	Enter
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter で開く  ·  Ctrl+Enter でフォルダーを表示  ·  Esc で閉じる
+Esc	Esc
 Events from the calendars you use	使っているカレンダーの予定
 Every screen	すべての画面
 Extend	拡張
@@ -164,6 +172,7 @@ Fonts	フォント
 For the weather in the Widgets tab	ウィジェット タブの天気用
 Force end	強制終了
 Forest	フォレスト
+Formatting commands	書式コマンド
 Found 1 event in {} ✓	{} で 1 件の予定が見つかりました ✓
 Found {} events in {} ✓	{1} で {0} 件の予定が見つかりました ✓
 From the Start button and the Windows key unless another app takes it; off opens Windows' own	スタートボタン、または他のアプリが使用していない場合は Windows キーで開きます。オフにすると Windows のメニューが開きます。
@@ -184,6 +193,10 @@ Graphite	グラファイト
 Hang from the edge like the notch, float above it, or fill the whole edge	ノッチのように端に付けるか、端から浮かせるか、端いっぱいに広げるか
 Hanging	吊り下げ
 Hanging joins the top edge like a laptop notch	吊り下げはノート PC のノッチのように上端につながります
+Heading	見出し
+Heading 1	見出し 1
+Heading 2	見出し 2
+Heading 3	見出し 3
 Heavy rain	大雨
 Hidden (password). Click to copy it again.	非表示（パスワード）。クリックすると再度コピーします。
 Hidden on screen and encrypted for your Windows account	画面には表示せず、Windows アカウント用に暗号化します
@@ -200,6 +213,7 @@ How thick the dock is	ドックの太さ
 How thick the line is over maximised windows	最大化ウィンドウ上での線の太さ
 Icon zoom	アイコンの拡大
 Icons grow under the pointer	ポインターの下のアイコンが大きくなります
+Image unavailable	画像を表示できません
 Images	画像
 Import	インポート
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	エクスプローラーとデスクトップで。矢印キーで次へ、Space または Esc で閉じる
@@ -241,6 +255,7 @@ Line on Show desktop	デスクトップの表示の線
 Links	リンク
 Live captions	ライブ キャプション
 Loading controls…	コントロールを読み込み中…
+Loading image	画像を読み込み中
 Loading recent items...	最近使った項目を読み込み中…
 Location	位置情報
 Lock screen	ロック画面
@@ -255,6 +270,8 @@ Magnifier	拡大鏡
 Main screen	メイン画面
 Make it…	変換先…
 Make them… (one PDF for all)	変換先…（PDF は 1 つにまとめます）
+Mark task complete	タスクを完了にする
+Mark task incomplete	タスクを未完了にする
 Master volume	マスター音量
 Measuring…	測定中…
 Memory	メモリ
@@ -339,14 +356,19 @@ Nothing came out of that file	そのファイルからは何も出力されま�
 Copied	コピーしました
 Couldn't copy	コピーできませんでした
 Deleted	削除しました
+Numbered list	番号付きリスト
+Open full Notes window	ノートを別ウィンドウで開く
+Open link	リンクを開く
 Page {}	{} ページ
 Partly muted	一部ミュート
 Paste shortcut sent	貼り付けのショートカットを送信しました
+Pasting image...	画像を貼り付け中...
 Pause or resume recording	収録を一時停止または再開
 Pause or resume timer	タイマーを一時停止または再開
 Pin clipboard item	クリップボード項目をピン留め
 Play or pause	再生または一時停止
 Playback position	再生位置
+Preview	プレビュー
 Previous month	前の月
 Previous page	前のページ
 Previous track	前の曲
@@ -355,11 +377,15 @@ Recovered notes are available. Make space to import them.	復旧したメモが�
 Remove clipboard item	クリップボード項目を削除
 Remove reminder	リマインダーを削除
 Retrying Clipboard history…	クリップボード履歴の保存を再試行しています…
+Scroll to view image	スクロールして画像を表示
 Selected	選択済み
 Stop timer	タイマーを停止
 System Sounds	システム音
+Table	表
+Table shown as rows	行ごとに表示
 That audio session changed. Select the app again.	オーディオ セッションが変更されました。アプリを選び直してください。
 The app volume mixer is unavailable.	アプリの音量ミキサーは使用できません。
+This note is too long to preview. Select Edit to read all of it.	このノートは長すぎてプレビューできません。全文を読むには「編集」を選んでください。
 Toggle {}	{}のオン／オフを切り替え
 Undo	元に戻す
 Uninstall	アンインストール
@@ -370,6 +396,7 @@ Unmute {}	{} のミュートを解除
 Unpin clipboard item	クリップボード項目のピン留めを解除
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows では、このうち 1 台のモニターだけ背景を空白に戻すことはできません。壁紙は変更されていません。
 Windows could not change this app's audio.	Windows でこのアプリの音声設定を変更できませんでした。
+Your notes	自分のノート
 {} removed	{} 件を外しました
 Reminder deleted	リマインダーを削除しました
 Nothing copied yet	まだ何もコピーしていません

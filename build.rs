@@ -7,6 +7,7 @@ fn main() {
     println!("cargo:rerun-if-changed=res/app.rc");
     println!("cargo:rerun-if-changed=res/app.manifest");
     println!("cargo:rerun-if-changed=res/deskmate.ico");
+    println!("cargo:rerun-if-changed=res/notes.ico");
     // The version comes from here.
     println!("cargo:rerun-if-changed=Cargo.toml");
     // Its DLLs come from System32 only: the setup runs in the downloads
@@ -30,6 +31,7 @@ fn resources(store: bool) -> std::path::PathBuf {
     };
     std::fs::write(out.join("app.manifest"), manifest).expect("app.manifest");
     std::fs::copy("res/deskmate.ico", out.join("deskmate.ico")).expect("deskmate.ico");
+    std::fs::copy("res/notes.ico", out.join("notes.ico")).expect("notes.ico");
     let rc = std::fs::read_to_string("res/app.rc").expect("app.rc") + &version_info();
     std::fs::write(out.join("app.rc"), rc).expect("app.rc");
     out.join("app.rc")

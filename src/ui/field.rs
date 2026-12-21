@@ -19,6 +19,31 @@ pub struct Keyboard {
     own: isize,
 }
 
+#[cfg(test)]
+thread_local! {
+    static OWNED_FIXTURE_KEYBOARD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
+/// Test-only keyboard ownership for one Notes HWND on an already verified
+/// inactive fixture desktop. Never changes the OS foreground or an input queue.
+#[cfg(test)]
+pub(crate) fn owned_notes_fixture_keyboard(hwnd: HWND) -> impl Drop {
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+
+    assert!(!hwnd.is_invalid() && crate::window::notes::owns(hwnd));
+    assert_eq!(unsafe { GetWindowThreadProcessId(hwnd, None) }, unsafe { GetCurrentThreadId() });
+    assert!(std::env::var("DESKMATE_QA_NONINPUT_DESKTOP").is_ok_and(|name| name.starts_with("DotDeskmateQa-Notes-")));
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OWNED_FIXTURE_KEYBOARD.set(0);
+        }
+    }
+    assert_eq!(OWNED_FIXTURE_KEYBOARD.replace(hwnd.0 as isize), 0);
+    Restore
+}
+
 impl Keyboard {
     /// For a picture of an active editor without taking the keyboard.
     #[cfg(test)]
@@ -37,6 +62,11 @@ impl Keyboard {
         }
         self.active = true;
         self.own = hwnd.0 as isize;
+        #[cfg(test)]
+        if OWNED_FIXTURE_KEYBOARD.get() == self.own && self.own != 0 {
+            self.prev = None;
+            return;
+        }
         let prev = unsafe { GetForegroundWindow() };
         if prev != hwnd {
             self.prev = Some(prev.0 as isize);
@@ -49,6 +79,10 @@ impl Keyboard {
     /// Whether what is typed comes here: the user may have clicked into
     /// another window since.
     pub fn has_keyboard(&self) -> bool {
+        #[cfg(test)]
+        if OWNED_FIXTURE_KEYBOARD.get() == self.own && self.own != 0 {
+            return self.active;
+        }
         self.active && unsafe { GetForegroundWindow() }.0 as isize == self.own
     }
 

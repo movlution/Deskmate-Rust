@@ -176,6 +176,7 @@ fn same_bars(a: &TaskbarCfg, b: &TaskbarCfg) -> bool {
 enum Deferred {
     Sync(Box<Config>, RenderDevice, EventSender),
     Foreground,
+    NotesIcon,
     Displays,
     Shutdown,
     Clock,
@@ -285,6 +286,8 @@ struct Host {
     /// Resolved once per start, before Windows' bar is hidden.
     side: Side,
     cfg: TaskbarCfg,
+    notes_entry: bool,
+    notes_icon: Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>,
     theme: Theme,
     dev: RenderDevice,
     tx: EventSender,
@@ -394,6 +397,7 @@ fn run(job: Deferred) {
     enter(|slot| match job {
         Deferred::Sync(cfg, dev, tx) => sync_slot(slot, &cfg, &dev, &tx),
         Deferred::Foreground => slot.iter_mut().for_each(Host::on_foreground),
+        Deferred::NotesIcon => slot.iter_mut().for_each(Host::redraw_all),
         Deferred::Displays => slot.iter_mut().for_each(Host::on_displays_changed),
         Deferred::Shutdown => drop(slot.take()),
         Deferred::Clock => slot.iter_mut().for_each(Host::tick),
@@ -440,6 +444,29 @@ fn run(job: Deferred) {
 }
 
 /// Starts, changes or stops the taskbar to match `cfg.taskbar`.
+pub(crate) fn redraw_notes() {
+    run(Deferred::NotesIcon);
+}
+
+/// Keyboard navigation deliberately focuses the dock itself. Only its
+/// existing, identity-checked return target can stand in for foreground.
+pub(crate) fn notes_dock_keyboard_origin(source: isize, window: HWND) -> bool {
+    let hwnd = HWND(source as *mut _);
+    if !access::focused(hwnd) || BUSY.get() {
+        return false;
+    }
+    HOST.with_borrow(|slot| {
+        slot.as_ref().filter(|h| h.notes_entry).is_some_and(|h| {
+            h.bars.iter().any(|b| {
+                b.hwnd == hwnd
+                    && b.hiding.place() == Place::Out
+                    && b.part_on_screen(BarHit::Notes).is_some()
+                    && b.keyboard.as_ref().and_then(|nav| nav.return_to).is_some_and(|previous| previous.matches(window))
+            })
+        })
+    })
+}
+
 pub fn sync(cfg: &Config, dev: &RenderDevice, tx: &EventSender) {
     run(Deferred::Sync(Box::new(cfg.clone()), dev.clone(), tx.clone()));
 }
@@ -456,6 +483,7 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
         let pins_changed = h.cfg.pinned != cfg.taskbar.pinned;
         let (was_sound, was_mic) = (h.cfg.sound, h.cfg.mic);
         h.cfg = cfg.taskbar.clone();
+        h.notes_entry = crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Notes);
         numkeys::set_start_key(h.takeover.is_some() && h.cfg.start_menu);
         if !h.cfg.start_menu {
             h.cancel_pending_start();
@@ -640,6 +668,8 @@ impl Host {
             mode,
             side: geometry::resolve_side(cfg.taskbar.edge, explorer::windows_side()),
             cfg: cfg.taskbar.clone(),
+            notes_entry: crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Notes),
+            notes_icon: crate::window::notes::dock_icon(dev).ok(),
             theme: cfg.active_theme().clone(),
             dev: dev.clone(),
             tx: tx.clone(),
@@ -864,6 +894,8 @@ impl Host {
         let tasks = self.task_cells(i);
         let (tray, chevron) = self.tray_scene(i);
         BarScene {
+            notes: self.notes_entry.then(crate::window::notes::running),
+            notes_icon: self.notes_icon.clone(),
             clock: self.cfg.clock.then(|| if self.side.is_vertical() { clock::clock_text_short() } else { clock::clock_text() }),
             accent: self.theme.accent,
             hover: self.hover.filter(|(h, _)| *h == hwnd.0 as isize).map(|(_, p)| p),
@@ -1211,7 +1243,7 @@ fn click(h: BarHit) {
         BarHit::Start => send_keys(&[win]),
         BarHit::Desktop => send_keys(&[win, u16::from(b'D')]),
         BarHit::Mic => crate::controls::system::open(tray::MIC_SETTINGS),
-        BarHit::Task(_) | BarHit::More | BarHit::Tray(_) | BarHit::Chevron | BarHit::Wifi | BarHit::Volume | BarHit::Battery | BarHit::Clock => {}
+        BarHit::Notes | BarHit::Task(_) | BarHit::More | BarHit::Tray(_) | BarHit::Chevron | BarHit::Wifi | BarHit::Volume | BarHit::Battery | BarHit::Clock => {}
     }
 }
 

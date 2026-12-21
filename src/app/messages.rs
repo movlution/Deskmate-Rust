@@ -2,7 +2,7 @@
 //! routed to the methods that act on them.
 
 use super::*;
-use windows::Win32::UI::WindowsAndMessaging::{HTTRANSPARENT, WM_NCHITTEST};
+use windows::Win32::UI::WindowsAndMessaging::{HTTRANSPARENT, WM_IME_CHAR, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KILLFOCUS, WM_NCHITTEST};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
 
 // B01: an up event is not proof that this control was pressed.
@@ -250,12 +250,23 @@ impl App {
                 }
                 self.press = hit_test(&self.hits, x, y).and_then(|h| drag_out(&h.action)).map(|a| (x, y, a));
                 // Not into a tab that is leaving, or not shown yet.
-                if self.dragging.is_none() && self.switch.is_none() && self.with_active(|p, ctx| p.on_press(x, y, ctx)) {
+                let (pressed_editor, dismissed) = if self.dragging.is_none() && self.switch.is_none() {
+                    self.with_active(|p, ctx| {
+                        let was_open = p.has_transient_input();
+                        let pressed = p.on_press(x, y, ctx);
+                        (pressed, was_open && !p.has_transient_input())
+                    })
+                } else {
+                    (false, false)
+                };
+                if pressed_editor {
                     unsafe {
                         SetCapture(self.hwnd());
                     }
                     self.pressed_in = true;
                     self.editor_focus = hit_test(&self.hits, x, y).filter(|h| self.is_notch_field(&h.action)).map(|h| h.action.clone());
+                    self.redraw();
+                } else if dismissed {
                     self.redraw();
                 }
                 if self.dragging.is_none() && !self.pressed_in {
@@ -311,7 +322,27 @@ impl App {
                 self.route_to_panels(&AppEvent::ClipboardChanged);
                 Some(LRESULT(0))
             }
-            WM_CHAR if can_interact_with_panel(self.size, self.content_shown) => {
+            WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION if can_interact_with_panel(self.size, self.content_shown) && self.panels[self.active].id() == PanelId::Notes => {
+                if self.with_active(|p, _| p.on_text_composition(msg == WM_IME_STARTCOMPOSITION)) {
+                    self.redraw();
+                }
+                None
+            }
+            WM_KILLFOCUS if can_interact_with_panel(self.size, self.content_shown) => {
+                if self.with_active(|p, _| {
+                    let dismissed = p.dismiss_transient_input();
+                    p.on_text_composition(false) || dismissed
+                }) {
+                    self.redraw();
+                }
+                None
+            }
+            WM_CHAR | WM_IME_CHAR if can_interact_with_panel(self.size, self.content_shown) && (msg == WM_CHAR || self.panels[self.active].id() == PanelId::Notes) => {
+                let input = crate::panels::TextInput {
+                    physical: msg == WM_CHAR && ((lparam.0 >> 16) & 0xff) != 0,
+                    repeat: lparam.0 & (1 << 30) != 0,
+                    shift: unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0,
+                };
                 let c = joined(&mut self.half_char, wparam.0 as u16);
                 if let Some(ch) = c
                     && self.notch_keys.has_keyboard()
@@ -320,7 +351,10 @@ impl App {
                     // KEYDOWN and CHAR. Enter that focuses a field must not
                     // submit that field or insert a stray newline as well.
                     if ch == '\t' {
-                        self.move_notch_focus(unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0);
+                        if self.with_active(|p, _| p.dismiss_transient_input()) {
+                            self.redraw();
+                        }
+                        self.move_notch_focus(input.shift);
                         return Some(LRESULT(0));
                     }
                     if ch == '\u{1b}' && !self.panels[self.active].holds_open() {
@@ -334,7 +368,7 @@ impl App {
                         return Some(LRESULT(0));
                     }
                 }
-                if c.is_some_and(|c| self.with_active(|p, ctx| p.on_char(c, ctx))) {
+                if c.is_some_and(|c| self.with_active(|p, ctx| p.on_text_input(c, input, ctx))) {
                     self.redraw();
                 }
                 Some(LRESULT(0))
@@ -387,6 +421,8 @@ impl App {
             }
             WM_KEYDOWN if can_interact_with_panel(self.size, self.content_shown) => {
                 let key = VIRTUAL_KEY(wparam.0 as u16);
+                let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
+                let ctrl = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
                 if self.notch_keys.has_keyboard()
                     && let Some(action) = self.key_focus.as_ref()
                     && self.hits.iter().any(|hit| hit.drag && &hit.action == action)
@@ -396,7 +432,7 @@ impl App {
                     self.panel_action(&drag_action(action, value, true));
                     return Some(LRESULT(0));
                 }
-                if matches!(key, VK_PRIOR | VK_NEXT) && unsafe { GetKeyState(VK_CONTROL.0.into()) } < 0 {
+                if matches!(key, VK_PRIOR | VK_NEXT) && ctrl {
                     let step = if key == VK_PRIOR { -1 } else { 1 };
                     let to = step_tab(self.shown_tab(), self.panels.len(), step);
                     let id = self.panels[to].id();
@@ -406,7 +442,7 @@ impl App {
                     }
                     return Some(LRESULT(0));
                 }
-                if self.switch.is_none() && self.with_active(|p, ctx| p.on_key(key, ctx)) {
+                if self.switch.is_none() && self.with_active(|p, ctx| p.on_key_with_modifiers(key, shift, ctrl, ctx)) {
                     self.redraw();
                 }
                 Some(LRESULT(0))

@@ -46,9 +46,11 @@ Bluetooth	Bluetooth
 Bluetooth and devices	Bluetooth и устройства
 Bluetooth devices	Устройства Bluetooth
 Bluetooth is off	Bluetooth выключен
+Bold	Полужирный
 Bottom	Снизу
 Brightness	Яркость
 Brightness can't be changed on this screen	Яркость этого экрана нельзя изменить
+Bulleted list	Маркированный список
 Busy	Занят
 CPU	ЦП
 Calendar	Календарь
@@ -63,6 +65,7 @@ Change temperature unit	Изменить единицу температуры
 Changing…	Изменение…
 Check for updates	Проверить обновления
 Checking the link…	Проверка ссылки…
+Checklist	Список задач
 Choose files	Выбрать файлы
 City	Город
 Clear	Очистить
@@ -109,6 +112,8 @@ Copy the link, then press Paste link.	Скопируйте ссылку и на�
 Copy “Secret address in iCal format”, then press Paste link.	Скопируйте «Закрытый адрес в формате iCal» и нажмите «Вставить ссылку».
 Couldn't be opened	Не удалось открыть
 Couldn't keep a copy of your own wallpaper, so nothing was changed	Не удалось сохранить копию ваших обоев, поэтому ничего не изменено
+Couldn't open the Notes window.	Не удалось открыть окно заметок.
+Couldn't paste image	Не удалось вставить изображение
 Couldn't save the picture	Не удалось сохранить изображение
 Couldn't save the picture: {}	Не удалось сохранить изображение: {}
 Counts an app's new notifications on its icon	Показывает число новых уведомлений на значке приложения
@@ -139,11 +144,14 @@ Drop files here	Перетащите файлы сюда
 Drop pictures, videos or documents here	Перетащите сюда изображения, видео или документы
 Duplicate	Повторяющийся
 Dynamic Island and dock	Динамический остров и док
+Edit	Редактировать
 Empty pill	Пустая капсула
 End	Завершить
 End task	Снять задачу
 Energy saver	Экономия энергии
+Enter	Enter
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter — открыть  ·  Ctrl+Enter — показать папку  ·  Esc — закрыть
+Esc	Esc
 Events from the calendars you use	События из ваших календарей
 Every screen	Все экраны
 Extend	Расширить
@@ -164,6 +172,7 @@ Fonts	Шрифты
 For the weather in the Widgets tab	Для погоды на вкладке «Виджеты»
 Force end	Завершить принудительно
 Forest	Лес
+Formatting commands	Команды форматирования
 Found 1 event in {} ✓	Найдено 1 событие в «{}» ✓
 Found {} events in {} ✓	Событий в «{1}»: {0} ✓
 From the Start button and the Windows key unless another app takes it; off opens Windows' own	Открывается кнопкой «Пуск» или клавишей Windows, если её не использует другое приложение. При отключении открывается меню Windows.
@@ -184,6 +193,10 @@ Graphite	Графит
 Hang from the edge like the notch, float above it, or fill the whole edge	Висит у края, как вырез, парит над ним или занимает весь край
 Hanging	Подвесной
 Hanging joins the top edge like a laptop notch	Подвесной примыкает к верхнему краю, как вырез ноутбука
+Heading	Заголовок
+Heading 1	Заголовок 1
+Heading 2	Заголовок 2
+Heading 3	Заголовок 3
 Heavy rain	Ливень
 Hidden (password). Click to copy it again.	Скрыто (пароль). Щелкните, чтобы скопировать снова.
 Hidden on screen and encrypted for your Windows account	Скрыто на экране и зашифровано для вашей учетной записи Windows
@@ -200,6 +213,7 @@ How thick the dock is	Толщина дока
 How thick the line is over maximised windows	Толщина линии над развернутыми окнами
 Icon zoom	Увеличение значков
 Icons grow under the pointer	Значки увеличиваются под указателем
+Image unavailable	Изображение недоступно
 Images	Изображения
 Import	Импортировать
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	В проводнике и на рабочем столе; стрелки — дальше, Пробел или Esc — закрыть
@@ -241,6 +255,7 @@ Line on Show desktop	Линия на «Показать рабочий стол�
 Links	Ссылки
 Live captions	Динамические субтитры
 Loading controls…	Загрузка элементов управления…
+Loading image	Загрузка изображения
 Loading recent items...	Загрузка недавних элементов…
 Location	Расположение
 Lock screen	Экран блокировки
@@ -255,6 +270,8 @@ Magnifier	Экранная лупа
 Main screen	Основной экран
 Make it…	Преобразовать в…
 Make them… (one PDF for all)	Преобразовать в… (один PDF для всех)
+Mark task complete	Отметить задачу как выполненную
+Mark task incomplete	Отметить задачу как невыполненную
 Master volume	Общая громкость
 Measuring…	Измерение…
 Memory	Память
@@ -339,14 +356,19 @@ Nothing came out of that file	Из этого файла ничего не по�
 Copied	Скопировано
 Couldn't copy	Не удалось скопировать
 Deleted	Удалено
+Numbered list	Нумерованный список
+Open full Notes window	Открыть заметки в отдельном окне
+Open link	Открыть ссылку
 Page {}	Страница {}
 Partly muted	Звук частично отключён
 Paste shortcut sent	Сочетание клавиш для вставки отправлено
+Pasting image...	Вставка изображения...
 Pause or resume recording	Приостановить или возобновить запись
 Pause or resume timer	Приостановить или возобновить таймер
 Pin clipboard item	Закрепить элемент буфера обмена
 Play or pause	Воспроизвести или приостановить
 Playback position	Позиция воспроизведения
+Preview	Предпросмотр
 Previous month	Предыдущий месяц
 Previous page	Предыдущая страница
 Previous track	Предыдущий трек
@@ -355,11 +377,15 @@ Recovered notes are available. Make space to import them.	Доступны во�
 Remove clipboard item	Удалить элемент буфера обмена
 Remove reminder	Удалить напоминание
 Retrying Clipboard history…	Повторная попытка сохранить журнал буфера обмена…
+Scroll to view image	Прокрутите, чтобы увидеть изображение
 Selected	Выбрано
 Stop timer	Остановить таймер
 System Sounds	Системные звуки
+Table	Таблица
+Table shown as rows	Таблица показана по строкам
 That audio session changed. Select the app again.	Этот аудиосеанс изменился. Выберите приложение снова.
 The app volume mixer is unavailable.	Микшер громкости приложений недоступен.
+This note is too long to preview. Select Edit to read all of it.	Заметка слишком длинная для предпросмотра. Чтобы прочитать её целиком, выберите «Редактировать».
 Toggle {}	Включить или выключить {}
 Undo	Отменить
 Uninstall	Удалить
@@ -370,6 +396,7 @@ Unmute {}	Включить звук: {}
 Unpin clipboard item	Открепить элемент буфера обмена
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows не может восстановить пустой фон только на одном из этих мониторов. Обои не были изменены.
 Windows could not change this app's audio.	Windows не удалось изменить звук этого приложения.
+Your notes	Ваши заметки
 {} removed	Убрано: {}
 Reminder deleted	Напоминание удалено
 Nothing copied yet	Пока ничего не скопировано

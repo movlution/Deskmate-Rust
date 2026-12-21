@@ -46,9 +46,11 @@ Bluetooth	Bluetooth
 Bluetooth and devices	Bluetooth und Geräte
 Bluetooth devices	Bluetooth-Geräte
 Bluetooth is off	Bluetooth ist aus
+Bold	Fett
 Bottom	Unten
 Brightness	Helligkeit
 Brightness can't be changed on this screen	Helligkeit ist auf diesem Bildschirm nicht änderbar
+Bulleted list	Aufzählung
 Busy	Gebucht
 CPU	CPU
 Calendar	Kalender
@@ -63,6 +65,7 @@ Change temperature unit	Temperatureinheit ändern
 Changing…	Wird geändert…
 Check for updates	Nach Updates suchen
 Checking the link…	Link wird geprüft…
+Checklist	Checkliste
 Choose files	Dateien auswählen
 City	Stadt
 Clear	Löschen
@@ -109,6 +112,8 @@ Copy the link, then press Paste link.	Kopieren Sie den Link und klicken Sie dann
 Copy “Secret address in iCal format”, then press Paste link.	Kopieren Sie „Privatadresse im iCal-Format“ und klicken Sie dann auf „Link einfügen“.
 Couldn't be opened	Konnte nicht geöffnet werden
 Couldn't keep a copy of your own wallpaper, so nothing was changed	Ihr Hintergrund konnte nicht gesichert werden, daher wurde nichts geändert
+Couldn't open the Notes window.	Das Notizfenster konnte nicht geöffnet werden.
+Couldn't paste image	Bild konnte nicht eingefügt werden
 Couldn't save the picture	Bild konnte nicht gespeichert werden
 Couldn't save the picture: {}	Bild konnte nicht gespeichert werden: {}
 Counts an app's new notifications on its icon	Zeigt die Anzahl neuer Benachrichtigungen auf dem App-Symbol
@@ -139,11 +144,14 @@ Drop files here	Dateien hier ablegen
 Drop pictures, videos or documents here	Bilder, Videos oder Dokumente hier ablegen
 Duplicate	Duplizieren
 Dynamic Island and dock	Dynamic Island und Dock
+Edit	Bearbeiten
 Empty pill	Leere Pille
 End	Beenden
 End task	Task beenden
 Energy saver	Energiesparmodus
+Enter	Eingabe
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Eingabe öffnet  ·  Strg+Eingabe zeigt den Ordner  ·  Esc schließt
+Esc	Esc
 Events from the calendars you use	Termine aus Ihren Kalendern
 Every screen	Alle Bildschirme
 Extend	Erweitern
@@ -164,6 +172,7 @@ Fonts	Schriftarten
 For the weather in the Widgets tab	Für das Wetter im Tab „Widgets“
 Force end	Beenden erzwingen
 Forest	Wald
+Formatting commands	Formatierungsbefehle
 Found 1 event in {} ✓	1 Termin in {} gefunden ✓
 Found {} events in {} ✓	{} Termine in {} gefunden ✓
 From the Start button and the Windows key unless another app takes it; off opens Windows' own	Über Start oder die Windows-Taste, wenn keine andere App sie verwendet. Aus: Windows-Startmenü.
@@ -184,6 +193,10 @@ Graphite	Graphit
 Hang from the edge like the notch, float above it, or fill the whole edge	Am Rand hängend wie die Notch, darüber schwebend oder über den ganzen Rand
 Hanging	Hängend
 Hanging joins the top edge like a laptop notch	Hängend: am oberen Rand wie die Notch eines Laptops
+Heading	Überschrift
+Heading 1	Überschrift 1
+Heading 2	Überschrift 2
+Heading 3	Überschrift 3
 Heavy rain	Starkregen
 Hidden (password). Click to copy it again.	Ausgeblendet (Kennwort). Zum erneuten Kopieren klicken.
 Hidden on screen and encrypted for your Windows account	Ausgeblendet und für Ihr Windows-Konto verschlüsselt
@@ -200,6 +213,7 @@ How thick the dock is	Dicke des Docks
 How thick the line is over maximised windows	Dicke der Linie über maximierten Fenstern
 Icon zoom	Symbolzoom
 Icons grow under the pointer	Symbole vergrößern sich unter dem Zeiger
+Image unavailable	Bild nicht verfügbar
 Images	Bilder
 Import	Importieren
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	Im Explorer und auf dem Desktop; Pfeiltasten blättern, Leertaste oder Esc schließt
@@ -241,6 +255,7 @@ Line on Show desktop	Linie bei Desktop anzeigen
 Links	Links
 Live captions	Liveuntertitel
 Loading controls…	Steuerelemente werden geladen…
+Loading image	Bild wird geladen
 Loading recent items...	Zuletzt verwendete Elemente werden geladen…
 Location	Standort
 Lock screen	Sperrbildschirm
@@ -255,6 +270,8 @@ Magnifier	Bildschirmlupe
 Main screen	Hauptbildschirm
 Make it…	Umwandeln in…
 Make them… (one PDF for all)	Umwandeln in… (ein PDF für alle)
+Mark task complete	Aufgabe als erledigt markieren
+Mark task incomplete	Aufgabe als offen markieren
 Master volume	Gesamtlautstärke
 Measuring…	Wird gemessen…
 Memory	Speicher
@@ -339,14 +356,19 @@ Nothing came out of that file	Aus dieser Datei kam nichts heraus
 Copied	Kopiert
 Couldn't copy	Kopieren fehlgeschlagen
 Deleted	Gelöscht
+Numbered list	Nummerierte Liste
+Open full Notes window	Großes Notizfenster öffnen
+Open link	Link öffnen
 Page {}	Seite {}
 Partly muted	Teilweise stummgeschaltet
 Paste shortcut sent	Einfügetastenkürzel gesendet
+Pasting image...	Bild wird eingefügt...
 Pause or resume recording	Aufnahme pausieren oder fortsetzen
 Pause or resume timer	Timer pausieren oder fortsetzen
 Pin clipboard item	Zwischenablageelement anheften
 Play or pause	Wiedergabe starten oder pausieren
 Playback position	Wiedergabeposition
+Preview	Vorschau
 Previous month	Vorheriger Monat
 Previous page	Vorherige Seite
 Previous track	Vorheriger Titel
@@ -355,11 +377,15 @@ Recovered notes are available. Make space to import them.	Wiederhergestellte Not
 Remove clipboard item	Zwischenablageelement entfernen
 Remove reminder	Erinnerung entfernen
 Retrying Clipboard history…	Zwischenablageverlauf wird erneut gespeichert…
+Scroll to view image	Scrollen, um das Bild zu sehen
 Selected	Ausgewählt
 Stop timer	Timer stoppen
 System Sounds	Systemtöne
+Table	Tabelle
+Table shown as rows	Tabelle zeilenweise angezeigt
 That audio session changed. Select the app again.	Diese Audiositzung hat sich geändert. Wähle die App erneut aus.
 The app volume mixer is unavailable.	Der App-Lautstärkemixer ist nicht verfügbar.
+This note is too long to preview. Select Edit to read all of it.	Diese Notiz ist zu lang für die Vorschau. Wähle Bearbeiten, um sie ganz zu lesen.
 Toggle {}	{} umschalten
 Undo	Rückgängig
 Uninstall	Deinstallieren
@@ -370,6 +396,7 @@ Unmute {}	Stummschaltung für {} aufheben
 Unpin clipboard item	Anheftung des Zwischenablageelements lösen
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows kann einen leeren Hintergrund nicht auf nur einem dieser Monitore wiederherstellen. Es wurden keine Hintergrundbilder geändert.
 Windows could not change this app's audio.	Windows konnte den Ton dieser App nicht ändern.
+Your notes	Deine Notizen
 {} removed	{} entfernt
 Reminder deleted	Erinnerung gelöscht
 Nothing copied yet	Noch nichts kopiert

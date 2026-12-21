@@ -43,10 +43,12 @@ impl ReturnTo {
         (tid != 0 && pid != 0).then_some(Self { hwnd, tid, pid })
     }
 
+    pub(super) fn matches(self, hwnd: HWND) -> bool {
+        self.hwnd == hwnd && Self::capture(hwnd).is_some_and(|now| (now.tid, now.pid) == (self.tid, self.pid))
+    }
+
     fn give_focus(self) {
-        if Self::capture(self.hwnd).is_some_and(|now| (now.tid, now.pid) == (self.tid, self.pid))
-            && unsafe { IsWindowVisible(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool() }
-        {
+        if self.matches(self.hwnd) && unsafe { IsWindowVisible(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool() } {
             let _ = unsafe { SetForegroundWindow(self.hwnd) };
         }
     }
@@ -291,5 +293,6 @@ mod tests {
         assert_eq!(target(BarHit::Task(0), None), None);
         assert_eq!(target(BarHit::Tray(0), Some("app-A")), None);
         assert_eq!(target(BarHit::Clock, None), Some(Target::Control(BarHit::Clock)));
+        assert_eq!(target(BarHit::Notes, None), Some(Target::Control(BarHit::Notes)));
     }
 }

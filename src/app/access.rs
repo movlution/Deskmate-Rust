@@ -19,6 +19,15 @@ fn named(action: &Action, active: PanelId, index: Option<usize>, level: Option<f
         Action::Update => plain("Update"),
         Action::Note(NoteAction::New) => plain("New note"),
         Action::Note(NoteAction::FocusEdit) => field("Write something down…"),
+        Action::Note(NoteAction::OpenFull) => plain(k!("Open full Notes window")),
+        Action::Note(NoteAction::ShowPreview) => plain(k!("Preview")),
+        Action::Note(NoteAction::ShowEditor) => plain(k!("Edit")),
+        Action::Note(NoteAction::Format(kind)) => Some((crate::notes::panel::format_label(*kind).to_owned(), Role::Button)),
+        Action::Note(NoteAction::SlashSelect { command, .. }) => plain(command.label_key()),
+        Action::Note(NoteAction::OpenWebLink { .. } | NoteAction::MarkdownLink { .. }) => plain(k!("Open link")),
+        Action::Note(NoteAction::ToggleChecklist { checked, .. } | NoteAction::MarkdownTask { checked, .. }) => {
+            numbered(if *checked { k!("Mark task incomplete") } else { k!("Mark task complete") })
+        }
         Action::Note(NoteAction::Open(i)) => Some((with_index(&trf("Open {}", &[&tr("Notes")]), Some(i + 1)), Role::Button)),
         Action::Note(NoteAction::Delete) => plain(k!("Delete note")),
         Action::Note(NoteAction::RetrySave) | Action::Clip(ClipAction::RetrySave) => plain("Retry"),
@@ -143,12 +152,17 @@ impl App {
             .collect();
         let output_picker = tabs == PanelId::Controls && output_picker_showing(&self.hits);
         let mut reminders = 0;
+        let mut note_tasks = 0;
         let controls = self
             .hits
             .iter()
             .filter_map(|h| {
                 let index = match h.action {
                     Action::Clip(ClipAction::Copy(id) | ClipAction::Pin(id, _) | ClipAction::Delete(id)) => ids.iter().position(|i| *i == id).map(|i| i + 1),
+                    Action::Note(NoteAction::ToggleChecklist { .. } | NoteAction::MarkdownTask { .. }) => {
+                        note_tasks += 1;
+                        Some(note_tasks)
+                    }
                     Action::Cal(CalAction::Remove(..)) => {
                         reminders += 1;
                         Some(reminders)

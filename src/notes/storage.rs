@@ -9,11 +9,14 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::{Note, tidy};
+use super::attachments::{AttachmentError, AttachmentId, ImageStore};
+use super::media_input::{ImagePayload, PasteError};
 use crate::events::{AppEvent, EventSender};
 use crate::kept::{GuardedSaveError, Snapshot};
 use crate::log;
 
 const SAVE_DELAY: Duration = Duration::from_secs(1);
+const IMAGE_ACQUIRE_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SaveProblem {
@@ -26,9 +29,19 @@ pub(super) enum Reply {
     Recovery(Vec<Note>),
     Saved { ticket: u64, revision: u64, result: Result<(), SaveProblem> },
     RecoverySaved { revision: u64, saved: bool },
+    ImageCommitted { ticket: u64, result: Result<AttachmentId, AttachmentError> },
+}
+
+type ImageResult = Result<ImagePayload, AttachmentError>;
+
+enum ImageJob {
+    Reading { ticket: u64, until: Instant },
+    Ready { ticket: u64, image: ImageResult },
+    Writing(u64),
 }
 
 enum Work {
+    Image { ticket: u64, image: ImageResult },
     Read,
     Save { ticket: u64, revision: u64, notes: Vec<Note>, retry: bool, due: Instant },
 }
@@ -37,6 +50,7 @@ enum Work {
 struct Pending {
     work: Option<Work>,
     closing: bool,
+    image: Option<ImageJob>,
 }
 
 impl Pending {
@@ -54,7 +68,7 @@ impl Pending {
 
     fn until_ready(&self) -> Option<Duration> {
         match &self.work {
-            Some(Work::Read) => Some(Duration::ZERO),
+            Some(Work::Read | Work::Image { .. }) => Some(Duration::ZERO),
             Some(Work::Save { due, .. }) if !self.closing => Some(due.saturating_duration_since(Instant::now())),
             Some(Work::Save { .. }) => Some(Duration::ZERO),
             None => None,
@@ -95,6 +109,36 @@ impl Storage {
         wake.notify_one();
     }
 
+    /// Capture from the exact paste that was observed, without ever joining a
+    /// delayed Clipboard owner. Only a single image can be queued or in flight.
+    pub fn store_image(&self, ticket: u64, sequence: u32) -> bool {
+        let (pending, wake) = &*self.pending;
+        {
+            let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
+            if sequence == 0 || p.closing || p.image.is_some() {
+                return false;
+            }
+            p.image = Some(ImageJob::Reading { ticket, until: Instant::now() + IMAGE_ACQUIRE_LIMIT });
+            wake.notify_one();
+        }
+        let inbox = Arc::clone(&self.pending);
+        let ready = move |result: Result<ImagePayload, PasteError>| acquired(&inbox, ticket, result.map_err(input_error));
+        if let Err(error) = super::media_input::start_read(sequence, ready) {
+            acquired(&self.pending, ticket, Err(input_error(error)));
+        }
+        true
+    }
+
+    /// Forget a capture which lost its intended caret; never delete images.
+    pub fn cancel_image(&self, ticket: u64) {
+        let (pending, wake) = &*self.pending;
+        let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(p.image, Some(ImageJob::Reading { ticket: active, .. } | ImageJob::Ready { ticket: active, .. }) if active == ticket) {
+            p.image = None;
+            wake.notify_one();
+        }
+    }
+
     pub fn take(&self) -> Option<Reply> {
         self.replies.try_recv().ok()
     }
@@ -112,7 +156,13 @@ impl Storage {
 impl Drop for Storage {
     fn drop(&mut self) {
         let (pending, wake) = &*self.pending;
-        pending.lock().unwrap_or_else(|e| e.into_inner()).closing = true;
+        {
+            let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
+            p.closing = true;
+            // Cancel unread/unpublished work on quit. A native capture that
+            // ends later has no right to resurrect this storage session.
+            p.image = None;
+        }
         wake.notify_one();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -120,16 +170,58 @@ impl Drop for Storage {
     }
 }
 
+fn input_error(error: PasteError) -> AttachmentError {
+    match error {
+        PasteError::Changed => AttachmentError::ClipboardChanged,
+        PasteError::Unavailable => AttachmentError::Unavailable,
+        PasteError::InvalidImage => AttachmentError::InvalidImage,
+    }
+}
+
+fn acquired(inbox: &(Mutex<Pending>, Condvar), ticket: u64, image: ImageResult) {
+    let (pending, wake) = inbox;
+    let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
+    if !p.closing
+        && let Some(ImageJob::Reading { ticket: active, until }) = p.image
+        && active == ticket
+    {
+        let image = if Instant::now() < until { image } else { Err(AttachmentError::Unavailable) };
+        p.image = Some(ImageJob::Ready { ticket, image });
+        wake.notify_one();
+    }
+}
+
 fn next(inbox: &(Mutex<Pending>, Condvar)) -> Option<Work> {
     let (pending, wake) = inbox;
-    let mut pending = pending.lock().unwrap_or_else(|e| e.into_inner());
+    let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
     loop {
-        match pending.until_ready() {
-            Some(delay) if delay.is_zero() => return pending.work.take(),
-            Some(delay) => pending = wake.wait_timeout(pending, delay).unwrap_or_else(|e| e.into_inner()).0,
-            None if pending.closing => return None,
-            None => pending = wake.wait(pending).unwrap_or_else(|e| e.into_inner()),
+        let note_due = p.until_ready();
+        if note_due == Some(Duration::ZERO) {
+            return p.work.take();
         }
+        if p.closing && note_due.is_none() {
+            return None;
+        }
+        if matches!(p.image, Some(ImageJob::Ready { .. }))
+            && let Some(ImageJob::Ready { ticket, image }) = p.image.take()
+        {
+            p.image = Some(ImageJob::Writing(ticket));
+            return Some(Work::Image { ticket, image });
+        }
+        let image_due = match &p.image {
+            Some(ImageJob::Reading { until, .. }) => Some(until.saturating_duration_since(Instant::now())),
+            _ => None,
+        };
+        if image_due == Some(Duration::ZERO)
+            && let Some(ImageJob::Reading { ticket, .. }) = p.image.take()
+        {
+            p.image = Some(ImageJob::Writing(ticket));
+            return Some(Work::Image { ticket, image: Err(AttachmentError::Unavailable) });
+        }
+        p = match note_due.into_iter().chain(image_due).min() {
+            Some(delay) => wake.wait_timeout(p, delay).unwrap_or_else(|e| e.into_inner()).0,
+            None => wake.wait(p).unwrap_or_else(|e| e.into_inner()),
+        };
     }
 }
 
@@ -214,6 +306,15 @@ fn run(file: PathBuf, fallback: Option<&Path>, inbox: &(Mutex<Pending>, Condvar)
     let mut problem = None;
     while let Some(job) = next(inbox) {
         let reply = match job {
+            Work::Image { ticket, image } => {
+                let result = image.and_then(|payload| ImageStore::for_notes_file(&file)?.commit(payload));
+                let (pending, _) = inbox;
+                let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
+                if matches!(p.image, Some(ImageJob::Writing(active)) if active == ticket) {
+                    p.image = None;
+                }
+                Reply::ImageCommitted { ticket, result }
+            }
             Work::Read => {
                 if !previous.is_empty() {
                     reply(out, notify, Reply::Recovery(previous.clone()));
@@ -322,5 +423,80 @@ mod tests {
         let (_, notes) = Snapshot::load::<Vec<Note>>(&file).unwrap();
         assert_eq!(notes[0].text.as_ref(), "latest");
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn a_stalled_image_reader_does_not_block_note_durability_or_quit() {
+        let root = crate::kept::test_file("notes-img-notebook");
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("notes.json");
+        let storage = Storage::start(file.clone(), None).unwrap();
+        storage.read();
+        assert!(matches!(storage.wait(), Reply::Loaded(Ok(_))));
+        let orphan = Arc::clone(&storage.pending);
+        orphan.0.lock().unwrap().image = Some(ImageJob::Reading { ticket: 51, until: Instant::now() + IMAGE_ACQUIRE_LIMIT });
+        storage.write(2, 2, vec![Note { text: "safe synthetic text".into(), at_ms: 3 }], true);
+        assert!(matches!(storage.wait(), Reply::Saved { revision: 2, result: Ok(()), .. }));
+        drop(storage);
+        acquired(&orphan, 51, Ok(ImagePayload { data: super::super::attachments::fixture_png(), width: 1, height: 1 }));
+        assert!(orphan.0.lock().unwrap().image.is_none());
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        let (_, notes) = Snapshot::load::<Vec<Note>>(&file).unwrap();
+        assert_eq!(notes[0].text.as_ref(), "safe synthetic text");
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn image_timeout_never_creates_a_reference_or_displaces_due_note_save() {
+        let root = crate::kept::test_file("notes-img-fail");
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("notes.json");
+        let storage = Storage::start(file.clone(), None).unwrap();
+        storage.read();
+        assert!(matches!(storage.wait(), Reply::Loaded(Ok(_))));
+        {
+            let mut p = storage.pending.0.lock().unwrap();
+            p.image = Some(ImageJob::Reading { ticket: 99, until: Instant::now() });
+            p.save(7, 9, vec![Note { text: "keep this note".into(), at_ms: 1 }], true);
+        }
+        storage.pending.1.notify_one();
+        assert!(matches!(storage.wait(), Reply::Saved { revision: 9, result: Ok(()), .. }));
+        assert!(matches!(storage.wait(), Reply::ImageCommitted { ticket: 99, result: Err(AttachmentError::Unavailable) }));
+        let (_, notes) = Snapshot::load::<Vec<Note>>(&file).unwrap();
+        assert_eq!(notes[0].text.as_ref(), "keep this note");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+        drop(storage);
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn successful_image_ack_already_resolves_and_does_not_serialize_image_bytes() {
+        let root = crate::kept::test_file("notes-img-ack");
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("notes.json");
+        let storage = Storage::start(file.clone(), None).unwrap();
+        storage.read();
+        assert!(matches!(storage.wait(), Reply::Loaded(Ok(_))));
+        storage.pending.0.lock().unwrap().image = Some(ImageJob::Reading { ticket: 21, until: Instant::now() + IMAGE_ACQUIRE_LIMIT });
+        let png = super::super::attachments::fixture_png();
+        acquired(&storage.pending, 21, Ok(ImagePayload { data: png.clone(), width: 1, height: 1 }));
+        let Reply::ImageCommitted { ticket: 21, result: Ok(id) } = storage.wait() else { panic!("expected durable attachment") };
+        assert_eq!(ImageStore::for_notes_file(&file).unwrap().load(id).unwrap().data, png);
+        assert!(!file.exists(), "only the editor may insert the opaque token");
+        let text = format!("![](deskmate-attachment:{id})");
+        storage.write(8, 10, vec![Note { text: text.as_str().into(), at_ms: 1 }], true);
+        assert!(matches!(storage.wait(), Reply::Saved { revision: 10, result: Ok(()), .. }));
+        drop(storage);
+        let (_, notes) = Snapshot::load::<Vec<Note>>(&file).unwrap();
+        assert_eq!(notes[0].text.as_ref(), text);
+        let images = root.join("notes-images-v1");
+        for entry in std::fs::read_dir(&images).unwrap() {
+            std::fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        std::fs::remove_dir(images).unwrap();
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(root).unwrap();
     }
 }

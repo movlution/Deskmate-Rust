@@ -217,6 +217,13 @@ pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &Bar
     }
     if !look.lifted {
         start_logo(p, parts.start, scene.accent, look);
+        if let Some(cell) = parts.notes {
+            notes_icon(p, cell, scene, look);
+        }
+    }
+    if let Some(cell) = parts.notes.filter(|_| scene.notes == Some(true)) {
+        let mark = pill_rect(cell, side, true, look.zoom(cell));
+        p.round_rect(mark, PILL_THICK / 2.0, scene.accent);
     }
     for (cell, t) in parts.tasks.iter().zip(&scene.tasks) {
         task(p, *cell, t, scene.accent, look);
@@ -279,8 +286,28 @@ fn desktop_mark(cell: RectF, side: Side) -> RectF {
 /// dock (see `Look::lifted`).
 pub(super) fn paint_lifted(p: &mut Painter, parts: &DockParts, scene: &BarScene, look: &Look) {
     start_logo(p, parts.start, scene.accent, look);
+    if let Some(cell) = parts.notes {
+        notes_icon(p, cell, scene, look);
+    }
     for (cell, t) in parts.tasks.iter().zip(&scene.tasks) {
         task_icon(p, *cell, t, look);
+    }
+}
+
+/// A paper note, distinct from ordinary packaged app icons.
+fn notes_icon(p: &mut Painter, cell: RectF, scene: &BarScene, look: &Look) {
+    let r = lifted(cell, look.side, 28.0, look.zoom(cell));
+    if let Some(bitmap) = &scene.notes_icon {
+        p.scaled_image(bitmap, r);
+        return;
+    }
+    let accent = scene.accent;
+    let tin = |c: Rgba, alpha: u8| Rgba(c.0, c.1, c.2, alpha);
+    p.round_rect(r, r.w * 0.23, tin(accent, 0xe8));
+    let sheet = RectF { x: r.x + r.w * 0.20, y: r.y + r.h * 0.14, w: r.w * 0.60, h: r.h * 0.71 };
+    p.round_rect(sheet, r.w * 0.09, Rgba(249, 247, 240, 255));
+    for (dy, length) in [(0.26, 0.60), (0.45, 0.60), (0.64, 0.40)] {
+        p.round_rect(RectF { x: sheet.x + sheet.w * 0.19, y: sheet.y + sheet.h * dy, w: sheet.w * length, h: sheet.h * 0.075 }, 1.0, Rgba(68, 62, 55, 210));
     }
 }
 
@@ -445,7 +472,7 @@ pub(super) fn hover_for(parts: &DockParts, cell: RectF, hit: BarHit, side: Side,
 pub(super) fn hover_rect(cell: RectF, hit: BarHit, side: Side, lens: &Lens) -> RectF {
     let vertical = side.is_vertical();
     let zoom = 1.0 + lens.growth * lens.eased();
-    let app = matches!(hit, BarHit::Start | BarHit::Task(_));
+    let app = matches!(hit, BarHit::Start | BarHit::Notes | BarHit::Task(_));
     match hit {
         BarHit::Battery | BarHit::Desktop if !vertical => wide_highlight(cell, side, HIGHLIGHT),
         BarHit::Clock if !vertical => wide_highlight(cell, side, HIGHLIGHT.max(2.0 * LINE_H + 2.0).min(cell.h - 2.0 * WIDE_INSET)),

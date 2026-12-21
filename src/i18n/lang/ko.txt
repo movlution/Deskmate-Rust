@@ -46,9 +46,11 @@ Bluetooth	Bluetooth
 Bluetooth and devices	Bluetooth 및 장치
 Bluetooth devices	Bluetooth 장치
 Bluetooth is off	Bluetooth가 꺼져 있음
+Bold	굵게
 Bottom	아래쪽
 Brightness	밝기
 Brightness can't be changed on this screen	이 화면에서는 밝기를 변경할 수 없습니다
+Bulleted list	글머리 기호 목록
 Busy	바쁨
 CPU	CPU
 Calendar	캘린더
@@ -63,6 +65,7 @@ Change temperature unit	온도 단위 변경
 Changing…	변경 중…
 Check for updates	업데이트 확인
 Checking the link…	링크 확인 중…
+Checklist	체크리스트
 Choose files	파일 선택
 City	도시
 Clear	지우기
@@ -109,6 +112,8 @@ Copy the link, then press Paste link.	링크를 복사한 다음 링크 붙여�
 Copy “Secret address in iCal format”, then press Paste link.	“iCal 형식의 비공개 주소”를 복사한 다음 링크 붙여넣기를 누르세요.
 Couldn't be opened	열 수 없음
 Couldn't keep a copy of your own wallpaper, so nothing was changed	현재 배경 화면의 사본을 보관할 수 없어 아무것도 변경하지 않았습니다
+Couldn't open the Notes window.	노트 창을 열지 못했습니다.
+Couldn't paste image	이미지를 붙여넣을 수 없습니다
 Couldn't save the picture	사진을 저장할 수 없습니다
 Couldn't save the picture: {}	사진을 저장할 수 없습니다: {}
 Counts an app's new notifications on its icon	앱 아이콘에 새 알림 수를 표시합니다
@@ -139,11 +144,14 @@ Drop files here	여기에 파일 놓기
 Drop pictures, videos or documents here	사진, 동영상, 문서를 여기에 놓으세요
 Duplicate	복제
 Dynamic Island and dock	다이내믹 아일랜드와 독
+Edit	편집
 Empty pill	빈 캡슐
 End	끝내기
 End task	작업 끝내기
 Energy saver	에너지 절약
+Enter	Enter
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter: 열기  ·  Ctrl+Enter: 폴더 표시  ·  Esc: 닫기
+Esc	Esc
 Events from the calendars you use	사용하는 캘린더의 일정
 Every screen	모든 화면
 Extend	확장
@@ -164,6 +172,7 @@ Fonts	글꼴
 For the weather in the Widgets tab	위젯 탭의 날씨에 사용
 Force end	강제 종료
 Forest	숲
+Formatting commands	서식 명령
 Found 1 event in {} ✓	{}에서 일정 1개를 찾음 ✓
 Found {} events in {} ✓	{1}에서 일정 {0}개를 찾음 ✓
 From the Start button and the Windows key unless another app takes it; off opens Windows' own	시작 버튼이나 다른 앱에서 사용하지 않는 경우 Windows 키로 엽니다. 끄면 Windows 시작 메뉴가 열립니다.
@@ -184,6 +193,10 @@ Graphite	그래파이트
 Hang from the edge like the notch, float above it, or fill the whole edge	노치처럼 가장자리에 붙이거나, 위에 띄우거나, 가장자리 전체를 채웁니다
 Hanging	매달기
 Hanging joins the top edge like a laptop notch	매달기는 노트북 노치처럼 위쪽 가장자리에 붙습니다
+Heading	제목
+Heading 1	제목 1
+Heading 2	제목 2
+Heading 3	제목 3
 Heavy rain	폭우
 Hidden (password). Click to copy it again.	숨김(암호). 클릭하면 다시 복사합니다.
 Hidden on screen and encrypted for your Windows account	화면에서 숨기고 Windows 계정용으로 암호화합니다
@@ -200,6 +213,7 @@ How thick the dock is	독 두께
 How thick the line is over maximised windows	최대화된 창 위에 표시되는 선의 두께
 Icon zoom	아이콘 확대
 Icons grow under the pointer	포인터 아래의 아이콘이 커집니다
+Image unavailable	이미지를 표시할 수 없습니다
 Images	이미지
 Import	가져오기
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	파일 탐색기와 바탕 화면에서 사용, 화살표 키로 이동, Space 또는 Esc로 닫기
@@ -241,6 +255,7 @@ Line on Show desktop	바탕 화면 보기의 선
 Links	링크
 Live captions	실시간 자막
 Loading controls…	컨트롤 불러오는 중…
+Loading image	이미지를 불러오는 중
 Loading recent items...	최근 항목을 불러오는 중…
 Location	위치
 Lock screen	잠금 화면
@@ -255,6 +270,8 @@ Magnifier	돋보기
 Main screen	기본 화면
 Make it…	변환 형식…
 Make them… (one PDF for all)	변환 형식… (모두 PDF 하나로)
+Mark task complete	할 일을 완료로 표시
+Mark task incomplete	할 일을 미완료로 표시
 Master volume	마스터 볼륨
 Measuring…	측정 중…
 Memory	메모리
@@ -339,14 +356,19 @@ Nothing came out of that file	이 파일에서 나온 결과가 없습니다
 Copied	복사됨
 Couldn't copy	복사할 수 없음
 Deleted	삭제됨
+Numbered list	번호 매기기 목록
+Open full Notes window	노트를 별도 창에서 열기
+Open link	링크 열기
 Page {}	{}페이지
 Partly muted	일부 음소거
 Paste shortcut sent	붙여넣기 단축키를 보냈습니다
+Pasting image...	이미지를 붙여넣는 중...
 Pause or resume recording	녹화 일시 중지 또는 재개
 Pause or resume timer	타이머 일시 중지 또는 재개
 Pin clipboard item	클립보드 항목 고정
 Play or pause	재생 또는 일시 중지
 Playback position	재생 위치
+Preview	미리 보기
 Previous month	이전 달
 Previous page	이전 페이지
 Previous track	이전 트랙
@@ -355,11 +377,15 @@ Recovered notes are available. Make space to import them.	복구된 메모가 �
 Remove clipboard item	클립보드 항목 제거
 Remove reminder	알림 제거
 Retrying Clipboard history…	클립보드 기록 저장을 다시 시도하는 중…
+Scroll to view image	스크롤하여 이미지 보기
 Selected	선택됨
 Stop timer	타이머 정지
 System Sounds	시스템 소리
+Table	표
+Table shown as rows	표를 행별로 표시
 That audio session changed. Select the app again.	오디오 세션이 변경되었습니다. 앱을 다시 선택하세요.
 The app volume mixer is unavailable.	앱 볼륨 믹서를 사용할 수 없습니다.
+This note is too long to preview. Select Edit to read all of it.	이 노트는 너무 길어 미리 볼 수 없어요. 전체 내용을 보려면 편집을 선택하세요.
 Toggle {}	{} 켜기 또는 끄기
 Undo	실행 취소
 Uninstall	제거
@@ -370,6 +396,7 @@ Unmute {}	{} 음소거 해제
 Unpin clipboard item	클립보드 항목 고정 해제
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows에서는 이 모니터 중 한 대만 빈 배경으로 복원할 수 없습니다. 바탕 화면 배경은 변경되지 않았습니다.
 Windows could not change this app's audio.	Windows가 이 앱의 오디오를 변경하지 못했습니다.
+Your notes	내 노트
 {} removed	{}개 제거됨
 Reminder deleted	알림이 삭제됨
 Nothing copied yet	아직 복사한 항목이 없습니다

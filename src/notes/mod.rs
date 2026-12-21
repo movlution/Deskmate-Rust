@@ -1,6 +1,11 @@
 //! The Notes tab: short notes, kept in `data\notes.json` by themselves.
 
+pub(crate) mod attachments;
+pub mod format;
+mod media_input;
+pub(crate) mod markdown;
 pub mod panel;
+pub mod slash;
 mod storage;
 
 use serde::{Deserialize, Serialize};

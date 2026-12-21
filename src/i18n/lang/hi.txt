@@ -46,9 +46,11 @@ Bluetooth	Bluetooth
 Bluetooth and devices	Bluetooth और डिवाइस
 Bluetooth devices	Bluetooth डिवाइस
 Bluetooth is off	Bluetooth बंद है
+Bold	बोल्ड
 Bottom	नीचे
 Brightness	चमक
 Brightness can't be changed on this screen	इस स्क्रीन पर चमक नहीं बदली जा सकती
+Bulleted list	बुलेट सूची
 Busy	व्यस्त
 CPU	CPU
 Calendar	कैलेंडर
@@ -63,6 +65,7 @@ Change temperature unit	तापमान की इकाई बदलें
 Changing…	बदला जा रहा है…
 Check for updates	अपडेट की जाँच करें
 Checking the link…	लिंक जाँचा जा रहा है…
+Checklist	जाँच सूची
 Choose files	फ़ाइलें चुनें
 City	शहर
 Clear	साफ़ करें
@@ -109,6 +112,8 @@ Copy the link, then press Paste link.	लिंक कॉपी करें, �
 Copy “Secret address in iCal format”, then press Paste link.	“Secret address in iCal format” कॉपी करें, फिर लिंक पेस्ट करें दबाएँ।
 Couldn't be opened	खोला नहीं जा सका
 Couldn't keep a copy of your own wallpaper, so nothing was changed	आपके अपने वॉलपेपर की कॉपी नहीं रखी जा सकी, इसलिए कुछ नहीं बदला गया
+Couldn't open the Notes window.	नोट्स विंडो नहीं खुल सकी।
+Couldn't paste image	चित्र चिपकाया नहीं जा सका
 Couldn't save the picture	चित्र सहेजा नहीं जा सका
 Couldn't save the picture: {}	चित्र सहेजा नहीं जा सका: {}
 Counts an app's new notifications on its icon	ऐप के आइकन पर उसकी नई सूचनाओं की गिनती दिखाता है
@@ -139,11 +144,14 @@ Drop files here	फ़ाइलें यहाँ छोड़ें
 Drop pictures, videos or documents here	चित्र, वीडियो या दस्तावेज़ यहाँ छोड़ें
 Duplicate	डुप्लिकेट
 Dynamic Island and dock	डायनामिक आइलैंड और डॉक
+Edit	संपादित करें
 Empty pill	खाली कैप्सूल
 End	समाप्त करें
 End task	कार्य समाप्त करें
 Energy saver	ऊर्जा बचतकर्ता
+Enter	एंटर
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter: खोलें  ·  Ctrl+Enter: फ़ोल्डर दिखाएँ  ·  Esc: बंद करें
+Esc	Esc
 Events from the calendars you use	आपके कैलेंडर के इवेंट
 Every screen	हर स्क्रीन
 Extend	विस्तारित करें
@@ -164,6 +172,7 @@ Fonts	फ़ॉन्ट
 For the weather in the Widgets tab	विजेट टैब में मौसम के लिए
 Force end	ज़बरदस्ती बंद करें
 Forest	वन
+Formatting commands	फ़ॉर्मैट कमांड
 Found 1 event in {} ✓	{} में 1 इवेंट मिला ✓
 Found {} events in {} ✓	{1} में {0} इवेंट मिले ✓
 From the Start button and the Windows key unless another app takes it; off opens Windows' own	स्टार्ट बटन या Windows कुंजी से खोलें, जब कोई दूसरा ऐप उस कुंजी का उपयोग न कर रहा हो। बंद करने पर Windows का स्टार्ट मेनू खुलता है।
@@ -184,6 +193,10 @@ Graphite	ग्रेफ़ाइट
 Hang from the edge like the notch, float above it, or fill the whole edge	नॉच की तरह किनारे से लटकाएँ, उसके ऊपर तैराएँ या पूरे किनारे पर फैलाएँ
 Hanging	लटका हुआ
 Hanging joins the top edge like a laptop notch	लटका हुआ आकार लैपटॉप नॉच की तरह ऊपरी किनारे से जुड़ता है
+Heading	शीर्षक
+Heading 1	शीर्षक 1
+Heading 2	शीर्षक 2
+Heading 3	शीर्षक 3
 Heavy rain	भारी बारिश
 Hidden (password). Click to copy it again.	छिपा है (पासवर्ड)। फिर से कॉपी करने के लिए क्लिक करें।
 Hidden on screen and encrypted for your Windows account	स्क्रीन पर छिपा और आपके Windows खाते के लिए एन्क्रिप्ट किया हुआ
@@ -200,6 +213,7 @@ How thick the dock is	डॉक कितना मोटा हो
 How thick the line is over maximised windows	अधिकतम विंडो पर लाइन कितनी मोटी हो
 Icon zoom	आइकन ज़ूम
 Icons grow under the pointer	पॉइंटर के नीचे आइकन बड़े होते हैं
+Image unavailable	चित्र उपलब्ध नहीं है
 Images	चित्र
 Import	इंपोर्ट करें
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	Explorer और डेस्कटॉप में; तीर कुंजियों से आगे बढ़ें, Space या Esc से बंद करें
@@ -241,6 +255,7 @@ Line on Show desktop	डेस्कटॉप दिखाएँ पर ला�
 Links	लिंक
 Live captions	लाइव कैप्शन
 Loading controls…	नियंत्रण लोड हो रहे हैं…
+Loading image	चित्र लोड हो रहा है
 Loading recent items...	हाल के आइटम लोड हो रहे हैं…
 Location	स्थान
 Lock screen	लॉक स्क्रीन
@@ -255,6 +270,8 @@ Magnifier	आवर्धक
 Main screen	मुख्य स्क्रीन
 Make it…	इसे बनाएँ…
 Make them… (one PDF for all)	इन्हें बनाएँ… (सभी का एक PDF)
+Mark task complete	काम को पूरा चिह्नित करें
+Mark task incomplete	काम को अधूरा चिह्नित करें
 Master volume	मुख्य वॉल्यूम
 Measuring…	मापा जा रहा है…
 Memory	मेमोरी
@@ -339,14 +356,19 @@ Nothing came out of that file	उस फ़ाइल से कुछ नही�
 Copied	कॉपी हुआ
 Couldn't copy	कॉपी नहीं हो सका
 Deleted	हटाया गया
+Numbered list	क्रमांकित सूची
+Open full Notes window	नोट्स की पूरी विंडो खोलें
+Open link	लिंक खोलें
 Page {}	पेज {}
 Partly muted	आंशिक रूप से म्यूट
 Paste shortcut sent	पेस्ट का शॉर्टकट भेज दिया गया
+Pasting image...	चित्र चिपकाया जा रहा है...
 Pause or resume recording	रिकॉर्डिंग पॉज़ करें या जारी रखें
 Pause or resume timer	टाइमर पॉज़ करें या जारी रखें
 Pin clipboard item	क्लिपबोर्ड आइटम पिन करें
 Play or pause	चलाएँ या पॉज़ करें
 Playback position	प्लेबैक की स्थिति
+Preview	पूर्वावलोकन
 Previous month	पिछला महीना
 Previous page	पिछला पेज
 Previous track	पिछला ट्रैक
@@ -355,11 +377,15 @@ Recovered notes are available. Make space to import them.	रिकवर कि
 Remove clipboard item	क्लिपबोर्ड आइटम हटाएँ
 Remove reminder	रिमाइंडर हटाएँ
 Retrying Clipboard history…	क्लिपबोर्ड इतिहास फिर से सहेजने की कोशिश जारी है…
+Scroll to view image	चित्र देखने के लिए स्क्रॉल करें
 Selected	चयनित
 Stop timer	टाइमर बंद करें
 System Sounds	सिस्टम की ध्वनियाँ
+Table	तालिका
+Table shown as rows	तालिका पंक्तियों में दिखाई गई
 That audio session changed. Select the app again.	वह ऑडियो सत्र बदल गया है। ऐप को फिर से चुनें।
 The app volume mixer is unavailable.	ऐप का वॉल्यूम मिक्सर उपलब्ध नहीं है।
+This note is too long to preview. Select Edit to read all of it.	यह नोट पूर्वावलोकन के लिए बहुत लंबा है। पूरा पढ़ने के लिए संपादित करें चुनें।
 Toggle {}	{} चालू या बंद करें
 Undo	पूर्ववत करें
 Uninstall	अनइंस्टॉल करें
@@ -370,6 +396,7 @@ Unmute {}	{} का म्यूट हटाएँ
 Unpin clipboard item	क्लिपबोर्ड आइटम अनपिन करें
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows इनमें से सिर्फ़ एक मॉनिटर पर खाली बैकग्राउंड बहाल नहीं कर सकता। कोई वॉलपेपर नहीं बदला गया।
 Windows could not change this app's audio.	Windows इस ऐप का ऑडियो नहीं बदल सका।
+Your notes	आपके नोट्स
 {} removed	{} हटाए गए
 Reminder deleted	रिमाइंडर हटाया गया
 Nothing copied yet	अभी तक कुछ कॉपी नहीं किया गया

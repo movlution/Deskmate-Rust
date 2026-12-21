@@ -269,12 +269,19 @@ impl App {
             new_order.insert(index.min(new_order.len()), PanelId::Notes);
         }
         if new_order != old_order {
+            if !new_order.contains(&PanelId::Notes) {
+                self.close_notes_window();
+            } else if new_order == [PanelId::Notes] && self.notes_window_open() && self.size == SizeClass::Expanded {
+                // Do not attach the full model to the fallback compact tab
+                // just because every other tab was disabled by the config.
+                self.collapse();
+            }
             let active_id = old_order.get(self.active).copied();
+            let (active, same) = compact_panel_after_reload(&new_order, active_id, self.notes_window_open());
             let old = std::mem::take(&mut self.panels);
             self.panels = arrange_panels(&new_order, old, &self.tx);
-            let same = active_id.and_then(|id| self.panels.iter().position(|p| p.id() == id));
-            self.active = same.unwrap_or(0);
-            if self.size == SizeClass::Expanded && same.is_none() {
+            self.active = active;
+            if self.size == SizeClass::Expanded && !same {
                 self.with_active(|p, ctx| p.on_open(ctx));
             }
         }
@@ -285,5 +292,33 @@ impl App {
         self.refresh_monitor();
         self.update_sources();
         self.redraw();
+        self.redraw_notes_window(true);
+    }
+}
+
+/// An active detached Notes model must never be drawn by the compact Notch as
+/// a fallback when the current compact panel disappears in a config reload.
+fn compact_panel_after_reload(order: &[PanelId], previous: Option<PanelId>, notes_detached: bool) -> (usize, bool) {
+    let eligible = |id| !notes_detached || id != PanelId::Notes;
+    if let Some(stays) = previous.filter(|id| eligible(*id)).and_then(|id| order.iter().position(|p| *p == id)) {
+        (stays, true)
+    } else {
+        // apply_config already closed the compact surface if only the
+        // detached Notes panel is left, so zero is then just a dormant index.
+        (order.iter().position(|id| eligible(*id)).unwrap_or(0), false)
+    }
+}
+
+#[cfg(test)]
+mod reload_tests {
+    use super::*;
+    #[test]
+    fn replacing_the_active_compact_tab_never_reattaches_open_full_notes() {
+        let order = [PanelId::Notes, PanelId::Calendar, PanelId::Music];
+        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Tools), true), (1, false));
+        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Notes), true), (1, false));
+        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Music), true), (2, true));
+        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Tools), false), (0, false));
+        assert_eq!(compact_panel_after_reload(&[PanelId::Notes], Some(PanelId::Tools), true), (0, false));
     }
 }

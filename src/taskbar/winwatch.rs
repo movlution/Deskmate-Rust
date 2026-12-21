@@ -122,7 +122,7 @@ pub fn describe(hwnd: HWND) -> Option<TaskWindow> {
 
 /// The window as a task, or `None` when it shouldn't have a button.
 pub fn task(hwnd: HWND) -> Option<TaskWindow> {
-    counts_as_task(&facts(hwnd)).then(|| describe(hwnd)).flatten()
+    (!crate::window::notes::owns(hwnd) && counts_as_task(&facts(hwnd))).then(|| describe(hwnd)).flatten()
 }
 
 /// Every window that has a button right now, in Z order.
@@ -145,7 +145,7 @@ pub fn task_handles() -> Vec<isize> {
     unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
         // SAFETY: lp is the &mut Vec passed below, alive for the call.
         let out = unsafe { &mut *(lp.0 as *mut Vec<isize>) };
-        if counts_as_task(&facts(hwnd)) {
+        if !crate::window::notes::owns(hwnd) && counts_as_task(&facts(hwnd)) {
             out.push(hwnd.0 as isize);
         }
         BOOL(1)

@@ -15,10 +15,18 @@ pub struct Text {
     /// Where the next character goes, and where the selection began (bytes).
     caret: usize,
     anchor: usize,
-    /// The text and the caret before each step.
-    before: Vec<(String, usize)>,
+    /// Text and selection before/after each undoable step.
+    before: Vec<State>,
+    after: Vec<State>,
     /// The last step was typing a word's letter: the next one joins it.
     in_word: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct State {
+    text: String,
+    caret: usize,
+    anchor: usize,
 }
 
 impl Text {
@@ -32,6 +40,10 @@ impl Text {
 
     pub fn caret(&self) -> usize {
         self.caret
+    }
+
+    pub(crate) fn positions(&self) -> (usize, usize) {
+        (self.caret, self.anchor)
     }
 
     pub fn selection(&self) -> Range<usize> {
@@ -59,8 +71,7 @@ impl Text {
 
     pub fn type_char(&mut self, c: char) {
         let joins = self.in_word && self.selection().is_empty() && !c.is_whitespace();
-        self.replace(self.selection(), c.encode_utf8(&mut [0; 4]), joins);
-        self.in_word = !c.is_whitespace();
+        self.in_word = self.replace(self.selection(), c.encode_utf8(&mut [0; 4]), joins) && !c.is_whitespace();
     }
 
     /// Pasted text: line ends as ours, and nothing that can't be seen.
@@ -103,9 +114,60 @@ impl Text {
 
     /// False when there is nothing left to undo.
     pub fn undo(&mut self) -> bool {
-        let Some((text, caret)) = self.before.pop() else { return false };
-        self.text = text;
-        self.go_to(caret, false);
+        let Some(state) = self.before.pop() else { return false };
+        self.after.push(self.snapshot());
+        self.restore(state);
+        true
+    }
+
+    /// False when there is nothing left to redo. A new edit clears redo.
+    pub fn redo(&mut self) -> bool {
+        let Some(state) = self.after.pop() else { return false };
+        self.before.push(self.snapshot());
+        self.restore(state);
+        true
+    }
+
+    fn snapshot(&self) -> State {
+        State { text: self.text.clone(), caret: self.caret, anchor: self.anchor }
+    }
+
+    fn restore(&mut self, state: State) {
+        self.text = state.text;
+        self.caret = state.caret;
+        self.anchor = state.anchor;
+        self.in_word = false;
+    }
+
+    fn begin_edit(&mut self, joins: bool) {
+        if !joins {
+            self.before.push(self.snapshot());
+            if self.before.len() > MAX_UNDO {
+                self.before.remove(0);
+            }
+        }
+        self.after.clear();
+    }
+
+    /// One undo step, with the resulting selection. A format edit is never
+    /// truncated: that could leave half a marker; allow existing long notes
+    /// to shrink or change without requiring a destructive truncation.
+    pub(crate) fn edit_transaction(&mut self, gone: Range<usize>, with: &str, caret: usize, anchor: usize) -> bool {
+        let Some(previous) = self.text.get(gone.clone()) else { return false };
+        if previous == with {
+            return false;
+        }
+        let old_count = self.text.chars().count();
+        let new_count = old_count - previous.chars().count() + with.chars().count();
+        let new_len = self.text.len() - previous.len() + with.len();
+        if new_count > MAX_TEXT.max(old_count) || caret > new_len || anchor > new_len {
+            return false;
+        }
+        self.begin_edit(false);
+        self.text.replace_range(gone, with);
+        self.caret = whole(&self.text, caret);
+        self.anchor = whole(&self.text, anchor);
+        self.in_word = false;
         true
     }
 
@@ -118,18 +180,17 @@ impl Text {
     }
 
     /// `joins`: part of the step before. Text past the limit is left out.
-    fn replace(&mut self, gone: Range<usize>, with: &str, joins: bool) {
+    fn replace(&mut self, gone: Range<usize>, with: &str, joins: bool) -> bool {
         let room = MAX_TEXT.saturating_sub(self.text.chars().count() - self.text[gone.clone()].chars().count());
         let with: String = with.chars().take(room).collect();
-        if !joins {
-            self.before.push((self.text.clone(), self.caret));
-            if self.before.len() > MAX_UNDO {
-                self.before.remove(0);
-            }
+        if with == self.text[gone.clone()] {
+            return false;
         }
+        self.begin_edit(joins);
         self.text.replace_range(gone.clone(), &with);
         let at = cluster_edge(&self.text, gone.start + with.len(), Edge::Ceil);
         self.go_to(at, false);
+        true
     }
 }
 
@@ -294,6 +355,33 @@ mod tests {
         }
         let flags = "\u{1f1ee}\u{1f1e9}\u{1f1fa}";
         assert_eq!(to_utf16(flags, previous_grapheme(flags, flags.len())), 4);
+    }
+
+    #[test]
+    fn notes_format_history_restores_direction_and_undo_redo_with_unicode() {
+        let mut t = Text::new("a👩🏽‍💻b");
+        let end = "a👩🏽‍💻".len();
+        t.go_to(end, false);
+        t.go_to(1, true);
+        assert!(t.edit_transaction(1..end, "**👩🏽‍💻**", 3, end + 2));
+        assert_eq!((t.as_str(), t.caret(), t.selected()), ("a**👩🏽‍💻**b", 3, "👩🏽‍💻"));
+        assert!(t.undo());
+        assert_eq!((t.as_str(), t.caret(), t.selected()), ("a👩🏽‍💻b", 1, "👩🏽‍💻"));
+        assert!(t.redo());
+        assert_eq!((t.as_str(), t.caret(), t.selected()), ("a**👩🏽‍💻**b", 3, "👩🏽‍💻"));
+        assert!(t.undo());
+        t.insert("x");
+        assert!(!t.redo());
+        assert_eq!(t.as_str(), "axb");
+    }
+
+    #[test]
+    fn notes_format_at_limit_is_not_partially_applied() {
+        let full = "a".repeat(MAX_TEXT - 1);
+        let mut t = Text::new(&full);
+        assert!(!t.edit_transaction(0..0, "- ", 2, 2));
+        assert_eq!(t.as_str(), full);
+        assert!(!t.undo());
     }
 
     #[test]

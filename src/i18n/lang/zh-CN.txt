@@ -46,9 +46,11 @@ Bluetooth	蓝牙
 Bluetooth and devices	蓝牙和其他设备
 Bluetooth devices	蓝牙设备
 Bluetooth is off	蓝牙已关闭
+Bold	加粗
 Bottom	底部
 Brightness	亮度
 Brightness can't be changed on this screen	无法更改此屏幕的亮度
+Bulleted list	项目符号列表
 Busy	忙碌
 CPU	CPU
 Calendar	日历
@@ -63,6 +65,7 @@ Change temperature unit	切换温度单位
 Changing…	正在更改…
 Check for updates	检查更新
 Checking the link…	正在检查链接…
+Checklist	待办清单
 Choose files	选择文件
 City	城市
 Clear	清除
@@ -109,6 +112,8 @@ Copy the link, then press Paste link.	复制链接，然后按“粘贴链接”
 Copy “Secret address in iCal format”, then press Paste link.	复制“iCal 格式的私密地址”，然后按“粘贴链接”。
 Couldn't be opened	无法打开
 Couldn't keep a copy of your own wallpaper, so nothing was changed	无法保留你自己的壁纸副本，因此未做任何更改
+Couldn't open the Notes window.	无法打开笔记窗口。
+Couldn't paste image	无法粘贴图片
 Couldn't save the picture	无法保存图片
 Couldn't save the picture: {}	无法保存图片：{}
 Counts an app's new notifications on its icon	在应用图标上显示新通知数
@@ -139,11 +144,14 @@ Drop files here	将文件拖放到此处
 Drop pictures, videos or documents here	将图片、视频或文档拖放到此处
 Duplicate	复制
 Dynamic Island and dock	灵动岛和程序坞
+Edit	编辑
 Empty pill	空胶囊
 End	结束
 End task	结束任务
 Energy saver	节能模式
+Enter	回车
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter 打开  ·  Ctrl+Enter 显示所在文件夹  ·  Esc 关闭
+Esc	Esc
 Events from the calendars you use	来自你所用日历的日程
 Every screen	所有屏幕
 Extend	扩展
@@ -164,6 +172,7 @@ Fonts	字体
 For the weather in the Widgets tab	用于“小组件”标签页中的天气
 Force end	强制结束
 Forest	森林
+Formatting commands	格式命令
 Found 1 event in {} ✓	在 {} 中找到 1 个日程 ✓
 Found {} events in {} ✓	在 {1} 中找到 {0} 个日程 ✓
 From the Start button and the Windows key unless another app takes it; off opens Windows' own	通过开始按钮打开；若其他应用未占用 Windows 键，也可按该键打开。关闭此选项后使用 Windows 开始菜单。
@@ -184,6 +193,10 @@ Graphite	石墨
 Hang from the edge like the notch, float above it, or fill the whole edge	像刘海一样贴着边缘、悬浮在边缘上方，或铺满整条边缘
 Hanging	贴边
 Hanging joins the top edge like a laptop notch	贴边时会像笔记本电脑的刘海一样连接顶部边缘
+Heading	标题
+Heading 1	一级标题
+Heading 2	二级标题
+Heading 3	三级标题
 Heavy rain	大雨
 Hidden (password). Click to copy it again.	已隐藏（密码）。单击可再次复制。
 Hidden on screen and encrypted for your Windows account	在屏幕上隐藏，并针对你的 Windows 帐户加密
@@ -200,6 +213,7 @@ How thick the dock is	程序坞的粗细
 How thick the line is over maximised windows	窗口最大化时细线的粗细
 Icon zoom	图标放大
 Icons grow under the pointer	指针下方的图标会放大
+Image unavailable	图片不可用
 Images	图片
 Import	导入
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	在文件资源管理器和桌面中；方向键切换，空格键或 Esc 关闭
@@ -241,6 +255,7 @@ Line on Show desktop	显示桌面上的线条
 Links	链接
 Live captions	实时辅助字幕
 Loading controls…	正在加载控件…
+Loading image	正在加载图片
 Loading recent items...	正在加载最近使用的项目…
 Location	位置
 Lock screen	锁屏界面
@@ -255,6 +270,8 @@ Magnifier	放大镜
 Main screen	主屏幕
 Make it…	转换为…
 Make them… (one PDF for all)	转换为…（全部合成一个 PDF）
+Mark task complete	将任务标记为已完成
+Mark task incomplete	将任务标记为未完成
 Master volume	主音量
 Measuring…	正在测量…
 Memory	内存
@@ -339,14 +356,19 @@ Nothing came out of that file	该文件未生成任何内容
 Copied	已复制
 Couldn't copy	无法复制
 Deleted	已删除
+Numbered list	编号列表
+Open full Notes window	在独立窗口打开笔记
+Open link	打开链接
 Page {}	第 {} 页
 Partly muted	部分静音
 Paste shortcut sent	已发送粘贴快捷键
+Pasting image...	正在粘贴图片...
 Pause or resume recording	暂停或继续录制
 Pause or resume timer	暂停或继续计时器
 Pin clipboard item	固定剪贴板项目
 Play or pause	播放或暂停
 Playback position	播放位置
+Preview	预览
 Previous month	上个月
 Previous page	上一页
 Previous track	上一首
@@ -355,11 +377,15 @@ Recovered notes are available. Make space to import them.	有已恢复的笔记�
 Remove clipboard item	移除剪贴板项目
 Remove reminder	移除提醒
 Retrying Clipboard history…	正在重试保存剪贴板历史记录…
+Scroll to view image	滚动查看图片
 Selected	已选中
 Stop timer	停止计时器
 System Sounds	系统声音
+Table	表格
+Table shown as rows	表格按行显示
 That audio session changed. Select the app again.	此音频会话已更改。请重新选择应用。
 The app volume mixer is unavailable.	应用音量混合器不可用。
+This note is too long to preview. Select Edit to read all of it.	这条笔记太长，无法预览。请选择“编辑”阅读全文。
 Toggle {}	开启或关闭{}
 Undo	撤销
 Uninstall	卸载
@@ -370,6 +396,7 @@ Unmute {}	取消 {} 的静音
 Unpin clipboard item	取消固定剪贴板项目
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows 无法仅在其中一台显示器上恢复空白背景。未更改任何壁纸。
 Windows could not change this app's audio.	Windows 无法更改此应用的音频。
+Your notes	你的笔记
 {} removed	已移除 {} 项
 Reminder deleted	提醒已删除
 Nothing copied yet	尚未复制任何内容

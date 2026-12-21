@@ -42,9 +42,11 @@ Bluetooth
 Bluetooth and devices
 Bluetooth devices
 Bluetooth is off
+Bold
 Bottom
 Brightness
 Brightness can't be changed on this screen
+Bulleted list
 Busy
 CPU
 Calendar
@@ -63,6 +65,7 @@ Change temperature unit
 Changing…
 Check for updates
 Checking the link…
+Checklist
 Chips
 Choose files
 City
@@ -115,6 +118,8 @@ Could not mute app
 Couldn't be opened
 Couldn't copy
 Couldn't keep a copy of your own wallpaper, so nothing was changed
+Couldn't open the Notes window.
+Couldn't paste image
 Couldn't read the settings file.
 Couldn't restart Deskmate. It is still running.
 Couldn't save the picture
@@ -159,12 +164,15 @@ Drop files here
 Drop pictures, videos or documents here
 Duplicate
 Dynamic Island and dock
+Edit
 Empty pill
 End
 End task
 Energy saver
+Enter
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes
 Enter to open
+Esc
 Events from the calendars you use
 Every screen
 Extend
@@ -185,6 +193,7 @@ Fonts
 For the weather in the Widgets tab
 Force end
 Forest
+Formatting commands
 Found 1 event in {} ✓
 Found {} events in {} ✓
 From the Start button and the Windows key unless another app takes it; off opens Windows' own
@@ -207,6 +216,10 @@ Graphite
 Hang from the edge like the notch, float above it, or fill the whole edge
 Hanging
 Hanging joins the top edge like a laptop notch
+Heading
+Heading 1
+Heading 2
+Heading 3
 Heavy rain
 Hidden (password). Click to copy it again.
 Hidden on screen and encrypted for your Windows account
@@ -228,6 +241,7 @@ How thick the line is over maximised windows
 Icon style
 Icon zoom
 Icons grow under the pointer
+Image unavailable
 Images
 Import
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes
@@ -270,6 +284,7 @@ Lines
 Links
 Live captions
 Loading controls…
+Loading image
 Loading notes…
 Loading recent items...
 Location
@@ -285,6 +300,8 @@ Magnifier
 Main screen
 Make it…
 Make them… (one PDF for all)
+Mark task complete
+Mark task incomplete
 Master volume
 Measuring…
 Memory
@@ -386,6 +403,7 @@ Notifications in the island
 Notifications need your permission
 Notifications: not set up yet: see the Notifications tab
 Notifications: set up
+Numbered list
 Ocean
 Of the words in the island, the dock and Settings
 Off
@@ -409,7 +427,9 @@ Open after hovering
 Open config file
 Open corners
 Open data folder
+Open full Notes window
 Open height
+Open link
 Open network
 Open settings
 Open width
@@ -426,6 +446,7 @@ Partly muted
 Paste link
 Paste on click
 Paste shortcut sent
+Pasting image...
 Pause notch
 Pause or resume recording
 Pause or resume timer
@@ -444,6 +465,7 @@ Popup time
 Popups
 Power and battery
 Press Enter to save
+Preview
 Preview files with Space
 Previous month
 Previous page
@@ -497,6 +519,7 @@ Screenshot
 Screenshot key
 Screenshot taken
 Scroll over the dock to turn the volume
+Scroll to view image
 Search
 Search key
 Search the web for “{}”
@@ -549,6 +572,8 @@ Storage
 Sunset
 Synced lyrics
 System Sounds
+Table
+Table shown as rows
 Tabs
 Task Manager
 Task Manager order
@@ -602,6 +627,7 @@ This file isn't whole ({} names)
 This is Deskmate {}
 This is the newest
 This needs Microsoft Office or LibreOffice
+This note is too long to preview. Select Edit to read all of it.
 Thunderstorm
 Time's up
 Timer
@@ -713,6 +739,7 @@ Yesterday
 You're all caught up
 Your calendars
 Your info
+Your notes
 Your {} minute timer
 Your {} timer
 Yours

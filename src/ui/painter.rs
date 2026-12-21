@@ -671,6 +671,16 @@ pub mod shot {
     }
 
     /// A made-up app's icon, `px` large: `glyph` on a colour.
+    pub fn synthetic_pbgra(p: &Painter, w: u32, h: u32, pixels: &[u8]) -> ID2D1Bitmap1 {
+        assert_eq!(pixels.len(), w as usize * h as usize * 4);
+        let how = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            bitmapOptions: windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS_NONE,
+            ..Default::default()
+        };
+        unsafe { p.ctx.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(pixels.as_ptr().cast()), w * 4, &how).unwrap() }
+    }
+
     pub fn app_icon(p: &mut Painter, px: u32, glyph: char, c: Rgba) -> ID2D1Bitmap1 {
         unsafe {
             let how = D2D1_BITMAP_PROPERTIES1 {

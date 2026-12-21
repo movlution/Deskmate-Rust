@@ -154,6 +154,13 @@ pub enum AppEvent {
     AudioOutputName(Option<String>),
     /// Open a specific tab in the island (from a dock flyout).
     OpenTab(crate::panels::PanelId),
+    /// Activate the dedicated Notes dock cell. Unlike the Notch action,
+    /// a click can minimize the already foreground editor.
+    ActivateDockNotes {
+        display: String,
+        source: isize,
+    },
+    NotesWindow(crate::window::notes::Event),
     /// Dismiss one notification (`Some(id)`) or all (`None`) from the dock's Calendar flyout.
     DismissNotif(Option<u32>),
 }

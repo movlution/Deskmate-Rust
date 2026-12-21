@@ -121,6 +121,14 @@ pub fn panel_order(names: &[String]) -> Vec<PanelId> {
     out
 }
 
+/// Provenance from the current window message, not inferred from note text.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TextInput {
+    pub(crate) physical: bool,
+    pub(crate) repeat: bool,
+    pub(crate) shift: bool,
+}
+
 /// What a panel may use while handling input or events.
 pub struct Ctx<'a> {
     pub cfg: &'a Config,
@@ -146,6 +154,13 @@ pub trait Panel {
         true
     }
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>);
+    /// Detached presentation reuses the owning model and event handlers.
+    fn draw_detached(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
+        self.draw(p, area, hits);
+    }
+    /// Releases one Notes view and flushes edits without resetting editor state.
+    fn notes_handoff(&mut self) {}
+    fn on_detached_focus_lost(&mut self) {}
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool;
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool;
     fn strip_indicator(&self) -> Option<StripIndicator> {
@@ -170,8 +185,28 @@ pub trait Panel {
         false
     }
     /// A key that types nothing (arrows) while the panel has the keyboard.
+    fn on_text_input(&mut self, c: char, _input: TextInput, ctx: &mut Ctx) -> bool {
+        self.on_char(c, ctx)
+    }
+
+    fn has_transient_input(&self) -> bool {
+        false
+    }
+
+    fn dismiss_transient_input(&mut self) -> bool {
+        false
+    }
+
+    fn on_text_composition(&mut self, _active: bool) -> bool {
+        false
+    }
+
     fn on_key(&mut self, _key: VIRTUAL_KEY, _ctx: &mut Ctx) -> bool {
         false
+    }
+    /// A key with modifiers captured by the window before deferred dispatch.
+    fn on_key_with_modifiers(&mut self, key: VIRTUAL_KEY, _shift: bool, _ctrl: bool, ctx: &mut Ctx) -> bool {
+        self.on_key(key, ctx)
     }
     /// The mouse button went down at a point of the island; true: the panel
     /// wants to know where it goes (`on_press_move`) until it is up.

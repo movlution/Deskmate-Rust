@@ -59,6 +59,7 @@ mod flap;
 mod frames;
 mod messages;
 mod notices;
+mod notes_window;
 mod placement;
 mod reconfig;
 mod switch;
@@ -178,6 +179,7 @@ pub struct App {
     /// Whether the closed island's content has been drawn and faded in for the current state.
     content_shown: bool,
     panels: Vec<Box<dyn Panel>>,
+    notes_window: Option<crate::window::notes::Window>,
     active: usize,
     /// A tab switch on its way.
     switch: Option<Switch>,
@@ -449,6 +451,7 @@ impl App {
             collapse_pending: false,
             content_shown: true,
             panels,
+            notes_window: None,
             active: 0,
             switch: None,
             hits: Vec::new(),
@@ -612,6 +615,9 @@ impl App {
 
     /// Opens the island on a tab; false when it can't open now.
     fn show_tab(&mut self, id: PanelId) -> bool {
+        if id == PanelId::Notes && self.focus_notes_window() {
+            return false;
+        }
         if self.size == SizeClass::Expanded {
             self.select_tab(id);
         } else if can_open_tab(self.paused, self.presence)
@@ -766,10 +772,20 @@ impl App {
         let hwnd = self.tx.hwnd();
         let before = self.panels.iter().find_map(|p| p.live()).map(|l| l.color);
         let mut changed = false;
+        let mut notes_changed = false;
+        let detached = self.notes_window.as_ref().filter(|w| w.is_open()).map(|w| w.hwnd);
         for (i, p) in self.panels.iter_mut().enumerate() {
-            let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd, dev: &self.dev };
+            let notes_hwnd = detached.filter(|_| p.id() == PanelId::Notes);
+            let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd: notes_hwnd.unwrap_or(hwnd), dev: &self.dev };
             let panel_changed = p.on_event(e, &mut ctx);
-            changed |= panel_changed && (self.size != SizeClass::Expanded || i == self.active);
+            if notes_hwnd.is_some() {
+                notes_changed |= panel_changed;
+            } else {
+                changed |= panel_changed && (self.size != SizeClass::Expanded || i == self.active);
+            }
+        }
+        if notes_changed {
+            self.redraw_notes_window(true);
         }
         let after = self.panels.iter().find_map(|p| p.live()).map(|l| l.color);
         if changed && matches!((e, self.panels[self.active].id()), (AppEvent::NotesReady, PanelId::Notes) | (AppEvent::Search(_), PanelId::Search)) {
@@ -798,6 +814,10 @@ impl App {
     fn expand(&mut self) {
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
             return;
+        }
+        if self.notes_window_open() && self.panels[self.active].id() == PanelId::Notes {
+            let Some(other) = self.panels.iter().position(|p| p.id() != PanelId::Notes) else { return };
+            self.active = other;
         }
         // Reminders behind the one showing come once it is closed again.
         self.waiting.extend(self.popups.clear());
@@ -841,6 +861,10 @@ impl App {
     }
 
     fn collapse(&mut self) {
+        self.collapse_with_notes_handoff(false);
+    }
+
+    fn collapse_with_notes_handoff(&mut self, handoff: bool) {
         self.collapse_pending = false;
         self.held_until = None;
         if self.size != SizeClass::Expanded {
@@ -858,7 +882,13 @@ impl App {
             let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
         }
         self.drop_switch();
-        self.with_active(|p, ctx| p.on_close(ctx));
+        self.with_active(|p, ctx| {
+            if handoff && p.id() == PanelId::Notes {
+                p.notes_handoff();
+            } else {
+                p.on_close(ctx);
+            }
+        });
         self.begin_closed_transition(self.rest_size());
     }
 
@@ -912,6 +942,10 @@ impl App {
 
     fn panel_action(&mut self, a: &Action) {
         if !can_interact_with_panel(self.size, self.content_shown) {
+            return;
+        }
+        if matches!(a, Action::Note(crate::notes::panel::NoteAction::OpenFull)) {
+            self.open_notes_window(None);
             return;
         }
         if self.with_active(|p, ctx| p.on_action(a, ctx)) && should_redraw_surface(self.content_shown, self.rest_changed()) {
@@ -994,6 +1028,8 @@ impl App {
             AppEvent::ConfigChanged => self.reload_config(),
             AppEvent::Run(cmd) => self.run_tray(cmd),
             AppEvent::OpenControls => self.open_controls(),
+            AppEvent::ActivateDockNotes { ref display, source } => self.activate_dock_notes(display, source),
+            AppEvent::NotesWindow(event) => self.on_notes_window(event),
             AppEvent::OpenTab(id) => {
                 if self.show_tab(id) {
                     self.held_until = Some(Self::now_ms() + DOCK_HOLD_MS);

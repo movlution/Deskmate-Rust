@@ -1,9 +1,11 @@
 //! A place for text of several lines: the mouse, the keys, the clipboard and
 //! how it looks. What the text is lives in `edit`.
 
+use std::ops::Range;
+
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::DirectWrite::{DWRITE_HIT_TEST_METRICS, IDWriteTextLayout};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_UP};
 use windows::core::BOOL;
 
 use super::edit::{Text, from_utf16, to_utf16};
@@ -24,6 +26,7 @@ const CTRL_A: char = '\u{1}';
 const CTRL_C: char = '\u{3}';
 const CTRL_V: char = '\u{16}';
 const CTRL_X: char = '\u{18}';
+const CTRL_Y: char = '\u{19}';
 const CTRL_Z: char = '\u{1a}';
 const CTRL_BACKSPACE: char = '\u{7f}';
 
@@ -40,6 +43,12 @@ pub struct TextBox {
     /// Where up and down keep to.
     column: Option<f32>,
     clipboard_problem: bool,
+}
+
+/// Text in the Windows clipboard uses CRLF; notes loaded from older files
+/// may already use it. Convert the copied text, not the original note.
+fn clipboard_text(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n").replace('\n', "\r\n")
 }
 
 fn held(key: VIRTUAL_KEY) -> bool {
@@ -77,6 +86,18 @@ impl TextBox {
         self.clipboard_problem = false;
     }
 
+    pub(crate) fn positions(&self) -> (usize, usize) {
+        self.text.positions()
+    }
+
+    pub(crate) fn edit_transaction(&mut self, range: Range<usize>, replacement: &str, caret: usize, anchor: usize) -> bool {
+        if !self.text.edit_transaction(range, replacement, caret, anchor) {
+            return false;
+        }
+        self.moved();
+        true
+    }
+
     pub fn clipboard_problem(&self) -> bool {
         self.clipboard_problem
     }
@@ -92,6 +113,20 @@ impl TextBox {
         let (mut x, mut y, mut m) = (0f32, 0f32, DWRITE_HIT_TEST_METRICS::default());
         unsafe { lines.HitTestTextPosition(to_utf16(self.text(), self.text.caret()), false, &mut x, &mut y, &mut m).ok()? };
         Some((x, y, m.height))
+    }
+
+    /// The actual painted caret in this surface's DIP coordinates. Never
+    /// anchor a popup to a different layout or to a scrolled-off caret.
+    pub(crate) fn caret_rect(&self) -> Option<RectF> {
+        let (x, y, h) = self.caret()?;
+        let view = self.area;
+        let y = view.y + y - self.scroll;
+        let bottom = (y + h).min(view.y + view.h);
+        let top = y.max(view.y);
+        if view.w < CARET_W || bottom <= top {
+            return None;
+        }
+        Some(RectF { x: (view.x + x).clamp(view.x, view.x + view.w - CARET_W), y: top, w: CARET_W, h: bottom - top })
     }
 
     /// The place in the text nearest to a point in the lines.
@@ -153,8 +188,7 @@ impl TextBox {
     }
 
     /// Whether the key meant something here.
-    pub fn on_key(&mut self, key: VIRTUAL_KEY) -> bool {
-        let (word, select) = (held(VK_CONTROL), held(VK_SHIFT));
+    pub fn on_key(&mut self, key: VIRTUAL_KEY, select: bool, word: bool) -> bool {
         match key {
             VK_LEFT => self.text.left(word, select),
             VK_RIGHT => self.text.right(word, select),
@@ -175,23 +209,30 @@ impl TextBox {
         true
     }
 
-    /// A typed character, or Ctrl and a letter.
-    pub fn on_char(&mut self, c: char, hwnd: HWND) {
+    /// A typed character, or Ctrl and a letter, with the message's captured Shift state.
+    pub fn on_char(&mut self, c: char, hwnd: HWND, shift: bool) {
         match c {
             '\r' | '\n' => self.text.type_char('\n'),
             '\u{8}' => self.text.backspace(false),
             CTRL_BACKSPACE => self.text.backspace(true),
             CTRL_A => self.text.select_all(),
             CTRL_C | CTRL_X => self.copy_selection(c == CTRL_X, |selected| {
-                watch::write(hwnd, Payload::Text(&selected.replace('\n', "\r\n"))).inspect_err(|e| log::debug(&format!("copying from a note failed: {e}"))).is_ok()
+                watch::write(hwnd, Payload::Text(&clipboard_text(selected))).inspect_err(|e| log::debug(&format!("copying from a note failed: {e}"))).is_ok()
             }),
             CTRL_V => {
                 if let Some(t) = watch::read_text(hwnd) {
                     self.text.insert(&t);
                 }
             }
+            CTRL_Y => {
+                self.text.redo();
+            }
             CTRL_Z => {
-                self.text.undo();
+                if shift {
+                    self.text.redo();
+                } else {
+                    self.text.undo();
+                }
             }
             '\t' => self.text.type_char('\t'),
             c if c.is_control() => return,
@@ -267,6 +308,13 @@ impl TextBox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_format_clipboard_exports_literal_markdown_without_doubling_crlf() {
+        let source = "1. caf\u{e9}\r\n- [x] \u{1f3ae}\nlast\rrule";
+        assert_eq!(clipboard_text(source), "1. caf\u{e9}\r\n- [x] \u{1f3ae}\r\nlast\r\nrule");
+    }
+
     use crate::ui::painter::shot;
 
     const AREA: RectF = RectF { x: 10.0, y: 10.0, w: 120.0, h: 60.0 };
@@ -278,7 +326,7 @@ mod tests {
     fn typed(text: &str) -> TextBox {
         let mut b = TextBox::default();
         for c in text.chars() {
-            b.on_char(c, HWND::default());
+            b.on_char(c, HWND::default(), false);
         }
         drawn(&mut b);
         b
@@ -316,7 +364,7 @@ mod tests {
             drawn(&mut b);
             assert_eq!(b.scroll, WHEEL_STEP);
 
-            b.on_char(CTRL_A, HWND::default());
+            b.on_char(CTRL_A, HWND::default(), false);
             drawn(&mut b);
             assert!(b.scroll > WHEEL_STEP);
         }
@@ -375,7 +423,7 @@ mod tests {
         let mut b = typed("one\n");
         let (x, y, h) = b.caret().unwrap();
         assert!(x < 1.0 && y >= h * 0.9, "{x} {y} {h}");
-        b.on_char('\r', HWND::default());
+        b.on_char('\r', HWND::default(), false);
         drawn(&mut b);
         assert!(b.caret().unwrap().1 > y);
     }

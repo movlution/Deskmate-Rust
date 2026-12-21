@@ -77,7 +77,10 @@ impl App {
     pub(super) fn turn_tabs(&mut self, delta: i32) {
         let step = self.tab_wheel.turn(delta);
         let shown = self.shown_tab();
-        let to = step_tab(shown, self.panels.len(), step);
+        let mut to = step_tab(shown, self.panels.len(), step);
+        if to != shown && self.notes_window_open() && self.panels[to].id() == PanelId::Notes {
+            to = step_tab(to, self.panels.len(), step.signum());
+        }
         if to != shown {
             self.select_tab(self.panels[to].id());
         }
@@ -91,6 +94,9 @@ impl App {
     }
 
     pub(super) fn select_tab(&mut self, id: PanelId) {
+        if id == PanelId::Notes && self.focus_notes_window() {
+            return;
+        }
         if !can_select_tab(self.size) || !self.content_shown {
             return;
         }

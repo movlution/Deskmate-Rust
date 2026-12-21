@@ -360,6 +360,7 @@ impl Host {
                 if n > 0 { format!("{d}\n{n} notification{}", if n == 1 { "" } else { "s" }) } else { d }
             }
             BarHit::Start => tr("Start").into(),
+            BarHit::Notes => tr("Notes").into(),
             BarHit::Chevron => tr("Show hidden icons").into(),
             BarHit::More => tr("More apps").into(),
             BarHit::Mic => match (&self.tray_view.mic_use, self.mic) {

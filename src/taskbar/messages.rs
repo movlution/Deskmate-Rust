@@ -102,7 +102,7 @@ impl Host {
             WM_MOUSEMOVE => {
                 let (x, y) = point(lp);
                 let hit = self.bars[i].hit(x, y);
-                let on_launcher = matches!(hit, Some(BarHit::Start | BarHit::Task(_)));
+                let on_launcher = matches!(hit, Some(BarHit::Start | BarHit::Notes | BarHit::Task(_)));
                 self.move_lens(i, on_launcher.then_some(if self.side.is_vertical() { y } else { x }));
                 if wp.0 & MK_LBUTTON.0 as usize == 0 {
                     self.press = None;
@@ -192,6 +192,12 @@ impl Host {
             BarHit::Task(g) => {
                 let anchor = self.bars[i].part_on_screen(hit);
                 self.click_task(i, g, anchor, shift);
+            }
+            BarHit::Notes => {
+                self.tip.hide();
+                if let Some(bar) = self.bars.get(i).filter(|bar| bar.hiding.place() == Place::Out && bar.part_on_screen(BarHit::Notes).is_some()) {
+                    self.tx.send(AppEvent::ActivateDockNotes { display: bar.monitor.id.clone(), source: bar.hwnd.0 as isize });
+                }
             }
             BarHit::More => self.more_menu(i),
             BarHit::Battery if self.cfg.battery == BatteryOpens::Windows => windows_quick::toggle(quick_was_open),

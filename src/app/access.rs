@@ -1,0 +1,257 @@
+//! Notch accessibility binds published names and coordinates to the same
+//! current actions used by mouse and keyboard, without exposing record text.
+
+use super::*;
+use crate::calendar::panel::CalAction;
+use crate::clipboard::{panel::ClipAction, store::ClipKind};
+use crate::controls::tiles::{CtlAction, Slider, TileId};
+use crate::notes::panel::NoteAction;
+use crate::widgets::panel::WidgetAction;
+use crate::window::notch_access::{Control, Input, Role};
+
+fn named(action: &Action, active: PanelId, index: Option<usize>, level: Option<f32>) -> Option<(String, Role)> {
+    let plain = |key| Some((tr(key).to_owned(), Role::Button));
+    let field = |key| Some((tr(key).to_owned(), Role::Edit));
+    let numbered = |key| Some((with_index(tr(key), index), Role::Button));
+    let range = |key| level.filter(|v| v.is_finite()).map(|v| (tr(key).to_owned(), Role::Range(f64::from(v.clamp(0.0, 1.0)) * 100.0)));
+    match action {
+        Action::SelectTab(id) => Some((tr(id.title()).into(), Role::Tab { selected: *id == active })),
+        Action::Update => plain("Update"),
+        Action::Note(NoteAction::New) => plain("New note"),
+        Action::Note(NoteAction::FocusEdit) => field("Write something down…"),
+        Action::Note(NoteAction::Open(i)) => Some((with_index(&trf("Open {}", &[&tr("Notes")]), Some(i + 1)), Role::Button)),
+        Action::Note(NoteAction::Delete) => plain(k!("Delete note")),
+        Action::Note(NoteAction::RetrySave) | Action::Clip(ClipAction::RetrySave) => plain("Retry"),
+        Action::Note(NoteAction::ImportRecovery) => plain("Import"),
+        Action::Clip(ClipAction::Tab(kind)) => plain(match kind {
+            None => "All",
+            Some(ClipKind::Text) => "Text",
+            Some(ClipKind::Link) => "Links",
+            Some(ClipKind::Image) => "Images",
+            Some(ClipKind::Files) => "Files",
+        }),
+        Action::Clip(ClipAction::FocusSearch) | Action::Search(SearchAction::Focus) => field("Search"),
+        Action::Clip(ClipAction::Copy(_)) => numbered(k!("Copy clipboard item")),
+        Action::Clip(ClipAction::Pin(_, true)) => numbered(k!("Pin clipboard item")),
+        Action::Clip(ClipAction::Pin(_, false)) => numbered(k!("Unpin clipboard item")),
+        Action::Clip(ClipAction::Delete(_)) => numbered(k!("Remove clipboard item")),
+        Action::Clip(ClipAction::ClearUnpinned) => plain("Clear unpinned?"),
+        Action::Clip(ClipAction::TogglePause) => plain(k!("Pause or resume recording")),
+        Action::Clip(ClipAction::Scroll(by)) if *by < 0 => plain(k!("Previous page")),
+        Action::Ctl(CtlAction::ScrollOutputs(by) | CtlAction::ScrollMixer(by)) if *by < 0 => plain(k!("Previous page")),
+        Action::Clip(ClipAction::Scroll(_)) | Action::Ctl(CtlAction::ScrollOutputs(_) | CtlAction::ScrollMixer(_)) => plain(k!("Next page")),
+        Action::Clip(ClipAction::Undo) | Action::Cal(CalAction::Undo) | Action::Search(SearchAction::Undo) => plain("Undo"),
+        Action::Cal(CalAction::Move(by)) if *by < 0 => plain(k!("Previous month")),
+        Action::Cal(CalAction::Move(_)) => plain(k!("Next month")),
+        Action::Cal(CalAction::Pick(day)) => Some((day.text("dddd, d MMMM yyyy"), Role::Button)),
+        Action::Cal(CalAction::Today) => plain("Today"),
+        Action::Cal(CalAction::Write) => field("Reminder"),
+        Action::Cal(CalAction::Remove(..)) => numbered(k!("Remove reminder")),
+        Action::Widget(WidgetAction::EditPlace) => field("Weather"),
+        Action::Widget(WidgetAction::SwitchUnit) => plain(k!("Change temperature unit")),
+        Action::Widget(WidgetAction::Start(s)) => Some((format!("{}: {}", tr("Start"), trf("{} min", &[&(s / 60)])), Role::Button)),
+        Action::Widget(WidgetAction::SetTimer) => field("Timer"),
+        Action::Widget(WidgetAction::PauseOrGoOn) => plain(k!("Pause or resume timer")),
+        Action::Widget(WidgetAction::Stop) => plain(k!("Stop timer")),
+        Action::Search(SearchAction::Open(i)) => Some((with_index(tr("Open"), Some(i + 1)), Role::Button)),
+        Action::Search(SearchAction::Show(i)) => Some((with_index(tr("Show it"), Some(i + 1)), Role::Button)),
+        Action::Search(SearchAction::Forget(i)) => Some((with_index(tr("Remove"), Some(i + 1)), Role::Button)),
+        Action::Search(SearchAction::ForgetAll) => plain("Clear all"),
+        Action::VolumeBar | Action::Ctl(CtlAction::Slider(Slider::Volume) | CtlAction::MixerSlider(_)) => range("Volume"),
+        Action::Ctl(CtlAction::Slider(Slider::Brightness)) => range("Brightness"),
+        Action::Music(crate::music::MusicAction::Seek(_)) => range(k!("Playback position")),
+        Action::Music(crate::music::MusicAction::PlayPause) => plain(k!("Play or pause")),
+        Action::Music(crate::music::MusicAction::Prev) => plain(k!("Previous track")),
+        Action::Music(crate::music::MusicAction::Next) => plain(k!("Next track")),
+        Action::ToggleMute | Action::Ctl(CtlAction::SpeakerMute | CtlAction::MixerMute(_)) => plain(k!("Mute or unmute")),
+        Action::Ctl(CtlAction::OpenMixer) => plain("Volume mixer"),
+        Action::Ctl(CtlAction::ShowOutputs) => plain("Sound output"),
+        Action::Ctl(CtlAction::Toggle(tile)) => Some((trf("Toggle {}", &[&tile_name(*tile)]), Role::Button)),
+        Action::Ctl(CtlAction::More(tile)) => Some((trf("Open {}", &[&tile_name(*tile)]), Role::Button)),
+        Action::Ctl(CtlAction::Page(i)) => Some((trf("Page {}", &[&(i + 1)]), Role::Button)),
+        Action::Ctl(CtlAction::Settings) => plain("Settings"),
+        Action::Ctl(CtlAction::Back | CtlAction::CloseMixer) => plain("Back"),
+        _ => None,
+    }
+}
+
+fn tile_name(tile: TileId) -> &'static str {
+    tr(match tile {
+        TileId::Wifi => "Wi-Fi",
+        TileId::Bluetooth => "Bluetooth",
+        TileId::Airplane => "Airplane mode",
+        TileId::Accessibility => "Accessibility",
+        TileId::EnergySaver => "Energy saver",
+        TileId::LiveCaptions => "Live captions",
+        TileId::NightLight => "Night light",
+        TileId::Hotspot => "Mobile hotspot",
+        TileId::Nearby => "Nearby sharing",
+        TileId::Cast => "Cast",
+        TileId::Project => "Project",
+        TileId::Mic => "Microphone",
+    })
+}
+
+fn output_picker_showing(hits: &[HitRegion]) -> bool {
+    // These actions are painted only inside the picker, never on its opener.
+    // Output indices alone are deliberately not published as UIA targets:
+    // the OS can replace or reorder devices between enumeration and invocation.
+    hits.iter().any(|h| matches!(h.action, Action::Ctl(CtlAction::PickOutput(_) | CtlAction::ScrollOutputs(_))))
+}
+
+fn with_index(label: &str, index: Option<usize>) -> String {
+    index.map_or_else(|| label.to_owned(), |i| format!("{label} {i}"))
+}
+
+fn screen_bounds(bounds: RectI, r: RectF, scale: f32) -> Option<RectI> {
+    let rect = RectI {
+        left: (bounds.left + (r.x * scale).floor() as i32).max(bounds.left),
+        top: (bounds.top + (r.y * scale).floor() as i32).max(bounds.top),
+        right: (bounds.left + ((r.x + r.w) * scale).ceil() as i32).min(bounds.right),
+        bottom: (bounds.top + ((r.y + r.h) * scale).ceil() as i32).min(bounds.bottom),
+    };
+    (rect.width() > 0 && rect.height() > 0).then_some(rect)
+}
+
+pub(super) fn new_slider_value(value: f32, key: VIRTUAL_KEY) -> Option<f32> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_UP};
+    let f = match key {
+        VK_LEFT | VK_DOWN => value - 0.05,
+        VK_RIGHT | VK_UP => value + 0.05,
+        VK_HOME => 0.0,
+        VK_END => 1.0,
+        _ => return None,
+    };
+    Some(f.clamp(0.0, 1.0))
+}
+
+impl App {
+    pub(super) fn sync_notch_access(&mut self) {
+        let visible = !self.paused && self.presence != Presence::Hidden;
+        if !visible || !can_interact_with_panel(self.size, self.content_shown) {
+            self.notch_access.sync(visible.then_some(self.target_rect), Vec::new(), None);
+            return;
+        }
+        let tabs = self.panels[self.shown_tab()].id();
+        let ids: Vec<_> = self
+            .hits
+            .iter()
+            .filter_map(|h| match h.action {
+                Action::Clip(ClipAction::Copy(id)) => Some(id),
+                _ => None,
+            })
+            .collect();
+        let output_picker = tabs == PanelId::Controls && output_picker_showing(&self.hits);
+        let mut reminders = 0;
+        let controls = self
+            .hits
+            .iter()
+            .filter_map(|h| {
+                let index = match h.action {
+                    Action::Clip(ClipAction::Copy(id) | ClipAction::Pin(id, _) | ClipAction::Delete(id)) => ids.iter().position(|i| *i == id).map(|i| i + 1),
+                    Action::Cal(CalAction::Remove(..)) => {
+                        reminders += 1;
+                        Some(reminders)
+                    }
+                    _ => None,
+                };
+                let level = if h.drag { self.panels[self.active].slider_value(&h.action) } else { None };
+                let (mut name, role) = named(&h.action, tabs, index, level)?;
+                if let Some(label) = self.panels[self.active].accessibility_name(&h.action) {
+                    name = label;
+                }
+                if output_picker && matches!(h.action, Action::Ctl(CtlAction::ShowOutputs)) {
+                    name = tr("Back").to_owned();
+                }
+                let rect = screen_bounds(self.target_rect, h.rect, self.monitor.scale)?;
+                Some(Control { action: h.action.clone(), name, rect, role })
+            })
+            .collect();
+        let panel_edit = self.panels[self.active].holds_open();
+        let focus = self.key_focus.as_ref().filter(|_| self.notch_keys.has_keyboard()).or_else(|| self.editor_focus.as_ref().filter(|_| panel_edit));
+        self.notch_access.sync(Some(self.target_rect), controls, focus);
+    }
+
+    pub(super) fn notch_access_action(&mut self) {
+        for (id, input) in self.notch_access.take() {
+            let Some(action) = self.notch_access.current(id) else { continue };
+            if !can_interact_with_panel(self.size, self.content_shown) || self.paused || self.presence == Presence::Hidden || !self.hits.iter().any(|h| h.action == action) {
+                continue;
+            }
+            match input {
+                Input::Focus if self.is_notch_field(&action) => self.activate_access_action(&action),
+                Input::Focus => {
+                    // The provider explicitly asked for keyboard focus.
+                    self.notch_keys.focus(self.hwnd());
+                    self.key_focus = Some(action);
+                    self.redraw();
+                }
+                Input::Invoke => self.activate_access_action(&action),
+                Input::SetValue(v) => {
+                    if !self.owns_pointer_sequence() && self.panels[self.active].slider_value(&action).is_some() {
+                        self.panel_action(&drag_action(&action, (v / 100.0).clamp(0.0, 1.0) as f32, true));
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn is_notch_field(&self, action: &Action) -> bool {
+        named(action, self.panels[self.active].id(), None, None).is_some_and(|(_, role)| role == Role::Edit)
+    }
+
+    pub(super) fn activate_access_action(&mut self, action: &Action) {
+        if self.is_notch_field(action) {
+            self.notch_keys.focus(self.hwnd());
+        }
+        self.activate_notch_action(action);
+        if self.panels[self.active].holds_open() {
+            // The editor now receives the keyboard, not the navigation layer.
+            self.key_focus = None;
+            self.redraw();
+        }
+        self.sync_notch_access();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_END, VK_LEFT, VK_RIGHT};
+
+    #[test]
+    fn b06_accessible_names_do_not_publish_private_record_contents() {
+        let private = Action::Cal(CalAction::Remove(42, "private synthetic reminder body".into()));
+        let (name, role) = named(&private, PanelId::Calendar, Some(1), None).unwrap();
+        assert!(!name.contains("private synthetic"));
+        assert!(name.ends_with(" 1"));
+        assert_eq!(role, Role::Button);
+        assert_eq!(named(&Action::Note(NoteAction::FocusEdit), PanelId::Notes, None, None).unwrap().1, Role::Edit);
+        assert_eq!(named(&Action::VolumeBar, PanelId::Music, None, Some(0.25)).unwrap().1, Role::Range(25.0));
+    }
+
+    #[test]
+    fn quick_controls_names_distinguish_toggling_from_opening_and_omit_unstable_device_ids() {
+        for tile in [TileId::Wifi, TileId::Bluetooth] {
+            let toggle = named(&Action::Ctl(CtlAction::Toggle(tile)), PanelId::Controls, None, None).unwrap();
+            let open = named(&Action::Ctl(CtlAction::More(tile)), PanelId::Controls, None, None).unwrap();
+            assert_ne!(toggle.0, open.0);
+        }
+        let opener = HitRegion { action: Action::Ctl(CtlAction::ShowOutputs), rect: RectF::default(), drag: false };
+        assert!(!output_picker_showing(&[opener.clone()]));
+        let row = HitRegion { action: Action::Ctl(CtlAction::PickOutput(0)), ..opener.clone() };
+        assert!(output_picker_showing(&[opener, row.clone()]));
+        assert!(named(&row.action, PanelId::Controls, None, None).is_none());
+    }
+
+    #[test]
+    fn b06_key_slider_clamps_and_fractional_dpi_hit_bounds_are_clipped() {
+        assert!((new_slider_value(0.25, VK_RIGHT).unwrap() - 0.30).abs() < 0.0001);
+        assert_eq!(new_slider_value(0.01, VK_DOWN), Some(0.0));
+        assert_eq!(new_slider_value(0.0, VK_LEFT), Some(0.0));
+        assert_eq!(new_slider_value(0.25, VK_END), Some(1.0));
+        let target = RectI { left: -800, right: -500, top: 0, bottom: 240 };
+        let region = RectF { x: -3.0, y: 38.0, w: 20.0, h: 30.0 };
+        assert_eq!(screen_bounds(target, region, 1.25), Some(RectI { left: -800, right: -778, top: 47, bottom: 85 }));
+    }
+}

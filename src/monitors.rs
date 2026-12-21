@@ -11,16 +11,24 @@ use crate::layout::RectI;
 
 /// All connected monitors with their full rectangles and DPI scale.
 pub fn enumerate() -> Vec<MonitorInfo> {
+    monitor_handles().unwrap_or_default().into_iter().filter_map(info_for).collect()
+}
+
+/// A complete topology snapshot, or none if Windows couldn't give us one.
+/// Used before moving or removing dock windows.
+pub fn try_enumerate() -> Option<Vec<MonitorInfo>> {
+    monitor_handles()?.into_iter().map(info_for).collect()
+}
+
+fn monitor_handles() -> Option<Vec<HMONITOR>> {
     unsafe extern "system" fn collect(h: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
         let list = unsafe { &mut *(data.0 as *mut Vec<HMONITOR>) };
         list.push(h);
         BOOL(1)
     }
     let mut handles: Vec<HMONITOR> = Vec::new();
-    unsafe {
-        let _ = EnumDisplayMonitors(None, None, Some(collect), LPARAM(&mut handles as *mut _ as isize));
-    }
-    handles.into_iter().filter_map(info_for).collect()
+    let complete = unsafe { EnumDisplayMonitors(None, None, Some(collect), LPARAM(&mut handles as *mut _ as isize)) }.as_bool();
+    complete.then_some(handles)
 }
 
 /// Monitor info for one HMONITOR; `None` if Windows can't describe it.
@@ -84,6 +92,16 @@ pub fn is_fullscreen(window: RectI, monitor: RectI, class_name: &str) -> bool {
     window.left <= monitor.left && window.top <= monitor.top && window.right >= monitor.right && window.bottom >= monitor.bottom
 }
 
+/// Fullscreen presentation is different from an ordinary native maximize.
+/// An exact, frameless popup of a known game runtime may additionally
+/// report WS_MAXIMIZE; do not extend that exception to custom app title bars.
+pub(crate) fn presents_fullscreen(rect: RectI, screen: RectI, class: &str, zoomed: bool, framed: bool, game_popup: bool) -> bool {
+    if framed || !is_fullscreen(rect, screen, class) {
+        return false;
+    }
+    !zoomed || (game_popup && rect == screen && matches!(class, "UnityWndClass" | "UnrealWindow"))
+}
+
 /// The monitor under the mouse cursor, if any.
 pub fn cursor_monitor() -> Option<MonitorInfo> {
     use windows::Win32::Foundation::POINT;
@@ -144,6 +162,20 @@ mod tests {
     #[test]
     fn pick_monitor_empty_is_none() {
         assert!(pick_monitor(FollowMode::Follow, None, Some("x"), &[]).is_none());
+    }
+
+    #[test]
+    fn a_real_presentation_needs_visible_coverage_and_the_zoomed_game_exception_is_narrow() {
+        let screen = RectI { left: -1920, top: -140, right: 0, bottom: 940 };
+        let surrounds = RectI { left: -1928, right: 8, bottom: 948, ..screen };
+        let inside = RectI { left: -1919, ..screen };
+        assert!(!presents_fullscreen(surrounds, screen, "UnityContainerWndClass", false, true, false));
+        assert!(!presents_fullscreen(inside, screen, "Game", false, false, true));
+        assert!(!presents_fullscreen(screen, screen, "Chrome_WidgetWin_1", true, false, true));
+        assert!(!presents_fullscreen(screen, screen, "UnrealWindow", true, false, false));
+        assert!(!presents_fullscreen(surrounds, screen, "UnrealWindow", true, false, true));
+        assert!(presents_fullscreen(screen, screen, "UnrealWindow", true, false, true));
+        assert!(presents_fullscreen(surrounds, screen, "Game", false, false, false));
     }
 
     #[test]

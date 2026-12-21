@@ -34,6 +34,7 @@ Apps listed in the Task Manager tab	Приложения на вкладке «�
 Apps on each screen	Приложения на каждом экране
 Apps, Windows settings and your files, by name	Приложения, параметры Windows и ваши файлы по имени
 Area	Область
+Audio session	Аудиосеанс
 Auto	Авто
 Auto-hide	Автоскрытие
 Back	Назад
@@ -58,6 +59,7 @@ Cancel	Отмена
 Caps Lock	Caps Lock
 Cast	Трансляция
 Change	Изменить
+Change temperature unit	Изменить единицу температуры
 Changing…	Изменение…
 Check for updates	Проверить обновления
 Checking the link…	Проверка ссылки…
@@ -72,6 +74,7 @@ Clear?	Очистить?
 Clicking an item also pastes it where you were typing	Щелчок по элементу также вставляет его туда, где вы печатали
 Clipboard	Буфер обмена
 Clipboard history	Журнал буфера обмена
+Clipboard history could not be saved.	Не удалось сохранить журнал буфера обмена.
 Clipboard history, screenshots and wallpapers	Журнал буфера обмена, снимки экрана и обои
 Clipboard settings	Параметры буфера обмена
 Clock	Часы
@@ -91,11 +94,14 @@ Colours of the island	Цвета острова
 Connect	Подключиться
 Connected	Подключено
 Connected, secured	Подключено, защищено
+Controls	Управление
 Convert	Преобразовать
 Convert files	Преобразовать файлы
 Converted	Преобразовано
 Copied, and kept in the Tools tab	Скопировано и сохранено на вкладке «Инструменты»
+Copied; paste failed	Скопировано; не удалось отправить сочетание клавиш для вставки
 Copy	Копировать
+Copy clipboard item	Скопировать элемент буфера обмена
 Copy screenshots	Копировать снимки экрана
 Copy text, links, pictures or files and they show up here	Скопируйте текст, ссылки, изображения или файлы — они появятся здесь
 Copy the ICS link, then press Paste link.	Скопируйте ссылку ICS и нажмите «Вставить ссылку».
@@ -117,6 +123,7 @@ Data usage	Использование данных
 Date and time	Дата и время
 Default apps	Приложения по умолчанию
 Delete it?	Удалить?
+Delete note	Удалить заметку
 Delete settings and history too	Также удалить параметры и журнал
 Disconnect	Отключиться
 Display	Дисплей
@@ -184,6 +191,7 @@ Hide in fullscreen	Скрывать в полноэкранном режиме
 Hide the dock	Скрывать док
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Скрывает панель задач Windows. Вернуть: правый щелчок по доку › «Показать панель задач Windows».
 Hold it down and drag	Зажмите и перетащите
+Hotspot	Точка Wi‑Fi
 How fast the dock moves	Как быстро движется док
 How long the pointer rests before it opens	Сколько держать указатель до открытия
 How long volume, caps lock… popups stay	Сколько видны окна громкости, Caps Lock…
@@ -193,6 +201,7 @@ How thick the line is over maximised windows	Толщина линии над р
 Icon zoom	Увеличение значков
 Icons grow under the pointer	Значки увеличиваются под указателем
 Images	Изображения
+Import	Импортировать
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	В проводнике и на рабочем столе; стрелки — дальше, Пробел или Esc — закрыть
 In {} days	Через {} дн.
 Install	Установить
@@ -236,6 +245,7 @@ Loading recent items...	Загрузка недавних элементов…
 Location	Расположение
 Lock screen	Экран блокировки
 Look for updates	Искать обновления
+Looking for audio apps.	Поиск приложений, использующих звук.
 Looking for lyrics…	Ищем текст песни…
 Looking outside…	Смотрим в окно…
 Looking…	Поиск…
@@ -245,6 +255,7 @@ Magnifier	Экранная лупа
 Main screen	Основной экран
 Make it…	Преобразовать в…
 Make them… (one PDF for all)	Преобразовать в… (один PDF для всех)
+Master volume	Общая громкость
 Measuring…	Измерение…
 Memory	Память
 Microphone	Микрофон
@@ -254,6 +265,8 @@ Microphone mute	Отключение микрофона
 Microphone on the dock	Микрофон в доке
 Minimal	Минимализм
 Mirror Windows notifications in the island	Дублировать уведомления Windows на острове
+Mixed volumes	Разная громкость
+Mixer	Микшер
 Mobile hotspot	Мобильный хот-спот
 Mobile hotspot isn't available on this connection	Мобильный хот-спот недоступен для этого подключения
 Mono audio	Монозвук
@@ -268,6 +281,8 @@ Mouse	Мышь
 Move	Переместить
 Multitasking	Многозадачность
 Music	Музыка
+Mute or unmute	Включить или отключить звук
+Mute {}	Отключить звук: {}
 Muted	Без звука
 Muted apps	Заглушенные приложения
 NET	СЕТЬ
@@ -285,11 +300,15 @@ New notifications from your apps show up here	Здесь появляются н
 New private window	Новое приватное окно
 New wallpaper every day	Новые обои каждый день
 New window	Новое окно
+Next month	Следующий месяц
+Next page	Следующая страница
 Next to the original, which is unchanged	Рядом с оригиналом, который не изменяется
+Next track	Следующий трек
 Next: {}	Далее: {}
 Night light	Ночной свет
 Night light can't be changed on this Windows build	В этой сборке Windows нельзя изменить ночной свет
 No Wi-Fi adapter	Нет адаптера Wi-Fi
+No apps have audio sessions yet.	Пока нет приложений с аудиосеансами.
 No lyrics for this track	Нет текста для этой песни
 No matches	Нет совпадений
 No more fit	Больше не помещается
@@ -315,16 +334,42 @@ Not supported on this Windows build	Не поддерживается в это�
 Not there now	Больше нет на месте
 Notch	Вырез
 Notes	Заметки
+Notes could not be saved. An encrypted recovery copy was kept.	Не удалось сохранить заметки. Зашифрованная копия для восстановления сохранена.
 Nothing came out of that file	Из этого файла ничего не получилось
 Copied	Скопировано
-Pasted	Вставлено
 Couldn't copy	Не удалось скопировать
 Deleted	Удалено
+Page {}	Страница {}
+Partly muted	Звук частично отключён
+Paste shortcut sent	Сочетание клавиш для вставки отправлено
+Pause or resume recording	Приостановить или возобновить запись
+Pause or resume timer	Приостановить или возобновить таймер
+Pin clipboard item	Закрепить элемент буфера обмена
+Play or pause	Воспроизвести или приостановить
+Playback position	Позиция воспроизведения
+Previous month	Предыдущий месяц
+Previous page	Предыдущая страница
+Previous track	Предыдущий трек
+Recovered notes are available as separate copies.	Восстановленные заметки доступны как отдельные копии.
+Recovered notes are available. Make space to import them.	Доступны восстановленные заметки. Освободите место, чтобы их импортировать.
+Remove clipboard item	Удалить элемент буфера обмена
+Remove reminder	Удалить напоминание
+Retrying Clipboard history…	Повторная попытка сохранить журнал буфера обмена…
+Selected	Выбрано
+Stop timer	Остановить таймер
+System Sounds	Системные звуки
+That audio session changed. Select the app again.	Этот аудиосеанс изменился. Выберите приложение снова.
+The app volume mixer is unavailable.	Микшер громкости приложений недоступен.
+Toggle {}	Включить или выключить {}
 Undo	Отменить
 Uninstall	Удалить
 Tray icon	Значок в трее
 Settings, pause and quit; without it, open Settings from the Start menu	Настройки, пауза и выход; без него настройки открываются из меню «Пуск»
 Removed	Убрано
+Unmute {}	Включить звук: {}
+Unpin clipboard item	Открепить элемент буфера обмена
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows не может восстановить пустой фон только на одном из этих мониторов. Обои не были изменены.
+Windows could not change this app's audio.	Windows не удалось изменить звук этого приложения.
 {} removed	Убрано: {}
 Reminder deleted	Напоминание удалено
 Nothing copied yet	Пока ничего не скопировано
@@ -486,7 +531,6 @@ Task Manager order	Порядок в диспетчере задач
 Task Manager rows	Строки диспетчера задач
 Taskbar	Панель задач
 Taskbar settings	Параметры панели задач
-Tasks	Задачи
 Temperature	Температура
 Text	Текст
 Text size	Размер текста
@@ -659,6 +703,7 @@ under 1 min	менее 1 мин
 {} sound files	Аудиофайлов: {}
 {} spreadsheets	Таблиц: {}
 {} videos	Видео: {}
+{} volume	Громкость: {}
 {} — {} windows	{} — окон: {}
 {}, feels like {}	{}, ощущается как {}
 {}: open the island and click Update	{}: откройте остров и нажмите «Обновить»
@@ -702,3 +747,21 @@ No cards to deal	Нет карт для раздачи
 No recent apps yet · dealing your pinned apps	Недавних приложений пока нет · раздаются закреплённые
 Pinned	Закреплённые
 Enter to open	Enter — открыть
+
+An earlier update backup is still present. Deskmate did not overwrite it.	Резервная копия предыдущего обновления всё ещё существует. Deskmate не перезаписал её.
+Close Deskmate and reopen it without administrator rights to install the update.	Чтобы установить обновление, закройте Deskmate и снова откройте его без прав администратора.
+Couldn't read the settings file.	Не удалось прочитать файл настроек.
+Couldn't restart Deskmate. It is still running.	Не удалось перезапустить Deskmate. Приложение всё ещё работает.
+Deskmate Setup is already running	Установщик Deskmate уже запущен
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate больше не заменяет панель задач, но сохранить эту настройку не удалось.
+Loading notes…	Загрузка заметок…
+Move down	Переместить вниз
+Move up	Переместить вверх
+Not saved yet	Ещё не сохранено
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	Файл заметок изменился на диске. Скопируйте несохранённые изменения перед закрытием Deskmate.
+Notes could not be read. The original file has not been changed.	Не удалось прочитать заметки. Исходный файл не изменён.
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	Не удалось сохранить заметки. Повторите попытку или скопируйте изменения перед закрытием Deskmate.
+Open settings	Открыть настройки
+Remove calendar	Убрать календарь
+Retry	Повторить попытку
+Unmute	Включить звук

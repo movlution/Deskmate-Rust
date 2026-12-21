@@ -1,7 +1,7 @@
 //! The task manager panel: machine totals with sparklines, the top apps,
 //! and End task (polite close first, force only when offered).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -13,7 +13,8 @@ use crate::config::{Rgba, SortBy};
 use crate::events::AppEvent;
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
-use crate::render::image::exe_icon;
+use crate::render::image::upload_pbgra;
+use crate::search::{News, shell::Shell};
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
 use crate::i18n::tr;
@@ -35,6 +36,8 @@ const GAP: f32 = 6.0;
 const LIST_HEAD_H: f32 = 18.0;
 const ROW_H: f32 = 21.0;
 const ICON: f32 = 16.0;
+const ICON_CACHE: usize = 96;
+const ICON_INFLIGHT: usize = 6;
 /// Rates below this scale as if they were this (keeps idle sparklines flat).
 const RATE_FLOOR: f32 = 256.0 * 1024.0;
 
@@ -110,13 +113,25 @@ pub struct TaskPanel {
     hist: Histories,
     sort: Option<SortBy>,
     icons: HashMap<String, Option<ID2D1Bitmap1>>,
+    icons_worker: Option<Shell>,
+    icons_pending: HashSet<String>,
     end: EndState,
     end_procs: Vec<ProcId>,
 }
 
 impl TaskPanel {
     pub fn new() -> TaskPanel {
-        TaskPanel { sampler: None, sample: None, hist: Histories::default(), sort: None, icons: HashMap::new(), end: EndState::Idle, end_procs: Vec::new() }
+        TaskPanel {
+            sampler: None,
+            sample: None,
+            hist: Histories::default(),
+            sort: None,
+            icons: HashMap::new(),
+            icons_worker: None,
+            icons_pending: HashSet::new(),
+            end: EndState::Idle,
+            end_procs: Vec::new(),
+        }
     }
 
     fn take_sample(&mut self, s: &SystemSample, ctx: &Ctx) {
@@ -126,9 +141,23 @@ impl TaskPanel {
         self.hist.gpu.push(s.gpu.unwrap_or(0.0));
         self.hist.disk.push(s.disk_bps as f32);
         self.hist.net.push(s.net_bps as f32);
+        if self.icons.len() >= ICON_CACHE {
+            self.icons.retain(|path, _| s.apps.iter().any(|r| r.exe_path.as_ref() == Some(path)));
+        }
         for path in s.apps.iter().filter_map(|r| r.exe_path.as_ref()) {
-            if !self.icons.contains_key(path) {
-                self.icons.insert(path.clone(), exe_icon(ctx.dev, path).ok());
+            if self.icons_pending.len() >= ICON_INFLIGHT {
+                break;
+            }
+            if self.icons.contains_key(path) || self.icons_pending.contains(path) {
+                continue;
+            }
+            let worker = self.icons_worker.get_or_insert_with(|| Shell::start(ctx.tx.clone(), AppEvent::TaskIcon));
+            if worker.icon_with_completion(path, 32) {
+                self.icons_pending.insert(path.clone());
+            } else {
+                self.icons_worker = None;
+                self.icons_pending.clear();
+                break;
             }
         }
         self.sample = Some(s.clone());
@@ -244,7 +273,7 @@ impl TaskPanel {
             if on {
                 p.round_rect(pill, r.h / 2.0, faint(theme.accent, 0x33));
             }
-            let c = if on { theme.accent } else { theme.subtext };
+            let c = if on { crate::config::readable_ink(theme.accent, crate::config::over(faint(theme.accent, 0x33), theme.ink_surface())) } else { theme.subtext };
             let st = TextStyle { size: 10.5, weight: 600, color: c, align: Align::Center, ..TextStyle::default() };
             p.text(label, pill, &st);
             hits.push(HitRegion { rect: pill, action: Action::Task(TaskAction::SortBy(by)), drag: false });
@@ -271,7 +300,7 @@ impl TaskPanel {
             self.draw_end_controls(p, RectF { x: right - 146.0, w: 146.0, ..r }, hits);
             return;
         }
-        let cpu_c = if row.cpu >= 50.0 { C_HOT } else { theme.text };
+        let cpu_c = if row.cpu >= 50.0 { crate::config::readable_ink(C_HOT, theme.ink_surface()) } else { theme.text };
         let num = TextStyle { size: 12.0, color: cpu_c, align: Align::Right, ..TextStyle::default() };
         p.text(&format!("{:.1}%", row.cpu), RectF { x: right - 150.0, w: 46.0, ..r }, &num);
         let mem = TextStyle { color: theme.subtext, ..num };
@@ -306,12 +335,12 @@ impl TaskPanel {
         match &self.end {
             EndState::Confirm { .. } => {
                 let b = main(fit(p, tr("End"), 48.0));
-                pill(p, b, tr("End"), C_DANGER, Rgba(0xFF, 0xFF, 0xFF, 0xFF));
+                pill(p, b, tr("End"), C_DANGER, crate::config::readable_ink(Rgba(255, 255, 255, 255), C_DANGER));
                 hits.push(HitRegion { rect: b, action: Action::Task(TaskAction::ConfirmEnd), drag: false });
             }
             EndState::OfferForce { .. } => {
                 let b = main(fit(p, tr("Force end"), 78.0));
-                pill(p, b, tr("Force end"), C_DANGER, Rgba(0xFF, 0xFF, 0xFF, 0xFF));
+                pill(p, b, tr("Force end"), C_DANGER, crate::config::readable_ink(Rgba(255, 255, 255, 255), C_DANGER));
                 hits.push(HitRegion { rect: b, action: Action::Task(TaskAction::ForceEnd), drag: false });
             }
             _ => {
@@ -331,6 +360,7 @@ impl Panel for TaskPanel {
         let cfg = &ctx.cfg.taskmgr;
         let sort = *self.sort.get_or_insert(cfg.sort);
         if self.sampler.is_none() {
+            self.sample = None;
             self.sampler = Some(Sampler::start(ctx.tx.clone(), cfg.rows.max(1), sort));
         }
     }
@@ -346,12 +376,12 @@ impl Panel for TaskPanel {
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        let Some(s) = self.sample.clone() else {
+        let Some(s) = &self.sample else {
             let st = TextStyle { size: 13.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
             p.text(tr("Measuring…"), area, &st);
             return;
         };
-        let tiles = self.tiles(&s, theme.accent);
+        let tiles = self.tiles(s, theme.accent);
         let tw = (area.w - GAP * 4.0) / 5.0;
         for (i, t) in tiles.iter().enumerate() {
             let r = RectF { x: area.x + i as f32 * (tw + GAP), y: area.y, w: tw, h: TILE_H };
@@ -379,9 +409,21 @@ impl Panel for TaskPanel {
 
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
         match e {
-            AppEvent::TaskSample(s) if self.sampler.is_some() => {
-                self.take_sample(s, ctx);
+            AppEvent::TaskSample { generation, sample } if self.sampler.as_ref().is_some_and(|sampler| sampler.accepts(*generation)) => {
+                self.take_sample(sample, ctx);
                 true
+            }
+            AppEvent::TaskIcon(News::Icon { of, size, pixels }) if self.icons_pending.remove(of) => {
+                if self.sampler.is_none() || !self.sample.as_ref().is_some_and(|s| s.apps.iter().any(|r| r.exe_path.as_ref() == Some(of))) {
+                    return false;
+                }
+                if self.icons.len() >= ICON_CACHE {
+                    return false;
+                }
+                let bitmap = if size.0 > 0 && size.1 > 0 { upload_pbgra(ctx.dev, size.0, size.1, pixels).ok() } else { None };
+                let drawn = bitmap.is_some();
+                self.icons.insert(of.clone(), bitmap);
+                drawn
             }
             _ => false,
         }
@@ -488,5 +530,16 @@ mod tests {
             }
             t.draw(p, area, hits);
         });
+        // Same production task faces on representative production Light glass.
+        // WARP bitmaps belong to the device that made the first image.
+        t.icons.clear();
+        t.sample.as_mut().unwrap().apps[0].cpu = 68.2;
+        t.end = EndState::Confirm { key: "photo editor".into() };
+        let cfg = crate::config::Config::default();
+        let mut hits = Vec::new();
+        shot::themed("taskmgr-light-semantics", 560, 260, &cfg.themes["light"], |p| {
+            t.draw(p, RectF { x: 16.0, y: 20.0, w: 528.0, h: 220.0 }, &mut hits);
+        });
+        assert!(hits.iter().any(|h| matches!(h.action, Action::Task(TaskAction::ConfirmEnd))));
     }
 }

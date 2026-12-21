@@ -4,7 +4,12 @@
 //! All WinRT work happens on threadpool/MTA threads; the UI thread only gets
 //! `AppEvent::Media` snapshots and calls `act` for buttons (non-blocking).
 
-use std::sync::{Arc, Mutex, Weak};
+use std::collections::VecDeque;
+use std::sync::{
+    Arc, Condvar, Mutex, Weak,
+    atomic::{AtomicU64, Ordering},
+};
+use std::time::{Duration, Instant};
 
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::{
@@ -12,7 +17,7 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
 use windows::Storage::Streams::DataReader;
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::SystemInformation::{GetSystemTimeAsFileTime, GetTickCount64};
 use windows::core::Result;
 
@@ -38,7 +43,7 @@ struct Tracked {
 
 #[derive(Default)]
 struct State {
-    manager: Option<Manager>,
+    manager: Option<(Manager, i64, i64)>,
     sessions: Vec<Tracked>,
     /// The track the picture is for.
     art_key: Option<(String, String)>,
@@ -49,23 +54,53 @@ struct State {
     art_tries: u8,
     art_pending: bool,
     last_sent: Option<Option<MediaSnapshot>>,
+    shown: Shown,
+    next_binding: u64,
 }
 
 /// Wait between looks for art that arrives after the title.
 const ART_RETRY_MS: u64 = 700;
 
-/// The session buttons act on, kept apart so the UI never waits on `State`.
 #[derive(Default)]
 struct Shown {
     session: Option<Session>,
+    key: Option<(String, String, String, i64)>,
+    binding: u64,
     start_ticks: i64,
     duration_ms: u64,
 }
 
+const ACTION_LIMIT: usize = 12;
+
+#[derive(Default)]
+struct Inbox {
+    stopped: bool,
+    refresh: bool,
+    actions: VecDeque<(u64, MusicAction)>,
+}
+
+enum Work {
+    Refresh,
+    ArtRetry,
+    Act(u64, MusicAction),
+}
+
+impl Inbox {
+    fn action(&mut self, binding: u64, action: MusicAction) -> bool {
+        if self.stopped || self.actions.len() >= ACTION_LIMIT {
+            return false;
+        }
+        self.actions.push_back((binding, action));
+        true
+    }
+}
+
 struct Shared {
+    source: u64,
     tx: EventSender,
-    state: Mutex<State>,
-    shown: Mutex<Shown>,
+    inbox: Mutex<Inbox>,
+    wake: Condvar,
+    binding: AtomicU64,
 }
 
 pub struct MusicService {
@@ -89,79 +124,173 @@ fn datetime_to_tick_ms(universal: i64) -> u64 {
 
 impl MusicService {
     pub fn start(tx: EventSender) -> Self {
-        let shared = Arc::new(Shared { tx, state: Mutex::new(State::default()), shown: Mutex::new(Shown::default()) });
-        let weak = Arc::downgrade(&shared);
-        let spawned = std::thread::Builder::new().name("music".into()).spawn(move || {
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let shared = Arc::new(Shared { source: NEXT.fetch_add(1, Ordering::Relaxed), tx, inbox: Mutex::new(Inbox::default()), wake: Condvar::new(), binding: AtomicU64::new(0) });
+        let worker = Arc::clone(&shared);
+        if let Err(e) = std::thread::Builder::new().name("music".into()).spawn(move || {
+            let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+            run(&worker);
+            if com {
+                unsafe { CoUninitialize() };
             }
-            if let Err(e) = init(&weak) {
-                log::debug(&format!("media sessions unavailable: {e}"));
-            }
-        });
-        if let Err(e) = spawned {
+        }) {
             log::debug(&format!("music thread failed: {e}"));
         }
-        MusicService { shared }
+        Self { shared }
     }
 
-    /// Sends a button press to the shown session. Never blocks the caller.
-    pub fn act(&self, a: MusicAction) {
-        let Ok(shown) = self.shared.shown.lock() else { return };
-        let Some(s) = &shown.session else { return };
-        let r = match a {
-            MusicAction::PlayPause => s.TryTogglePlayPauseAsync().map(drop),
-            MusicAction::Next => s.TrySkipNextAsync().map(drop),
-            MusicAction::Prev => s.TrySkipPreviousAsync().map(drop),
-            MusicAction::Seek(f) => {
-                let ms = (f.clamp(0.0, 1.0) as f64 * shown.duration_ms as f64) as i64;
-                s.TryChangePlaybackPositionAsync(shown.start_ticks + ms * TICKS_PER_MS).map(drop)
-            }
-        };
-        if let Err(e) = r {
-            log::debug(&format!("media action failed: {e}"));
+    pub fn accepts(&self, source: u64) -> bool {
+        self.shared.source == source
+    }
+
+    /// The UI queues only actions for the track it is actually showing.
+    pub fn act(&self, binding: u64, action: MusicAction) -> bool {
+        if !binding_matches(binding, self.shared.binding.load(Ordering::Acquire)) {
+            return false;
         }
+        let queued = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner()).action(binding, action);
+        if queued {
+            self.shared.wake.notify_one();
+        }
+        queued
     }
 }
 
 impl Drop for MusicService {
     fn drop(&mut self) {
-        if let Ok(mut st) = self.shared.state.lock() {
-            for t in st.sessions.drain(..) {
-                unsubscribe(&t);
-            }
-            if let Some(m) = st.manager.take() {
-                drop(m);
-            }
+        // Do not touch the WinRT state here. In particular a blocked provider
+        // cannot block the window closing or the panel being removed.
+        let mut inbox = self.shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        inbox.stopped = true;
+        inbox.actions.clear();
+        drop(inbox);
+        self.shared.wake.notify_one();
+    }
+}
+
+fn binding_matches(displayed: u64, live: u64) -> bool {
+    displayed != 0 && displayed == live
+}
+
+fn changed(weak: &Weak<Shared>) {
+    if let Some(shared) = weak.upgrade() {
+        let mut inbox = shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+        if !inbox.stopped {
+            inbox.refresh = true;
+            shared.wake.notify_one();
         }
     }
 }
 
-fn init(weak: &Weak<Shared>) -> Result<()> {
-    let manager = Manager::RequestAsync()?.join()?;
-    let w = weak.clone();
-    manager.SessionsChanged(&TypedEventHandler::new(move |_, _| {
-        refresh(&w);
-        Ok(())
-    }))?;
-    let w = weak.clone();
-    manager.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-        refresh(&w);
-        Ok(())
-    }))?;
-    if let Some(shared) = weak.upgrade() {
-        if let Ok(mut st) = shared.state.lock() {
-            st.manager = Some(manager);
+fn next(shared: &Shared, art: Option<Instant>, after_refresh: bool) -> Option<Work> {
+    let mut inbox = shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        if inbox.stopped {
+            return None;
+        }
+        // Check newly signalled media changes before acting, but during a
+        // flood give already-validated commands a chance to run.
+        if after_refresh && let Some((binding, action)) = inbox.actions.pop_front() {
+            return Some(Work::Act(binding, action));
+        }
+        if art.is_some_and(|at| at <= Instant::now()) {
+            return Some(Work::ArtRetry);
+        }
+        if std::mem::take(&mut inbox.refresh) {
+            return Some(Work::Refresh);
+        }
+        if let Some((binding, action)) = inbox.actions.pop_front() {
+            return Some(Work::Act(binding, action));
+        }
+        inbox = if let Some(at) = art {
+            shared.wake.wait_timeout(inbox, at.saturating_duration_since(Instant::now())).unwrap_or_else(|e| e.into_inner()).0
+        } else {
+            shared.wake.wait(inbox).unwrap_or_else(|e| e.into_inner())
+        };
+    }
+}
+
+fn run(shared: &Arc<Shared>) {
+    let weak = Arc::downgrade(shared);
+    let manager = match init(&weak) {
+        Ok(manager) => manager,
+        Err(e) => {
+            log::debug(&format!("media sessions unavailable: {e}"));
+            return;
+        }
+    };
+    let mut state = State { manager: Some(manager), ..State::default() };
+    changed(&weak);
+    let mut retry = None;
+    let mut after_refresh = false;
+    while let Some(work) = next(shared, retry, after_refresh) {
+        after_refresh = !matches!(work, Work::Act(..));
+        match work {
+            Work::Act(binding, action) => {
+                // A pending command may have become stale while waiting.
+                if binding_matches(binding, state.shown.binding) {
+                    act(&state.shown, action);
+                }
+            }
+            Work::Refresh | Work::ArtRetry => {
+                if matches!(work, Work::ArtRetry) {
+                    retry = None;
+                    state.art_pending = false;
+                }
+                if refresh(shared, &mut state, &weak) {
+                    retry = Some(Instant::now() + Duration::from_millis(ART_RETRY_MS));
+                }
+            }
         }
     }
-    refresh(weak);
-    Ok(())
+    for t in state.sessions.drain(..) {
+        unsubscribe(&t);
+    }
+    if let Some((manager, sessions, current)) = state.manager.take() {
+        let _ = manager.RemoveSessionsChanged(sessions);
+        let _ = manager.RemoveCurrentSessionChanged(current);
+    }
+}
+
+fn act(shown: &Shown, action: MusicAction) {
+    let Some(s) = &shown.session else { return };
+    let result = match action {
+        MusicAction::PlayPause => s.TryTogglePlayPauseAsync().map(drop),
+        MusicAction::Next => s.TrySkipNextAsync().map(drop),
+        MusicAction::Prev => s.TrySkipPreviousAsync().map(drop),
+        MusicAction::Seek(f) => {
+            let ms = (f.clamp(0.0, 1.0) as f64 * shown.duration_ms as f64) as i64;
+            s.TryChangePlaybackPositionAsync(shown.start_ticks + ms * TICKS_PER_MS).map(drop)
+        }
+    };
+    if let Err(e) = result {
+        log::debug(&format!("media action failed: {e}"));
+    }
+}
+
+fn init(weak: &Weak<Shared>) -> Result<(Manager, i64, i64)> {
+    let manager = Manager::RequestAsync()?.join()?;
+    let w = weak.clone();
+    let sessions = manager.SessionsChanged(&TypedEventHandler::new(move |_, _| {
+        changed(&w);
+        Ok(())
+    }))?;
+    let w = weak.clone();
+    let current = manager
+        .CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
+            changed(&w);
+            Ok(())
+        }))
+        .inspect_err(|_| {
+            let _ = manager.RemoveSessionsChanged(sessions);
+        })?;
+    Ok((manager, sessions, current))
 }
 
 fn subscribe(session: &Session, weak: &Weak<Shared>) -> [i64; 3] {
     let mk = || {
         let w = weak.clone();
-        move || refresh(&w)
+        move || changed(&w)
     };
     let a = mk();
     let b = mk();
@@ -195,10 +324,8 @@ fn is_playing(s: &Session) -> bool {
 }
 
 /// Re-reads all sessions, picks one, and sends a snapshot if anything changed.
-fn refresh(weak: &Weak<Shared>) {
-    let Some(shared) = weak.upgrade() else { return };
-    let Ok(mut st) = shared.state.lock() else { return };
-    let Some(manager) = st.manager.clone() else { return };
+fn refresh(shared: &Shared, st: &mut State, weak: &Weak<Shared>) -> bool {
+    let Some((manager, _, _)) = st.manager.clone() else { return false };
     let now = now_ms();
 
     // Sync the tracked list with the manager's sessions.
@@ -238,47 +365,32 @@ fn refresh(weak: &Weak<Shared>) {
     // Prefer exactly Windows' current session object when ids repeat (browser tabs).
     let pick = pick_session(&states, current_id.as_deref()).map(|i| if !states[i].playing && current.is_some() { current.unwrap_or(i) } else { i });
 
-    let snap = pick.and_then(|i| snapshot(&mut st, i));
-    if let Ok(mut shown) = shared.shown.lock() {
-        *shown = match (&snap, pick) {
-            (Some(s), Some(i)) => Shown {
-                session: Some(st.sessions[i].session.clone()),
-                start_ticks: st.sessions[i].session.GetTimelineProperties().and_then(|t| t.StartTime()).map(|t| t.duration).unwrap_or(0),
-                duration_ms: s.duration_ms,
-            },
-            _ => Shown::default(),
-        };
-    }
-    let retry = snap.is_some() && wants_art_retry(&mut st);
-    let changed = st.last_sent.as_ref() != Some(&snap);
-    if changed {
-        st.last_sent = Some(snap.clone());
-    }
-    drop(st);
-    if changed {
-        shared.tx.send(AppEvent::Media(snap));
-    }
-    if retry {
-        let w = weak.clone();
-        let spawned = std::thread::Builder::new().name("music-art".into()).spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(ART_RETRY_MS));
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    let mut snap = pick.and_then(|i| snapshot(st, i));
+    st.shown = match (&mut snap, pick) {
+        (Some(s), Some(i)) => {
+            let session = &st.sessions[i].session;
+            let start_ticks = session.GetTimelineProperties().and_then(|t| t.StartTime()).map(|t| t.duration).unwrap_or(0);
+            let key = (s.title.clone(), s.artist.clone(), s.album.clone(), start_ticks);
+            if st.shown.session.as_ref() != Some(session) || st.shown.key.as_ref() != Some(&key) {
+                st.next_binding = st.next_binding.wrapping_add(1).max(1);
             }
-            if let Some(shared) = w.upgrade()
-                && let Ok(mut st) = shared.state.lock()
-            {
-                st.art_pending = false;
-            }
-            refresh(&w);
-        });
-        if let Err(e) = spawned {
-            log::debug(&format!("art retry thread failed: {e}"));
-            if let Ok(mut st) = shared.state.lock() {
-                st.art_pending = false;
-            }
+            s.binding = st.next_binding;
+            Shown { session: Some(session.clone()), key: Some(key), binding: s.binding, start_ticks, duration_ms: s.duration_ms }
+        }
+        _ => Shown::default(),
+    };
+    let retry = snap.is_some() && wants_art_retry(st);
+    // There is one publisher. The mailbox lock guards only the final stopped
+    // check and non-blocking post, never a provider call.
+    let inbox = shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
+    if !inbox.stopped {
+        shared.binding.store(st.shown.binding, Ordering::Release);
+        if st.last_sent.as_ref() != Some(&snap) {
+            st.last_sent = Some(snap.clone());
+            shared.tx.send(AppEvent::Media { source: shared.source, snapshot: snap });
         }
     }
+    retry
 }
 
 /// Counts a late-art lookup for the shown track, one at a time.
@@ -328,7 +440,7 @@ fn snapshot(st: &mut State, i: usize) -> Option<MediaSnapshot> {
             st.art_tries += 1;
         }
     }
-    Some(MediaSnapshot { app_id, title, artist, album, playing, position_ms, duration_ms, updated_at_ms, rate, art: st.art.clone() })
+    Some(MediaSnapshot { binding: 0, app_id, title, artist, album, playing, position_ms, duration_ms, updated_at_ms, rate, art: st.art.clone() })
 }
 
 fn read_thumbnail(props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Vec<u8>> {
@@ -342,4 +454,52 @@ fn read_thumbnail(props: &windows::Media::Control::GlobalSystemMediaTransportCon
     let mut buf = vec![0u8; n as usize];
     reader.ReadBytes(&mut buf).ok()?;
     Some(buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_music_never_waits_for_a_blocked_provider() {
+        use std::sync::mpsc;
+        let (tx, _events) = EventSender::new(Default::default());
+        let shared = Arc::new(Shared { source: 1, tx, inbox: Mutex::new(Inbox::default()), wake: Condvar::new(), binding: AtomicU64::new(1) });
+        let service = MusicService { shared: Arc::clone(&shared) };
+        let (entered, seeing_provider) = mpsc::channel();
+        let (release, provider) = mpsc::channel();
+        let caller = std::thread::spawn(move || {
+            assert!(matches!(next(&shared, None, false), Some(Work::Refresh)));
+            entered.send(()).unwrap();
+            provider.recv().unwrap(); // fake a delayed WinRT read
+            assert!(next(&shared, None, true).is_none());
+        });
+        changed(&Arc::downgrade(&service.shared));
+        seeing_provider.recv_timeout(Duration::from_secs(3)).unwrap();
+        let (closed, done) = mpsc::channel();
+        let close = std::thread::spawn(move || {
+            drop(service);
+            let _ = closed.send(());
+        });
+        let closed_before_provider = done.recv_timeout(Duration::from_secs(3)).is_ok();
+        release.send(()).unwrap();
+        close.join().unwrap();
+        caller.join().unwrap();
+        assert!(closed_before_provider);
+    }
+
+    #[test]
+    fn media_action_must_match_the_displayed_track_and_inbox_is_bounded() {
+        assert!(binding_matches(8, 8));
+        assert!(!binding_matches(7, 8));
+        assert!(!binding_matches(0, 0));
+        let mut inbox = Inbox::default();
+        for _ in 0..ACTION_LIMIT {
+            assert!(inbox.action(8, MusicAction::PlayPause));
+        }
+        assert!(!inbox.action(8, MusicAction::Next));
+        inbox.actions.clear();
+        inbox.stopped = true;
+        assert!(!inbox.action(8, MusicAction::Next));
+    }
 }

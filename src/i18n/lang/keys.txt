@@ -18,6 +18,7 @@ All day
 Allow it in Windows Settings › Privacy & security › Notifications
 Alt+Space
 Always
+An earlier update backup is still present. Deskmate did not overwrite it.
 Animation speed
 Anime
 App
@@ -28,6 +29,7 @@ Apps listed in the Task Manager tab
 Apps on each screen
 Apps, Windows settings and your files, by name
 Area
+Audio session
 Auto
 Auto-hide
 Back
@@ -57,6 +59,7 @@ Cards, coins and gold, or the plain look
 Casino
 Cast
 Change
+Change temperature unit
 Changing…
 Check for updates
 Checking the link…
@@ -73,11 +76,13 @@ Click
 Clicking an item also pastes it where you were typing
 Clipboard
 Clipboard history
+Clipboard history could not be saved.
 Clipboard history, screenshots and wallpapers
 Clipboard settings
 Clock
 Clock on the dock
 Close
+Close Deskmate and reopen it without administrator rights to install the update.
 Close after leaving
 Close all windows
 Close window
@@ -92,12 +97,15 @@ Colours of the island
 Connect
 Connected
 Connected, secured
+Controls
 Convert
 Convert files
 Converted
 Copied
 Copied, and kept in the Tools tab
+Copied; paste failed
 Copy
+Copy clipboard item
 Copy screenshots
 Copy text, links, pictures or files and they show up here
 Copy the ICS link, then press Paste link.
@@ -107,6 +115,8 @@ Could not mute app
 Couldn't be opened
 Couldn't copy
 Couldn't keep a copy of your own wallpaper, so nothing was changed
+Couldn't read the settings file.
+Couldn't restart Deskmate. It is still running.
 Couldn't save the picture
 Couldn't save the picture: {}
 Counts an app's new notifications on its icon
@@ -121,16 +131,19 @@ Data usage
 Date and time
 Default apps
 Delete it?
+Delete note
 Delete settings and history too
 Deleted
 Deskmate Settings
 Deskmate Setup
+Deskmate Setup is already running
 Deskmate is removed
 Deskmate is running
 Deskmate is still in use: {}
 Deskmate is still running and couldn't be closed: {}
 Deskmate isn't in that folder any more
 Deskmate needs Windows 10 version 2004 or later.
+Deskmate stopped replacing the taskbar, but couldn't save the setting.
 Deskmate's own dock
 Disconnect
 Display
@@ -201,6 +214,7 @@ Hide in fullscreen
 Hide the dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.
 Hold it down and drag
+Hotspot
 Hover
 Hover look
 Hover rests the pointer on it; a click lets it pass over
@@ -215,6 +229,7 @@ Icon style
 Icon zoom
 Icons grow under the pointer
 Images
+Import
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes
 In {} days
 Install
@@ -255,10 +270,12 @@ Lines
 Links
 Live captions
 Loading controls…
+Loading notes…
 Loading recent items...
 Location
 Lock screen
 Look for updates
+Looking for audio apps.
 Looking for lyrics…
 Looking outside…
 Looking…
@@ -268,6 +285,7 @@ Magnifier
 Main screen
 Make it…
 Make them… (one PDF for all)
+Master volume
 Measuring…
 Memory
 Microphone
@@ -277,6 +295,8 @@ Microphone mute
 Microphone on the dock
 Minimal
 Mirror Windows notifications in the island
+Mixed volumes
+Mixer
 Mobile hotspot
 Mobile hotspot isn't available on this connection
 Mono audio
@@ -289,8 +309,12 @@ More files
 Mostly clear
 Mouse
 Move
+Move down
+Move up
 Multitasking
 Music
+Mute or unmute
+Mute {}
 Muted
 Muted apps
 NET
@@ -308,11 +332,15 @@ New notifications from your apps show up here
 New private window
 New wallpaper every day
 New window
+Next month
+Next page
 Next to the original, which is unchanged
+Next track
 Next: {}
 Night light
 Night light can't be changed on this Windows build
 No Wi-Fi adapter
+No apps have audio sessions yet.
 No cards to deal
 No lyrics for this track
 No matches
@@ -335,11 +363,16 @@ Not converted
 Not converted: {}
 Not converted: {} and {} more
 Not read yet
+Not saved yet
 Not set up
 Not supported on this Windows build
 Not there now
 Notch
 Notes
+Notes changed on disk. Copy unsaved edits before closing Deskmate.
+Notes could not be read. The original file has not been changed.
+Notes could not be saved. An encrypted recovery copy was kept.
+Notes could not be saved. Retry, or copy edits before closing Deskmate.
 Nothing came out of that file
 Nothing copied yet
 Nothing counted here yet
@@ -378,6 +411,7 @@ Open corners
 Open data folder
 Open height
 Open network
+Open settings
 Open width
 Open with
 Open {}
@@ -385,25 +419,35 @@ Opens the Search tab from any app
 Over maximised windows
 Own Start menu
 PC screen only
+Page {}
 Paired
 Partly cloudy
+Partly muted
 Paste link
 Paste on click
-Pasted
+Paste shortcut sent
 Pause notch
+Pause or resume recording
+Pause or resume timer
 Paused
 Permission wasn't given
 Photos
 Pick an area or a window, from any app
+Pin clipboard item
 Pin to taskbar
 Pinned
 Pinned items are always kept
 Plain
+Play or pause
+Playback position
 Popup time
 Popups
 Power and battery
 Press Enter to save
 Preview files with Space
+Previous month
+Previous page
+Previous track
 Printers and scanners
 Privacy and security
 Project
@@ -418,6 +462,8 @@ Rain
 Ready to paste; each one is kept in the data folder too
 Recent
 Recent items
+Recovered notes are available as separate copies.
+Recovered notes are available. Make space to import them.
 Recovery
 Reminder
 Reminder deleted
@@ -426,11 +472,16 @@ Removal not confirmed
 Remove
 Remove Deskmate
 Remove Deskmate from this PC?
+Remove calendar
+Remove clipboard item
+Remove reminder
 Removed
 Removing notifications…
 Removing. Windows may ask for your permission…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.
 Restart
+Retry
+Retrying Clipboard history…
 Right
 Rose
 Running marks
@@ -451,6 +502,7 @@ Search key
 Search the web for “{}”
 Second screen only
 Secured
+Selected
 Set up
 Setting up
 Settings
@@ -491,21 +543,23 @@ Startup apps
 Startup, updates and where the island shows
 Sticky keys
 Sticky keys aren't available
+Stop timer
 Stopped; the rest wasn't converted
 Storage
 Sunset
 Synced lyrics
+System Sounds
 Tabs
 Task Manager
 Task Manager order
 Task Manager rows
 Taskbar
 Taskbar settings
-Tasks
 Temperature
 Text
 Text size
 That PDF can't be read
+That audio session changed. Select the app again.
 That calendar is here already.
 That device can only be connected from Windows' Bluetooth settings
 That didn't work
@@ -518,6 +572,7 @@ That kind of file can't be converted
 That link gives a web page, not a calendar: copy the secret (iCal) address.
 That picture couldn't be written
 That time is over
+The app volume mixer is unavailable.
 The closed island stays a thin line; hover it to see the music
 The dock sits in the middle of this edge
 The last ones show here
@@ -555,6 +610,7 @@ To {}  ·  {}%
 Today
 Today {} to {}
 Today's
+Toggle {}
 Tomorrow
 Tools
 Top
@@ -575,6 +631,9 @@ Under “Publish a calendar”, pick a calendar and “Can view all details”, 
 Undo
 Uninstall
 Unknown title
+Unmute
+Unmute {}
+Unpin clipboard item
 Unpin from taskbar
 Unread badges
 Until {}
@@ -622,6 +681,8 @@ Windows asks for your permission once
 Windows asks once; Deskmate then restarts
 Windows behind don't show through; music colours still do
 Windows can't read that picture
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.
+Windows could not change this app's audio.
 Windows couldn't join {}
 Windows couldn't list Wi-Fi networks
 Windows couldn't switch the display mode
@@ -688,6 +749,7 @@ under 1 min
 {} sound files
 {} spreadsheets
 {} videos
+{} volume
 {} — {} windows
 {}, feels like {}
 {}: open the island and click Update

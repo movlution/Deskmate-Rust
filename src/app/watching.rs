@@ -3,44 +3,61 @@
 
 use super::*;
 
+fn should_take_pointer(target: RectI, point: (i32, i32), interactive: bool, system_drag: bool) -> bool {
+    interactive && !system_drag && target.contains(point.0, point.1)
+}
+
+fn poll_notch(visible: bool, paused: bool, follow: FollowMode, monitors: usize) -> bool {
+    visible || (!paused && follow == FollowMode::Follow && monitors > 1)
+}
+
 impl App {
     pub(super) fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
         if paused {
             self.collapse();
+            self.apply_visibility();
+            self.refresh_rest();
+        } else {
+            // The cursor can have changed screens while paused.
+            self.refresh_monitor();
         }
-        self.apply_visibility();
-        self.refresh_rest();
     }
 
-    /// Shows/hides the window for pause and fullscreen, and runs the poll only
-    /// while the island is visible.
+    fn notch_visible(&self) -> bool {
+        !self.paused && self.presence != Presence::Hidden
+    }
+
+    /// Apply this output's visibility separately from tracking the pointer
+    /// across outputs when Follow Mouse is active.
     pub(super) fn apply_visibility(&mut self) {
-        let show = !self.paused && self.presence != Presence::Hidden;
+        let show = self.notch_visible();
         self.update_volume_keys();
+        // Leave the system Search shortcut alone when the notch can't open.
+        self.update_hotkeys();
         let _ = self.visual.set_visible(show);
         unsafe {
             let _ = ShowWindow(self.hwnd(), if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }
-        self.set_polling(show);
+        self.set_polling(poll_notch(show, self.paused, self.cfg.current.general.follow, self.monitor_count));
+        if !show {
+            self.arm_dwell(None);
+        }
         for p in self.panels.iter_mut() {
             p.on_visibility(show);
         }
+        self.sync_notch_access();
     }
 
     fn set_polling(&mut self, on: bool) {
         if on == self.polling {
             return;
         }
-        self.polling = on;
-        unsafe {
-            if on {
-                SetTimer(Some(self.hwnd()), TIMER_POLL, POLL_MS, None);
-            } else {
-                let _ = KillTimer(Some(self.hwnd()), TIMER_POLL);
-            }
-        }
-        if !on {
+        if on {
+            self.polling = unsafe { SetTimer(Some(self.hwnd()), TIMER_POLL, POLL_MS, None) } != 0;
+        } else {
+            let _ = unsafe { KillTimer(Some(self.hwnd()), TIMER_POLL) };
+            self.polling = false;
             self.arm_dwell(None);
         }
     }
@@ -65,6 +82,21 @@ impl App {
         if let Some(m) = choose_monitor(&self.cfg.current) {
             self.monitor = m;
         }
+        self.refresh_on_monitor();
+    }
+
+    fn refresh_on_monitor(&mut self) {
+        self.presence = self.compute_presence();
+        // On entry to fullscreen hide before moving/resizing the HWND.
+        // For a clear output, present it only after placing and painting.
+        let show = self.notch_visible();
+        if !show {
+            self.apply_visibility();
+            self.collapse();
+        }
+        if self.size != SizeClass::Expanded && !self.size.is_popup() {
+            self.size = self.rest_size();
+        }
         self.kill_content_swap();
         self.finish_switch();
         self.content_shown = true;
@@ -75,6 +107,9 @@ impl App {
         self.redraw();
         let _ = self.visual.set_content_opacity(1.0);
         self.update_bars();
+        if show {
+            self.apply_visibility();
+        }
     }
 
     /// Dragged files go to the tabs there are.
@@ -86,7 +121,7 @@ impl App {
     /// Foreground hooks run only when something depends on them.
     pub(super) fn update_foreground_watch(&self) {
         let i = &self.cfg.current.island;
-        if i.hide_in_fullscreen || i.dodge != Dodge::Off || taskbar::enabled() {
+        if i.hide_in_fullscreen || i.dodge != Dodge::Off || taskbar::tracking_windows() {
             foreground::start(self.hwnd());
         } else {
             foreground::stop();
@@ -102,10 +137,7 @@ impl App {
 
     pub(super) fn on_foreground(&mut self) {
         let new = self.compute_presence();
-        // Another window in front may be an always-on-top one, or be under
-        // one stuck there.
-        foreground::unstick_over_front();
-        if new != Presence::Hidden && !self.paused {
+        if new != Presence::Hidden && !self.paused && (self.presence == Presence::Hidden || foreground::notch_covered(self.hwnd(), self.target_rect)) {
             self.raise();
         }
         if new == self.presence {
@@ -142,34 +174,51 @@ impl App {
         if unsafe { GetCursorPos(&mut pt) }.is_err() {
             return;
         }
-        taskbar::on_cursor(pt.x, pt.y);
-        let tick = unsafe { GetTickCount64() };
-        if tick >= self.next_top_check {
-            self.next_top_check = tick + TOP_CHECK_MS;
+        let now = unsafe { GetTickCount64() };
+        if self.notch_visible() && now >= self.next_top_check {
+            self.next_top_check = now + TOP_CHECK_MS;
             self.keep_on_top();
         }
-        if self.dragging.is_some() || self.pressed_in || self.picker.is_some() {
+        if self.paused || self.owns_pointer_sequence() || self.picker.is_some() {
             return;
         }
+        if self.size != SizeClass::Expanded
+            && self.cfg.current.general.follow == FollowMode::Follow
+            && self.monitor_count > 1
+            && !self.monitor.rect.contains(pt.x, pt.y)
+            && let Some(m) = monitors::cursor_monitor()
+            && m.id != self.monitor.id
+        {
+            self.monitor = m;
+            self.refresh_on_monitor();
+        }
+        if !self.notch_visible() {
+            return; // No hover, hit shape or pending popups while fullscreen.
+        }
         let inside = self.hot_zone().contains(pt.x, pt.y);
-        let now = unsafe { GetTickCount64() };
         let delay = self.cfg.current.island.hover_delay_ms;
+        let notif_popup = self.size == SizeClass::Popup && matches!(self.popups.peek(), Some(PopupKind::Notification { .. }));
+        let by_click = self.cfg.current.island.open_on == OpenOn::Click;
+        let interactive = self.size == SizeClass::Expanded || notif_popup || by_click;
+        let system_drag = inside && foreground::moving_or_sizing();
+        // The HWND is fitted to the largest animation, not the painted
+        // notch. Keep the space around the actual panel click-through.
+        let takes_pointer = should_take_pointer(self.target_rect, (pt.x, pt.y), interactive, system_drag);
+        overlay::set_click_through(self.hwnd(), !takes_pointer);
+        if system_drag {
+            self.dwell.update(false, now, delay);
+            self.arm_dwell(None);
+            return;
+        }
         if self.size == SizeClass::Expanded {
             self.dwell.update(inside, now, delay);
             if inside {
                 self.held_until = None;
             }
-            if !inside && !self.collapse_pending && !held_open(self.held_until, now) && !self.panels[self.active].holds_open() {
+            if !inside && !self.collapse_pending && !held_open(self.held_until, now) && !self.panels[self.active].holds_open() && !self.notch_keys.has_keyboard() {
                 self.schedule_collapse();
             }
             return;
-        }
-        let notif_popup = self.size == SizeClass::Popup && matches!(self.popups.peek(), Some(PopupKind::Notification { .. }));
-        // Opened by a click, the island takes clicks on itself only, so the
-        // windows around it still get theirs.
-        let by_click = self.cfg.current.island.open_on == OpenOn::Click;
-        if notif_popup || by_click {
-            overlay::set_click_through(self.hwnd(), !self.target_rect.contains(pt.x, pt.y));
         }
         let dwells = !notif_popup && !by_click;
         if dwells && self.dwell.update(inside, now, delay) {
@@ -180,15 +229,6 @@ impl App {
         self.arm_dwell(dwells.then(|| self.dwell.remaining_ms(now, delay)).flatten());
         if !self.waiting.is_empty() {
             self.show_waiting();
-        }
-        let follow = self.cfg.current.general.follow == FollowMode::Follow;
-        if follow && self.monitor_count > 1 && !inside {
-            if let Some(m) = monitors::cursor_monitor() {
-                if m.id != self.monitor.id {
-                    self.refresh_monitor();
-                    self.on_foreground();
-                }
-            }
         }
     }
 
@@ -213,8 +253,37 @@ impl App {
         if self.size == SizeClass::Expanded { hover_zone(self.target_rect, self.monitor.rect.top) } else { self.target_rect }
     }
 
+    pub(super) fn owns_pointer_sequence(&self) -> bool {
+        self.dragging.is_some() || self.pressed_in || self.touch.is_some()
+    }
+
     pub(super) fn cursor_inside(&self) -> bool {
         let mut pt = POINT::default();
         unsafe { GetCursorPos(&mut pt).is_ok() && self.hot_zone().contains(pt.x, pt.y) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_follow_keeps_observing_but_hidden_fixed_and_paused_notches_sleep() {
+        assert!(poll_notch(true, false, FollowMode::Fixed, 1));
+        assert!(poll_notch(false, false, FollowMode::Follow, 2));
+        assert!(!poll_notch(false, false, FollowMode::Follow, 1));
+        assert!(!poll_notch(false, false, FollowMode::Fixed, 2));
+        assert!(!poll_notch(false, true, FollowMode::Follow, 2));
+    }
+
+    #[test]
+    fn the_transparent_animation_frame_and_native_title_drag_pass_through() {
+        let panel = RectI { left: -580, top: -300, right: -380, bottom: -266 };
+        let on_panel = (-470, -288);
+        assert!(should_take_pointer(panel, on_panel, true, false));
+        assert!(!should_take_pointer(panel, on_panel, true, true));
+        assert!(!should_take_pointer(panel, on_panel, false, false));
+        assert!(!should_take_pointer(panel, (-600, -288), true, false));
+        assert!(!should_take_pointer(panel, (-470, -260), true, false));
     }
 }

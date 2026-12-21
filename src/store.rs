@@ -21,12 +21,16 @@ const TASK: &str = "Deskmate";
 /// Where this copy keeps its files: a folder Windows made for it, and takes
 /// away with it. None: beside the exe, as usual.
 pub fn folder() -> Option<PathBuf> {
-    static FOUND: OnceLock<Option<PathBuf>> = OnceLock::new();
+    static FOUND: OnceLock<PathBuf> = OnceLock::new();
     if !STORE {
         return None;
     }
-    let own = || Some(PathBuf::from(ApplicationData::Current().ok()?.LocalFolder().ok()?.Path().ok()?.to_os_string()));
-    FOUND.get_or_init(own).clone()
+    if let Some(found) = FOUND.get() {
+        return Some(found.clone());
+    }
+    // COM or the package folder can be unavailable early; only cache success.
+    let found = PathBuf::from(ApplicationData::Current().ok()?.LocalFolder().ok()?.Path().ok()?.to_os_string());
+    Some(FOUND.get_or_init(|| found).clone())
 }
 
 /// Windows' own list of what starts at sign-in. What the user switched off

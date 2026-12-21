@@ -36,7 +36,7 @@ pub(crate) fn shell_name(source: &str) -> Option<String> {
 }
 
 /// Opens the folder `path` is in, with it selected.
-pub(crate) fn show_in_folder(path: &str) {
+pub(crate) fn show_in_folder(path: &str) -> bool {
     let shown = || -> Result<()> {
         unsafe {
             let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path), None)?;
@@ -46,7 +46,5 @@ pub(crate) fn show_in_folder(path: &str) {
             done
         }
     };
-    if let Err(e) = shown() {
-        log::debug(&format!("showing a file in its folder failed: {e}"));
-    }
+    shown().inspect_err(|e| log::debug(&format!("showing a file in its folder failed: {e}"))).is_ok()
 }

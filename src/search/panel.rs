@@ -1,6 +1,10 @@
 //! The Search tab: a field, and what it finds below.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_DOWN, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_UP};
@@ -15,7 +19,6 @@ use crate::events::AppEvent;
 use crate::clipboard::panel::tick_ms;
 use crate::i18n::{tr, trf};
 use crate::layout::RectF;
-use crate::log;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::render::image::upload_pbgra;
 use crate::ui::field::Field;
@@ -36,6 +39,8 @@ const ICON: f32 = 18.0;
 /// Icons are kept at this size (px) and drawn smaller.
 const ICON_PX: i32 = 32;
 const MOST_ICONS: usize = 300;
+const ICON_INFLIGHT: usize = 3;
+const NEGATIVE_ICON_TTL_MS: u64 = 30_000;
 const DETAIL_W: f32 = 190.0;
 const SHOW_W: f32 = 26.0;
 
@@ -82,7 +87,10 @@ pub struct SearchPanel {
     top: usize,
     rows: usize,
     icons: HashMap<String, ID2D1Bitmap1>,
-    icons_asked: HashSet<String>,
+    icons_asked: HashMap<String, u64>,
+    icon_misses: HashMap<String, u64>,
+    icon_generation: Arc<AtomicU64>,
+    open: bool,
     shell: Option<Shell>,
     index: Option<Files>,
     /// What was just taken off the recent list, for a moment.
@@ -154,6 +162,7 @@ impl SearchPanel {
         self.found = if self.shows_recent() { self.recent.list().to_vec() } else { rank(&self.apps, &self.files, &self.field.text) };
         self.selected = was.and_then(|w| self.found.iter().position(|f| *f == w)).unwrap_or(0);
         self.top = scrolled(0, self.selected, self.rows.max(1), self.found.len());
+        self.icon_generation.fetch_add(1, Ordering::AcqRel);
         self.want_icons();
     }
 
@@ -163,14 +172,20 @@ impl SearchPanel {
     }
 
     fn want_icons(&mut self) {
-        let Some(shell) = &self.shell else { return };
-        if self.icons.len() > MOST_ICONS {
-            self.icons.clear();
-            self.icons_asked.clear();
-        }
+        let Some(shell) = self.shell.as_ref().filter(|_| self.open) else { return };
+        let now = tick_ms();
+        self.icon_misses.retain(|_, until| *until > now);
+        let generation = self.icon_generation.load(Ordering::Acquire);
         for of in self.found.iter().filter_map(|f| icon_source(&f.target)) {
-            if self.icons_asked.insert(of.clone()) {
-                shell.icon(&of, ICON_PX);
+            if self.icons_asked.len() >= ICON_INFLIGHT {
+                break;
+            }
+            if !self.icons.contains_key(&of)
+                && !self.icon_misses.contains_key(&of)
+                && !self.icons_asked.contains_key(&of)
+                && shell.search_icon(&of, ICON_PX, Arc::clone(&self.icon_generation), generation)
+            {
+                self.icons_asked.insert(of, generation);
             }
         }
     }
@@ -178,19 +193,22 @@ impl SearchPanel {
     fn run(&mut self, i: usize, show: bool, ctx: &Ctx) {
         let Some(f) = self.found.get(i).cloned() else { return };
         let opened = match &f.target {
-            Target::File(path) if show => {
-                show_in_folder(path);
-                true
-            }
+            Target::File(path) if show => show_in_folder(path),
             t => open(t),
         };
-        self.selected = i;
-        self.failed = !opened;
+        self.note_launch(i, &f, opened);
         if opened {
-            self.recent.add(&f);
             // The keyboard goes to what opens, not back to the window before.
             self.field.let_go();
             ctx.tx.send(AppEvent::CloseIsland);
+        }
+    }
+
+    fn note_launch(&mut self, i: usize, found: &Found, opened: bool) {
+        self.selected = i;
+        self.failed = !opened;
+        if opened {
+            self.recent.add(found);
         }
     }
 
@@ -322,6 +340,7 @@ impl Panel for SearchPanel {
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
+        self.open = true;
         let shell = self.shell.get_or_insert_with(|| Shell::start(ctx.tx.clone(), AppEvent::Search));
         // Apps may have been installed since; the old list serves meanwhile.
         shell.apps();
@@ -333,6 +352,8 @@ impl Panel for SearchPanel {
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.open = false;
+        self.icon_generation.fetch_add(1, Ordering::AcqRel);
         self.field.release();
         self.field.text.clear();
         self.files.clear();
@@ -443,12 +464,29 @@ impl Panel for SearchPanel {
                 self.files = paths.clone().unwrap_or_default();
                 self.refresh();
             }
-            News::Icon { of, size, pixels } => match upload_pbgra(ctx.dev, size.0, size.1, pixels) {
-                Ok(bmp) => {
-                    self.icons.insert(of.clone(), bmp);
+            News::Icon { of, size, pixels } => {
+                let requested = self.icons_asked.remove(of);
+                if !self.open || requested != Some(self.icon_generation.load(Ordering::Acquire)) {
+                    self.want_icons();
+                    return false;
                 }
-                Err(e) => log::debug(&format!("search icon failed: {e}")),
-            },
+                let bitmap = (size.0 > 0 && size.1 > 0).then(|| upload_pbgra(ctx.dev, size.0, size.1, pixels).ok()).flatten();
+                let drew = bitmap.is_some();
+                if let Some(bmp) = bitmap {
+                    if self.icons.len() >= MOST_ICONS {
+                        let visible: Vec<_> = self.found.iter().filter_map(|f| icon_source(&f.target)).collect();
+                        self.icons.retain(|key, _| visible.contains(key));
+                    }
+                    self.icons.insert(of.clone(), bmp);
+                } else {
+                    if self.icon_misses.len() >= MOST_ICONS {
+                        self.icon_misses.clear();
+                    }
+                    self.icon_misses.insert(of.clone(), tick_ms().saturating_add(NEGATIVE_ICON_TTL_MS));
+                }
+                self.want_icons();
+                return drew;
+            }
         }
         true
     }
@@ -544,6 +582,18 @@ mod tests {
         s.files = vec!["D:\\my salary.xlsx".into()];
         s.refresh();
         assert!(!s.waits_for_word());
+    }
+
+    #[test]
+    fn rejected_reveal_keeps_search_open_and_does_not_add_recent() {
+        let mut panel = SearchPanel::new();
+        let found = Found { name: "Sample".into(), detail: "Fixture".into(), target: Target::File("sample.txt".into()) };
+        panel.note_launch(0, &found, false);
+        assert!(panel.failed);
+        assert!(panel.recent.list().is_empty());
+        panel.note_launch(0, &found, true);
+        assert!(!panel.failed);
+        assert_eq!(panel.recent.list().len(), 1);
     }
 
     #[test]

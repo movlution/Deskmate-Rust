@@ -34,6 +34,7 @@ Apps listed in the Task Manager tab	작업 관리자 탭에 표시되는 앱
 Apps on each screen	화면별 앱
 Apps, Windows settings and your files, by name	앱, Windows 설정, 파일을 이름으로 검색
 Area	영역
+Audio session	오디오 세션
 Auto	자동
 Auto-hide	자동 숨기기
 Back	뒤로
@@ -58,6 +59,7 @@ Cancel	취소
 Caps Lock	Caps Lock
 Cast	캐스트
 Change	변경
+Change temperature unit	온도 단위 변경
 Changing…	변경 중…
 Check for updates	업데이트 확인
 Checking the link…	링크 확인 중…
@@ -72,6 +74,7 @@ Clear?	지울까요?
 Clicking an item also pastes it where you were typing	항목을 클릭하면 입력하던 곳에 바로 붙여 넣습니다
 Clipboard	클립보드
 Clipboard history	클립보드 기록
+Clipboard history could not be saved.	클립보드 기록을 저장하지 못했습니다.
 Clipboard history, screenshots and wallpapers	클립보드 기록, 스크린샷, 배경 화면
 Clipboard settings	클립보드 설정
 Clock	시계
@@ -91,11 +94,14 @@ Colours of the island	아일랜드 색상
 Connect	연결
 Connected	연결됨
 Connected, secured	연결됨, 보안
+Controls	제어
 Convert	변환
 Convert files	파일 변환
 Converted	변환됨
 Copied, and kept in the Tools tab	복사됨, 도구 탭에 보관됨
+Copied; paste failed	복사했지만 붙여넣기 단축키를 보내지 못했습니다
 Copy	복사
+Copy clipboard item	클립보드 항목 복사
 Copy screenshots	스크린샷 복사
 Copy text, links, pictures or files and they show up here	텍스트, 링크, 사진, 파일을 복사하면 여기에 표시됩니다
 Copy the ICS link, then press Paste link.	ICS 링크를 복사한 다음 링크 붙여넣기를 누르세요.
@@ -117,6 +123,7 @@ Data usage	데이터 사용량
 Date and time	날짜 및 시간
 Default apps	기본 앱
 Delete it?	삭제할까요?
+Delete note	메모 삭제
 Delete settings and history too	설정과 기록도 삭제
 Disconnect	연결 끊기
 Display	디스플레이
@@ -184,6 +191,7 @@ Hide in fullscreen	전체 화면에서 숨기기
 Hide the dock	독 숨기기
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	켜져 있는 동안 Windows 작업 표시줄을 숨깁니다. 독을 마우스 오른쪽 단추로 클릭해 Windows 작업 표시줄 표시를 선택하세요.
 Hold it down and drag	누른 채로 끌어 놓으세요
+Hotspot	핫스팟
 How fast the dock moves	독이 움직이는 속도
 How long the pointer rests before it opens	열리기 전 포인터를 올려 둘 시간
 How long volume, caps lock… popups stay	볼륨, Caps Lock… 팝업이 표시되는 시간
@@ -193,6 +201,7 @@ How thick the line is over maximised windows	최대화된 창 위에 표시되�
 Icon zoom	아이콘 확대
 Icons grow under the pointer	포인터 아래의 아이콘이 커집니다
 Images	이미지
+Import	가져오기
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	파일 탐색기와 바탕 화면에서 사용, 화살표 키로 이동, Space 또는 Esc로 닫기
 In {} days	{}일 후
 Install	설치
@@ -236,6 +245,7 @@ Loading recent items...	최근 항목을 불러오는 중…
 Location	위치
 Lock screen	잠금 화면
 Look for updates	업데이트 찾기
+Looking for audio apps.	오디오를 사용하는 앱을 찾는 중입니다.
 Looking for lyrics…	가사를 찾는 중…
 Looking outside…	바깥 날씨 확인 중…
 Looking…	찾는 중…
@@ -245,6 +255,7 @@ Magnifier	돋보기
 Main screen	기본 화면
 Make it…	변환 형식…
 Make them… (one PDF for all)	변환 형식… (모두 PDF 하나로)
+Master volume	마스터 볼륨
 Measuring…	측정 중…
 Memory	메모리
 Microphone	마이크
@@ -254,6 +265,8 @@ Microphone mute	마이크 음소거
 Microphone on the dock	독에 마이크 표시
 Minimal	미니멀
 Mirror Windows notifications in the island	아일랜드에 Windows 알림 표시
+Mixed volumes	서로 다른 볼륨
+Mixer	믹서
 Mobile hotspot	모바일 핫스팟
 Mobile hotspot isn't available on this connection	이 연결에서는 모바일 핫스팟을 사용할 수 없습니다
 Mono audio	모노 오디오
@@ -268,6 +281,8 @@ Mouse	마우스
 Move	이동
 Multitasking	멀티태스킹
 Music	음악
+Mute or unmute	음소거 또는 음소거 해제
+Mute {}	{} 음소거
 Muted	음소거됨
 Muted apps	음소거된 앱
 NET	네트워크
@@ -285,11 +300,15 @@ New notifications from your apps show up here	앱의 새 알림이 여기에 표
 New private window	새 사생활 보호 창
 New wallpaper every day	매일 새 배경 화면
 New window	새 창
+Next month	다음 달
+Next page	다음 페이지
 Next to the original, which is unchanged	원본 옆에 저장(원본은 그대로)
+Next track	다음 트랙
 Next: {}	다음: {}
 Night light	야간 모드
 Night light can't be changed on this Windows build	이 Windows 빌드에서는 야간 모드를 변경할 수 없습니다
 No Wi-Fi adapter	Wi-Fi 어댑터 없음
+No apps have audio sessions yet.	오디오 세션이 있는 앱이 아직 없습니다.
 No lyrics for this track	이 곡의 가사가 없습니다
 No matches	일치 항목 없음
 No more fit	더 이상 추가할 수 없음
@@ -315,16 +334,42 @@ Not supported on this Windows build	이 Windows 빌드에서는 지원되지 않
 Not there now	지금은 없음
 Notch	노치
 Notes	메모
+Notes could not be saved. An encrypted recovery copy was kept.	메모를 저장하지 못했습니다. 암호화된 복구 사본을 보관했습니다.
 Nothing came out of that file	이 파일에서 나온 결과가 없습니다
 Copied	복사됨
-Pasted	붙여넣음
 Couldn't copy	복사할 수 없음
 Deleted	삭제됨
+Page {}	{}페이지
+Partly muted	일부 음소거
+Paste shortcut sent	붙여넣기 단축키를 보냈습니다
+Pause or resume recording	녹화 일시 중지 또는 재개
+Pause or resume timer	타이머 일시 중지 또는 재개
+Pin clipboard item	클립보드 항목 고정
+Play or pause	재생 또는 일시 중지
+Playback position	재생 위치
+Previous month	이전 달
+Previous page	이전 페이지
+Previous track	이전 트랙
+Recovered notes are available as separate copies.	복구된 메모를 별도 사본으로 사용할 수 있습니다.
+Recovered notes are available. Make space to import them.	복구된 메모가 있습니다. 공간을 확보한 뒤 가져오세요.
+Remove clipboard item	클립보드 항목 제거
+Remove reminder	알림 제거
+Retrying Clipboard history…	클립보드 기록 저장을 다시 시도하는 중…
+Selected	선택됨
+Stop timer	타이머 정지
+System Sounds	시스템 소리
+That audio session changed. Select the app again.	오디오 세션이 변경되었습니다. 앱을 다시 선택하세요.
+The app volume mixer is unavailable.	앱 볼륨 믹서를 사용할 수 없습니다.
+Toggle {}	{} 켜기 또는 끄기
 Undo	실행 취소
 Uninstall	제거
 Tray icon	트레이 아이콘
 Settings, pause and quit; without it, open Settings from the Start menu	설정, 일시 중지, 종료. 없으면 시작 메뉴에서 설정을 여세요
 Removed	제거됨
+Unmute {}	{} 음소거 해제
+Unpin clipboard item	클립보드 항목 고정 해제
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows에서는 이 모니터 중 한 대만 빈 배경으로 복원할 수 없습니다. 바탕 화면 배경은 변경되지 않았습니다.
+Windows could not change this app's audio.	Windows가 이 앱의 오디오를 변경하지 못했습니다.
 {} removed	{}개 제거됨
 Reminder deleted	알림이 삭제됨
 Nothing copied yet	아직 복사한 항목이 없습니다
@@ -486,7 +531,6 @@ Task Manager order	작업 관리자 정렬
 Task Manager rows	작업 관리자 행 수
 Taskbar	작업 표시줄
 Taskbar settings	작업 표시줄 설정
-Tasks	작업
 Temperature	온도
 Text	텍스트
 Text size	텍스트 크기
@@ -659,6 +703,7 @@ under 1 min	1분 미만
 {} sound files	오디오 파일 {}개
 {} spreadsheets	스프레드시트 {}개
 {} videos	동영상 {}개
+{} volume	{} 볼륨
 {} — {} windows	{} — 창 {}개
 {}, feels like {}	{}, 체감 {}
 {}: open the island and click Update	{}: 아일랜드를 열고 업데이트를 클릭하세요
@@ -702,3 +747,21 @@ No cards to deal	나눠 줄 카드가 없습니다
 No recent apps yet · dealing your pinned apps	아직 최근 앱이 없습니다 · 고정된 앱을 나눠 줍니다
 Pinned	고정됨
 Enter to open	Enter로 열기
+
+An earlier update backup is still present. Deskmate did not overwrite it.	이전 업데이트의 백업이 남아 있습니다. Deskmate는 이 백업을 덮어쓰지 않았습니다.
+Close Deskmate and reopen it without administrator rights to install the update.	업데이트를 설치하려면 Deskmate를 종료한 후 관리자 권한 없이 다시 여세요.
+Couldn't read the settings file.	설정 파일을 읽을 수 없습니다.
+Couldn't restart Deskmate. It is still running.	Deskmate를 다시 시작할 수 없습니다. 앱이 아직 실행 중입니다.
+Deskmate Setup is already running	Deskmate 설치 프로그램이 이미 실행 중입니다
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate가 작업 표시줄을 더 이상 대체하지 않지만 설정을 저장할 수 없습니다.
+Loading notes…	메모를 불러오는 중…
+Move down	아래로 이동
+Move up	위로 이동
+Not saved yet	아직 저장되지 않음
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	디스크의 메모 파일이 변경되었습니다. Deskmate를 닫기 전에 저장되지 않은 변경 사항을 복사하세요.
+Notes could not be read. The original file has not been changed.	메모를 읽을 수 없습니다. 원본 파일은 변경되지 않았습니다.
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	메모를 저장할 수 없습니다. 다시 시도하거나 Deskmate를 닫기 전에 변경 사항을 복사하세요.
+Open settings	설정 열기
+Remove calendar	캘린더 제거
+Retry	다시 시도
+Unmute	음소거 해제

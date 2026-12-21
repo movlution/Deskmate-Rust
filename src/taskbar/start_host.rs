@@ -79,6 +79,7 @@ impl Host {
         let Some(anchor) = self.bars[i].part_on_screen(BarHit::Start) else { return windows_start() };
         self.tip.hide();
         self.close_peek();
+        let start_return = self.start_focus_return();
         let mon = self.bars[i].monitor.clone();
         self.catalog.on_open(&self.tx, mon.scale);
         let mut menu = StartMenu::new(start::height_for(mon.rect.height() as f32 / mon.scale, !self.side.is_vertical()));
@@ -94,7 +95,7 @@ impl Host {
                 f.show();
                 // What is typed from now on comes here.
                 menu.field.focus(f.hwnd);
-                self.replace_flyout(OpenFlyout { start: Some(menu), ..OpenFlyout::plain(f, i, anchor) });
+                self.replace_flyout(OpenFlyout { start: Some(menu), start_return, ..OpenFlyout::plain(f, i, anchor) });
                 self.draw_start();
                 self.redraw(i);
             }
@@ -337,6 +338,7 @@ impl Host {
                     }
                 }
             }
+            WM_KEYDOWN if super::access::from_start(wp.0, lp) && self.focus_dock_from_start() => {}
             WM_KEYDOWN => match self.flyout.as_mut()?.start.as_mut()?.on_key(VIRTUAL_KEY(wp.0 as u16), &self.catalog) {
                 Keyed::Ignored => return None,
                 Keyed::Redraw => self.draw_start(),

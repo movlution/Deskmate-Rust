@@ -1,18 +1,20 @@
 //! Runs every control on its own thread (WMI, DDC/CI and radios can take
 //! tens of milliseconds) and reports the state back as `AppEvent::Controls`.
-//! It only exists while the Quick Controls tab is open.
+//! Each Quick Controls surface owns its worker only while open. The shared
+//! session backend is leased only while at least one Mixer page is open.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::mem::discriminant;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 
 use super::audio::{Audio, Output, set_default_output};
 use super::display::Display;
+use super::mixer::{ApplyError as MixerError, Change as MixerChange, Mixer, MixerId, MixerRow, MixerState};
 use super::radios::{Kind, Radios};
 use super::access::{self, AccessItem, AccessState};
 use super::bluetooth::{self, BtDevice};
@@ -25,10 +27,17 @@ use crate::log;
 use crate::support::Support;
 use crate::taskmgr::sys::ProcReader;
 
+mod mixer_worker;
+use mixer_worker::{Lease as MixerLease, Snapshot as MixerSnapshot};
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ControlAction {
     Volume(f32),
     SpeakerMute(bool),
+    MixerLevel(MixerId, f32),
+    MixerMute(MixerId, bool),
+    /// Invalidate cached output information immediately when Windows switches endpoints.
+    RefreshAudio,
     OutputDevice(String),
     MicMute(bool),
     Brightness(f32),
@@ -62,6 +71,7 @@ pub enum DetailKind {
     Accessibility,
     Project,
     Cast,
+    Mixer,
 }
 
 /// Everything the tab shows. `None` means the PC doesn't have that control.
@@ -70,6 +80,8 @@ pub struct ControlsState {
     pub(crate) source: u64,
     pub volume: Option<(f32, bool)>,
     pub outputs: Vec<Output>,
+    /// None on other pages; on Mixer, distinguishes loading from unavailable.
+    pub mixer: Option<MixerState>,
     pub mic_muted: Option<bool>,
     pub brightness: Option<f32>,
     pub wifi: Option<bool>,
@@ -103,11 +115,17 @@ pub struct ControlsState {
 
 /// Drops all but the newest value of each slider and switch, so a fast drag
 /// applies only the latest position, and fast clicks only the last one.
-pub fn coalesce(actions: Vec<ControlAction>) -> Vec<ControlAction> {
+#[cfg(test)]
+fn coalesce(actions: Vec<ControlAction>) -> Vec<ControlAction> {
+    coalesce_by(actions, |action| action)
+}
+
+fn coalesce_by<T>(actions: Vec<T>, action: impl Fn(&T) -> &ControlAction) -> Vec<T> {
     use ControlAction as A;
-    let mut out: Vec<A> = Vec::new();
-    for a in actions {
-        let same = |b: &A| discriminant(&a) == discriminant(b);
+    let mut out: Vec<T> = Vec::new();
+    for item in actions {
+        let a = action(&item);
+        let same = |b: &T| discriminant(a) == discriminant(action(b));
         let switch = matches!(
             a,
             A::SpeakerMute(_)
@@ -121,16 +139,35 @@ pub fn coalesce(actions: Vec<ControlAction>) -> Vec<ControlAction> {
                 | A::EnergySaver(_)
                 | A::LiveCaptions(_)
         );
-        if matches!(a, A::Volume(_) | A::Brightness(_)) {
+        if matches!(a, A::MixerLevel(..) | A::MixerMute(..)) {
+            // Only within the same open Mixer page. Never replace a write on
+            // another app, or move a write across a detail/endpoint change.
+            let tail = out.iter().rposition(|b| !mixer_action(action(b))).map_or(0, |at| at + 1);
+            if let Some(at) = out[tail..].iter().rposition(|b| same_mixer_action(a, action(b))) {
+                out.remove(tail + at);
+            }
+        } else if matches!(a, A::Volume(_) | A::Brightness(_)) {
             out.retain(|b| !same(b));
         } else if switch && out.last().is_some_and(same) {
             // Only neighbours: Wi-Fi before airplane mode isn't Wi-Fi after it.
             out.pop();
         }
-        out.push(a);
+        out.push(item);
     }
     out
 }
+
+fn same_mixer_action(a: &ControlAction, b: &ControlAction) -> bool {
+    matches!((a, b),
+        (ControlAction::MixerLevel(a, _), ControlAction::MixerLevel(b, _))
+        | (ControlAction::MixerMute(a, _), ControlAction::MixerMute(b, _)) if a == b)
+}
+
+fn mixer_action(action: &ControlAction) -> bool {
+    matches!(action, ControlAction::MixerLevel(..) | ControlAction::MixerMute(..))
+}
+
+const MIXER_REFRESH: Duration = Duration::from_millis(750);
 
 /// While the tab is open, state is re-read this often so changes made
 /// elsewhere (the keyboard, Windows quick settings) show up.
@@ -150,25 +187,72 @@ const LOOK_MS: u64 = 100;
 /// An open Wi-Fi list rescans this often (a scan takes a few seconds).
 const RESCAN_SECS: u64 = 10;
 
+/// Each visible Mixer page gets a fresh write permit. Its UI revokes it
+/// before navigation, a hardware rebind, or drop. Both the Controls queue
+/// and the shared audio worker check it, so old input cannot cross pages.
+#[derive(Clone)]
+struct MixerPermit(Arc<AtomicBool>);
+
+impl MixerPermit {
+    fn new() -> Self {
+        Self(Arc::new(AtomicBool::new(true)))
+    }
+
+    fn live(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    fn revoke(&self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+struct Queued {
+    action: ControlAction,
+    permit: Option<MixerPermit>,
+}
+
+impl Queued {
+    fn live(&self) -> bool {
+        self.permit.as_ref().is_none_or(MixerPermit::live)
+    }
+}
+
+enum Commands {
+    Worker(Sender<Queued>),
+    #[cfg(test)]
+    Mock(Sender<ControlAction>),
+}
+
 pub struct Service {
     id: u64,
-    cmd: Sender<ControlAction>,
+    cmd: Commands,
     sent: Cell<u64>,
+    permit: RefCell<Option<MixerPermit>>,
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        if let Some(permit) = self.permit.get_mut().take() {
+            permit.revoke();
+        }
+    }
 }
 
 pub struct PendingService {
     id: u64,
     tx: EventSender,
-    rx: Receiver<ControlAction>,
+    rx: Receiver<Queued>,
 }
 
 impl PendingService {
     pub fn start(self) {
         let spawned = std::thread::Builder::new().name("controls".into()).spawn(move || {
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            }
+            let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
             run(self.id, &self.tx, &self.rx);
+            if com {
+                unsafe { CoUninitialize() };
+            }
         });
         if let Err(e) = spawned {
             log::debug(&format!("controls thread failed to start: {e}"));
@@ -181,7 +265,7 @@ impl Service {
         static NEXT_SERVICE_ID: AtomicU64 = AtomicU64::new(1);
         let id = NEXT_SERVICE_ID.fetch_add(1, Ordering::Relaxed);
         let (cmd, rx) = channel();
-        (Service { id, cmd, sent: Cell::new(0) }, PendingService { id, tx, rx })
+        (Service { id, cmd: Commands::Worker(cmd), sent: Cell::new(0), permit: RefCell::new(None) }, PendingService { id, tx, rx })
     }
 
     pub fn start(tx: EventSender) -> Service {
@@ -190,8 +274,30 @@ impl Service {
         service
     }
 
-    pub fn act(&self, a: ControlAction) {
-        if self.cmd.send(a).is_ok() {
+    pub fn act(&self, action: ControlAction) {
+        let enqueued = match &self.cmd {
+            Commands::Worker(cmd) => {
+                let mut page = self.permit.borrow_mut();
+                let rotate = matches!(action, ControlAction::Detail(_)) || (action == ControlAction::RefreshAudio && page.is_some());
+                let keep_mixer = matches!(action, ControlAction::Detail(Some(DetailKind::Mixer))) || (action == ControlAction::RefreshAudio && page.is_some());
+                if rotate {
+                    if let Some(old) = page.take() {
+                        old.revoke();
+                    }
+                    *page = keep_mixer.then(MixerPermit::new);
+                }
+                let permit = if mixer_action(&action) || keep_mixer {
+                    let Some(active) = page.clone() else { return };
+                    Some(active)
+                } else {
+                    None
+                };
+                cmd.send(Queued { action, permit }).is_ok()
+            }
+            #[cfg(test)]
+            Commands::Mock(cmd) => cmd.send(action).is_ok(),
+        };
+        if enqueued {
             self.sent.set(self.sent.get() + 1);
         }
     }
@@ -199,7 +305,7 @@ impl Service {
     #[cfg(test)]
     pub fn mock() -> (Service, Receiver<ControlAction>) {
         let (cmd, rx) = channel();
-        (Service { id: 0, cmd, sent: Cell::new(0) }, rx)
+        (Service { id: 0, cmd: Commands::Mock(cmd), sent: Cell::new(0), permit: RefCell::new(None) }, rx)
     }
 
     pub fn accepts(&self, s: &ControlsState) -> bool {
@@ -220,6 +326,9 @@ struct Devices {
     procs: ProcReader,
     brightness: Option<f32>,
     detail: Option<DetailKind>,
+    mixer: Option<MixerLease>,
+    mixer_view: Option<Arc<MixerSnapshot>>,
+    mixer_next: Option<Instant>,
     wifi: Option<Arc<Wifi>>,
     /// The list Windows was asked for.
     asked: Option<(DetailKind, Receiver<List>)>,
@@ -249,9 +358,60 @@ impl Devices {
         self.wifi.as_ref()
     }
 
+    fn read_mixer(&mut self, recheck_output: bool) {
+        if self.detail != Some(DetailKind::Mixer) {
+            return;
+        }
+        if self.mixer.is_none() {
+            self.mixer = MixerLease::open();
+        }
+        let update = self.mixer.as_ref().and_then(|lease| lease.read(recheck_output));
+        if update.is_none() {
+            self.mixer = None;
+        }
+        self.mixer_view = update.or_else(|| Some(Arc::new(MixerSnapshot::unavailable())));
+        self.mixer_next = Some(Instant::now() + MIXER_REFRESH);
+    }
+
+    fn sync_mixer_view(&self, state: &mut ControlsState, refresh_master: bool) -> bool {
+        let view = self.mixer_view.as_deref().map(|view| &view.state);
+        let changed = state.mixer.as_ref() != view;
+        if changed {
+            state.mixer = view.cloned();
+        }
+        if !refresh_master {
+            return changed;
+        }
+        let volume = self.audio.as_ref().and_then(Audio::volume);
+        let master_changed = state.volume != volume;
+        state.volume = volume;
+        let endpoint = self.mixer_view.as_deref().and_then(|view| view.endpoint.as_deref());
+        let was = state.outputs.iter().find(|output| output.default).map(|output| output.id.as_str());
+        let outputs_changed = endpoint.is_some() && was != endpoint || (volume.is_none() && was.is_some());
+        if outputs_changed {
+            state.outputs = self.audio.as_ref().map_or_else(Vec::new, Audio::list_outputs);
+        }
+        changed || master_changed || outputs_changed
+    }
+
+    fn change_mixer(&mut self, id: MixerId, change: MixerChange, permit: Option<&MixerPermit>) -> Result<(), String> {
+        if self.detail != Some(DetailKind::Mixer) {
+            return Err(MixerError::Stale.label().into());
+        }
+        let Some(permit) = permit.filter(|permit| permit.live()) else { return Err(MixerError::Stale.label().into()) };
+        let Some((view, error)) = self.mixer.as_ref().and_then(|lease| lease.write(id, change, permit.clone())) else {
+            self.mixer = None;
+            self.mixer_view = Some(Arc::new(MixerSnapshot::unavailable()));
+            return Err(MixerError::Unavailable.label().into());
+        };
+        self.mixer_view = Some(view);
+        error.map_or(Ok(()), |error| Err(error.label().into()))
+    }
+
     /// Re-reads the open page; `force` rescans Wi-Fi now.
     fn refresh_list(&mut self, force: bool) {
         match self.detail {
+            Some(DetailKind::Mixer) => self.read_mixer(force),
             Some(DetailKind::Accessibility) => self.access = access::read(&mut self.procs),
             Some(DetailKind::Project) => self.project = project::current(),
             Some(kind) => {
@@ -316,7 +476,7 @@ impl Devices {
                 List::Bluetooth(bluetooth::devices())
             })),
             DetailKind::Cast => Some(Box::new(|| List::Cast(network::cast_targets()))),
-            DetailKind::Accessibility | DetailKind::Project => None,
+            DetailKind::Accessibility | DetailKind::Project | DetailKind::Mixer => None,
         }
     }
 
@@ -362,7 +522,7 @@ impl List {
 }
 
 /// Runs until the panel drops its `Service` (the channel disconnects).
-fn run(id: u64, tx: &EventSender, rx: &Receiver<ControlAction>) {
+fn run(id: u64, tx: &EventSender, rx: &Receiver<Queued>) {
     let mut d = Devices {
         audio: Audio::new().ok(),
         display: Display::new(),
@@ -370,6 +530,9 @@ fn run(id: u64, tx: &EventSender, rx: &Receiver<ControlAction>) {
         procs: ProcReader::default(),
         brightness: None,
         detail: None,
+        mixer: None,
+        mixer_view: None,
+        mixer_next: None,
         wifi: None,
         asked: None,
         asked_at: None,
@@ -389,10 +552,18 @@ fn run(id: u64, tx: &EventSender, rx: &Receiver<ControlAction>) {
     let mut last = read(id, &mut d, answered, None);
     tx.send(AppEvent::Controls(last.clone()));
     loop {
-        let wait = if d.asked.is_some() { WAITING_MS } else { REFRESH_MS };
-        let first = match rx.recv_timeout(Duration::from_millis(wait)) {
+        let wait =
+            if let Some(at) = d.mixer_next { at.saturating_duration_since(Instant::now()) } else { Duration::from_millis(if d.asked.is_some() { WAITING_MS } else { REFRESH_MS }) };
+        let first = match rx.recv_timeout(wait) {
             Ok(a) => a,
             Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Timeout) if d.detail == Some(DetailKind::Mixer) => {
+                d.read_mixer(false);
+                if d.sync_mixer_view(&mut last, true) {
+                    tx.send(AppEvent::Controls(last.clone()));
+                }
+                continue;
+            }
             Err(RecvTimeoutError::Timeout) => {
                 d.brightness = d.display.brightness().or(d.brightness);
                 d.refresh_list(false);
@@ -405,26 +576,51 @@ fn run(id: u64, tx: &EventSender, rx: &Receiver<ControlAction>) {
             }
         };
         let mut batch = vec![first];
-        batch.extend(rx.try_iter());
+        batch.extend(rx.try_iter().take(127));
         answered += batch.len() as u64;
+        batch.retain(Queued::live);
+        let refresh_audio = batch.iter().any(|queued| queued.action == ControlAction::RefreshAudio);
+        let only_mixer = batch.iter().all(|queued| mixer_action(&queued.action) || queued.action == ControlAction::RefreshAudio);
         let mut error = None;
-        for a in coalesce(batch) {
-            if let Err(e) = apply(&mut d, &a) {
+        for queued in coalesce_by(batch, |queued| &queued.action).into_iter().filter(Queued::live) {
+            let a = &queued.action;
+            if let Err(e) = apply(&mut d, a, queued.permit.as_ref())
+                && queued.live()
+            {
                 log::debug(&format!("control {a:?} failed: {e}"));
                 error = Some(e);
             }
         }
-        last = read(id, &mut d, answered, error);
+        if only_mixer {
+            let due = d.mixer_next.is_some_and(|at| Instant::now() >= at);
+            if due {
+                d.read_mixer(false);
+            }
+            d.sync_mixer_view(&mut last, due || refresh_audio || error.is_some());
+            if refresh_audio {
+                last.outputs = d.audio.as_ref().map_or_else(Vec::new, Audio::list_outputs);
+            }
+            last.answered = answered;
+            last.error = error;
+        } else {
+            last = read(id, &mut d, answered, error);
+        }
         tx.send(AppEvent::Controls(last.clone()));
     }
 }
 
-fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
+fn apply(d: &mut Devices, a: &ControlAction, permit: Option<&MixerPermit>) -> Result<(), String> {
     let audio = || d.audio.as_ref().ok_or_else(|| k!("No sound device").to_string());
     let win = |r: windows::core::Result<()>| r.map_err(|e| e.message().to_string());
     match a {
         ControlAction::Volume(v) => win(audio()?.set_volume(*v)),
         ControlAction::SpeakerMute(m) => win(audio()?.set_speaker_mute(*m)),
+        ControlAction::MixerLevel(id, level) => d.change_mixer(*id, MixerChange::Level(*level), permit),
+        ControlAction::MixerMute(id, mute) => d.change_mixer(*id, MixerChange::Mute(*mute), permit),
+        ControlAction::RefreshAudio => {
+            d.read_mixer(true);
+            Ok(())
+        }
         ControlAction::MicMute(m) => win(audio()?.set_mic_mute(*m)),
         ControlAction::OutputDevice(id) => match set_default_output(id) {
             Support::Available(()) => Ok(()),
@@ -462,6 +658,11 @@ fn apply(d: &mut Devices, a: &ControlAction) -> Result<(), String> {
         }
         ControlAction::Detail(kind) => {
             d.detail = *kind;
+            if d.detail != Some(DetailKind::Mixer) {
+                d.mixer = None;
+                d.mixer_view = None;
+                d.mixer_next = None;
+            }
             // A list still on its way is waited for, not asked for again.
             d.list_error = None;
             d.list_ready = kind.is_some_and(|k| d.known.contains(&k));
@@ -564,6 +765,7 @@ fn read(source: u64, d: &mut Devices, answered: u64, error: Option<String>) -> C
         access: d.access.clone(),
         project: d.project,
         cast_targets: d.cast.clone(),
+        mixer: d.mixer_view.as_deref().map(|view| view.state.clone()),
         list_ready: d.list_ready,
         list_slow: d.list_slow,
         answered,
@@ -597,11 +799,57 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mixer_drags_only_coalesce_within_the_same_app_and_detail_epoch() {
+        use ControlAction as A;
+        let a = MixerId::synthetic(81);
+        let b = MixerId::synthetic(82);
+        let barrier = A::Detail(Some(DetailKind::Mixer));
+        let commands =
+            vec![A::MixerLevel(a, 0.1), A::MixerLevel(b, 0.4), A::MixerLevel(a, 0.9), A::MixerMute(a, true), A::MixerMute(a, false), barrier.clone(), A::MixerLevel(a, 0.5)];
+        assert_eq!(coalesce(commands), [A::MixerLevel(b, 0.4), A::MixerLevel(a, 0.9), A::MixerMute(a, false), barrier, A::MixerLevel(a, 0.5)]);
+    }
+
+    #[test]
+    fn switching_and_closing_surfaces_revokes_only_their_pending_mixer_writes() {
+        let (tx, _) = EventSender::new(windows::Win32::Foundation::HWND::default());
+        let (dock, dock_jobs) = Service::prepare(tx.clone());
+        let (notch, notch_jobs) = Service::prepare(tx);
+        let id = MixerId::synthetic(11);
+        for surface in [&dock, &notch] {
+            surface.act(ControlAction::Detail(Some(DetailKind::Mixer)));
+            surface.act(ControlAction::MixerLevel(id, 0.62));
+        }
+        let dock_open = dock_jobs.rx.try_recv().unwrap();
+        let retired = dock_jobs.rx.try_recv().unwrap();
+        assert!(retired.live());
+        assert!(notch_jobs.rx.try_recv().unwrap().live());
+        let independent = notch_jobs.rx.try_recv().unwrap();
+        dock.act(ControlAction::Detail(None));
+        dock.act(ControlAction::Detail(Some(DetailKind::Mixer)));
+        dock.act(ControlAction::MixerMute(id, true));
+        assert!(!dock_open.live() && !retired.live());
+        assert!(independent.live());
+        assert!(dock_jobs.rx.try_recv().unwrap().live()); // Back is not skipped.
+        assert!(dock_jobs.rx.try_recv().unwrap().live()); // New page has its own permit.
+        let reopened = dock_jobs.rx.try_recv().unwrap();
+        dock.act(ControlAction::RefreshAudio);
+        assert!(!reopened.live());
+        assert!(dock_jobs.rx.try_recv().unwrap().live()); // Rebind can read immediately.
+        dock.act(ControlAction::MixerLevel(id, 0.87));
+        let unplugging = dock_jobs.rx.try_recv().unwrap();
+        drop(dock);
+        assert!(!unplugging.live());
+        assert!(independent.live());
+        drop(notch);
+        assert!(!independent.live());
+    }
+
+    #[test]
     fn clicks_queue_before_the_controls_worker_starts() {
         let (tx, _) = EventSender::new(windows::Win32::Foundation::HWND::default());
         let (service, pending) = Service::prepare(tx);
         service.act(ControlAction::Volume(0.6));
-        assert_eq!(pending.rx.try_recv(), Ok(ControlAction::Volume(0.6)));
+        assert_eq!(pending.rx.try_recv().unwrap().action, ControlAction::Volume(0.6));
         assert!(!service.accepts(&service.stamp(ControlsState::default())));
     }
 
@@ -735,8 +983,7 @@ mod tests {
 
     #[test]
     fn a_state_from_before_the_last_click_is_old() {
-        let (cmd, _rx) = channel();
-        let s = Service { id: 0, cmd, sent: Cell::new(0) };
+        let (s, _rx) = Service::mock();
         let state = |answered| ControlsState { answered, ..Default::default() };
         assert!(s.accepts(&state(0)));
         s.act(ControlAction::NightLight(true));

@@ -196,6 +196,9 @@ fn chip_colour(key: &str) -> Rgba {
 
 pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &BarScene, look: &Look) {
     let (theme, side, hair) = (look.theme, look.side, look.hair);
+    // The background shares the painted frame with its icons. Glass blur
+    // and themed shoulders can fill in above the same composition target.
+    p.round_rect(body, 0.0, panel_underlay(theme.tint));
     // The glass catches the light on the side facing the middle of the
     // screen; the light follows the corners round and dies away there.
     let (lit, dark) = (rim_point(body, 0.0, 0.0, side), rim_point(body, DOCK_RADIUS, 0.0, side));

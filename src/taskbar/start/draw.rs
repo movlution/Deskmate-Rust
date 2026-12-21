@@ -231,7 +231,8 @@ impl StartMenu {
         self.hand_rect = Some(clip(r, list));
         self.card_hits.clear();
         let n = cards.len();
-        let fell = hand::hand_apps(self.hand_set, cat.recent_apps(), &self.pins, &cat.apps).1;
+        let recent = cat.recent_apps().len();
+        let fell = self.hand_set == HandSet::Recent && recent == 0;
         let gold = gold::on_glass(theme);
         // The sets, side by side in one bar, each with how many cards it holds.
         let bar = RectF { x: r.x, y: r.y, w: r.w, h: hand::TABS_H };
@@ -244,7 +245,7 @@ impl StartMenu {
                 p.round_rect(b, 7.0, gold);
             }
             let ink = if on { COIN_TEXT } else { theme.text };
-            let count = if on { n } else { hand::hand_apps(set, cat.recent_apps(), &self.pins, &cat.apps).0.len() };
+            let count = hand::hand_count(set, recent, &self.pins, &cat.apps);
             let st = TextStyle { size: 12.0, weight: 600, color: ink, ..TextStyle::default() };
             let small = TextStyle { size: 10.5, color: fade(ink, 0xCC), ..TextStyle::default() };
             let (label, count) = (tr(set.label()), count.to_string());

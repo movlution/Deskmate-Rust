@@ -10,6 +10,7 @@
 //! that must not be lost (a sync, the clock tick) is queued and run once
 //! the outer call returns.
 
+mod access;
 mod appbar;
 mod motion;
 mod windows_quick;
@@ -54,6 +55,7 @@ mod traybar;
 mod tuck;
 pub mod watchdog;
 pub mod winwatch;
+mod window_motion;
 pub mod workarea;
 
 use std::cell::{Cell, RefCell};
@@ -89,7 +91,7 @@ use crate::controls::audio::Audio;
 use crate::controls::tiles::volume_glyph;
 use crate::controls::service::ControlsState;
 use crate::controls::system::send_keys;
-use crate::events::{AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_NUMBER, WM_APP_START, WM_APP_TASKS};
+use crate::events::{AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_NUMBER, WM_APP_START, WM_APP_TASKS, WM_APP_DOCK_WINDOW};
 use crate::events::WM_APP_APPBAR;
 use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use crate::layout::RectI;
@@ -104,8 +106,8 @@ use bar::{Bar, BarHit, BarScene, Mic, NetLook};
 use geometry::Side;
 use hide::Place;
 use tasks::{ShellEvent, TaskList};
-use explorer::Marker;
-use watchdog::Watchdog;
+use explorer::{PendingTakeover, Takeover};
+use watchdog::Readiness;
 
 /// Redraws the clock at the top of each minute (on the first bar).
 const TIMER_CLOCK: usize = 1;
@@ -113,6 +115,13 @@ const TIMER_CLOCK: usize = 1;
 const TIMER_FADE: usize = 2;
 /// After Explorer came back: hides its taskbar again as it finishes starting.
 const TIMER_EXPLORER: usize = 5;
+const TIMER_TAKEOVER: usize = 22;
+const TIMER_PAINT_HEALTH: usize = 27;
+const PAINT_RETRY_MS: u32 = 240;
+const TIMER_DOCK_POINTER: usize = 28;
+const TIMER_APPBAR_POSITION: usize = 29;
+const DOCK_POINTER_MS: u32 = 50;
+const DOCK_TOP_CHECK_MS: u64 = 250;
 /// The next frame of the icons growing or shrinking.
 const TIMER_LENS: usize = 7;
 /// A second look at the windows; see `look_again`.
@@ -153,6 +162,11 @@ fn mode_of(t: &TaskbarCfg) -> Option<Mode> {
     }
 }
 
+/// Replacing Explorer affects all monitors. In preview, a partial view is fine.
+fn enough_bars(mode: Mode, wanted: usize, ready: usize) -> bool {
+    ready > 0 && (mode == Mode::Preview || wanted == ready)
+}
+
 /// Whether a config change needs the bars re-created (rather than redrawn).
 fn same_bars(a: &TaskbarCfg, b: &TaskbarCfg) -> bool {
     a.monitors == b.monitors && a.shape == b.shape && a.edge == b.edge && a.height_dip() == b.height_dip() && a.dock_zoom() == b.dock_zoom() && a.gap_dip() == b.gap_dip()
@@ -162,8 +176,6 @@ fn same_bars(a: &TaskbarCfg, b: &TaskbarCfg) -> bool {
 enum Deferred {
     Sync(Box<Config>, RenderDevice, EventSender),
     Foreground,
-    /// Whether an always-on-top window now covers a dock.
-    KeepOnTop,
     Displays,
     Shutdown,
     Clock,
@@ -191,20 +203,21 @@ enum Deferred {
     Shell(usize, isize),
     /// A window was cloaked or uncloaked.
     Window(isize),
+    WindowMotion(isize, window_motion::Signal),
     /// A flyout asked to close (its raw HWND).
     Close(isize),
     /// An app added, changed or removed a tray icon.
     Tray,
     /// Explorer made a taskbar (it restarted), or changed the work area.
     Explorer,
+    AppbarPosition,
     /// Every notification Windows holds.
     Notifications(Vec<NotifItem>),
     /// Win and a digit (the app, and whether for a new window).
     Number(usize, bool),
     /// The Windows key alone, with its press sequence and external-input snapshot.
     StartKey(usize, usize),
-    /// The cursor is at (`x`, `y`) while a dock is tucked.
-    Cursor(i32, i32),
+    DockKeyboardLost(isize),
     /// Apps, icons or files for the Start menu.
     Start(crate::search::News),
 }
@@ -223,8 +236,10 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<Deferred>> = const { RefCell::new(VecDeque::new()) };
     /// Whether our bar is replacing Windows' (readable while busy).
     static ENABLED: Cell<bool> = const { Cell::new(false) };
-    /// Whether any dock is currently tucked (readable without borrowing `HOST`).
-    static ANY_TUCKED: Cell<bool> = const { Cell::new(false) };
+    /// Whether any dock exists, including preview or pending takeover.
+    static TRACKING_WINDOWS: Cell<bool> = const { Cell::new(false) };
+    /// A failed surface must not re-hide Explorer on an unrelated config refresh.
+    static PAINT_RELEASED: Cell<bool> = const { Cell::new(false) };
     /// The shell hook's message id (0 until registered; readable while busy).
     static SHELL_MSG: Cell<u32> = const { Cell::new(0) };
     /// The notifications as last reported, for a dock started later.
@@ -258,7 +273,11 @@ fn right_menu(hit: Option<BarHit>) -> RightMenu {
 
 /// Explorer's taskbar may have changed: it is new, or the space it holds is.
 fn is_explorer_news(msg: u32, wp: WPARAM) -> bool {
-    (msg != 0 && msg == CREATED_MSG.with(|m| *m)) || (msg == WM_SETTINGCHANGE && wp.0 as u32 == SPI_SETWORKAREA.0) || (msg == WM_APP_APPBAR && wp.0 as u32 == ABN_POSCHANGED)
+    (msg != 0 && msg == CREATED_MSG.with(|m| *m)) || (msg == WM_SETTINGCHANGE && wp.0 as u32 == SPI_SETWORKAREA.0)
+}
+
+fn is_appbar_position(msg: u32, wp: WPARAM) -> bool {
+    msg == WM_APP_APPBAR && wp.0 as u32 == ABN_POSCHANGED
 }
 
 struct Host {
@@ -271,16 +290,17 @@ struct Host {
     tx: EventSender,
     text: TextCache,
     bars: Vec<Bar>,
-    /// What to put back in Windows (Real mode, once Windows' bar is hidden).
-    marker: Option<Marker>,
-    /// Keeps Windows' taskbar hidden meanwhile.
-    keeper: Option<explorer::Keeper>,
-    watchdog: Option<Watchdog>,
+    /// Exclusive, recoverable ownership of Explorer's taskbar in Real mode.
+    takeover: Option<Takeover>,
+    pending_takeover: Option<PendingTakeover>,
     /// Windows' main taskbar window as last hidden: another one means
     /// Explorer restarted.
     explorer: Option<isize>,
     /// Looks left at a restarted Explorer (see `TIMER_EXPLORER`).
     explorer_looks: u32,
+    appbar_timer: Option<HWND>,
+    next_layer_check: u64,
+    blur_available: bool,
     /// Looks left for tray icons of an app End task ended.
     dead_looks: u32,
     work_guard: workarea::Guard,
@@ -317,6 +337,7 @@ struct Host {
     watching: Option<isize>,
     icons: icons::IconCache,
     card: card::Feedback,
+    native_motion: window_motion::Observer,
     flyout: Option<buttons::OpenFlyout>,
     /// The last flyout to close, and when (ms since boot).
     last_close: Option<(flyout::FlyoutKind, u64)>,
@@ -356,8 +377,8 @@ fn enter<R>(f: impl FnOnce(&mut Option<Host>) -> R) -> Option<R> {
     }
     BUSY.set(true);
     let r = HOST.with_borrow_mut(f);
-    ENABLED.set(HOST.with_borrow(|h| h.as_ref().is_some_and(|h| h.mode == Mode::Real)));
-    ANY_TUCKED.set(HOST.with_borrow(|h| h.as_ref().is_some_and(|h| h.bars.iter().any(|b| b.hiding.place() == Place::Tucked))));
+    ENABLED.set(HOST.with_borrow(|h| h.as_ref().is_some_and(|h| h.takeover.is_some())));
+    TRACKING_WINDOWS.set(HOST.with_borrow(|h| h.is_some()));
     BUSY.set(false);
     while let Some(job) = QUEUE.with_borrow_mut(|q| q.pop_front()) {
         run(job);
@@ -373,7 +394,6 @@ fn run(job: Deferred) {
     enter(|slot| match job {
         Deferred::Sync(cfg, dev, tx) => sync_slot(slot, &cfg, &dev, &tx),
         Deferred::Foreground => slot.iter_mut().for_each(Host::on_foreground),
-        Deferred::KeepOnTop => slot.iter().for_each(|h| h.bars.iter().for_each(Bar::raise_if_covered)),
         Deferred::Displays => slot.iter_mut().for_each(Host::on_displays_changed),
         Deferred::Shutdown => drop(slot.take()),
         Deferred::Clock => slot.iter_mut().for_each(Host::tick),
@@ -397,13 +417,20 @@ fn run(job: Deferred) {
         Deferred::ReminderDue => slot.iter_mut().for_each(Host::on_reminder_due),
         Deferred::Shell(code, lp) => slot.iter_mut().for_each(|h| h.on_shell(code, lp)),
         Deferred::Window(w) => slot.iter_mut().for_each(|h| h.on_window(w)),
+        Deferred::WindowMotion(w, signal) => slot.iter_mut().for_each(|h| h.native_window_changed(w, signal)),
         Deferred::Close(w) => slot.iter_mut().for_each(|h| h.on_close(w)),
         Deferred::Tray => slot.iter_mut().for_each(Host::on_tray_changed),
         Deferred::Explorer => slot.iter_mut().for_each(Host::check_explorer),
+        Deferred::AppbarPosition => slot.iter_mut().for_each(Host::schedule_appbar_position),
         Deferred::Notifications(all) => slot.iter_mut().for_each(|h| h.on_notifications(&all)),
         Deferred::Number(n, new) => slot.iter_mut().for_each(|h| h.on_number(n, new)),
         Deferred::StartKey(seq, ext_seq) => slot.iter_mut().for_each(|h| h.on_start_key(seq, ext_seq)),
-        Deferred::Cursor(x, y) => slot.iter_mut().for_each(|h| h.on_cursor(x, y)),
+        Deferred::DockKeyboardLost(w) => {
+            let hwnd = HWND(w as *mut _);
+            if !access::focused(hwnd) {
+                slot.iter_mut().for_each(|h| h.clear_dock_keyboard(hwnd));
+            }
+        }
         Deferred::Start(news) => {
             if let Some(h) = slot.as_mut() {
                 h.on_start_news(news);
@@ -418,7 +445,10 @@ pub fn sync(cfg: &Config, dev: &RenderDevice, tx: &EventSender) {
 }
 
 fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &EventSender) {
-    let want = mode_of(&cfg.taskbar);
+    if !cfg.taskbar.enabled {
+        PAINT_RELEASED.set(false);
+    }
+    let want = mode_of(&cfg.taskbar).filter(|mode| *mode != Mode::Real || !PAINT_RELEASED.get());
     if let Some(h) = slot.as_mut()
         && Some(h.mode) == want
         && same_bars(&h.cfg, &cfg.taskbar)
@@ -426,7 +456,7 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
         let pins_changed = h.cfg.pinned != cfg.taskbar.pinned;
         let (was_sound, was_mic) = (h.cfg.sound, h.cfg.mic);
         h.cfg = cfg.taskbar.clone();
-        numkeys::set_start_key(h.mode == Mode::Real && h.cfg.start_menu);
+        numkeys::set_start_key(h.takeover.is_some() && h.cfg.start_menu);
         if !h.cfg.start_menu {
             h.cancel_pending_start();
         }
@@ -458,6 +488,7 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
                 refresh_output_name(tx.clone());
             }
         }
+        h.sync_native_motion();
         h.set_theme(cfg.active_theme());
         h.refresh_tray();
         h.redraw_all();
@@ -504,20 +535,10 @@ pub fn on_foreground() {
     run(Deferred::Foreground);
 }
 
-/// Cursor check forwarded from the island's existing poll: wakes a tucked
-/// dock even if a topmost or elevated window sits above its 2 px strip.
-pub fn on_cursor(x: i32, y: i32) {
-    if ANY_TUCKED.get() {
-        run(Deferred::Cursor(x, y));
-    }
-}
-
-/// Looks whether an always-on-top window has come over a dock since; the
-/// island's pointer check calls this every so often.
-pub fn keep_on_top() {
-    if ENABLED.get() {
-        run(Deferred::KeepOnTop);
-    }
+/// Whether a dock needs foreground-window notifications even before
+/// Explorer replacement finishes, or in preview.
+pub fn tracking_windows() -> bool {
+    TRACKING_WINDOWS.get()
 }
 
 /// Monitors were added, removed, moved or rescaled.
@@ -538,6 +559,10 @@ pub fn enabled() -> bool {
 /// Window procedure hook for every taskbar window.
 pub fn route(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
     if BUSY.get() {
+        if msg == windows::Win32::UI::WindowsAndMessaging::WM_KILLFOCUS {
+            QUEUE.with_borrow_mut(|q| q.push_back(Deferred::DockKeyboardLost(hwnd.0 as isize)));
+            return None;
+        }
         if msg == WM_TIMER && wp.0 == TIMER_CLOCK {
             QUEUE.with_borrow_mut(|q| q.push_back(Deferred::Clock));
             return Some(LRESULT(0));
@@ -558,6 +583,12 @@ pub fn route(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
             QUEUE.with_borrow_mut(|q| q.push_back(Deferred::Window(wp.0 as isize)));
             return Some(LRESULT(0));
         }
+        if msg == WM_APP_DOCK_WINDOW {
+            if let Some(signal) = window_motion::Signal::from_event(lp.0 as u32) {
+                QUEUE.with_borrow_mut(|q| q.push_back(Deferred::WindowMotion(wp.0 as isize, signal)));
+            }
+            return Some(LRESULT(0));
+        }
         if msg == WM_APP_NUMBER {
             QUEUE.with_borrow_mut(|q| q.push_back(Deferred::Number(wp.0, lp.0 != 0)));
             return Some(LRESULT(0));
@@ -566,8 +597,21 @@ pub fn route(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
             QUEUE.with_borrow_mut(|q| q.push_back(Deferred::StartKey(wp.0, lp.0 as usize)));
             return Some(LRESULT(0));
         }
+        if is_appbar_position(msg, wp) {
+            QUEUE.with_borrow_mut(|q| {
+                if !q.iter().any(|job| matches!(job, Deferred::AppbarPosition)) {
+                    q.push_back(Deferred::AppbarPosition);
+                }
+            });
+            return Some(LRESULT(0));
+        }
         if is_explorer_news(msg, wp) {
-            QUEUE.with_borrow_mut(|q| q.push_back(Deferred::Explorer));
+            QUEUE.with_borrow_mut(|q| {
+                q.push_back(Deferred::Explorer);
+                if msg == WM_SETTINGCHANGE && !q.iter().any(|job| matches!(job, Deferred::AppbarPosition)) {
+                    q.push_back(Deferred::AppbarPosition);
+                }
+            });
             return Some(LRESULT(0));
         }
         if msg == WM_CLOSE {
@@ -585,8 +629,7 @@ fn point(lp: LPARAM) -> (i32, i32) {
 }
 
 impl Host {
-    /// Builds the bars; in Real mode hides Windows' bar first. `None` (with
-    /// Windows' bar given back) when no bar could be made.
+    /// Builds and paints the docks before replacing Explorer's taskbar.
     fn start(mode: Mode, cfg: &Config, dev: &RenderDevice, tx: &EventSender) -> Option<Host> {
         PACE.with(|p| p.set(cfg.taskbar.speed.pace()));
         let audio = Audio::new().ok();
@@ -602,11 +645,13 @@ impl Host {
             tx: tx.clone(),
             text: TextCache::default(),
             bars: Vec::new(),
-            marker: None,
-            keeper: None,
-            watchdog: None,
+            takeover: None,
+            pending_takeover: None,
             explorer: None,
             explorer_looks: 0,
+            appbar_timer: None,
+            next_layer_check: 0,
+            blur_available: crate::render::blur_available(),
             dead_looks: 0,
             work_guard: workarea::Guard::default(),
             held: Vec::new(),
@@ -628,6 +673,7 @@ impl Host {
             watching: None,
             icons: icons::IconCache::default(),
             card: card::Feedback::default(),
+            native_motion: window_motion::Observer::default(),
             flyout: None,
             last_close: None,
             fading: Vec::new(),
@@ -645,27 +691,40 @@ impl Host {
             pending_start: None,
             catalog: start::Catalog::default(),
         };
-        if mode == Mode::Real {
-            // The watchdog first: from the moment Windows' bar is hidden,
-            // something outside this process can put it back.
-            h.watchdog = watchdog::spawn().map_err(|e| log::debug(&format!("taskbar: {e}"))).ok();
-            h.marker = explorer::hide().map_err(|e| log::debug(&format!("taskbar: {e}"))).ok();
-            // Only with a marker: without one nothing could bring it back.
-            h.keeper = h.marker.and_then(|_| explorer::Keeper::start());
+        let monitors = monitors::try_enumerate().unwrap_or_default();
+        let wanted = geometry::wanted_monitors(&monitors, h.cfg.monitors);
+        if wanted.is_empty() {
+            log::debug("taskbar: no usable monitor; leaving Explorer alone");
+            return None;
         }
-        h.explorer = explorer::explorer_main_tray().map(|t| t.0 as isize);
-        h.add_bars(geometry::wanted_monitors(&monitors::enumerate(), h.cfg.monitors));
-        if h.bars.is_empty() {
-            log::debug("taskbar: no bar could be created; leaving Windows' taskbar as it was");
-            return None; // Drop gives Windows' bar back.
-        }
-        h.keep_space();
         h.load_pins();
-        h.watch_tasks();
         for w in winwatch::enum_tasks() {
             h.tasks.upsert(w);
         }
         h.tasks.set_active(winwatch::foreground());
+        let expected = wanted.len();
+        h.add_bars(wanted);
+        if !enough_bars(mode, expected, h.bars.len()) {
+            log::debug("taskbar: not enough docks could be painted; leaving Explorer alone");
+            return None;
+        }
+        if mode == Mode::Real {
+            match PendingTakeover::start() {
+                Ok(pending) => h.pending_takeover = Some(pending),
+                Err(e) => {
+                    log::debug(&format!("taskbar: Explorer remains available: {e}"));
+                    return None;
+                }
+            }
+            if !h.arm_takeover() {
+                return None;
+            }
+        }
+        h.explorer = explorer::explorer_main_tray().map(|t| t.0 as isize);
+        h.keep_space();
+        h.watch_tasks();
+        h.arm_dock_pointer();
+        h.sync_native_motion();
         log::debug(&format!("taskbar: watching windows, {} buttons", h.tasks.groups().len()));
         // A preview shows the real icons too: everything still reaches
         // Windows' own bar.
@@ -679,24 +738,122 @@ impl Host {
         Some(h)
     }
 
+    fn arm_takeover(&self) -> bool {
+        self.pending_takeover.is_none() || self.bars.first().is_some_and(|b| unsafe { SetTimer(Some(b.hwnd), TIMER_TAKEOVER, 50, None) } != 0)
+    }
+
+    fn on_takeover_timer(&mut self, hwnd: HWND) {
+        let state = self.pending_takeover.as_mut().map(PendingTakeover::readiness);
+        if state == Some(Readiness::Waiting) {
+            return;
+        }
+        let _ = unsafe { KillTimer(Some(hwnd), TIMER_TAKEOVER) };
+        let Some(pending) = self.pending_takeover.take() else { return };
+        let result = if state != Some(Readiness::Ready) {
+            Err("watchdog didn't confirm it is watching this process".into())
+        } else if self.bars.iter().any(|bar| !bar.ready_for_takeover()) || !self.arm_paint_health() {
+            PAINT_RELEASED.set(true);
+            Err("the replacement dock isn't ready to take over".into())
+        } else {
+            pending.acquire()
+        };
+        match result {
+            Ok(takeover) => {
+                self.takeover = Some(takeover);
+                self.explorer = explorer::explorer_main_tray().map(|t| t.0 as isize);
+                self.keep_space();
+                self.watch_numbers();
+            }
+            Err(e) => {
+                log::debug(&format!("taskbar: Explorer remains available: {e}"));
+                shutdown();
+            }
+        }
+    }
+
+    fn arm_dock_pointer(&self) {
+        if let Some(b) = self.bars.first()
+            && unsafe { SetTimer(Some(b.hwnd), TIMER_DOCK_POINTER, DOCK_POINTER_MS, None) } == 0
+        {
+            log::debug("taskbar: pointer fallback unavailable; keeping native edge hits");
+        }
+    }
+
+    fn on_dock_pointer(&mut self, hwnd: HWND) {
+        if self.bars.first().is_none_or(|bar| bar.hwnd != hwnd) {
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_DOCK_POINTER) };
+            return;
+        }
+        if self.bars.iter().any(|b| b.hiding.place() == Place::Tucked) {
+            let mut pt = POINT::default();
+            if unsafe { GetCursorPos(&mut pt) }.is_ok() {
+                self.on_cursor(pt.x, pt.y);
+            }
+        }
+        let now = buttons::now_ms();
+        if self.takeover.is_some() && now >= self.next_layer_check {
+            self.next_layer_check = now + DOCK_TOP_CHECK_MS;
+            self.bars.iter().for_each(Bar::raise_if_covered);
+        }
+    }
+
+    fn arm_paint_health(&self) -> bool {
+        self.bars.first().is_some_and(|b| unsafe { SetTimer(Some(b.hwnd), TIMER_PAINT_HEALTH, PAINT_RETRY_MS, None) } != 0)
+    }
+
+    fn on_paint_health(&mut self, hwnd: HWND) {
+        if self.takeover.is_none() || self.bars.first().is_none_or(|bar| bar.hwnd != hwnd) {
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_PAINT_HEALTH) };
+            return;
+        }
+        for i in 0..self.bars.len() {
+            if self.bars[i].paint_state() == bar::PaintState::Missing {
+                self.bars[i].retry_theme(&self.theme);
+                self.draw_bar(i);
+            }
+            if self.bars[i].persistent_paint_failure() {
+                log::debug("taskbar: replacement paint did not recover; restoring Explorer");
+                PAINT_RELEASED.set(true);
+                shutdown();
+                return;
+            }
+        }
+    }
+
     fn add_bars(&mut self, mons: Vec<MonitorInfo>) {
         for m in mons {
             match Bar::new(&self.dev, &m, &self.cfg, self.side) {
                 Ok(mut b) => {
-                    if let Err(e) = b.visual.set_theme(&self.theme) {
+                    if let Err(e) = b.set_theme(&self.theme) {
                         log::debug(&format!("taskbar theme failed: {e}"));
+                        continue;
                     }
+                    let i = self.bars.len();
                     self.bars.push(b);
+                    if !self.draw_bar(i) {
+                        log::debug(&format!("taskbar: first paint failed for {}", m.id));
+                        self.bars.pop();
+                    }
                 }
                 Err(e) => log::debug(&format!("taskbar bar for {} failed: {e}", m.id)),
             }
         }
     }
 
+    fn refresh_system_backdrop(&mut self) {
+        let blur = crate::render::blur_available();
+        if blur != self.blur_available {
+            self.blur_available = blur;
+            let theme = self.theme.clone();
+            self.set_theme(&theme);
+            self.redraw_all();
+        }
+    }
+
     fn set_theme(&mut self, t: &Theme) {
         self.theme = t.clone();
         for b in &mut self.bars {
-            if let Err(e) = b.visual.set_theme(t) {
+            if let Err(e) = b.set_theme(t) {
                 log::debug(&format!("taskbar theme failed: {e}"));
             }
         }
@@ -725,12 +882,16 @@ impl Host {
 
     /// Draws dock `i`; one that is tucked away is drawn when it comes out.
     pub(super) fn redraw(&mut self, i: usize) {
+        self.draw_bar(i);
+    }
+
+    fn draw_bar(&mut self, i: usize) -> bool {
         if self.bars[i].hiding.place() != Place::Out {
-            return;
+            return false;
         }
         let scene = self.scene(i);
         let news = motion::news(&self.bars[i].seen(), &bar::seen(&scene.tasks));
-        self.bars[i].draw(&self.dev, &self.text, &self.theme, scene);
+        let painted = self.bars[i].draw(&self.dev, &self.text, &self.theme, scene);
         for (key, kind) in news {
             let kind = if kind == motion::Kind::Wiggle && self.bars[i].style.casino { motion::Kind::Glint } else { kind };
             self.move_icon(i, Some(key), kind);
@@ -738,6 +899,7 @@ impl Host {
         if self.tray_bar() == Some(i) {
             self.publish_tray_rects();
         }
+        painted
     }
 
     fn redraw_all(&mut self) {
@@ -766,21 +928,21 @@ impl Host {
 
     fn tick(&mut self) {
         // Explorer may have taken its strip back without a word.
-        self.keep_space();
+        self.check_explorer();
         self.battery = crate::controls::system::battery();
         self.redraw_all();
         self.arm_clock();
     }
 
     fn on_foreground(&mut self) {
+        self.open_foreground_changed();
+        self.native_motion_focus();
+        self.check_explorer();
         // Explorer can show its bar again (e.g. around the Start menu).
-        if self.mode == Mode::Real {
-            explorer::rehide();
-        }
+        self.rehide_explorer();
         if let Some(t) = &self.tray {
             t.ensure_first();
         }
-        self.check_explorer();
         self.refresh_hiding();
         // Also called as the front window moves: the rest is only for a new one.
         let front = winwatch::foreground();
@@ -790,7 +952,6 @@ impl Host {
         }
         if front != self.front {
             self.front = front;
-            self.throw_front_changed(front);
             if let Some(h) = front
                 && !self.is_ours(h)
                 && self.tasks.window(h).is_some()
@@ -807,23 +968,49 @@ impl Host {
     }
 
     fn on_displays_changed(&mut self) {
+        if let Some(hwnd) = self.appbar_timer.take() {
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_APPBAR_POSITION) };
+        }
+        self.reset_native_motion();
         self.cancel_card();
         self.cancel_pending_start();
-        let all = monitors::enumerate();
+        let Some(all) = monitors::try_enumerate() else {
+            log::debug("taskbar: display topology unavailable; giving Explorer its taskbar back");
+            shutdown();
+            return;
+        };
         let wanted = geometry::wanted_monitors(&all, self.cfg.monitors);
         let ids: Vec<String> = self.bars.iter().map(|b| b.monitor.id.clone()).collect();
         let (create, remove) = geometry::reconcile(&ids, &wanted);
-        self.bars.retain(|b| !remove.contains(&b.monitor.id));
-        for b in &mut self.bars {
+        let existed = self.bars.len();
+        self.add_bars(create);
+        let mut old = 0;
+        let dev = &self.dev;
+        self.bars.retain_mut(|b| {
+            old += 1;
+            if old > existed {
+                return true; // Newly painted on the desired monitor.
+            }
+            if remove.contains(&b.monitor.id) {
+                return false;
+            }
             if let Some(m) = wanted.iter().find(|m| m.id == b.monitor.id) {
                 b.monitor = m.clone();
             }
-            if let Err(e) = b.place(&self.dev) {
-                log::debug(&format!("taskbar place failed: {e}"));
+            match b.place(dev) {
+                Ok(()) => true,
+                Err(e) => {
+                    log::debug(&format!("taskbar place failed: {e}"));
+                    false
+                }
             }
+        });
+        if !enough_bars(self.mode, wanted.len(), self.bars.len()) || !self.arm_takeover() || (self.takeover.is_some() && !self.arm_paint_health()) {
+            log::debug("taskbar: not enough usable docks after a display change; restoring Explorer");
+            shutdown();
+            return;
         }
-        self.add_bars(create);
-        self.keep_space();
+        self.negotiate_space(true);
         self.hover = None;
         // New scales need new icons, and a flyout may hang from a gone bar.
         self.icons.clear();
@@ -837,6 +1024,8 @@ impl Host {
         // The first bar may be a new one.
         self.watch_power();
         self.watch_tasks();
+        self.arm_dock_pointer();
+        self.sync_native_motion();
         self.place_tray();
     }
 
@@ -920,7 +1109,7 @@ impl Host {
 
     fn on_motion_timer(&mut self, i: usize) {
         let b = &mut self.bars[i];
-        if !b.moving(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }) || b.hiding.place() != Place::Out {
+        if !self.motion || !b.moving(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }) || b.hiding.place() != Place::Out {
             b.stop_motions();
             unsafe {
                 let _ = KillTimer(Some(b.hwnd), TIMER_MOTION);
@@ -1031,6 +1220,9 @@ impl Drop for Host {
     /// ends the watchdog.
     fn drop(&mut self) {
         self.net_watch = None;
+        self.pending_takeover = None;
+        self.release_open_motion();
+        self.reset_native_motion();
         numkeys::set_start_key(false);
         self.number_keys = None;
         // Apps' icons go back to Windows' bar alone before it returns.
@@ -1045,19 +1237,24 @@ impl Drop for Host {
             SHELL_MSG.set(0);
         }
         self.bars.clear();
-        self.keeper = None;
-        if self.mode == Mode::Real
-            && let Some(m) = self.marker.take().or_else(explorer::read_marker)
-        {
-            explorer::restore(&m, &self.held);
+        if let Some(takeover) = self.takeover.take() {
+            takeover.finish(&self.held);
         }
-        self.watchdog = None;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_explorer_requires_a_working_dock_for_every_requested_screen() {
+        assert!(!enough_bars(Mode::Real, 0, 0));
+        assert!(!enough_bars(Mode::Real, 1, 0));
+        assert!(!enough_bars(Mode::Real, 2, 1));
+        assert!(enough_bars(Mode::Real, 2, 2));
+        assert!(enough_bars(Mode::Preview, 2, 1));
+    }
 
     #[test]
     fn right_click_on_start_opens_windows_quick_link_menu() {

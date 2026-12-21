@@ -92,8 +92,9 @@ impl Host {
         }
         if let Some(f) = self.flyout.as_mut()
             && let Some(q) = f.quick.as_mut()
-            && q.on_volume_state(self.volume)
+            && q.on_output_changed(self.volume)
         {
+            super::panes::release_quick_capture(f.flyout.hwnd);
             self.draw_quick();
         }
     }
@@ -142,7 +143,11 @@ impl Host {
         if let Some(f) = self.flyout.as_mut()
             && let Some(q) = f.quick.as_mut()
         {
+            let was_dragging = q.has_drag();
             if q.on_controls(s) {
+                if was_dragging && !q.has_drag() {
+                    super::panes::release_quick_capture(f.flyout.hwnd);
+                }
                 self.quick_brightness = q.state.brightness;
                 self.draw_quick();
             }

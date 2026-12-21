@@ -70,22 +70,59 @@ impl Host {
     /// Maximised windows get the space Windows' hidden taskbar held, except
     /// the strip of a dock that stays. One that hides leaves them all of it.
     pub(super) fn keep_space(&mut self) {
-        if self.mode != Mode::Real {
+        self.negotiate_space(false);
+    }
+
+    pub(super) fn schedule_appbar_position(&mut self) {
+        if self.takeover.is_none() || self.appbar_timer.is_some() {
+            return;
+        }
+        if let Some(hwnd) = self.bars.first().map(|b| b.hwnd) {
+            if unsafe { SetTimer(Some(hwnd), TIMER_APPBAR_POSITION, 40, None) } == 0 {
+                log::debug("taskbar: appbar renegotiation timer unavailable");
+            } else {
+                self.appbar_timer = Some(hwnd);
+            }
+        }
+    }
+
+    pub(super) fn on_appbar_position(&mut self, hwnd: HWND) {
+        let _ = unsafe { KillTimer(Some(hwnd), TIMER_APPBAR_POSITION) };
+        if self.appbar_timer == Some(hwnd) {
+            self.appbar_timer = None;
+            self.negotiate_space(true);
+        }
+    }
+
+    pub(super) fn negotiate_space(&mut self, shell_changed: bool) {
+        if self.takeover.is_none() {
             return;
         }
         let stays = self.cfg.keeps_room();
         // Windows keeps a staying dock's strip itself; only if it refuses
         // do we set the work area for that dock (issue #11's flicker).
-        for b in &mut self.bars {
-            b.appbar = appbar::apply(b.hwnd, b.side, b.appbar, stays.then_some(b.area));
+        let mut moved = Vec::new();
+        for (i, b) in self.bars.iter_mut().enumerate() {
+            let held = b.appbar.held();
+            if !appbar::apply(b.hwnd, b.side, b.monitor.rect, &mut b.appbar, stays.then_some(b.area), shell_changed) {
+                log::debug("taskbar: no usable appbar space; restoring Explorer");
+                shutdown();
+                return;
+            }
+            if b.appbar.held() != held {
+                moved.push(i);
+            }
         }
-        let ours: Vec<RectI> = self.bars.iter().filter_map(|b| b.appbar).collect();
-        let here: Vec<RectI> = self.bars.iter().filter(|b| stays && b.appbar.is_none()).map(|b| b.area).collect();
+        let ours: Vec<RectI> = self.bars.iter().filter_map(|b| b.appbar.held().map(|r| appbar::protected_area(r, b.monitor.rect, b.side))).collect();
+        let here: Vec<RectI> = self.bars.iter().filter(|b| stays && b.appbar.held().is_none()).map(|b| b.area).collect();
         let mut gone = explorer::hidden_tray_rects();
         gone.append(&mut self.held);
         let now = buttons::now_ms();
         let held_back = workarea::keep(&gone, &here, &ours, &mut self.work_guard, now);
         self.held = here;
+        for i in moved {
+            self.redraw(i);
+        }
         if held_back && let Some(b) = self.bars.first() {
             let wait = self.work_guard.opens_in(now).max(1).min(u32::MAX as u64) as u32;
             unsafe {
@@ -97,21 +134,31 @@ impl Host {
     /// Hides Explorer's taskbar again when it restarted (it then made a new
     /// one), and keeps the space it held free.
     pub(super) fn check_explorer(&mut self) {
-        let now = explorer::explorer_main_tray().map(|t| t.0 as isize);
-        if now.is_some() && now != self.explorer {
+        if self.takeover.as_mut().is_some_and(|guard| !guard.running()) {
+            log::debug("taskbar: watchdog ended unexpectedly; restoring Explorer");
+            shutdown();
+            return;
+        }
+        let now = explorer::explorer_main_tray();
+        if let Some(main) = now
+            && Some(main.0 as isize) != self.explorer
+        {
             log::debug("taskbar: Explorer restarted");
-            self.explorer = now;
+            // Never arm the re-hide timer unless the new Explorer was
+            // acquired under our existing recovery record and live watchdog.
+            if let Some(takeover) = &mut self.takeover
+                && let Err(e) = takeover.hide(main)
+            {
+                log::debug(&format!("taskbar: can't take over the restarted Explorer: {e}"));
+                self.explorer = None;
+                shutdown();
+                return;
+            }
+            self.explorer = Some(main.0 as isize);
             self.explorer_looks = EXPLORER_LOOKS;
             // The app bars it kept went with the old one.
             for b in &mut self.bars {
-                if b.appbar.take().is_some() {
-                    appbar::remove(b.hwnd);
-                }
-            }
-            // The marker on disk still says what to put back.
-            if self.mode == Mode::Real {
-                let hidden = explorer::hide().map_err(|e| log::debug(&format!("taskbar: {e}"))).ok();
-                self.keeper = hidden.and_then(|_| explorer::Keeper::start());
+                appbar::remove(b.hwnd, &mut b.appbar);
             }
             if let Some(t) = &self.tray {
                 t.ensure_first();
@@ -126,6 +173,19 @@ impl Host {
         self.keep_space();
     }
 
+    /// Re-hide only the Explorer we successfully took over, not a replacement
+    /// one whose recovery requirements haven't been checked.
+    pub(super) fn rehide_explorer(&mut self) {
+        let actual = explorer::explorer_main_tray().map(|h| h.0 as isize);
+        if let Some(takeover) = &mut self.takeover
+            && actual.is_some()
+            && actual == self.explorer
+            && takeover.running()
+        {
+            takeover.rehide();
+        }
+    }
+
     /// A restarted Explorer shows its taskbar at some point while starting.
     pub(super) fn on_explorer_timer(&mut self, hwnd: HWND) {
         self.explorer_looks = self.explorer_looks.saturating_sub(1);
@@ -134,9 +194,8 @@ impl Host {
                 let _ = KillTimer(Some(hwnd), TIMER_EXPLORER);
             }
         }
-        if self.mode == Mode::Real {
-            explorer::rehide();
-        }
+        self.check_explorer();
+        self.rehide_explorer();
         if let Some(t) = &self.tray {
             t.ensure_first();
         }

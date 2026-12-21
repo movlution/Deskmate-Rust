@@ -20,6 +20,12 @@ The notch is peripheral until intentionally opened. Keep its existing silhouette
 - Check 100%, 125%, 150%, and 200% scale. Check full tab order, a short order, and update availability.
 - Turn off Windows animation effects and confirm the notch switches without sliding or fading.
 
+## Keyboard
+
+Press Ctrl+Alt+Space to open the notch and take keyboard focus deliberately. Hover still does not take focus. Use Tab or Shift+Tab to move among the visible tabs and controls, Enter or Space to activate the outlined item, and Escape or Ctrl+Alt+Space again to close. When editing text, Escape leaves the editor first. Use the arrow keys to adjust the selected volume, brightness, or playback position; Home and End go to the ends of those ranges.
+
+Windows UI Automation exposes the visible tab selectors and named actions in Notes, Clipboard, Calendar, Widgets, Search, and the supported audio/display controls. It can focus the editor without exposing note bodies or clipboard contents as accessible names or values. Other panels may have keyboard actions without corresponding UI Automation labels.
+
 ## Opening
 
 The closed island opens on hover by default: the pointer rests on it for
@@ -89,6 +95,15 @@ cards have an accent outline. Text starts at the top of its card. When there
 is more to either side, a round arrow at that end moves by most of a page; the
 wheel still scrolls. Paused copying shows as a pill that says so. In the
 search field, Enter copies the first match.
+
+## Notes
+
+Opening a note or returning to the tab shows its first line. The selected
+title comes into view in the list and has a short accent mark. The list and
+the note scroll independently. A slim mark along the right edge shows the
+reading position when the text overflows. The editor gains an outline when
+it takes the keyboard. Typing and keyboard navigation bring the caret into
+view again after scrolling.
 
 ## Taking things off
 

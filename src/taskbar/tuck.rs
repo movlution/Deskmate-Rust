@@ -6,16 +6,13 @@ use std::collections::HashSet;
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
-use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_STYLE, GetCursorPos, GetSystemMetrics, GetWindowLongW, GetWindowRect, IsIconic, IsWindowArranged, IsWindowVisible, IsZoomed, KillTimer, SM_CXSCREEN,
-    SM_CYSCREEN, SetTimer, WS_CAPTION, WS_THICKFRAME,
-};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetCursorPos, GetWindowRect, IsIconic, IsWindowArranged, IsWindowVisible, IsZoomed, KillTimer, SetTimer};
 use windows::core::BOOL;
 
 use super::hide::{Hiding, Place, Seen, cover_of};
 use super::{Host, winwatch};
 use crate::layout::RectI;
-use crate::{log, monitors};
+use crate::{log, monitors, window::foreground};
 
 /// The pointer has rested against a tucked dock's edge.
 pub(super) const TIMER_EDGE: usize = 3;
@@ -23,6 +20,7 @@ pub(super) const TIMER_EDGE: usize = 3;
 pub(super) const TIMER_AWAY: usize = 4;
 /// Safety deadline so a tucking slide never leaves the strip click-through.
 pub(super) const TIMER_TUCK: usize = 11;
+pub(super) const TIMER_REVEAL: usize = 23;
 /// How long the pointer must push before the dock comes (a pointer only
 /// passing along the edge doesn't call it).
 const EDGE_MS: u32 = 60;
@@ -30,15 +28,8 @@ const AWAY_MS: u32 = 180;
 const TUCK_TIMEOUT_MS: u32 = 400;
 
 /// The desktop (there are small helper windows of its class too).
-fn is_whole_desktop(hwnd: HWND) -> bool {
-    let mut r = RECT::default();
-    unsafe {
-        IsWindowVisible(hwnd).as_bool()
-            && monitors::is_desktop(&winwatch::class_of(hwnd))
-            && GetWindowRect(hwnd, &mut r).is_ok()
-            && r.right - r.left >= GetSystemMetrics(SM_CXSCREEN)
-            && r.bottom - r.top >= GetSystemMetrics(SM_CYSCREEN)
-    }
+fn is_shell_desktop(hwnd: HWND) -> bool {
+    unsafe { IsWindowVisible(hwnd).as_bool() && monitors::is_desktop(&winwatch::class_of(hwnd)) }
 }
 
 fn pointer_in(r: RectI) -> bool {
@@ -53,7 +44,7 @@ fn in_front_order(wanted: &HashSet<isize>) -> Vec<HWND> {
     unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
         // SAFETY: lp is the &mut Walk passed below, alive for the call.
         let walk = unsafe { &mut *(lp.0 as *mut Walk) };
-        let on_screen = if walk.0.contains(&(hwnd.0 as isize)) { !unsafe { IsIconic(hwnd) }.as_bool() } else { is_whole_desktop(hwnd) };
+        let on_screen = if walk.0.contains(&(hwnd.0 as isize)) { !unsafe { IsIconic(hwnd) }.as_bool() } else { is_shell_desktop(hwnd) };
         if on_screen {
             walk.1.push(hwnd);
         }
@@ -71,13 +62,21 @@ fn see(hwnd: HWND) -> Option<(String, Seen)> {
     let mut r = RECT::default();
     unsafe {
         GetWindowRect(hwnd, &mut r).ok()?;
+        let facts = winwatch::facts(hwnd);
+        let desktop = monitors::is_desktop(&facts.class);
+        if !desktop && !super::tasks::counts_as_task(&facts) {
+            return None;
+        }
         let screen = monitors::info_for(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST))?;
+        let outer = RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        let (framed, game_popup) = foreground::frame_flags(hwnd);
         let seen = Seen {
-            rect: RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+            rect: if desktop { outer } else { foreground::visible_bounds(hwnd, outer) },
             maximised: IsZoomed(hwnd).as_bool(),
             snapped: IsWindowArranged(hwnd).as_bool(),
-            framed: GetWindowLongW(hwnd, GWL_STYLE) as u32 & (WS_THICKFRAME.0 | WS_CAPTION.0) != 0,
-            class: winwatch::class_of(hwnd),
+            framed,
+            game_popup,
+            class: facts.class,
         };
         Some((screen.id, seen))
     }
@@ -94,7 +93,11 @@ impl Host {
             let Some(dock) = self.bars[i].dock() else { continue };
             let screen = &self.bars[i].monitor;
             // The desktop is one window over all screens.
-            let here: Vec<Seen> = windows.iter().filter(|(id, s)| *id == screen.id || monitors::is_desktop(&s.class)).map(|(_, s)| s.clone()).collect();
+            let here: Vec<Seen> = windows
+                .iter()
+                .filter(|(id, s)| if monitors::is_desktop(&s.class) { monitors::is_fullscreen(s.rect, screen.rect, "") } else { *id == screen.id || s.presents_on(screen.rect) })
+                .map(|(_, s)| s.clone())
+                .collect();
             let cover = cover_of(&here, screen.rect, dock, self.cfg.hiding());
             let next = self.bars[i].hiding.set_cover(cover, self.in_use(i));
             self.apply_hiding(i, next);
@@ -121,6 +124,7 @@ impl Host {
         let b = &self.bars[i];
         (b.hiding.place() == Place::Out && pointer_in(b.hover_zone()))
             || (b.hiding.watching() && pointer_in(b.strip()))
+            || (b.keyboard.is_some() && super::access::focused(b.hwnd))
             || self.press.as_ref().is_some_and(|p| p.bar() == i)
             || self.flyout.as_ref().is_some_and(|f| f.bar == i)
             || self.peek.as_ref().is_some_and(|p| p.bar == i)
@@ -133,17 +137,8 @@ impl Host {
                 let _ = KillTimer(Some(self.bars[i].hwnd), TIMER_EDGE);
             }
         }
-        if was.watching() != next.watching() {
-            let hwnd = Some(self.bars[i].hwnd);
-            unsafe {
-                if next.watching() {
-                    SetTimer(hwnd, TIMER_AWAY, AWAY_MS, None);
-                } else {
-                    let _ = KillTimer(hwnd, TIMER_AWAY);
-                }
-            }
-        }
         if was.place() == next.place() {
+            self.sync_away_timer(i, was);
             return;
         }
         let done = if next.place() == Place::Out {
@@ -151,17 +146,33 @@ impl Host {
                 let _ = KillTimer(Some(self.bars[i].hwnd), TIMER_TUCK);
             }
             // Drawn before it slides in: it may be out of date.
-            let ready = self.bars[i].open_up();
-            self.redraw(i);
-            ready.and_then(|_| self.bars[i].slide_in())
+            self.bars[i].open_up();
+            if self.draw_bar(i) {
+                match self.bars[i].slide_in(self.motion) {
+                    Ok(()) if self.motion => {
+                        let hwnd = self.bars[i].hwnd;
+                        let timeout = (1800.0 * self.cfg.speed.pace()).ceil() as u32;
+                        unsafe { SetTimer(Some(hwnd), TIMER_REVEAL, timeout, None) };
+                        Ok(())
+                    }
+                    Ok(()) => Ok(()),
+                    Err(e) => {
+                        let _ = self.bars[i].restore_hidden(was);
+                        Err(e)
+                    }
+                }
+            } else {
+                self.bars[i].restore_hidden(was)
+            }
         } else {
+            let _ = unsafe { KillTimer(Some(self.bars[i].hwnd), TIMER_REVEAL) };
             self.tip.hide();
             self.close_peek();
             self.set_hover(i, None);
             if self.flyout.as_ref().is_some_and(|f| f.bar == i) {
                 self.close_flyout();
             }
-            let r = self.bars[i].put_away(was.place());
+            let r = self.bars[i].put_away(was.place(), self.motion, &self.dev, &self.text, &self.theme);
             unsafe {
                 if self.bars[i].is_tucking() {
                     let ms = (TUCK_TIMEOUT_MS as f32 * self.cfg.speed.pace()).ceil() as u32;
@@ -172,8 +183,30 @@ impl Host {
             }
             r
         };
+        self.sync_away_timer(i, was);
         if let Err(e) = done {
             log::debug(&format!("taskbar hide failed: {e}"));
+        }
+    }
+
+    fn sync_away_timer(&self, i: usize, was: Hiding) {
+        let bar = &self.bars[i];
+        if was.watching() != bar.hiding.watching() {
+            unsafe {
+                if bar.hiding.watching() {
+                    SetTimer(Some(bar.hwnd), TIMER_AWAY, AWAY_MS, None);
+                } else {
+                    let _ = KillTimer(Some(bar.hwnd), TIMER_AWAY);
+                }
+            }
+        }
+    }
+
+    pub(super) fn on_reveal_timer(&mut self, i: usize) {
+        let bar = &mut self.bars[i];
+        let _ = unsafe { KillTimer(Some(bar.hwnd), TIMER_REVEAL) };
+        if let Err(e) = bar.finish_reveal_without_notification() {
+            log::debug(&format!("taskbar reveal settle failed: {e}"));
         }
     }
 

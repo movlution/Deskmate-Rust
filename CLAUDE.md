@@ -244,19 +244,22 @@ is installed only on a click.
 
 ## Making a release
 
-1. Everything committed, tests green, on the branch that is pushed.
+1. Everything committed and tests green on local `main`, which must include
+   the current `origin/main`. A publish version must be newer than both the
+   current Cargo version and every stable version tag on origin.
 2. The update key is in `..\Deskmate-Keys\update-key.txt`, next to the
    repository, never inside it. **Never print, commit or upload it.** If it is
    lost, installed copies can't be updated any more. Don't run `make-keys.ps1`
    on a PC without it: that would make a different key.
 3. `scripts\release.ps1 -Version X.Y.Z -Notes "..." -Publish` (with `-Gh <path>`
    if the GitHub CLI isn't on `PATH`). First, before anything changes, it
-   stops if the key file is missing and, with `-Publish`, if `origin` isn't the
-   `repository` of `Cargo.toml`, if the feed in `src/update/mod.rs` names
-   another one, or if tag `vX.Y.Z` exists here or on `origin`. Then it sets the
+   stops if the key file is missing and, with `-Publish`, if the branch or
+   version checks fail, if `origin` isn't the `repository` of `Cargo.toml`,
+   if the feed names another repo, or if the tag already exists. Then it sets the
    version in `Cargo.toml`, tests both copies (normal and Store), builds, signs,
-   commits, tags, pushes, and creates the release with both files (`gh` gets
-   `--repo`). Without `-Publish` it only fills `dist\`.
+   commits, tags, pushes main and the tag together, and creates the release
+   with both files (`gh` gets `--repo`). Without `-Publish` it still changes the
+   local Cargo version and fills `dist\` but never commits, tags, or publishes.
 4. If it stops after the tag was pushed, create the release by hand with the
    files in `dist\`:
    `gh release create vX.Y.Z dist\Deskmate-Setup.exe dist\update.json --latest --repo movlution/Deskmate-Rust`.

@@ -2,6 +2,7 @@
 //! stopped when it closes, so it costs nothing the rest of the time.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -32,11 +33,14 @@ enum Cmd {
 }
 
 pub struct Sampler {
+    generation: u64,
     cmd: Sender<Cmd>,
 }
 
 impl Sampler {
     pub fn start(tx: EventSender, rows: usize, sort: SortBy) -> Sampler {
+        static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+        let generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
         let (cmd, rx) = channel();
         let spawned = std::thread::Builder::new().name("taskmgr-sampler".into()).spawn(move || {
             let mut st = State::new(rows, sort);
@@ -46,20 +50,24 @@ impl Sampler {
                 match rx.recv_timeout(Duration::from_millis(wait)) {
                     Ok(Cmd::Sort(s)) => {
                         st.sort = s;
-                        tx.send(AppEvent::TaskSample(st.resend()));
+                        tx.send(AppEvent::TaskSample { generation, sample: st.resend() });
                         continue;
                     }
                     Ok(Cmd::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                     Err(RecvTimeoutError::Timeout) => {}
                 }
-                tx.send(AppEvent::TaskSample(st.sample()));
+                tx.send(AppEvent::TaskSample { generation, sample: st.sample() });
                 wait = SAMPLE_MS;
             }
         });
         if let Err(e) = spawned {
             crate::log::debug(&format!("task manager sampler failed to start: {e}"));
         }
-        Sampler { cmd }
+        Sampler { generation, cmd }
+    }
+
+    pub fn accepts(&self, generation: u64) -> bool {
+        self.generation == generation
     }
 
     pub fn set_sort(&self, s: SortBy) {
@@ -178,5 +186,18 @@ impl State {
         }
         let temp = if awake { self.nvml.as_ref().and_then(Nvml::temperature) } else { None };
         (gpu, temp, disk)
+    }
+}
+
+#[cfg(test)]
+mod generation_tests {
+    use super::*;
+
+    #[test]
+    fn the_reopened_sampler_rejects_prior_generations() {
+        let (cmd, _rx) = channel();
+        let reopened = Sampler { generation: 43, cmd };
+        assert!(!reopened.accepts(42));
+        assert!(reopened.accepts(43));
     }
 }

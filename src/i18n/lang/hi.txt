@@ -34,6 +34,7 @@ Apps listed in the Task Manager tab	कार्य प्रबंधक टै
 Apps on each screen	हर स्क्रीन पर ऐप्स
 Apps, Windows settings and your files, by name	ऐप्स, Windows सेटिंग्स और आपकी फ़ाइलें, नाम से
 Area	क्षेत्र
+Audio session	ऑडियो सत्र
 Auto	स्वतः
 Auto-hide	स्वतः छिपाएँ
 Back	वापस
@@ -58,6 +59,7 @@ Cancel	रद्द करें
 Caps Lock	Caps Lock
 Cast	कास्ट करें
 Change	बदलें
+Change temperature unit	तापमान की इकाई बदलें
 Changing…	बदला जा रहा है…
 Check for updates	अपडेट की जाँच करें
 Checking the link…	लिंक जाँचा जा रहा है…
@@ -72,6 +74,7 @@ Clear?	साफ़ करें?
 Clicking an item also pastes it where you were typing	आइटम पर क्लिक करने से वह वहीं पेस्ट भी हो जाता है जहाँ आप टाइप कर रहे थे
 Clipboard	क्लिपबोर्ड
 Clipboard history	क्लिपबोर्ड इतिहास
+Clipboard history could not be saved.	क्लिपबोर्ड इतिहास सहेजा नहीं जा सका।
 Clipboard history, screenshots and wallpapers	क्लिपबोर्ड इतिहास, स्क्रीनशॉट और वॉलपेपर
 Clipboard settings	क्लिपबोर्ड सेटिंग्स
 Clock	घड़ी
@@ -91,11 +94,14 @@ Colours of the island	आइलैंड के रंग
 Connect	कनेक्ट करें
 Connected	कनेक्ट है
 Connected, secured	कनेक्ट है, सुरक्षित
+Controls	नियंत्रण
 Convert	कन्वर्ट करें
 Convert files	फ़ाइलें कन्वर्ट करें
 Converted	कन्वर्ट हो गया
 Copied, and kept in the Tools tab	कॉपी हुआ और टूल्स टैब में रखा गया
+Copied; paste failed	कॉपी हो गया; पेस्ट का शॉर्टकट नहीं भेजा जा सका
 Copy	कॉपी करें
+Copy clipboard item	क्लिपबोर्ड आइटम कॉपी करें
 Copy screenshots	स्क्रीनशॉट कॉपी करें
 Copy text, links, pictures or files and they show up here	टेक्स्ट, लिंक, चित्र या फ़ाइलें कॉपी करें, वे यहाँ दिखेंगे
 Copy the ICS link, then press Paste link.	ICS लिंक कॉपी करें, फिर लिंक पेस्ट करें दबाएँ।
@@ -117,6 +123,7 @@ Data usage	डेटा उपयोग
 Date and time	दिनांक और समय
 Default apps	डिफ़ॉल्ट ऐप्स
 Delete it?	हटाएँ?
+Delete note	नोट मिटाएँ
 Delete settings and history too	सेटिंग्स और इतिहास भी हटाएँ
 Disconnect	डिस्कनेक्ट करें
 Display	डिस्प्ले
@@ -184,6 +191,7 @@ Hide in fullscreen	फ़ुल स्क्रीन में छिपाए�
 Hide the dock	डॉक छिपाएँ
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	चालू होने पर Windows का टास्कबार छिपाता है। Windows टास्कबार दिखाएँ के लिए डॉक पर राइट-क्लिक करें।
 Hold it down and drag	दबाए रखें और खींचें
+Hotspot	हॉटस्पॉट
 How fast the dock moves	डॉक कितनी तेज़ी से चलता है
 How long the pointer rests before it opens	खुलने से पहले पॉइंटर कितनी देर रुके
 How long volume, caps lock… popups stay	वॉल्यूम, Caps Lock… पॉपअप कितनी देर दिखें
@@ -193,6 +201,7 @@ How thick the line is over maximised windows	अधिकतम विंडो 
 Icon zoom	आइकन ज़ूम
 Icons grow under the pointer	पॉइंटर के नीचे आइकन बड़े होते हैं
 Images	चित्र
+Import	इंपोर्ट करें
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	Explorer और डेस्कटॉप में; तीर कुंजियों से आगे बढ़ें, Space या Esc से बंद करें
 In {} days	{} दिन में
 Install	इंस्टॉल करें
@@ -236,6 +245,7 @@ Loading recent items...	हाल के आइटम लोड हो रहे
 Location	स्थान
 Lock screen	लॉक स्क्रीन
 Look for updates	अपडेट देखें
+Looking for audio apps.	ऑडियो वाले ऐप खोजे जा रहे हैं।
 Looking for lyrics…	बोल खोजे जा रहे हैं…
 Looking outside…	बाहर का मौसम देखा जा रहा है…
 Looking…	खोजा जा रहा है…
@@ -245,6 +255,7 @@ Magnifier	आवर्धक
 Main screen	मुख्य स्क्रीन
 Make it…	इसे बनाएँ…
 Make them… (one PDF for all)	इन्हें बनाएँ… (सभी का एक PDF)
+Master volume	मुख्य वॉल्यूम
 Measuring…	मापा जा रहा है…
 Memory	मेमोरी
 Microphone	माइक्रोफ़ोन
@@ -254,6 +265,8 @@ Microphone mute	माइक्रोफ़ोन म्यूट
 Microphone on the dock	डॉक पर माइक्रोफ़ोन
 Minimal	न्यूनतम
 Mirror Windows notifications in the island	आइलैंड में Windows सूचनाएँ दिखाएँ
+Mixed volumes	अलग-अलग वॉल्यूम
+Mixer	मिक्सर
 Mobile hotspot	मोबाइल हॉटस्पॉट
 Mobile hotspot isn't available on this connection	इस कनेक्शन पर मोबाइल हॉटस्पॉट उपलब्ध नहीं है
 Mono audio	मोनो ऑडियो
@@ -268,6 +281,8 @@ Mouse	माउस
 Move	ले जाएँ
 Multitasking	मल्टीटास्किंग
 Music	संगीत
+Mute or unmute	आवाज़ म्यूट या अनम्यूट करें
+Mute {}	{} को म्यूट करें
 Muted	म्यूट
 Muted apps	म्यूट किए गए ऐप्स
 NET	नेटवर्क
@@ -285,11 +300,15 @@ New notifications from your apps show up here	आपके ऐप्स की �
 New private window	नई निजी विंडो
 New wallpaper every day	हर दिन नया वॉलपेपर
 New window	नई विंडो
+Next month	अगला महीना
+Next page	अगला पेज
 Next to the original, which is unchanged	मूल फ़ाइल के बगल में, जो अपरिवर्तित रहती है
+Next track	अगला ट्रैक
 Next: {}	अगला: {}
 Night light	रात्रि प्रकाश
 Night light can't be changed on this Windows build	इस Windows बिल्ड पर रात्रि प्रकाश नहीं बदला जा सकता
 No Wi-Fi adapter	कोई Wi-Fi एडैप्टर नहीं
+No apps have audio sessions yet.	अभी किसी ऐप का ऑडियो सत्र नहीं है।
 No lyrics for this track	इस गाने के बोल नहीं हैं
 No matches	कोई मिलान नहीं
 No more fit	और जगह नहीं
@@ -315,16 +334,42 @@ Not supported on this Windows build	इस Windows बिल्ड पर सम
 Not there now	अब यहाँ नहीं है
 Notch	नॉच
 Notes	नोट्स
+Notes could not be saved. An encrypted recovery copy was kept.	नोट्स सहेजे नहीं जा सके। रिकवरी के लिए एक एन्क्रिप्ट की गई कॉपी सुरक्षित रखी गई।
 Nothing came out of that file	उस फ़ाइल से कुछ नहीं निकला
 Copied	कॉपी हुआ
-Pasted	पेस्ट हुआ
 Couldn't copy	कॉपी नहीं हो सका
 Deleted	हटाया गया
+Page {}	पेज {}
+Partly muted	आंशिक रूप से म्यूट
+Paste shortcut sent	पेस्ट का शॉर्टकट भेज दिया गया
+Pause or resume recording	रिकॉर्डिंग पॉज़ करें या जारी रखें
+Pause or resume timer	टाइमर पॉज़ करें या जारी रखें
+Pin clipboard item	क्लिपबोर्ड आइटम पिन करें
+Play or pause	चलाएँ या पॉज़ करें
+Playback position	प्लेबैक की स्थिति
+Previous month	पिछला महीना
+Previous page	पिछला पेज
+Previous track	पिछला ट्रैक
+Recovered notes are available as separate copies.	रिकवर किए गए नोट्स अलग कॉपियों के रूप में उपलब्ध हैं।
+Recovered notes are available. Make space to import them.	रिकवर किए गए नोट्स उपलब्ध हैं। उन्हें इंपोर्ट करने के लिए जगह खाली करें।
+Remove clipboard item	क्लिपबोर्ड आइटम हटाएँ
+Remove reminder	रिमाइंडर हटाएँ
+Retrying Clipboard history…	क्लिपबोर्ड इतिहास फिर से सहेजने की कोशिश जारी है…
+Selected	चयनित
+Stop timer	टाइमर बंद करें
+System Sounds	सिस्टम की ध्वनियाँ
+That audio session changed. Select the app again.	वह ऑडियो सत्र बदल गया है। ऐप को फिर से चुनें।
+The app volume mixer is unavailable.	ऐप का वॉल्यूम मिक्सर उपलब्ध नहीं है।
+Toggle {}	{} चालू या बंद करें
 Undo	पूर्ववत करें
 Uninstall	अनइंस्टॉल करें
 Tray icon	ट्रे आइकन
 Settings, pause and quit; without it, open Settings from the Start menu	सेटिंग्स, रोकें और बंद करें; इसके बिना, सेटिंग्स स्टार्ट मेनू से खोलें
 Removed	हटाया गया
+Unmute {}	{} का म्यूट हटाएँ
+Unpin clipboard item	क्लिपबोर्ड आइटम अनपिन करें
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows इनमें से सिर्फ़ एक मॉनिटर पर खाली बैकग्राउंड बहाल नहीं कर सकता। कोई वॉलपेपर नहीं बदला गया।
+Windows could not change this app's audio.	Windows इस ऐप का ऑडियो नहीं बदल सका।
 {} removed	{} हटाए गए
 Reminder deleted	रिमाइंडर हटाया गया
 Nothing copied yet	अभी तक कुछ कॉपी नहीं किया गया
@@ -486,7 +531,6 @@ Task Manager order	कार्य प्रबंधक क्रम
 Task Manager rows	कार्य प्रबंधक पंक्तियाँ
 Taskbar	टास्कबार
 Taskbar settings	टास्कबार सेटिंग्स
-Tasks	कार्य
 Temperature	तापमान
 Text	टेक्स्ट
 Text size	टेक्स्ट आकार
@@ -659,6 +703,7 @@ under 1 min	1 मिनट से कम
 {} sound files	{} ध्वनि फ़ाइलें
 {} spreadsheets	{} स्प्रेडशीट
 {} videos	{} वीडियो
+{} volume	{} का वॉल्यूम
 {} — {} windows	{} — {} विंडो
 {}, feels like {}	{}, महसूस होता है {}
 {}: open the island and click Update	{}: आइलैंड खोलें और अपडेट पर क्लिक करें
@@ -702,3 +747,21 @@ No cards to deal	बाँटने के लिए कोई कार्ड �
 No recent apps yet · dealing your pinned apps	अभी कोई हाल के ऐप नहीं · आपके पिन किए गए ऐप बाँटे जा रहे हैं
 Pinned	पिन किए गए
 Enter to open	खोलने के लिए Enter
+
+An earlier update backup is still present. Deskmate did not overwrite it.	पिछले अपडेट की बैकअप कॉपी अब भी मौजूद है। Deskmate ने उसे नहीं बदला।
+Close Deskmate and reopen it without administrator rights to install the update.	अपडेट इंस्टॉल करने के लिए Deskmate बंद करें और उसे व्यवस्थापक अधिकारों के बिना फिर से खोलें।
+Couldn't read the settings file.	सेटिंग्स की फ़ाइल नहीं पढ़ी जा सकी।
+Couldn't restart Deskmate. It is still running.	Deskmate को फिर से शुरू नहीं किया जा सका। यह अब भी चल रहा है।
+Deskmate Setup is already running	Deskmate का इंस्टॉलर पहले से चल रहा है
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate अब टास्कबार की जगह नहीं ले रहा है, लेकिन यह सेटिंग सेव नहीं हो सकी।
+Loading notes…	नोट्स लोड हो रहे हैं…
+Move down	नीचे ले जाएँ
+Move up	ऊपर ले जाएँ
+Not saved yet	अभी सेव नहीं हुआ
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	डिस्क पर नोट्स की फ़ाइल बदल गई है। Deskmate बंद करने से पहले सेव न किए गए बदलाव कॉपी कर लें।
+Notes could not be read. The original file has not been changed.	नोट्स नहीं पढ़े जा सके। मूल फ़ाइल में कोई बदलाव नहीं किया गया है।
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	नोट्स सेव नहीं हो सके। फिर से कोशिश करें या Deskmate बंद करने से पहले बदलाव कॉपी कर लें।
+Open settings	सेटिंग्स खोलें
+Remove calendar	कैलेंडर हटाएँ
+Retry	फिर से कोशिश करें
+Unmute	म्यूट हटाएँ

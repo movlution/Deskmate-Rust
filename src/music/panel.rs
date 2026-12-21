@@ -702,6 +702,17 @@ impl Panel for MusicPanel {
         p.text(&rem, times, &TextStyle { align: Align::Right, ..mono });
     }
 
+    fn slider_value(&self, action: &Action) -> Option<f32> {
+        match action {
+            Action::VolumeBar => self.volume.map(|(value, _)| value),
+            Action::Music(MusicAction::Seek(_)) => {
+                let snap = self.snap.as_ref()?;
+                (snap.duration_ms > 0).then(|| self.drag.unwrap_or_else(|| estimate_position(snap, now_ms()) as f32 / snap.duration_ms as f32))
+            }
+            _ => None,
+        }
+    }
+
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         match a {
             Action::Listen(i) => {
@@ -713,8 +724,9 @@ impl Panel for MusicPanel {
             }
             Action::Music(m) => {
                 self.drag = None;
-                self.svc.act(*m);
-                self.apply_local(*m);
+                if self.snap.as_ref().is_some_and(|snapshot| self.svc.act(snapshot.binding, *m)) {
+                    self.apply_local(*m);
+                }
                 true
             }
             Action::SeekPreview(f) => {
@@ -749,7 +761,7 @@ impl Panel for MusicPanel {
 
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
         match e {
-            AppEvent::Media(snap) => {
+            AppEvent::Media { source, snapshot: snap } if self.svc.accepts(*source) => {
                 let before = std::mem::replace(&mut self.snap, snap.clone());
                 if let (Some(s), None) = (before, snap) {
                     self.last = Some(empty::Last { title: s.title, artist: s.artist, art: self.art.clone() });
@@ -924,6 +936,7 @@ mod tests {
         let (tx, _rx) = EventSender::new(Default::default());
         let mut m = MusicPanel::new(tx);
         m.snap = Some(MediaSnapshot {
+            binding: 0,
             app_id: String::new(),
             title: "Evening over the hills".into(),
             artist: "The Paper Lanterns".into(),

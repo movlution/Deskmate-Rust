@@ -211,9 +211,9 @@ impl Host {
             }
             WM_LBUTTONUP | WM_MBUTTONUP => match p.hit(x, y) {
                 Some(PeekHit::Open(k)) if msg == WM_LBUTTONUP => {
-                    let h = p.windows[k];
+                    let (h, bar) = (p.windows[k], p.bar);
                     self.close_peek();
-                    self.focus_with_card(h);
+                    self.focus_with_card(h, bar, None);
                 }
                 // The middle button closes a window, as in Windows.
                 Some(PeekHit::Open(k) | PeekHit::Close(k)) => close = Some(p.windows[k]),

@@ -1,6 +1,8 @@
 //! Text being written: typing, selecting, undoing (pure; `textbox` draws it).
 
 use std::ops::Range;
+use windows::Win32::Globalization::{UBRK_CHARACTER, U_ZERO_ERROR, ubrk_close, ubrk_following, ubrk_isBoundary, ubrk_open, ubrk_preceding};
+use windows::core::PCSTR;
 
 /// Characters a text can have.
 pub const MAX_TEXT: usize = 20_000;
@@ -40,7 +42,7 @@ impl Text {
         &self.text[self.selection()]
     }
 
-    /// Puts the caret at `at` (moved back to a whole character); `select`:
+    /// Puts the caret at `at` (moved back to a full grapheme); `select`:
     /// from where the selection began.
     pub fn go_to(&mut self, at: usize, select: bool) {
         self.caret = whole(&self.text, at);
@@ -69,13 +71,13 @@ impl Text {
 
     /// Takes the selection away, or the character (or word) before the caret.
     pub fn backspace(&mut self, word: bool) {
-        let from = if word { word_start(&self.text, self.caret) } else { before(&self.text, self.caret) };
+        let from = if word { whole(&self.text, word_start(&self.text, self.caret)) } else { previous_grapheme(&self.text, self.caret) };
         self.remove(from..self.caret);
     }
 
     /// The same after the caret.
     pub fn delete(&mut self, word: bool) {
-        let to = if word { word_end(&self.text, self.caret) } else { after(&self.text, self.caret) };
+        let to = if word { cluster_edge(&self.text, word_end(&self.text, self.caret), Edge::Ceil) } else { after(&self.text, self.caret) };
         self.remove(self.caret..to);
     }
 
@@ -84,7 +86,7 @@ impl Text {
         let to = match (s.is_empty() || select, word) {
             (false, _) => s.start,
             (_, true) => word_start(&self.text, self.caret),
-            _ => before(&self.text, self.caret),
+            _ => previous_grapheme(&self.text, self.caret),
         };
         self.go_to(to, select);
     }
@@ -126,21 +128,71 @@ impl Text {
             }
         }
         self.text.replace_range(gone.clone(), &with);
-        self.go_to(gone.start + with.len(), false);
+        let at = cluster_edge(&self.text, gone.start + with.len(), Edge::Ceil);
+        self.go_to(at, false);
     }
 }
 
-/// `at`, or the start of the character it is inside of.
-fn whole(text: &str, at: usize) -> usize {
-    (0..=at.min(text.len())).rev().find(|i| text.is_char_boundary(*i)).unwrap_or(0)
+/// B05: Windows ICU's extended-grapheme boundaries use the same UTF-16
+/// offsets as DirectWrite. Keep storage in UTF-8 and translate only the edge.
+#[derive(Clone, Copy)]
+enum Edge {
+    Previous,
+    Floor,
+    Ceil,
+    Next,
 }
 
-fn before(text: &str, at: usize) -> usize {
-    text[..at].char_indices().next_back().map_or(0, |(i, _)| i)
+fn cluster_edge(text: &str, at: usize, edge: Edge) -> usize {
+    let mut at = at.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    if text.is_ascii() && !text.contains("\r\n") {
+        return match edge {
+            Edge::Previous => at.saturating_sub(1),
+            Edge::Next => at.saturating_add(1).min(text.len()),
+            _ => at,
+        };
+    }
+    if text.is_empty() {
+        return 0;
+    }
+    let wide: Vec<_> = text.encode_utf16().collect();
+    let Ok(len) = i32::try_from(wide.len()) else { return at };
+    let offset = to_utf16(text, at) as i32;
+    let mut error = U_ZERO_ERROR;
+    // ICU borrows UTF-16 until close; its iterator stays within this block.
+    let index = unsafe {
+        let iter = ubrk_open(UBRK_CHARACTER, PCSTR::null(), wide.as_ptr(), len, &mut error);
+        if iter.is_null() {
+            return at;
+        }
+        let result = if error.0 > 0 {
+            offset
+        } else {
+            match edge {
+                Edge::Floor | Edge::Ceil if ubrk_isBoundary(iter, offset) != 0 => offset,
+                Edge::Previous | Edge::Floor => ubrk_preceding(iter, offset),
+                Edge::Next | Edge::Ceil => ubrk_following(iter, offset),
+            }
+        };
+        ubrk_close(iter);
+        result
+    };
+    if index < 0 { if matches!(edge, Edge::Previous | Edge::Floor) { 0 } else { text.len() } } else { from_utf16(text, index as u32) }
+}
+
+fn whole(text: &str, at: usize) -> usize {
+    cluster_edge(text, at, Edge::Floor)
+}
+
+pub(super) fn previous_grapheme(text: &str, at: usize) -> usize {
+    cluster_edge(text, at, Edge::Previous)
 }
 
 fn after(text: &str, at: usize) -> usize {
-    text[at..].chars().next().map_or(at, |c| at + c.len_utf8())
+    cluster_edge(text, at, Edge::Next)
 }
 
 fn word_start(text: &str, at: usize) -> usize {
@@ -223,6 +275,25 @@ mod tests {
         t.right(false, true);
         t.right(false, true);
         assert_eq!(t.selected(), "d");
+    }
+
+    #[test]
+    fn b05_caret_and_delete_follow_extended_grapheme_boundaries() {
+        for cluster in ["a\u{0301}", "\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}", "\u{1f1ee}\u{1f1e9}", "1\u{fe0f}\u{20e3}", "\u{1100}\u{1161}\u{11a8}", "\r\n"] {
+            let line = format!("{cluster}x");
+            let mut t = Text::new(&line);
+            t.left(false, false);
+            assert_eq!(t.caret(), cluster.len(), "{line:?}");
+            assert_eq!(to_utf16(&line, t.caret()), cluster.encode_utf16().count() as u32);
+            t.backspace(false);
+            assert_eq!(t.as_str(), "x");
+            t = Text::new(&line);
+            t.go_to(0, false);
+            t.delete(false);
+            assert_eq!(t.as_str(), "x");
+        }
+        let flags = "\u{1f1ee}\u{1f1e9}\u{1f1fa}";
+        assert_eq!(to_utf16(flags, previous_grapheme(flags, flags.len())), 4);
     }
 
     #[test]

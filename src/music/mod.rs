@@ -11,6 +11,8 @@ pub mod timeline;
 /// What the music panel needs to know about the session being shown.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MediaSnapshot {
+    /// Binding of the displayed track to transport controls.
+    pub binding: u64,
     pub app_id: String,
     pub title: String,
     pub artist: String,

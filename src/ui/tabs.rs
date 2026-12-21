@@ -18,15 +18,16 @@ const UPDATE_W: f32 = 64.0;
 const ARROW_W: f32 = 24.0;
 const UPDATE_CLEAR: f32 = EDGE + ARROW_W + 4.0;
 
-fn row(full: RectF, tabs: usize) -> (f32, f32) {
+fn row(full: RectF, tabs: usize, update: bool) -> (f32, f32) {
     let n = tabs.max(1) as f32;
-    let title = (full.w - UPDATE_CLEAR - n * TAB_MIN).clamp(TITLE_MIN, TITLE_MAX);
-    let step = ((full.w - title - UPDATE_CLEAR) / n).clamp(0.0, TAB_MAX);
+    let clear = if update { UPDATE_CLEAR } else { EDGE };
+    let title = (full.w - clear - n * TAB_MIN).clamp(TITLE_MIN, TITLE_MAX);
+    let step = ((full.w - title - clear) / n).clamp(0.0, TAB_MAX);
     (full.x + title, step)
 }
 
 fn update_place(full: RectF, tabs: usize, word_w: f32) -> RectF {
-    let (start, step) = row(full, tabs);
+    let (start, step) = row(full, tabs, true);
     let free = full.x + full.w - EDGE - start - step * tabs as f32;
     let wide = word_w.max(UPDATE_W);
     let w = if free >= wide + 4.0 { wide } else { ARROW_W };
@@ -64,14 +65,22 @@ pub fn draw_update(p: &mut Painter, full: RectF, tabs: usize, hits: &mut Vec<Hit
     hits.push(HitRegion { rect: r, action: Action::Update, drag: false });
 }
 
+#[cfg(test)]
 pub fn draw_tabs(p: &mut Painter, full: RectF, order: &[PanelId], active: PanelId, hits: &mut Vec<HitRegion>) -> RectF {
-    let (mut x, step) = row(full, order.len());
+    draw_tabs_with_update(p, full, order, active, false, hits)
+}
+
+pub fn draw_tabs_with_update(p: &mut Painter, full: RectF, order: &[PanelId], active: PanelId, update: bool, hits: &mut Vec<HitRegion>) -> RectF {
+    let (mut x, step) = row(full, order.len(), update);
     let y = full.y + 5.0;
     let text = p.theme.text;
-    let accent = p.theme.accent;
-    let title = TextStyle { size: 13.5, weight: 600, color: text, align: Align::Left, ..TextStyle::default() };
-    let title_x = full.x + EDGE;
-    p.text(tr(active.title()), RectF { x: title_x, y, w: (x - title_x - 12.0).max(0.0), h: TAB_HEIGHT }, &title);
+    let accent = p.theme.accent_ink();
+    let title = title_style(text);
+    let title_box = title_rect(full, x);
+    let title_x = title_box.x;
+    let full_name = tr(active.title());
+    let label = if active == PanelId::Controls && p.text_width(full_name, &title).ceil() > title_box.w { tr("Controls") } else { full_name };
+    p.text(label, title_box, &title);
     let rail_w = step * order.len() as f32;
     if rail_w > 0.0 {
         p.round_rect(RectF { x: x - 2.0, y, w: rail_w + 4.0, h: TAB_HEIGHT }, 9.0, tone(text, 0x0B));
@@ -88,6 +97,39 @@ pub fn draw_tabs(p: &mut Painter, full: RectF, order: &[PanelId], active: PanelI
     }
     p.round_rect(RectF { x: title_x, y: full.y + 37.0, w: (full.w - 2.0 * EDGE).max(0.0), h: 1.0 }, 0.5, tone(text, 0x24));
     RectF { x: full.x + EDGE, y: full.y + TAB_ROW_HEIGHT + 6.0, w: full.w - 2.0 * EDGE, h: full.h - TAB_ROW_HEIGHT - 18.0 }
+}
+
+fn title_style(color: Rgba) -> TextStyle {
+    TextStyle { size: 13.5, weight: 600, color, align: Align::Left, ..TextStyle::default() }
+}
+
+fn title_rect(full: RectF, rail_start: f32) -> RectF {
+    let x = full.x + EDGE;
+    RectF { x, y: full.y + 5.0, w: (rail_start - x - 8.0).max(0.0), h: TAB_HEIGHT }
+}
+
+/// Avoid painting a second title on top of the pane when its full name
+/// already fits in the active header. Uses the exact same text measurement.
+fn full_controls_title_fits(p: &Painter, full: RectF, first_tab_x: f32) -> bool {
+    let title = title_style(p.theme.text);
+    p.text_width(tr(PanelId::Controls.title()), &title).ceil() <= title_rect(full, first_tab_x).w
+}
+
+/// Full canonical name for a shortened Controls header or an inactive tab.
+pub fn draw_controls_title_tip(p: &mut Painter, full: RectF, body: RectF, active: PanelId, first_tab_x: Option<f32>) -> bool {
+    if active == PanelId::Controls && first_tab_x.is_some_and(|x| full_controls_title_fits(p, full, x)) {
+        return false;
+    }
+    let Rgba(r, g, b, _) = p.theme.tint;
+    let back = Rgba(r, g, b, 255);
+    let text = tr(PanelId::Controls.title());
+    let style = TextStyle { size: 13.5, weight: 600, color: crate::config::readable_ink(p.theme.text, back), ..TextStyle::default() };
+    let w = (p.text_width(text, &style).ceil() + 20.0).min(body.w);
+    let tip = RectF { x: body.x, y: body.y - 3.0, w, h: 28.0 };
+    p.round_rect(tip, 8.0, back);
+    p.round_rect_stroke(tip, 8.0, 1.0, tone(style.color, 0x70));
+    p.text(text, RectF { x: tip.x + 10.0, w: tip.w - 20.0, ..tip }, &style);
+    true
 }
 
 /// One wheel notch (Windows' WHEEL_DELTA).
@@ -128,7 +170,7 @@ mod tests {
     fn the_update_button_stays_clear_of_the_tabs() {
         let full = |w| RectF { x: 0.0, y: 0.0, w, h: 260.0 };
         for (w, n) in [(560.0, 14), (520.0, 14), (800.0, 14), (520.0, 6), (520.0, 1)] {
-            let (x, step) = row(full(w), n);
+            let (x, step) = row(full(w), n, true);
             let r = update_place(full(w), n, UPDATE_W);
             assert!(r.x >= x + n as f32 * step && r.x + r.w <= w, "{w} {n}");
         }
@@ -139,12 +181,29 @@ mod tests {
     fn dense_tabs_keep_24_dip_targets_and_few_dont_spread() {
         let full = RectF { x: 12.0, y: 0.0, w: 496.0, h: 260.0 };
         for n in 1..=14 {
-            let (x, step) = row(full, n);
+            let (x, step) = row(full, n, true);
             let update = update_place(full, n, UPDATE_W);
             assert!(step >= TAB_MIN && x >= full.x + TITLE_MIN);
             assert!(x + step * n as f32 <= update.x);
         }
-        assert_eq!(row(full, 4).1, TAB_MAX);
+        assert_eq!(row(full, 4, true).1, TAB_MAX);
+        let (with_update, with_step) = row(full, 14, true);
+        let (without_update, without_step) = row(full, 14, false);
+        // At 520 DIP overall, the title reaches its 132 DIP cap. The rest
+        // of the recovered badge reserve widens the tab targets.
+        assert_eq!(without_update, full.x + TITLE_MAX);
+        assert!(without_update > with_update && without_step > with_step);
+        let reclaimed = without_update - with_update + 14.0 * (without_step - with_step);
+        assert!((reclaimed - (UPDATE_CLEAR - EDGE)).abs() < 0.01);
+        assert!(without_step >= TAB_MIN);
+
+        // Before the title hits its cap, all of the reclaimed space goes
+        // directly to the title instead of shrinking the tab hit regions.
+        let narrow = RectF { w: 480.0, ..full };
+        let (with_update, with_step) = row(narrow, 14, true);
+        let (without_update, without_step) = row(narrow, 14, false);
+        assert_eq!(without_update - with_update, UPDATE_CLEAR - EDGE);
+        assert_eq!((with_step, without_step), (TAB_MIN, TAB_MIN));
     }
 
     #[test]

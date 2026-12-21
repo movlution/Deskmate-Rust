@@ -52,6 +52,7 @@ pub fn drag_action(base: &Action, f: f32, done: bool) -> Action {
     match base {
         Action::VolumeBar => Action::SetVolume(f),
         Action::Ctl(CtlAction::Slider(s)) => Action::Ctl(CtlAction::Slide(*s, f, done)),
+        Action::Ctl(CtlAction::MixerSlider(id)) => Action::Ctl(CtlAction::MixerSlide(*id, f, done)),
         _ if done => Action::Music(crate::music::MusicAction::Seek(f)),
         _ => Action::SeekPreview(f),
     }
@@ -80,6 +81,13 @@ mod tests {
     use super::*;
     use crate::layout::RectF;
     use crate::panels::PanelId;
+
+    #[test]
+    fn dragging_an_application_level_keeps_its_mixer_identity_on_release() {
+        let id = crate::controls::mixer::MixerId::synthetic(4);
+        let base = Action::Ctl(crate::controls::tiles::CtlAction::MixerSlider(id));
+        assert_eq!(drag_action(&base, 0.76, true), Action::Ctl(crate::controls::tiles::CtlAction::MixerSlide(id, 0.76, true)));
+    }
 
     #[test]
     fn dragging_the_music_volume_bar_sets_the_volume_not_a_seek() {

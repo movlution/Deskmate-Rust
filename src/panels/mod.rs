@@ -141,6 +141,10 @@ pub trait Panel {
     fn id(&self) -> PanelId;
     fn on_open(&mut self, ctx: &mut Ctx);
     fn on_close(&mut self, ctx: &mut Ctx);
+    /// Whether Deskmate may discard this panel on its own quit/restart or configuration change.
+    fn prepare_remove(&mut self) -> bool {
+        true
+    }
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>);
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool;
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool;
@@ -150,6 +154,15 @@ pub trait Panel {
     /// How often the open panel needs redrawing (e.g. a moving seek wave);
     /// `None` when it only changes on events.
     fn tick_ms(&self) -> Option<u32> {
+        None
+    }
+    /// The live 0..1 value of a supported draggable control, for keyboard/UIA.
+    fn slider_value(&self, _action: &Action) -> Option<f32> {
+        None
+    }
+    /// Visible, state-aware accessible name for a panel action; fall back to
+    /// the shared static action name when the panel has no extra context.
+    fn accessibility_name(&self, _action: &Action) -> Option<String> {
         None
     }
     /// A typed character while the panel has keyboard focus.

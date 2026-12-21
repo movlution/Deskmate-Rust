@@ -3,6 +3,7 @@
 //! glyphs and colours for volume, battery and Wi-Fi.
 
 use super::access::AccessItem;
+use super::mixer::MixerId;
 use super::project::{self, ProjectMode};
 use super::service::{ControlAction, ControlsState, DetailKind};
 use crate::i18n::tr;
@@ -53,6 +54,13 @@ pub enum CtlAction {
     SpeakerMute,
     ShowOutputs,
     PickOutput(usize),
+    ScrollOutputs(i32),
+    OpenMixer,
+    CloseMixer,
+    MixerSlider(MixerId),
+    MixerSlide(MixerId, f32, bool),
+    MixerMute(MixerId),
+    ScrollMixer(i32),
     /// The tile's switch.
     Toggle(TileId),
     /// The tile's › part, or a tile that opens something.
@@ -184,6 +192,7 @@ pub fn detail_rows(kind: DetailKind, st: &ControlsState, pending: Option<&str>) 
         DetailKind::Accessibility => access_rows(st),
         DetailKind::Project => project_rows(st),
         DetailKind::Cast => cast_rows(st),
+        DetailKind::Mixer => Vec::new(),
     }
 }
 
@@ -194,6 +203,7 @@ pub(crate) fn detail_title(kind: DetailKind) -> &'static str {
         DetailKind::Accessibility => tr("Accessibility"),
         DetailKind::Project => tr("Project"),
         DetailKind::Cast => tr("Cast"),
+        DetailKind::Mixer => tr("Volume mixer"),
     }
 }
 
@@ -204,6 +214,7 @@ pub(crate) fn detail_link(kind: DetailKind) -> (&'static str, &'static str) {
         DetailKind::Bluetooth => (tr("More Bluetooth settings"), "ms-settings:bluetooth"),
         DetailKind::Accessibility => (tr("More accessibility settings"), "ms-settings:easeofaccess"),
         DetailKind::Project | DetailKind::Cast => (tr("More display settings"), "ms-settings:display"),
+        DetailKind::Mixer => (tr("Volume mixer"), "ms-settings:apps-volume"),
     }
 }
 
@@ -220,7 +231,7 @@ pub(crate) fn detail_empty(kind: DetailKind, st: &ControlsState) -> &'static str
         DetailKind::Bluetooth if st.bluetooth == Some(false) => tr("Bluetooth is off"),
         DetailKind::Bluetooth => tr("No paired devices"),
         DetailKind::Cast => tr("No wireless displays found"),
-        DetailKind::Accessibility | DetailKind::Project => tr("Not available"),
+        DetailKind::Accessibility | DetailKind::Project | DetailKind::Mixer => tr("Not available"),
     }
 }
 

@@ -78,6 +78,7 @@ pub struct IslandVisual {
     bars: ContainerVisual,
     bar_sprites: Vec<SpriteVisual>,
     bars_on: bool,
+    bars_placement: Option<(f32, f32, f32, f32, Rgba)>,
     hwnd: isize,
     dev_compositor: windows::UI::Composition::Compositor,
     shoulders: Shoulders,
@@ -375,6 +376,7 @@ impl IslandVisual {
             bars,
             bar_sprites: Vec::new(),
             bars_on: false,
+            bars_placement: None,
             hwnd: hwnd.0 as isize,
             dev_compositor: c.clone(),
             shoulders,
@@ -394,6 +396,12 @@ impl IslandVisual {
     /// draw from the window's corner.
     pub fn content_from_island(&mut self) {
         self.content_from_island = true;
+    }
+
+    /// Captures an individual animation's completion token even if a later
+    /// shape update begins while a dock is still revealing.
+    pub fn animation_token(&self) -> usize {
+        self.anim_gen as usize
     }
 
     /// Whether `wp` from `WM_APP_ANIM_DONE` matches the latest shape/slide animation.
@@ -621,6 +629,17 @@ impl IslandVisual {
         Ok(())
     }
 
+    /// Applies the same grouped position and opacity without motion.
+    pub fn snap_slide(&self, by: Vector2, opacity: f32) -> Result<()> {
+        self.root.StopAnimation(&HSTRING::from("Offset"))?;
+        self.root.StopAnimation(&HSTRING::from("Opacity"))?;
+        let to = Vector3 { x: by.x, y: by.y, z: 0.0 };
+        self.root.SetOffset(to)?;
+        self.root.SetOpacity(opacity)?;
+        self.root.StartAnimation(&HSTRING::from("Offset"), &at_once3(&self.dev_compositor, to)?)?;
+        self.root.StartAnimation(&HSTRING::from("Opacity"), &at_once1(&self.dev_compositor, opacity)?)
+    }
+
     /// Springs the whole visual in from `origin` (px, from the window's
     /// corner), growing and fading in; with `open` false, shrinks it back
     /// toward `origin` and fades it out.
@@ -637,6 +656,19 @@ impl IslandVisual {
             self.root.StartAnimation(&HSTRING::from("Scale"), &spring3(c, self.pace, small)?)?;
             self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, self.pace, 0.0, POP_OUT_MS)?)
         }
+    }
+
+    /// Finishes an active pop at its logical state, including when Windows
+    /// turns off motion midway through the compositor animation.
+    pub fn snap_pop(&self, open: bool) -> Result<()> {
+        let scale = Vector3 { x: 1.0, y: 1.0, z: 1.0 };
+        let opacity = if open { 1.0 } else { 0.0 };
+        self.root.StopAnimation(&HSTRING::from("Scale"))?;
+        self.root.StopAnimation(&HSTRING::from("Opacity"))?;
+        self.root.SetScale(scale)?;
+        self.root.SetOpacity(opacity)?;
+        self.root.StartAnimation(&HSTRING::from("Scale"), &at_once3(&self.dev_compositor, scale)?)?;
+        self.root.StartAnimation(&HSTRING::from("Opacity"), &at_once1(&self.dev_compositor, opacity)?)
     }
 
     /// Fade without scaling, so the painted and clickable areas agree from the first frame.
@@ -710,6 +742,9 @@ impl IslandVisual {
     /// `h` tall, in `color`; `None` hides and stops them.
     pub fn set_bars(&mut self, place: Option<(f32, f32, f32, f32, Rgba)>) -> Result<()> {
         const DURATIONS_MS: [i64; 4] = [820, 640, 960, 720];
+        if place == self.bars_placement {
+            return Ok(());
+        }
         let Some((x, y, h, scale, col)) = place else {
             if self.bars_on {
                 for b in &self.bar_sprites {
@@ -718,6 +753,7 @@ impl IslandVisual {
                 self.bars.SetIsVisible(false)?;
                 self.bars_on = false;
             }
+            self.bars_placement = None;
             return Ok(());
         };
         let c = &self.dev_compositor;
@@ -728,8 +764,11 @@ impl IslandVisual {
         }
         let (w, gap) = (3.0 * scale, 2.5 * scale);
         self.bars.SetOffset(Vector3 { x, y, z: 0.0 })?;
+        let tint = if self.bars_placement.map(|p| p.4) != Some(col) { Some(c.CreateColorBrushWithColor(color(col))?) } else { None };
         for (i, b) in self.bar_sprites.iter().enumerate() {
-            b.SetBrush(&c.CreateColorBrushWithColor(color(col))?)?;
+            if let Some(tint) = &tint {
+                b.SetBrush(tint)?;
+            }
             b.SetSize(Vector2 { x: w, y: h })?;
             b.SetOffset(Vector3 { x: i as f32 * (w + gap), y: 0.0, z: 0.0 })?;
             b.SetCenterPoint(Vector3 { x: w / 2.0, y: h / 2.0, z: 0.0 })?;
@@ -745,6 +784,7 @@ impl IslandVisual {
         }
         self.bars.SetIsVisible(true)?;
         self.bars_on = true;
+        self.bars_placement = place;
         Ok(())
     }
 

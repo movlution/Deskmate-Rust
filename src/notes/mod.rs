@@ -1,17 +1,30 @@
 //! The Notes tab: short notes, kept in `data\notes.json` by themselves.
 
 pub mod panel;
+mod storage;
 
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// The most notes there are.
 pub const MOST: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Note {
-    pub text: String,
+    // Snapshots share immutable note bodies; saving another draft does not
+    // clone every unchanged note's text. The JSON remains a plain string.
+    #[serde(serialize_with = "write_text", deserialize_with = "read_text")]
+    pub text: Arc<str>,
     /// When it was last written in (ms since 1970).
     pub at_ms: i64,
+}
+
+fn write_text<S: serde::Serializer>(text: &Arc<str>, serializer: S) -> Result<S::Ok, S::Error> {
+    text.as_ref().serialize(serializer)
+}
+
+fn read_text<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Arc<str>, D::Error> {
+    String::deserialize(deserializer).map(Arc::from)
 }
 
 impl Note {
@@ -26,10 +39,9 @@ impl Note {
 }
 
 /// Without the blank ones, the last written in first.
-pub fn tidied(notes: &[Note]) -> Vec<Note> {
-    let mut out: Vec<Note> = notes.iter().filter(|n| !n.is_blank()).cloned().collect();
-    out.sort_by_key(|n| std::cmp::Reverse(n.at_ms));
-    out
+pub fn tidy(notes: &mut Vec<Note>) {
+    notes.retain(|note| !note.is_blank());
+    notes.sort_by_key(|note| std::cmp::Reverse(note.at_ms));
 }
 
 #[cfg(test)]
@@ -48,7 +60,8 @@ mod tests {
 
     #[test]
     fn the_last_written_comes_first_and_blank_ones_go() {
-        let n = tidied(&[note("old", 1), note("  ", 9), note("new", 5)]);
+        let mut n = vec![note("old", 1), note("  ", 9), note("new", 5)];
+        tidy(&mut n);
         assert_eq!(n, [note("new", 5), note("old", 1)]);
     }
 }

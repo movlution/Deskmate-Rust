@@ -52,10 +52,10 @@ impl Pop {
         self.rect
     }
 
-    /// Shows the window on `rect`, above the dock; a new size gets a new,
-    /// empty surface.
-    pub(super) fn show(&mut self, dev: &RenderDevice, rect: RectI) -> Result<()> {
+    /// Prepares the target for drawing without showing a stale or empty frame.
+    pub(super) fn prepare(&mut self, dev: &RenderDevice, rect: RectI) -> Result<()> {
         if rect != self.rect {
+            self.hide();
             if (rect.width(), rect.height()) != (self.rect.width(), self.rect.height()) {
                 let (w, h) = (rect.width() as f32, rect.height() as f32);
                 self.surface = dev.create_surface(w, h)?;
@@ -67,12 +67,16 @@ impl Pop {
                 self.sprite.SetSize(Vector2 { x: w, y: h })?;
             }
             self.rect = rect;
-            self.shown = true;
-            return unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), rect.left, rect.top, rect.width(), rect.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW) };
         }
+        Ok(())
+    }
+
+    /// Publishes a painted icon frame only after the dock painted successfully.
+    pub(super) fn publish(&mut self) -> Result<()> {
         if !self.shown {
+            let r = self.rect;
+            unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
             self.shown = true;
-            self.raise();
         }
         Ok(())
     }

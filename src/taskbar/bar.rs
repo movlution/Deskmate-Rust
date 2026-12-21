@@ -34,7 +34,7 @@ use super::layout::{BUTTON_W, Contents, DockParts, layout_dock};
 use super::lens::Lens;
 use super::motion::{self, Kind, Pose, Seen};
 use super::netwatch::NetIcon;
-use crate::config::{BarShape, Rgba, TaskbarCfg, Theme};
+use crate::config::{Backdrop, BarShape, Rgba, TaskbarCfg, Theme};
 use crate::controls::tiles::{WIFI_BARS, battery_color, battery_glyph, volume_glyph};
 use crate::layout::{RectF, RectI, whole_px_dip};
 use crate::log;
@@ -227,6 +227,53 @@ struct Ghost {
 /// Room beside the dock for cards dealt in and taken out (DIP).
 const MOTION_ROOM: f32 = 64.0;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Reveal {
+    #[default]
+    Idle,
+    Preparing,
+    Sliding(usize),
+}
+
+impl Reveal {
+    fn finish(&mut self, token: usize) -> bool {
+        if *self != Self::Sliding(token) {
+            return false;
+        }
+        *self = Self::Idle;
+        true
+    }
+}
+
+fn lift_ready(presented: bool, reveal: Reveal, resizing: bool, place: Place, busy: bool) -> bool {
+    presented && reveal == Reveal::Idle && !resizing && place == Place::Out && busy
+}
+
+/// The paint surface itself carries a visible tint beneath the icons. Host
+/// blur can be late or absent, so a frame never depends on it for a panel.
+fn panel_underlay(tint: Rgba) -> Rgba {
+    Rgba(tint.0, tint.1, tint.2, 0x48)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PaintState {
+    Visible,
+    IntentionallyHidden,
+    Missing,
+}
+
+#[derive(Default)]
+struct PaintHealth {
+    misses: u8,
+}
+
+impl PaintHealth {
+    fn failed(&mut self, state: PaintState) -> bool {
+        self.misses = if state == PaintState::Missing { self.misses.saturating_add(1) } else { 0 };
+        self.misses >= 3
+    }
+}
+
 pub struct Bar {
     pub hwnd: HWND,
     pub monitor: MonitorInfo,
@@ -234,6 +281,7 @@ pub struct Bar {
     /// Every part, in window DIPs.
     pub parts: DockParts,
     pub hits: Vec<(RectF, BarHit)>,
+    pub(super) keyboard: Option<super::access::Navigation>,
     /// The icons' growth under the pointer.
     pub lens: Lens,
     /// What was last drawn, to draw again as the icons grow.
@@ -241,7 +289,7 @@ pub struct Bar {
     /// The strip the dock has along its edge (physical px).
     pub area: RectI,
     /// The strip Windows holds for this dock as an app bar, if any.
-    pub appbar: Option<RectI>,
+    pub(super) appbar: super::appbar::Reservation,
     /// Where the window is (physical px); longer than `dock` while it shrinks.
     pub rect: RectI,
     /// Where the window was when its parts were laid out: `hits` count from
@@ -262,6 +310,12 @@ pub struct Bar {
     /// Coming back out from tucked/hidden; the next lay_out jumps straight to the
     /// up-to-date dock size before sliding in.
     opening: bool,
+    reveal: Reveal,
+    resizing: bool,
+    presented: bool,
+    theme_ready: bool,
+    paint_health: PaintHealth,
+    host_blur: bool,
     /// The pointer is pushing against its edge; `TIMER_EDGE` runs.
     pub edge_touched: bool,
     pub side: Side,
@@ -302,7 +356,7 @@ fn register_class() {
     });
 }
 
-fn create_window(r: RectI) -> Result<HWND> {
+fn create_window(r: RectI) -> Result<(HWND, bool)> {
     register_class();
     unsafe {
         let instance = GetModuleHandleW(None)?;
@@ -320,11 +374,15 @@ fn create_window(r: RectI) -> Result<HWND> {
             Some(instance.into()),
             None,
         )?;
-        SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
-        // Opt in to the compositor's blurred host backdrop (the glass).
+        if let Err(e) = SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA) {
+            let _ = DestroyWindow(hwnd);
+            return Err(e);
+        }
+        // Opt in to blur only on Windows 11. A refused backdrop leaves a tint,
+        // not a missing panel beneath the icons.
         let on = BOOL(1);
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
-        Ok(hwnd)
+        let blur = crate::support::is_windows_11() && DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32).is_ok();
+        Ok((hwnd, blur))
     }
 }
 
@@ -391,7 +449,7 @@ impl Bar {
         let hang = notch.then(|| edge_of(side));
         let area = geometry::reserve_rect(mon.rect, mon.scale * zoom, thick + rest_swell(), gap, side);
         let first = geometry::dock_rect(area, mon.scale * zoom, thick, gap, thick, side);
-        let hwnd = create_window(first)?;
+        let (hwnd, host_blur) = create_window(first)?;
         let visual = match IslandVisual::new(dev, hwnd) {
             Ok(v) => v,
             Err(e) => {
@@ -412,8 +470,9 @@ impl Bar {
             hits: Vec::new(),
             lens: Lens::default(),
             scene: None,
+            keyboard: None,
             area,
-            appbar: None,
+            appbar: super::appbar::Reservation::default(),
             rect: first,
             laid: first,
             dock: None,
@@ -423,6 +482,12 @@ impl Bar {
             hiding: Hiding::default(),
             tucking: false,
             opening: false,
+            reveal: Reveal::Idle,
+            resizing: false,
+            presented: false,
+            theme_ready: false,
+            paint_health: PaintHealth::default(),
+            host_blur,
             edge_touched: false,
             side,
             thick,
@@ -446,6 +511,24 @@ impl Bar {
         self.monitor.scale * self.zoom
     }
 
+    pub fn set_theme(&mut self, theme: &Theme) -> Result<()> {
+        let mut fallback = theme.clone();
+        if theme.backdrop == Backdrop::Glass {
+            fallback.backdrop = Backdrop::Solid;
+            fallback.tint = crate::render::glass_tint(theme.tint, false);
+        }
+        let applied = if theme.backdrop == Backdrop::Glass && !self.host_blur {
+            self.visual.set_theme(&fallback)
+        } else {
+            self.visual.set_theme(theme).or_else(|_| self.visual.set_theme(&fallback))
+        };
+        self.theme_ready = applied.is_ok();
+        if applied.is_err() {
+            self.unpresent();
+        }
+        applied
+    }
+
     /// Takes the dock's strip on its monitor's edge (again after a monitor
     /// change) and puts a drawn dock back in the middle of it.
     pub fn place(&mut self, dev: &RenderDevice) -> Result<()> {
@@ -454,6 +537,9 @@ impl Bar {
         // One surface big enough for any size the dock can take.
         let more = (Lens::full(0.0).swell() * s).ceil();
         let (mw, mh) = if self.side.is_vertical() { (more, 0.0) } else { (0.0, more) };
+        if self.dock.is_some() {
+            self.unpresent();
+        }
         self.visual.resize_content(dev, self.area.width() as f32 + mw, self.area.height() as f32 + mh)?;
         if self.dock.is_some() {
             self.lens = Lens::default();
@@ -464,9 +550,16 @@ impl Bar {
         Ok(())
     }
 
+    fn draw_area(&self) -> RectI {
+        let screen = self.monitor.rect;
+        // Display hotplug can invalidate the former shell reservation
+        // before there has been time to re-query it on the new output.
+        self.appbar.held().filter(|r| contains(screen, *r)).unwrap_or(self.area)
+    }
+
     /// Where a dock with contents `len` long goes, swollen by `swell` (DIP).
     fn dock_for(&self, len: f32, swell: f32) -> RectI {
-        geometry::dock_rect(self.area, self.scale(), self.thick + swell, self.gap, self.dock_len(len), self.side)
+        geometry::dock_rect(self.draw_area(), self.scale(), self.thick + swell, self.gap, self.dock_len(len), self.side)
     }
 
     fn radius_px(&self) -> f32 {
@@ -499,12 +592,66 @@ impl Bar {
         let r = if place == Place::Tucked { hide::strip_rect(r, self.monitor.rect, STRIP_PX, self.side) } else { r };
         self.rect = r;
         overlay::set_click_through(self.hwnd, false);
-        let show = if place == Place::Gone { SWP_HIDEWINDOW } else { SWP_SHOWWINDOW };
+        let show = if place == Place::Tucked || (place == Place::Out && self.presented) { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
         unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | show)? };
         if let Some(pop) = &self.pop {
             pop.raise();
         }
         self.clip(None);
+        Ok(())
+    }
+
+    fn hide_pop(&mut self) {
+        if let Some(pop) = &mut self.pop {
+            pop.hide();
+        }
+    }
+
+    pub(super) fn paint_state(&self) -> PaintState {
+        if self.hiding.place() != Place::Out {
+            PaintState::IntentionallyHidden
+        } else if self.theme_ready && self.presented && unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.hwnd) }.as_bool() {
+            PaintState::Visible
+        } else {
+            PaintState::Missing
+        }
+    }
+
+    pub(super) fn ready_for_takeover(&self) -> bool {
+        // All bars painted once before entering the host; a normally tucked
+        // or fullscreen-hidden one need not show during takeover.
+        self.theme_ready && self.dock.is_some() && self.paint_state() != PaintState::Missing
+    }
+
+    pub(super) fn retry_theme(&mut self, theme: &Theme) {
+        if !self.theme_ready
+            && let Err(e) = self.set_theme(theme)
+        {
+            log::debug(&format!("taskbar theme recovery failed: {e}"));
+        }
+    }
+
+    pub(super) fn persistent_paint_failure(&mut self) -> bool {
+        let state = self.paint_state();
+        self.paint_health.failed(state)
+    }
+
+    fn unpresent(&mut self) {
+        self.hide_pop();
+        self.presented = false;
+        let _ = self.visual.set_visible(false);
+        if self.hiding.place() == Place::Out {
+            let _ = unsafe { SetWindowPos(self.hwnd, None, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW) };
+        }
+    }
+
+    fn present(&mut self) -> Result<()> {
+        if !self.presented && self.hiding.place() == Place::Out {
+            self.visual.set_visible(true)?;
+            let r = self.rect;
+            unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
+            self.presented = true;
+        }
         Ok(())
     }
 
@@ -531,6 +678,7 @@ impl Bar {
         }
         self.dock = Some(dock);
         self.shrinking = false;
+        self.resizing = false;
         let (r, sh) = (self.radius_px(), self.shoulder_px());
         self.visual.set_shape(size_of_rect(dock), offset_in(dock, self.rect), r, self.hang, sh, false)?;
         self.clip(Some(dock));
@@ -605,32 +753,69 @@ impl Bar {
 
     /// Prepares to slide back out; the next `draw` jumps straight to the
     /// up-to-date dock size before `slide_in` reveals it.
-    pub fn open_up(&mut self) -> Result<()> {
+    pub fn open_up(&mut self) {
+        self.unpresent();
         self.tucking = false;
         self.opening = true;
+        self.reveal = Reveal::Preparing;
+    }
+
+    pub fn slide_in(&mut self, motion: bool) -> Result<()> {
+        if !motion {
+            self.visual.snap_slide(ZERO, 1.0)?;
+            self.reveal = Reveal::Idle;
+        } else {
+            self.visual.slide(ZERO, 1.0, true)?;
+            self.reveal = Reveal::Sliding(self.visual.animation_token());
+        }
         Ok(())
     }
 
-    pub fn slide_in(&mut self) -> Result<()> {
-        self.visual.slide(ZERO, 1.0, false)
+    /// A stale completion must not release a newer reveal. Resizing changes
+    /// the general animation token, so keep this token independently.
+    pub fn finish_reveal(&mut self, token: usize) -> bool {
+        self.reveal.finish(token)
+    }
+
+    pub fn finish_reveal_without_notification(&mut self) -> Result<()> {
+        if matches!(self.reveal, Reveal::Sliding(_)) {
+            // No compositor completion is available. Make the whole dock
+            // visible, but keep icons clipped for this reveal.
+            self.reveal = Reveal::Preparing;
+            self.visual.snap_slide(ZERO, 1.0)?;
+        }
+        Ok(())
+    }
+
+    pub fn restore_hidden(&mut self, hiding: Hiding) -> Result<()> {
+        self.unpresent();
+        self.hiding = hiding;
+        self.opening = false;
+        self.reveal = Reveal::Idle;
+        self.visual.snap_slide(self.way_out(), 0.0)?;
+        self.set_window(self.current_dock())
     }
 
     /// Off to where `hiding` says, coming from `was`.
-    pub fn put_away(&mut self, was: Place) -> Result<()> {
+    pub fn put_away(&mut self, was: Place, motion: bool, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<()> {
         self.opening = false;
+        self.reveal = Reveal::Idle;
         self.lens = Lens::default();
-        if let Some(pop) = &mut self.pop {
-            pop.hide();
-        }
-        if let Some(rest) = self.rest.filter(|r| self.dock.is_some_and(|d| d != *r)) {
-            self.jump_to(rest)?;
-        }
-        let slides = was == Place::Out && self.hiding.place() == Place::Tucked;
+        // Paint the icon pixels back into the clipped main surface before
+        // removing the lifted layer and starting the grouped tuck slide.
+        self.repaint(dev, text, theme);
+        self.hide_pop();
+        let slides = motion && self.presented && was == Place::Out && self.hiding.place() == Place::Tucked;
         self.tucking = slides;
         if slides {
             overlay::set_click_through(self.hwnd, true);
         }
-        self.visual.slide(self.way_out(), 0.0, slides)?;
+        if slides {
+            self.visual.slide(self.way_out(), 0.0, true)?;
+        } else {
+            self.visual.snap_slide(self.way_out(), 0.0)?;
+            self.presented = false;
+        }
         match self.dock {
             Some(d) if !slides => self.set_window(d),
             _ => Ok(()),
@@ -642,9 +827,11 @@ impl Bar {
         self.dock = Some(dock);
         self.shrinking = false;
         self.tucking = false;
-        self.set_window(dock)?;
+        self.resizing = false;
+        self.hide_pop();
         let (r, sh) = (self.radius_px(), self.shoulder_px());
-        self.visual.set_shape(size_of_rect(dock), ZERO, r, self.hang, sh, false)
+        self.visual.set_shape(size_of_rect(dock), ZERO, r, self.hang, sh, false)?;
+        self.set_window(dock)
     }
 
     /// Springs the dock to `dock` (see the module notes).
@@ -655,6 +842,8 @@ impl Bar {
         }
         self.dock = Some(dock);
         let (r, hang, sh) = (self.radius_px(), self.hang, self.shoulder_px());
+        self.resizing = true;
+        self.hide_pop();
         if contains(self.rect, dock) {
             self.shrinking = true;
             // Growing back inside a window kept larger: all of it again.
@@ -672,7 +861,8 @@ impl Bar {
     pub fn finish_tuck(&mut self) -> Result<()> {
         if std::mem::take(&mut self.tucking) {
             self.shrinking = false;
-            match self.dock {
+            self.presented = false;
+            match self.rest.or(self.dock) {
                 Some(d) => self.jump_to(d)?,
                 None => self.set_window(self.rect)?,
             }
@@ -687,34 +877,45 @@ impl Bar {
             self.finish_tuck()?;
             return Ok(false);
         }
+        let resized = std::mem::take(&mut self.resizing);
         if !std::mem::take(&mut self.shrinking) {
-            return Ok(false);
+            return Ok(resized);
         }
         let Some(dock) = self.dock else { return Ok(false) };
         self.settle(dock)?;
         Ok(true)
     }
 
-    pub fn draw(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme, scene: BarScene) {
+    pub fn draw(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme, scene: BarScene) -> bool {
         let hover = scene.hover;
         self.scene = Some(scene);
-        self.lay_out();
-        self.repaint(dev, text, theme);
-        self.show_hover(hover, theme);
+        if !self.lay_out() {
+            self.unpresent();
+            return false;
+        }
+        let painted = self.repaint(dev, text, theme);
+        if painted {
+            self.show_hover(hover, theme);
+        }
+        painted
     }
 
     /// The next frame of the effect under the pointer.
     pub fn draw_lens(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme) {
-        self.lay_out();
-        self.repaint(dev, text, theme);
+        if self.lay_out() {
+            self.repaint(dev, text, theme);
+        } else {
+            self.unpresent();
+        }
     }
 
     /// Puts the dock and its parts where the scene and the lens want them.
-    fn lay_out(&mut self) {
-        let Some(scene) = &self.scene else { return };
+    fn lay_out(&mut self) -> bool {
+        let Some(scene) = &self.scene else { return false };
         let s = self.scale();
         let vertical = self.side.is_vertical();
-        let span = if vertical { self.area.height() } else { self.area.width() } as f32 / s - 2.0 * self.shoulder();
+        let area = self.draw_area();
+        let span = if vertical { area.height() } else { area.width() } as f32 / s - 2.0 * self.shoulder();
         let contents = Contents {
             tasks: scene.tasks.len(),
             tray: scene.tray.len(),
@@ -740,7 +941,7 @@ impl Bar {
         } else {
             self.spring_to(dock)
         };
-        if let Err(e) = res {
+        if let Err(e) = &res {
             log::debug(&format!("taskbar resize failed: {e}"));
         }
         // Into window coordinates: the window can be larger than the dock.
@@ -749,6 +950,7 @@ impl Bar {
         let (dx, dy) = self.body_start();
         self.parts = parts.moved(at.x / s + dx, at.y / s + dy);
         self.hits = hits_of(&self.parts);
+        res.is_ok()
     }
 
     /// Puts the dock on `dock` at once, in a window with room for all it
@@ -760,7 +962,9 @@ impl Bar {
         let window = self.dock_for(len, rest_swell() + BUMP);
         self.dock = Some(dock);
         self.shrinking = false;
+        self.resizing = false;
         if !contains(self.rect, window) {
+            self.hide_pop();
             self.set_window(window)?;
         } else if self.rect != window {
             self.clip(Some(window));
@@ -772,12 +976,13 @@ impl Bar {
     }
 
     /// Paints the last scene again, where everything already is.
-    pub fn repaint(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme) {
-        if self.scene.is_none() || self.dock.is_none() {
-            return;
+    pub fn repaint(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> bool {
+        if !self.theme_ready || self.scene.is_none() || self.dock.is_none() {
+            self.unpresent();
+            return false;
         }
         let lifted = self.lift(dev);
-        let (Some(scene), Some(dock)) = (&self.scene, self.dock) else { return };
+        let (Some(scene), Some(dock)) = (&self.scene, self.dock) else { return false };
         let s = self.scale();
         let at = offset_in(dock, self.rect);
         let (dx, dy) = self.body_start();
@@ -794,37 +999,81 @@ impl Bar {
                 Some((cell, motion::pose(*kind, now.saturating_sub(*at))?))
             })
             .collect();
-        let look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, poses, lifted: lifted.is_some(), style: self.style };
-        if let (Some(pop), Some(at)) = (&self.pop, lifted) {
-            let origin = pop.rect();
-            let res = draw_on(pop.surface(), &dev.dwrite, text, theme, s, |p| {
-                p.moved(at.x / s, at.y / s, |p| paint_lifted(p, &self.parts, scene, &look));
-                for g in &self.ghosts {
-                    let Some(pose) = motion::pose(Kind::Leave, now.saturating_sub(g.since)) else { continue };
-                    let cell = RectF { x: (g.at.left - origin.left) as f32 / s, y: (g.at.top - origin.top) as f32 / s, w: g.at.width() as f32 / s, h: g.at.height() as f32 / s };
-                    paint::leaving(p, cell, g.icon.as_ref(), &pose, &look);
+        let mut look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, poses, lifted: lifted.is_some(), style: self.style };
+        let keyboard_outline = self.keyboard.as_ref().filter(|_| super::access::focused(self.hwnd)).and_then(|nav| {
+            let hit = match &nav.selected {
+                super::access::Target::Control(control) => *control,
+                super::access::Target::App(key) => BarHit::Task(scene.tasks.iter().position(|t| &t.key == key)?),
+            };
+            self.hits.iter().find_map(|(r, part)| (*part == hit).then_some(*r))
+        });
+        let base = |look: &Look| {
+            draw_on(self.visual.content_surface(), &dev.dwrite, text, theme, s, |p| {
+                paint(p, &self.parts, body, scene, look);
+                if let Some(r) = keyboard_outline {
+                    super::access::outline(p, r);
                 }
-            });
-            if let Err(e) = res {
-                log::debug(&format!("taskbar icons draw failed: {e}"));
+            })
+        };
+        let drawn = base(&look).and_then(|()| {
+            if let (Some(pop), Some(at)) = (&self.pop, lifted) {
+                let origin = pop.rect();
+                let res = draw_on(pop.surface(), &dev.dwrite, text, theme, s, |p| {
+                    p.moved(at.x / s, at.y / s, |p| paint_lifted(p, &self.parts, scene, &look));
+                    for g in &self.ghosts {
+                        let Some(pose) = motion::pose(Kind::Leave, now.saturating_sub(g.since)) else { continue };
+                        let cell =
+                            RectF { x: (g.at.left - origin.left) as f32 / s, y: (g.at.top - origin.top) as f32 / s, w: g.at.width() as f32 / s, h: g.at.height() as f32 / s };
+                        paint::leaving(p, cell, g.icon.as_ref(), &pose, &look);
+                    }
+                });
+                if let Err(e) = res {
+                    log::debug(&format!("taskbar icons draw failed: {e}"));
+                    look.lifted = false;
+                    return base(&look);
+                }
             }
-        }
-        let res = draw_on(self.visual.content_surface(), &dev.dwrite, text, theme, s, |p| paint(p, &self.parts, body, scene, &look));
-        if let Err(e) = res {
+            Ok(())
+        });
+        if let Err(e) = drawn {
             log::debug(&format!("taskbar draw failed: {e}"));
+            self.unpresent();
+            return false;
         }
+        if look.lifted {
+            if let Some(pop) = &mut self.pop
+                && let Err(e) = pop.publish()
+            {
+                log::debug(&format!("taskbar icons show failed: {e}"));
+                self.hide_pop();
+                return self.repaint_clipped(dev, text, theme);
+            }
+        } else {
+            self.hide_pop();
+        }
+        if let Err(e) = self.present() {
+            log::debug(&format!("taskbar frame show failed: {e}"));
+            self.unpresent();
+            return false;
+        }
+        true
     }
 
-    /// While the icons grow under the pointer or move, shows the window they
+    fn repaint_clipped(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> bool {
+        // This redraw must not recursively retry a broken detached window.
+        let old = self.reveal;
+        self.reveal = Reveal::Preparing;
+        let drawn = self.repaint(dev, text, theme);
+        self.reveal = old;
+        drawn
+    }
+
+    /// While the icons grow under the pointer or move, prepares the window they
     /// are drawn in above the dock, with room for as far as they go; where
     /// the dock's window is in it (px). `None`: they are drawn in the dock.
     fn lift(&mut self, dev: &RenderDevice) -> Option<Vector2> {
         let busy = !self.lens.at_rest() || !self.motions.is_empty() || !self.ghosts.is_empty();
-        let out = self.hiding.place() == Place::Out && !self.tucking && busy;
-        if !out {
-            if let Some(pop) = &mut self.pop {
-                pop.hide();
-            }
+        if !lift_ready(self.presented, self.reveal, self.resizing || self.tucking, self.hiding.place(), busy) {
             return None;
         }
         if self.pop.is_none() {
@@ -839,7 +1088,7 @@ impl Bar {
         let room = ((ICON * self.lens.growth + BADGE_H + MOTION_ROOM) * self.scale()).ceil() as i32;
         let rect = pop::pop_rect(self.rect, self.side, room, room, self.monitor.rect);
         let pop = self.pop.as_mut()?;
-        if let Err(e) = pop.show(dev, rect) {
+        if let Err(e) = pop.prepare(dev, rect) {
             log::debug(&format!("taskbar icons window failed: {e}"));
             pop.hide();
             return None;
@@ -851,6 +1100,10 @@ impl Bar {
     pub fn start_motion(&mut self, who: Option<String>, kind: Kind, now: u64) {
         self.motions.retain(|(w, k, _)| !(w == &who && *k == kind));
         self.motions.push((who, kind, now));
+    }
+
+    pub(super) fn cancel_pending_gulp(&mut self, key: &str, now: u64) {
+        self.motions.retain(|(who, kind, at)| !motion::is_obsolete_gulp(who.as_deref(), *kind, *at, key, now));
     }
 
     /// Drops the motions that are over; whether any still runs.
@@ -975,9 +1228,7 @@ fn cell_on_screen(window: RectI, cell: RectF, scale: f32) -> RectI {
 
 impl Drop for Bar {
     fn drop(&mut self) {
-        if self.appbar.take().is_some() {
-            super::appbar::remove(self.hwnd);
-        }
+        super::appbar::remove(self.hwnd, &mut self.appbar);
         drop::refuse(self.hwnd);
         unsafe {
             let _ = DestroyWindow(self.hwnd);
@@ -1392,6 +1643,58 @@ mod tests {
         assert!((width(Lens::full(32.0)) - ICON * (1.0 + Lens::default().growth)).abs() <= 2.0);
     }
 
+    #[test]
+    fn detached_icons_wait_for_the_first_panel_and_its_current_slide() {
+        assert!(!lift_ready(false, Reveal::Idle, false, Place::Out, true));
+        assert!(!lift_ready(true, Reveal::Preparing, false, Place::Out, true));
+        let mut reveal = Reveal::Sliding(12);
+        assert!(!reveal.finish(11));
+        assert!(!lift_ready(true, reveal, false, Place::Out, true));
+        assert!(reveal.finish(12));
+        assert!(lift_ready(true, reveal, false, Place::Out, true));
+        assert!(!lift_ready(true, reveal, true, Place::Out, true));
+        assert!(!lift_ready(true, reveal, false, Place::Tucked, true));
+        assert!(!lift_ready(true, reveal, false, Place::Gone, true));
+    }
+
+    #[test]
+    fn dock_paints_panel_and_start_icon_in_one_surface_without_host_blur() {
+        use crate::ui::painter::shot;
+        let dev = shot::device();
+        let theme = Theme { tint: Rgba(68, 42, 24, 0), ..Theme::default() };
+        let parts = layout_dock(48.0, 240.0, false, Contents::default(), BUTTON_W).stretched(240.0, false);
+        let surface = |lifted| {
+            shot::drawn(&dev, (240, 48), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
+                let scene = BarScene {
+                    clock: None,
+                    accent: theme.accent,
+                    hover: None,
+                    start_open: false,
+                    mic: None,
+                    wifi: None,
+                    volume: None,
+                    battery: None,
+                    tasks: Vec::new(),
+                    tray: Vec::new(),
+                    chevron: None,
+                    desktop: false,
+                    desktop_line: false,
+                };
+                let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, poses: Vec::new(), lifted, style: Style::default() };
+                paint(p, &parts, RectF { x: 0.0, y: 0.0, w: 240.0, h: 48.0 }, &scene, &look);
+            })
+        };
+        let first = surface(false);
+        let panel_only = surface(true);
+        let alpha = |pix: &[u8], x, y| pix[(y * 240 + x) * 4 + 3];
+        assert_eq!(alpha(&first, 230, 24), panel_underlay(theme.tint).3);
+        assert_eq!(alpha(&panel_only, 230, 24), alpha(&first, 230, 24));
+        let start = parts.start;
+        let x = start.x.ceil() as usize;
+        let y = start.y.ceil() as usize;
+        assert!((x..(start.x + start.w).floor() as usize).any(|i| (y..(start.y + start.h).floor() as usize).any(|j| alpha(&first, i, j) > alpha(&panel_only, i, j))));
+    }
+
     const THICK: f32 = 48.0;
 
     /// The dock with made-up apps, at the bottom of `h` DIP.
@@ -1523,5 +1826,28 @@ mod tests {
             let strength = (i.min(FRAMES - 1 - i) as f32 / 4.0).min(1.0);
             picture(&format!("film-dock-{i:03}"), THICK + 10.0, |w| Lens { at: w * (0.08 + 0.6 * i as f32 / (FRAMES - 1) as f32), strength, ..Lens::full(0.0) });
         }
+    }
+}
+
+#[cfg(test)]
+mod paint_health_tests {
+    use super::{PaintHealth, PaintState};
+
+    #[test]
+    fn paint_health_allows_a_retry_but_releases_after_persistent_loss() {
+        use PaintState::{IntentionallyHidden, Missing, Visible};
+        let mut health = PaintHealth::default();
+        assert!(!health.failed(Visible));
+        assert!(!health.failed(Missing));
+        assert!(!health.failed(Missing));
+        assert!(!health.failed(Visible), "a recovered frame restarts the retry budget");
+        assert!(!health.failed(Missing));
+        for _ in 0..5 {
+            assert!(!health.failed(IntentionallyHidden), "do not fight tuck or true fullscreen");
+        }
+        assert!(!health.failed(Visible));
+        assert!(!health.failed(Missing));
+        assert!(!health.failed(Missing));
+        assert!(health.failed(Missing));
     }
 }

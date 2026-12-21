@@ -2,6 +2,68 @@
 //! preview, and the sizes rows take.
 
 use super::*;
+use std::cell::RefCell;
+
+#[derive(Clone, Copy)]
+struct RowMetrics {
+    text_w: f32,
+    title_h: f32,
+    desc_h: f32,
+    stacked: bool,
+    height: f32,
+}
+impl RowMetrics {
+    fn text_h(self) -> f32 {
+        self.title_h + if self.desc_h > 0.0 { 3.0 + self.desc_h } else { 0.0 }
+    }
+}
+
+pub(super) struct RowCache {
+    page: usize,
+    width: f32,
+    heights: Vec<f32>,
+}
+
+fn settings_text_height(p: &Painter, text: &str, width: f32, st: &TextStyle) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    let mut m = windows::Win32::Graphics::DirectWrite::DWRITE_TEXT_METRICS::default();
+    if let Some(layout) = p.lines(text, width.max(1.0), st)
+        && unsafe { layout.GetMetrics(&mut m) }.is_ok()
+    {
+        return m.height.ceil().max(st.size + 3.0);
+    }
+    st.size * 1.3
+}
+
+fn wrapped_choices(p: &Painter, labels: &[&str], width: f32) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for i in 1..=labels.len() {
+        if i > start + 1 && widgets::segments_width(p, &labels[start..i]) > width {
+            out.push(start..i - 1);
+            start = i - 1;
+        }
+    }
+    if start < labels.len() {
+        out.push(start..labels.len());
+    }
+    out
+}
+
+fn slider_sizes(w: f32) -> (f32, f32) {
+    let value = (w * 0.25).clamp(40.0, VALUE_W);
+    ((w - value).clamp(30.0, SLIDER_W), value)
+}
+
+fn label_style() -> TextStyle {
+    TextStyle { size: 13.5, weight: 600, color: WHITE, ellipsis: false, ..TextStyle::default() }
+}
+
+fn description_style() -> TextStyle {
+    TextStyle { size: 11.5, color: faint(0x96), ellipsis: false, ..TextStyle::default() }
+}
 
 /// What the window shows, and everything needed to draw it.
 pub(super) struct View {
@@ -9,6 +71,8 @@ pub(super) struct View {
     pub(super) page: usize,
     pub(super) cfg: Config,
     pub(super) scroll: f32,
+    pub(super) nav_scroll: f32,
+    pub(super) measured: RefCell<Option<RowCache>>,
     /// Slider being dragged: (row index, track, value shown).
     pub(super) drag: Option<(usize, RectF, f32)>,
     /// Whose steps "Your calendars" shows.
@@ -27,30 +91,104 @@ impl View {
     /// Takes the settings as they are now; the tab rows follow their order.
     pub(super) fn set_cfg(&mut self, cfg: Config) {
         self.cfg = cfg;
+        let _ = self.measured.borrow_mut().take();
         for page in &mut self.pages {
             order_tabs(&mut page.rows, &self.cfg.panels);
         }
     }
 
-    /// The whole window; `backdrop` when Windows paints no glass behind it.
-    pub(super) fn draw(&self, p: &mut Painter, backdrop: bool, hits: &mut Vec<(RectF, Hit)>) {
+    /// Draw the window and collect controls in visual and keyboard order.
+    /// Offscreen controls are kept for scrolling them into reach with Tab.
+    pub(super) fn draw_controls(&self, p: &mut Painter, backdrop: bool, controls: &mut Vec<(RectF, Hit)>) {
         let (w, h) = self.size;
         if backdrop {
             aurora(p, w, h);
         }
-        self.draw_sidebar(p, h, hits);
-        self.draw_page(p, RectF { x: SIDEBAR_W, y: 0.0, w: w - SIDEBAR_W, h }, hits);
+        let side = self.sidebar_w();
+        let room = self.content_w();
+        let metrics: Vec<_> = self.pages[self.page].rows.iter().map(|r| self.row_metrics(p, r, room)).collect();
+        let heights = metrics.iter().map(|m| m.height).collect();
+        let _ = self.measured.replace(Some(RowCache { page: self.page, width: room, heights }));
+        self.draw_sidebar(p, h, controls);
+        self.draw_page(p, RectF { x: side, y: 0.0, w: w - side, h }, &metrics, controls);
+    }
+
+    #[cfg(test)]
+    fn draw(&self, p: &mut Painter, backdrop: bool, hits: &mut Vec<(RectF, Hit)>) {
+        self.draw_controls(p, backdrop, hits);
+        hits.retain_mut(|(r, hit)| {
+            self.clip_hit(*r, hit).is_some_and(|visible| {
+                *r = visible;
+                true
+            })
+        });
+    }
+
+    pub(super) fn clip_hit(&self, r: RectF, hit: &Hit) -> Option<RectF> {
+        let (w, h) = self.size;
+        let is_nav = matches!(hit, Hit::Nav(_));
+        let (min_x, min_y) = if is_nav { (0.0, NAV_TOP) } else { (self.sidebar_w(), TOP) };
+        let x = r.x.max(min_x);
+        let y = r.y.max(min_y);
+        let right = (r.x + r.w).min(if is_nav { self.sidebar_w() } else { w });
+        let bottom = (r.y + r.h).min(h);
+        (right > x && bottom > y).then_some(RectF { x, y, w: right - x, h: bottom - y })
+    }
+
+    pub(super) fn reveal(&mut self, r: RectF, hit: &Hit) {
+        if matches!(hit, Hit::Nav(_)) {
+            if r.y < NAV_TOP {
+                self.nav_scroll += r.y - NAV_TOP;
+            } else if r.y + r.h > self.size.1 {
+                self.nav_scroll += r.y + r.h - self.size.1;
+            }
+            self.nav_scroll = self.nav_scroll.clamp(0.0, self.nav_limit());
+            return;
+        }
+        if r.y < TOP || r.h >= self.size.1 - TOP {
+            self.scroll += r.y - TOP;
+        } else if r.y + r.h > self.size.1 {
+            self.scroll += r.y + r.h - self.size.1;
+        }
+        self.clamp_scroll();
+    }
+
+    fn sidebar_w(&self) -> f32 {
+        (self.size.0 * 0.31).clamp(124.0, SIDEBAR_W)
+    }
+
+    fn page_pad(&self) -> f32 {
+        if self.size.0 < 720.0 { 16.0 } else { PAD }
+    }
+
+    fn nav_limit(&self) -> f32 {
+        (NAV_TOP + self.pages.len().saturating_sub(1) as f32 * NAV_STEP + NAV_H + 8.0 - self.size.1).max(0.0)
+    }
+
+    pub(super) fn scroll_wheel(&mut self, delta: f32) {
+        if self.ptr.at.is_some_and(|(x, y)| x < self.sidebar_w() && y >= NAV_TOP) && self.nav_limit() > 0.0 {
+            self.nav_scroll = (self.nav_scroll - delta).clamp(0.0, self.nav_limit());
+        } else {
+            self.scroll -= delta;
+            self.clamp_scroll();
+        }
     }
 
     fn draw_sidebar(&self, p: &mut Painter, h: f32, hits: &mut Vec<(RectF, Hit)>) {
-        p.round_rect(RectF { x: 0.0, y: 0.0, w: SIDEBAR_W, h }, 0.0, faint(0x06));
-        p.round_rect(RectF { x: SIDEBAR_W - 1.0, y: 0.0, w: 1.0, h }, 0.0, faint(0x0E));
+        let side = self.sidebar_w();
+        p.round_rect(RectF { x: 0.0, y: 0.0, w: side, h }, 0.0, faint(0x06));
+        p.round_rect(RectF { x: side - 1.0, y: 0.0, w: 1.0, h }, 0.0, faint(0x0E));
+        p.push_clip(RectF { x: 0.0, y: 0.0, w: side, h });
         draw_brand(p);
+        p.pop_clip();
+        p.push_clip(RectF { x: 0.0, y: NAV_TOP, w: side, h: (h - NAV_TOP).max(0.0) });
+        let scroll = self.nav_scroll.clamp(0.0, self.nav_limit());
         for (i, page) in self.pages.iter().enumerate() {
-            let r = RectF { x: 12.0, y: NAV_TOP + i as f32 * NAV_STEP, w: SIDEBAR_W - 24.0, h: NAV_H };
+            let r = RectF { x: 12.0, y: NAV_TOP + i as f32 * NAV_STEP - scroll, w: side - 24.0, h: NAV_H };
             self.draw_nav(p, r, page, i == self.page);
             hits.push((r, Hit::Nav(i)));
         }
+        p.pop_clip();
     }
 
     /// One page in the sidebar: its icon tile and name, on a glass pill when chosen.
@@ -74,7 +212,7 @@ impl View {
 
     /// How wide the page's cards are.
     fn content_w(&self) -> f32 {
-        (self.size.0 - SIDEBAR_W - 2.0 * PAD).min(CONTENT_MAX_W)
+        (self.size.0 - self.sidebar_w() - 2.0 * self.page_pad()).clamp(24.0, CONTENT_MAX_W)
     }
 
     /// The preview's height and the gap under it, on the page that has one
@@ -85,29 +223,37 @@ impl View {
 
     /// How tall each row of the page is.
     fn row_heights(&self) -> Vec<f32> {
+        if let Some(cache) = self.measured.borrow().as_ref().filter(|l| l.page == self.page && l.width == self.content_w()) {
+            return cache.heights.clone();
+        }
         self.pages[self.page].rows.iter().map(|r| self.row_height(r)).collect()
     }
 
-    /// Keeps the page's scroll within its content.
-    pub(super) fn clamp_scroll(&mut self) {
+    fn scroll_limit(&self) -> f32 {
         let page = &self.pages[self.page];
         let (_, rows) = stack(&self.row_heights(), &cards(&page.rows));
         let total = Self::preview_room(page) + rows;
-        let view_h = self.size.1 - TOP;
-        self.scroll = self.scroll.clamp(0.0, (total - view_h + BOTTOM_ROOM).max(0.0));
+        (total - (self.size.1 - TOP) + BOTTOM_ROOM).max(0.0)
     }
 
-    fn draw_page(&self, p: &mut Painter, area: RectF, hits: &mut Vec<(RectF, Hit)>) {
+    /// Keeps both independent viewports within their contents.
+    pub(super) fn clamp_scroll(&mut self) {
+        self.scroll = self.scroll.clamp(0.0, self.scroll_limit());
+        self.nav_scroll = self.nav_scroll.clamp(0.0, self.nav_limit());
+    }
+
+    fn draw_page(&self, p: &mut Painter, area: RectF, metrics: &[RowMetrics], hits: &mut Vec<(RectF, Hit)>) {
         let page = &self.pages[self.page];
-        let (x, w) = (area.x + PAD, self.content_w());
+        let (x, w) = (area.x + self.page_pad(), self.content_w());
+        let scroll = self.scroll.clamp(0.0, self.scroll_limit());
         draw_head(p, page, x, w);
         let view = RectF { x: area.x, y: TOP, w: area.w, h: area.h - TOP };
-        if self.scroll > 0.0 {
+        if scroll > 0.0 {
             // A fine line where the cards slide under the title.
             widgets::hairline(p, area.x, TOP - 1.0, area.w);
         }
         p.push_clip(view);
-        let mut y = TOP - self.scroll;
+        let mut y = TOP - scroll;
         if Self::preview_room(page) > 0.0 {
             self.draw_preview(p, RectF { x, y, w, h: PREVIEW_H });
             y += Self::preview_room(page);
@@ -119,62 +265,107 @@ impl View {
         for g in groups {
             let last = g.end - 1;
             let c = RectF { x, y: y + ys[g.start], w, h: ys[last] + heights[last] - ys[g.start] };
-            if !shows(c) {
-                continue;
+            if shows(c) {
+                widgets::card(p, c);
             }
-            widgets::card(p, c);
             for i in g.clone() {
                 let r = RectF { x, y: y + ys[i], w, h: heights[i] };
-                if i > g.start {
+                if i > g.start && shows(r) {
                     widgets::hairline(p, x + INSET, r.y, w - 2.0 * INSET);
                 }
-                if shows(r) {
-                    self.draw_row(p, r, i, &page.rows[i], hits);
-                }
+                self.draw_row(p, r, i, &page.rows[i], metrics[i], hits);
             }
         }
         p.pop_clip();
-        hits.retain(|(r, h)| matches!(h, Hit::Nav(_)) || shows(*r));
     }
 
-    /// The island as it will look: closed and open, in the current theme.
+    /// Approximate the physical glass over two identical little desktop
+    /// swatches using live size/shape rules. This stays visual-only; the
+    /// Settings window never samples the user's wallpaper for this card.
     fn draw_preview(&self, p: &mut Painter, r: RectF) {
+        use crate::config::{Backdrop, Shape};
+        use crate::layout::SizeClass;
         widgets::card(p, r);
         let theme = self.cfg.active_theme();
         let isl = &self.cfg.island;
-        let fill = Rgba(theme.tint.0, theme.tint.1, theme.tint.2, theme.tint.3.max(0xC0));
-        let cw = isl.collapsed_w.min(r.w / 2.0 - 40.0);
-        let closed = RectF { x: r.x + r.w * 0.25 - cw / 2.0, y: r.y + r.h / 2.0 - isl.collapsed_h / 2.0, w: cw, h: isl.collapsed_h };
-        p.round_rect(closed, isl.radius_collapsed.min(closed.h / 2.0), fill);
-        p.circle(closed.x + closed.w - 18.0, closed.y + closed.h / 2.0, 3.5, theme.accent);
-        let k = (r.h - 24.0) / isl.expanded_h;
-        let open = RectF { w: isl.expanded_w * k, h: isl.expanded_h * k, x: r.x + r.w * 0.72 - isl.expanded_w * k / 2.0, y: r.y + 12.0 };
-        p.round_rect(open, isl.radius_expanded * k, fill);
-        let st = TextStyle { size: 11.0, align: Align::Center, ..TextStyle::default() };
-        p.text(&format!("{} · {} · {}", tr("Music"), tr("Tasks"), tr("Clipboard")), RectF { y: open.y + 8.0, h: 16.0, ..open }, &TextStyle { color: theme.text, ..st });
-        p.progress(RectF { x: open.x + 16.0, y: open.y + open.h - 22.0, w: open.w - 32.0, h: 4.0 }, 0.4, theme.accent);
+        let (slots, bodies, scale) = preview_geometry(r, isl);
+        for (i, (slot, body)) in slots.into_iter().zip(bodies).enumerate() {
+            p.round_rect(slot, 10.0, Rgba(42, 51, 69, 255));
+            let stripes = [Rgba(96, 115, 141, 255), Rgba(72, 112, 114, 255), Rgba(113, 83, 111, 255)];
+            for (j, ink) in stripes.into_iter().enumerate() {
+                let sw = slot.w / 4.0;
+                p.round_rect(RectF { x: slot.x + sw * (j as f32 + 0.5), y: slot.y + slot.h * 0.27, w: sw * 0.88, h: slot.h * 0.61 }, 4.0, ink);
+            }
+            let closed = i == 0;
+            let kind = if closed { SizeClass::Collapsed } else { SizeClass::Expanded };
+            let Rgba(red, green, blue, opacity) = theme.tint;
+            let opaque = theme.backdrop == Backdrop::Solid || closed && isl.solid;
+            let ink = Rgba(red, green, blue, if opaque { 255 } else { opacity });
+            let radius = ((if closed { isl.radius_collapsed } else { isl.radius_expanded }) * scale).min(body.h * 0.5);
+            let shoulder = crate::layout::shoulder_dip(isl, kind) * scale;
+            let body = RectF { x: body.x + shoulder, w: (body.w - 2.0 * shoulder).max(1.0), ..body };
+            p.round_rect(body, radius, ink);
+            if isl.shape == Shape::Hanging {
+                p.round_rect(RectF { h: radius.max(1.0), ..body }, 0.0, ink);
+                for x in [body.x - shoulder, body.x + body.w] {
+                    p.round_rect(RectF { x, y: body.y, w: shoulder, h: (shoulder * 0.48).max(1.0) }, shoulder * 0.22, ink);
+                }
+            }
+            let accent = theme.accent_ink();
+            if closed {
+                p.circle(body.x + body.w * 0.82, body.y + body.h * 0.5, (body.h * 0.23).min(3.5), accent);
+            } else if body.w > 54.0 && body.h > 22.0 {
+                let st = TextStyle { size: 11.0, align: Align::Center, color: theme.text, ..TextStyle::default() };
+                p.text(tr("Music"), RectF { y: body.y + 4.0, h: (body.h * 0.36).min(16.0), ..body }, &st);
+                p.progress(RectF { x: body.x + body.w * 0.13, y: body.y + body.h * 0.73, w: body.w * 0.74, h: 3.0 }, 0.4, accent);
+            }
+        }
+    }
+
+    fn row_metrics(&self, p: &Painter, row: &Row, w: f32) -> RowMetrics {
+        let available = (w - 2.0 * INSET).max(24.0);
+        if row.control.is_block() {
+            let height =
+                if matches!(row.control, Control::Muted) { self.muted_chips(p, w).last().map_or(100.0, |r| r.y + r.h + 14.0) } else { row_height(row, w, self.cfg.themes.len()) };
+            return RowMetrics { text_w: available, title_h: 18.0, desc_h: if row.desc.is_empty() { 0.0 } else { 17.0 }, stacked: false, height };
+        }
+        let room = self.control_w(p, row, available);
+        let normal = (available - if room > 0.0 { room + 16.0 } else { 0.0 }).max(1.0);
+        let stacked = room > 0.0 && normal < 150.0;
+        let text_w = if stacked { available } else { normal };
+        let title_h = settings_text_height(p, tr(row.label), text_w, &label_style());
+        let desc_h = settings_text_height(p, tr(row.desc), text_w, &description_style());
+        let mut result = RowMetrics { text_w, title_h, desc_h, stacked, height: 0.0 };
+        let text_h = result.text_h();
+        let controls_h = if let Control::Choice { options, .. } = &row.control { wrapped_choices(p, &labels(options), available).len().max(1) as f32 * 34.0 - 4.0 } else { 30.0 };
+        result.height = if stacked { 12.0 + text_h + 8.0 + controls_h + 10.0 } else { (text_h + 22.0).max(controls_h + 16.0) };
+        result.height = result.height.max(row_height(row, w, self.cfg.themes.len()));
+        result
     }
 
     /// How wide a row's control is, so its words stop short of it.
-    fn control_w(&self, p: &Painter, row: &Row) -> f32 {
+    fn control_w(&self, p: &Painter, row: &Row, available: f32) -> f32 {
         match &row.control {
             Control::Toggle { .. } => widgets::SWITCH_W,
             Control::Panel(_) => widgets::SWITCH_W + 12.0 + ARROWS_W,
             Control::Choice { options, .. } => widgets::segments_width(p, &labels(options)),
-            Control::Slider { .. } => SLIDER_W + VALUE_W,
+            Control::Slider { .. } => {
+                let (a, b) = slider_sizes(available);
+                a + b
+            }
             _ => 0.0,
         }
     }
 
-    fn draw_row(&self, p: &mut Painter, r: RectF, i: usize, row: &Row, hits: &mut Vec<(RectF, Hit)>) {
+    fn draw_row(&self, p: &mut Painter, r: RectF, i: usize, row: &Row, metrics: RowMetrics, hits: &mut Vec<(RectF, Hit)>) {
         // A switch's whole row is pressed to flip it, so the whole row lights up.
         let flips = matches!(row.control, Control::Toggle { .. } | Control::Panel(_));
         let look = if flips { self.ptr.look(r) } else { Look::Idle };
         if look != Look::Idle {
             p.round_rect(r.inset(4.0), R_CARD - 4.0, lit(0x00, look));
         }
-        self.draw_label(p, r, row);
-        let cy = r.y + r.h / 2.0;
+        self.draw_label(p, r, row, metrics);
+        let cy = if metrics.stacked { r.y + 12.0 + metrics.text_h() + 23.0 } else { r.y + r.h / 2.0 };
         let right = r.x + r.w - INSET;
         match &row.control {
             Control::Toggle { table, key, get } => {
@@ -203,11 +394,16 @@ impl View {
                 let names = labels(options);
                 let cur = get(&self.cfg);
                 let chosen = options.iter().position(|(v, _)| *v == cur);
-                let x = right - widgets::segments_width(p, &names);
-                let segs = widgets::segments(p, &self.ptr, x, cy, &names, chosen);
-                hits.extend(segs.into_iter().zip(options.iter()).map(|(s, (v, _))| (s, Hit::Choice(table, key, v))));
+                let groups = wrapped_choices(p, &names, (r.w - 2.0 * INSET).max(24.0));
+                for (line, group) in groups.into_iter().enumerate() {
+                    let labels = &names[group.clone()];
+                    let x = (right - widgets::segments_width(p, labels)).max(r.x + INSET);
+                    let local = chosen.filter(|i| group.contains(i)).map(|i| i - group.start);
+                    let segs = widgets::segments(p, &self.ptr, x, cy + line as f32 * 34.0, labels, local);
+                    hits.extend(segs.into_iter().zip(options[group].iter()).map(|(s, (v, _))| (s, Hit::Choice(table, key, v))));
+                }
             }
-            Control::Slider { .. } => self.draw_slider(p, right, cy, i, row, hits),
+            Control::Slider { .. } => self.draw_slider(p, right, cy, i, row, slider_sizes((r.w - 2.0 * INSET).max(24.0)), hits),
             Control::Themes => self.draw_themes(p, r, hits),
             Control::Muted => self.draw_muted(p, r, hits),
             Control::DataFolder => draw_data(p, &self.ptr, r, hits),
@@ -221,33 +417,28 @@ impl View {
         }
     }
 
-    /// The row's name, and what it does under it; a block's sit at its top.
-    fn draw_label(&self, p: &mut Painter, r: RectF, row: &Row) {
-        let room = self.control_w(p, row);
-        let w = r.w - 2.0 * INSET - if room > 0.0 { room + 16.0 } else { 0.0 };
-        let has_desc = !row.desc.is_empty();
-        let top = if row.control.is_block() || has_desc { r.y + 12.0 } else { r.y + (r.h - 20.0) / 2.0 };
-        let label = TextStyle { size: 13.5, weight: 600, color: WHITE, ..TextStyle::default() };
-        p.text(tr(row.label), RectF { x: r.x + INSET, y: top, w, h: 20.0 }, &label);
-        if has_desc {
-            let d = TextStyle { size: 11.5, color: faint(0x96), ..TextStyle::default() };
-            p.text(tr(row.desc), RectF { x: r.x + INSET, y: top + 21.0, w, h: 18.0 }, &d);
+    /// Same wrapped metrics drive the text, row, control and hit geometry.
+    fn draw_label(&self, p: &mut Painter, r: RectF, row: &Row, m: RowMetrics) {
+        let top = if row.control.is_block() || m.desc_h > 0.0 || m.stacked { r.y + 12.0 } else { r.y + (r.h - m.title_h) / 2.0 };
+        p.text(tr(row.label), RectF { x: r.x + INSET, y: top, w: m.text_w, h: m.title_h }, &label_style());
+        if m.desc_h > 0.0 {
+            p.text(tr(row.desc), RectF { x: r.x + INSET, y: top + m.title_h + 3.0, w: m.text_w, h: m.desc_h }, &description_style());
         }
     }
 
-    fn draw_slider(&self, p: &mut Painter, right: f32, cy: f32, i: usize, row: &Row, hits: &mut Vec<(RectF, Hit)>) {
+    fn draw_slider(&self, p: &mut Painter, right: f32, cy: f32, i: usize, row: &Row, (track_w, value_w): (f32, f32), hits: &mut Vec<(RectF, Hit)>) {
         let Control::Slider { min, max, step, unit, get, .. } = &row.control else { return };
         let dragged = matches!(self.drag, Some((di, _, _)) if di == i);
         let v = match self.drag {
             Some((di, _, dv)) if di == i => dv,
             _ => get(&self.cfg),
         };
-        let track = RectF { x: right - SLIDER_W, y: cy - 10.0, w: SLIDER_W, h: 20.0 };
+        let track = RectF { x: right - track_w, y: cy - 10.0, w: track_w, h: 20.0 };
         let hit = RectF { x: track.x - 10.0, y: cy - 14.0, w: track.w + 20.0, h: 28.0 };
         let look = if dragged { Look::Pressed } else { self.ptr.look(hit) };
         widgets::slider(p, track, (v - min) / (max - min), look);
         let st = TextStyle { size: 12.0, color: faint(0xC8), align: Align::Right, mono: true, ..TextStyle::default() };
-        p.text(&format!("{}{unit}", slider_toml(v, *step)), RectF { x: track.x - VALUE_W, y: cy - 9.0, w: VALUE_W - 16.0, h: 18.0 }, &st);
+        p.text(&format!("{}{unit}", slider_toml(v, *step)), RectF { x: track.x - value_w, y: cy - 9.0, w: value_w - 12.0, h: 18.0 }, &st);
         hits.push((hit, Hit::Slider(i, track)));
     }
 
@@ -295,32 +486,54 @@ impl View {
         }
     }
 
+    fn muted_chips(&self, p: &Painter, w: f32) -> Vec<RectF> {
+        let st = TextStyle { size: 12.0, color: WHITE, ..TextStyle::default() };
+        let avail = (w - 2.0 * INSET).max(28.0);
+        let mut x = 0.0;
+        let mut y = 58.0;
+        self.cfg
+            .notifications
+            .muted_apps
+            .iter()
+            .map(|name| {
+                let w = (p.text_width(name, &st).ceil() + 46.0).min(avail).max(28.0);
+                if x > 0.0 && x + w > avail {
+                    x = 0.0;
+                    y += 36.0;
+                }
+                let r = RectF { x: INSET + x, y, w, h: 28.0 };
+                x += w + 8.0;
+                r
+            })
+            .collect()
+    }
+
     fn draw_muted(&self, p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
         let muted = &self.cfg.notifications.muted_apps;
-        let y = r.y + 58.0;
         if muted.is_empty() {
-            let st = TextStyle { size: 12.0, color: faint(0x80), ..TextStyle::default() };
-            p.text(tr("None. Use the bell-off button on a notification to mute its app."), RectF { x: r.x + INSET, y, w: r.w - 2.0 * INSET, h: 20.0 }, &st);
+            let st = TextStyle { size: 12.0, color: faint(0x80), ellipsis: false, ..TextStyle::default() };
+            p.text(tr("None. Use the bell-off button on a notification to mute its app."), RectF { x: r.x + INSET, y: r.y + 58.0, w: (r.w - 2.0 * INSET).max(1.0), h: 35.0 }, &st);
             return;
         }
         let st = TextStyle { size: 12.0, color: WHITE, ..TextStyle::default() };
-        let mut x = r.x + INSET;
-        for app in muted {
-            let w = p.text_width(app, &st).ceil() + 40.0;
-            let chip = RectF { x, y, w, h: 28.0 };
+        for (app, chip) in muted.iter().zip(self.muted_chips(p, r.w)) {
+            let chip = RectF { x: r.x + chip.x, y: r.y + chip.y, ..chip };
             p.round_rect(chip, R_CONTROL, faint(0x14));
             p.round_rect_stroke(chip, R_CONTROL, 1.0, faint(0x14));
-            p.text(app, RectF { x: chip.x + 12.0, w: chip.w - 34.0, ..chip }, &st);
-            let x_btn = RectF { x: chip.x + chip.w - 26.0, w: 24.0, ..chip };
+            let x_btn = RectF { x: chip.x + chip.w - 28.0, w: 28.0, ..chip };
+            p.text(app, RectF { x: chip.x + 10.0, w: (chip.w - 40.0).max(0.0), ..chip }, &st);
             widgets::cross(p, &self.ptr, x_btn, 9.0);
             hits.push((x_btn, Hit::Unmute(app.clone())));
-            x += w + 8.0;
         }
     }
 
     pub(super) fn slider_of(&self, i: usize) -> Option<(&'static str, &'static str, f32, f32, f32)> {
+        self.slider_info(i).map(|(table, key, min, max, step, _)| (table, key, min, max, step))
+    }
+
+    pub(super) fn slider_info(&self, i: usize) -> Option<(&'static str, &'static str, f32, f32, f32, f32)> {
         match self.pages[self.page].rows.get(i)?.control {
-            Control::Slider { table, key, min, max, step, .. } => Some((table, key, min, max, step)),
+            Control::Slider { table, key, min, max, step, get, .. } => Some((table, key, min, max, step, get(&self.cfg))),
             _ => None,
         }
     }
@@ -373,6 +586,23 @@ const LANG_H: f32 = 42.0;
 const LANG_GAP: f32 = 10.0;
 
 const LANG_STEP: f32 = LANG_H + LANG_GAP;
+
+fn preview_geometry(r: RectF, cfg: &config::IslandCfg) -> ([RectF; 2], [RectF; 2], f32) {
+    use crate::layout::{SizeClass, island_size_dip};
+    let w = ((r.w - 36.0) * 0.5).max(1.0);
+    let h = (r.h - 22.0).max(1.0);
+    let slots = [RectF { x: r.x + 12.0, y: r.y + 11.0, w, h }, RectF { x: r.x + 24.0 + w, y: r.y + 11.0, w, h }];
+    let sizes = [island_size_dip(cfg, SizeClass::Collapsed), island_size_dip(cfg, SizeClass::Expanded)];
+    let float_gap = if cfg.shape == config::Shape::Floating { cfg.top_offset.max(0.0) } else { 0.0 };
+    let widest = sizes[0].0.max(sizes[1].0).max(1.0);
+    let tallest = sizes[0].1.max(sizes[1].1).max(1.0);
+    let scale = ((w - 14.0).max(1.0) / widest).min((h - 12.0).max(1.0) / (tallest + float_gap)).min(1.0);
+    let bodies = [0, 1].map(|i| {
+        let (iw, ih) = sizes[i];
+        RectF { x: slots[i].x + (w - iw * scale) * 0.5, y: slots[i].y + float_gap * scale, w: iw * scale, h: ih * scale }
+    });
+    (slots, bodies, scale)
+}
 
 fn languages_in_row(w: f32) -> usize {
     ((w - 2.0 * INSET + LANG_GAP) / (LANG_W + LANG_GAP)).max(1.0) as usize
@@ -471,7 +701,7 @@ fn draw_updates(p: &mut Painter, ptr: &Pointer, r: RectF, status: &Status, hits:
 
 /// What a theme card says: the built-in ones in the current language,
 /// one of the user's own as it is named.
-fn theme_name(name: &str) -> String {
+pub(super) fn theme_name(name: &str) -> String {
     let builtin = match name {
         config::WALLPAPER_THEME => k!("Wallpaper"),
         "glass" => k!("Glass"),
@@ -521,7 +751,7 @@ mod tests {
     fn view(title: &str, ptr: Pointer) -> View {
         let pages = pages();
         let page = pages.iter().position(|p| p.title == title).expect("page");
-        let mut v = View { pages, page, cfg: Config::default(), scroll: 0.0, drag: None, provider: 0, ptr, size: (W, H) };
+        let mut v = View { pages, page, cfg: Config::default(), scroll: 0.0, nav_scroll: 0.0, measured: Default::default(), drag: None, provider: 0, ptr, size: (W, H) };
         v.clamp_scroll();
         v
     }
@@ -541,6 +771,22 @@ mod tests {
                 assert!(r.x >= 0.0 && r.x + r.w <= W && r.y + r.h > 0.0, "{}: {h:?} at {r:?}", page.title);
             }
         }
+    }
+
+    #[test]
+    fn scroll_clips_hits_but_keyboard_can_reveal_them() {
+        let mut v = view("General", Pointer::default());
+        let hit = Hit::Toggle("general", "start_with_windows", true);
+        let r = RectF { x: SIDEBAR_W + 10.0, y: TOP - 18.0, w: 120.0, h: 50.0 };
+        assert!(r.contains(r.x + 8.0, TOP - 8.0));
+        let clipped = v.clip_hit(r, &hit).expect("partly visible");
+        assert!(!clipped.contains(r.x + 8.0, TOP - 8.0));
+        assert!(clipped.contains(r.x + 8.0, TOP + 8.0));
+        let offscreen = RectF { y: H + 31.0, ..r };
+        assert!(v.clip_hit(offscreen, &hit).is_none());
+        v.reveal(offscreen, &hit);
+        assert_eq!(v.scroll, 81.0);
+        assert!(v.clip_hit(RectF { y: offscreen.y - v.scroll, ..offscreen }, &hit).is_some());
     }
 
     #[test]
@@ -599,6 +845,96 @@ mod tests {
         narrow.scroll = 1150.0;
         narrow.clamp_scroll();
         crate::ui::painter::shot::take("settings-narrow-look", MIN_W as u32, (MIN_H - 32.0) as u32, |p| narrow.draw(p, true, &mut hits));
+    }
+
+    #[test]
+    fn appearance_previews_share_one_scale_and_stay_within_their_swatches() {
+        use crate::{
+            config::Shape,
+            layout::{SizeClass, island_size_dip},
+        };
+        for w in [320.0, 480.0, 640.0, 820.0] {
+            for shape in [Shape::Hanging, Shape::Floating] {
+                let cfg = config::IslandCfg { shape, collapsed_w: 320.0, expanded_w: 800.0, expanded_h: 200.0, top_offset: 70.0, ..Default::default() };
+                let bounds = RectF { x: 14.0, y: 22.0, w, h: PREVIEW_H };
+                let (slots, bodies, scale) = preview_geometry(bounds, &cfg);
+                assert!(slots[0].x + slots[0].w < slots[1].x && scale > 0.0);
+                for i in 0..2 {
+                    let slot = slots[i];
+                    let body = bodies[i];
+                    assert!(slot.x >= bounds.x && slot.x + slot.w <= bounds.x + bounds.w);
+                    assert!(body.x >= slot.x && body.x + body.w <= slot.x + slot.w + 0.01);
+                    assert!(body.y >= slot.y && body.y + body.h <= slot.y + slot.h + 0.01);
+                    let kind = if i == 0 { SizeClass::Collapsed } else { SizeClass::Expanded };
+                    let (w, h) = island_size_dip(&cfg, kind);
+                    assert!((body.w / w - scale).abs() < 0.001 && (body.h / h - scale).abs() < 0.001);
+                    assert_eq!(body.y > slot.y, shape == Shape::Floating);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "synthetic WARP fixtures; writes NP_SHOTS, temporarily changes locale"]
+    fn picture_settings_responsive() {
+        use crate::{
+            i18n::{Lang, set},
+            ui::painter::shot,
+        };
+        for (language, suffix) in [(Lang::En, "en"), (Lang::De, "de"), (Lang::Ru, "ru")] {
+            set(language);
+            let mut v = view("Taskbar", Pointer::default());
+            v.size = (780.0, 490.0);
+            let mut hits = Vec::new();
+            shot::take(&format!("settings-responsive-taskbar-{suffix}"), 780, 490, |p| {
+                let row = &v.pages[v.page].rows[0];
+                let metrics = v.row_metrics(p, row, v.content_w());
+                let one_line = p.text_width(tr(row.desc), &description_style());
+                assert!(metrics.desc_h > 14.0 && metrics.height >= metrics.text_h() + 16.0, "{suffix}");
+                if one_line.ceil() > metrics.text_w {
+                    assert!(metrics.desc_h > 24.0, "{suffix}: long recovery help must wrap");
+                }
+                v.draw(p, true, &mut hits);
+            });
+            let recovery = hits.iter().find(|(_, h)| matches!(h, Hit::Toggle("taskbar", "enabled", _))).unwrap();
+            assert!(recovery.0.y >= TOP && recovery.0.y + recovery.0.h <= v.size.1);
+        }
+        set(Lang::En);
+        let mut v = view("Appearance", Pointer::default());
+        v.size = (625.0, 480.0);
+        for (suffix, theme, shape, solid) in [("glass-hanging", "glass", config::Shape::Hanging, false), ("light-floating-solid", "light", config::Shape::Floating, true)] {
+            let mut cfg = Config::default();
+            cfg.theme = theme.into();
+            cfg.island.shape = shape;
+            cfg.island.solid = solid;
+            cfg.island.expanded_w = 800.0;
+            cfg.island.expanded_h = 200.0;
+            cfg.island.collapsed_w = 320.0;
+            cfg.island.top_offset = 48.0;
+            v.set_cfg(cfg);
+            shot::take(&format!("settings-responsive-{suffix}"), 625, 480, |p| v.draw(p, true, &mut Vec::new()));
+        }
+        let mut v = view("Notifications", Pointer::default());
+        v.size = (625.0, 480.0);
+        let mut cfg = Config::default();
+        cfg.notifications.muted_apps = [
+            "Notification Source 1",
+            "Notification Source 2",
+            "Extraordinarily long application name for fitting".repeat(4).as_str(),
+            "Notification Source 4",
+            "Notification Source 5",
+        ]
+        .map(String::from)
+        .to_vec();
+        v.set_cfg(cfg);
+        shot::take("settings-responsive-muted", 625, 480, |p| {
+            let mut hits = Vec::new();
+            v.draw_controls(p, true, &mut hits);
+            let xs: Vec<_> = hits.iter().filter_map(|(r, h)| matches!(h, Hit::Unmute(_)).then_some(*r)).collect();
+            assert_eq!(xs.len(), 5);
+            assert!(xs.iter().all(|r| r.w == 28.0 && r.h == 28.0 && r.x + r.w < v.size.0));
+            assert!(xs.first().unwrap().y < xs.last().unwrap().y);
+        });
     }
 
     #[test]

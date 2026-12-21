@@ -10,6 +10,7 @@ pub mod watch;
 
 pub use taskbar::{BarApps, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, BatteryOpens, HoverLook, IconStyle, RunningMarks, TaskbarCfg, WindowEffect};
 pub use theme::{Theme, WALLPAPER_THEME, set_wallpaper_theme};
+pub(crate) use theme::{over, readable_ink};
 use theme::builtin_themes;
 
 use std::collections::BTreeMap;
@@ -582,15 +583,72 @@ pub fn config_path() -> PathBuf {
     data_dir().join("config.toml")
 }
 
-/// Holds the live config; a failed reload keeps the last good one.
+/// Read an actual config. A packaged copy must never fall back to another install's data.
+pub fn read_text() -> std::io::Result<String> {
+    let path = if crate::store::STORE {
+        crate::store::folder().ok_or_else(|| std::io::Error::other("Windows could not find the package data folder"))?.join("config.toml")
+    } else {
+        config_path()
+    };
+    std::fs::read_to_string(path)
+}
+
+#[derive(Debug)]
+pub enum ReloadError {
+    Read(std::io::Error),
+    Parse(ConfigError),
+}
+
+/// An I/O or syntax error never changes the last accepted text or settings.
 pub struct ConfigHolder {
     pub current: Config,
+    text: Option<String>,
 }
 
 impl ConfigHolder {
-    pub fn reload(&mut self, text: &str) -> Result<(), ConfigError> {
-        self.current = parse(text)?;
-        Ok(())
+    pub fn startup(read: std::io::Result<String>) -> (Self, Option<ReloadError>) {
+        // Start with a minimal, useful UI, not the usual background services.
+        // Without the user's settings, their opt-outs could otherwise be lost.
+        let mut current = Config { panels: vec!["tools".into()], ..Config::default() };
+        current.clipboard.enabled = false;
+        current.notifications.enabled = false;
+        current.calendar.notes = false;
+        let mut holder = Self { current, text: None };
+        // A first run with no file is normal. A lost file after startup isn't.
+        let read = match read {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            other => other,
+        };
+        let error = holder.reload_file(read).err();
+        (holder, error)
+    }
+
+    pub fn has_confirmed_text(&self) -> bool {
+        self.text.is_some()
+    }
+
+    pub fn reload_file(&mut self, read: std::io::Result<String>) -> Result<bool, ReloadError> {
+        let text = match read {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && self.text.as_deref() == Some("") => return Ok(false),
+            other => other.map_err(ReloadError::Read)?,
+        };
+        if self.text.as_deref() == Some(text.as_str()) {
+            return Ok(false);
+        }
+        self.current = parse(&text).map_err(ReloadError::Parse)?;
+        self.text = Some(text);
+        Ok(true)
+    }
+
+    pub fn refresh_wallpaper_theme(&mut self) -> bool {
+        if self.current.theme == WALLPAPER_THEME
+            && let Some(text) = &self.text
+            && let Ok(config) = parse(text)
+        {
+            self.current = config;
+            return true;
+        }
+        false
     }
 }
 
@@ -807,9 +865,45 @@ speed = \"quick\"
 
     #[test]
     fn reload_keeps_last_good_on_error() {
-        let mut h = ConfigHolder { current: parse("theme=\"black\"").unwrap() };
-        assert!(h.reload("theme = ").is_err());
+        let (mut h, error) = ConfigHolder::startup(Ok("theme=\"black\"".into()));
+        assert!(error.is_none());
+        assert!(matches!(h.reload_file(Ok("theme = ".into())), Err(ReloadError::Parse(_))));
         assert_eq!(h.current.theme, "black");
+    }
+
+    #[test]
+    fn read_errors_do_not_apply_defaults_or_forget_the_last_good_file() {
+        use std::io::ErrorKind;
+        let text = "[general]\nstart_with_windows = false\n[taskbar]\nenabled = true";
+        let (mut h, error) = ConfigHolder::startup(Ok(text.into()));
+        assert!(error.is_none());
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::NotFound, ErrorKind::InvalidData] {
+            assert!(matches!(h.reload_file(Err(kind.into())), Err(ReloadError::Read(_))));
+            assert!(!h.current.general.start_with_windows);
+            assert!(h.current.taskbar.enabled);
+        }
+        assert!(!h.reload_file(Ok(text.into())).unwrap());
+        assert!(h.reload_file(Ok(String::new())).unwrap());
+        assert!(h.current.general.start_with_windows);
+        assert!(!h.current.taskbar.enabled);
+    }
+
+    #[test]
+    fn startup_distinguishes_missing_from_unreadable_and_accepts_a_later_read() {
+        use std::io::ErrorKind;
+        let (mut fresh, error) = ConfigHolder::startup(Err(ErrorKind::NotFound.into()));
+        assert!(error.is_none());
+        assert!(!fresh.reload_file(Err(ErrorKind::NotFound.into())).unwrap());
+        let (mut unreadable, error) = ConfigHolder::startup(Err(ErrorKind::PermissionDenied.into()));
+        assert!(matches!(error, Some(ReloadError::Read(_))));
+        assert!(!unreadable.has_confirmed_text());
+        assert_eq!(unreadable.current.panels, ["tools"]);
+        assert!(!unreadable.current.clipboard.enabled);
+        assert!(!unreadable.current.notifications.enabled);
+        assert!(!unreadable.current.calendar.notes);
+        assert!(unreadable.reload_file(Ok(String::new())).unwrap());
+        assert!(unreadable.has_confirmed_text());
+        assert_eq!(unreadable.current.panels, PANELS);
     }
 
     #[test]

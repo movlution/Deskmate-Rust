@@ -685,6 +685,13 @@ impl StartMenu {
         }
     }
 
+    pub(super) fn snap_motion(&mut self) {
+        self.moving = false;
+        self.going.clear();
+        self.flip_at = None;
+        self.slide = (self.slide.1, self.slide.1, self.now);
+    }
+
     /// Whether cards are still turning or the row sliding (at `now`).
     pub fn animating(&self) -> bool {
         let since = |t: u64| self.now.saturating_sub(t) as f32;
@@ -772,6 +779,22 @@ fn draw_row(p: &mut Painter, r: RectF, f: &Found, icon: Option<&ID2D1Bitmap1>, d
 mod tests {
     use super::draw::scroll_thumb;
     use super::*;
+
+    #[test]
+    fn reduced_motion_finishes_existing_start_flip_and_slide_without_losing_selection() {
+        let mut menu = StartMenu::new(560.0);
+        menu.casino = true;
+        menu.moving = true;
+        menu.now = 249;
+        menu.hand_focus = 3;
+        menu.slide = (0.0, 2.0, 240);
+        menu.flip_in();
+        assert!(menu.animating());
+        menu.snap_motion();
+        assert!(!menu.animating());
+        assert_eq!(menu.slide, (2.0, 2.0, 249));
+        assert_eq!(menu.hand_focus, 3);
+    }
     use crate::ui::painter::shot;
 
     fn app(name: &str) -> AppItem {

@@ -11,19 +11,24 @@ use windows::Foundation::Numerics::Vector2;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, SpriteVisual};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow};
 use windows::Win32::Graphics::Dwm::{DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::Controls::MARGINS;
+use windows::Win32::UI::Accessibility::{UiaReturnRawElementProvider, UiaRootObjectId};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN,
+    VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, KillTimer, SetTimer, WM_TIMER, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
-    GWLP_USERDATA, GetClientRect, GetSystemMetrics, GetWindowLongPtrW, HICON, IDC_ARROW, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR, LoadCursorW, LoadIconW, LoadImageW, MINMAXINFO,
-    SM_CXSMICON, SM_CYSMICON, RegisterClassExW, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-    ShowWindow, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SIZE,
-    WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
+    GWLP_USERDATA, GetClientRect, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HICON, IDC_ARROW, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR, LoadCursorW, LoadIconW, LoadImageW,
+    MINMAXINFO, SM_CXSMICON, SM_CYSMICON, RegisterClassExW, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    SetWindowTextW, ShowWindow, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
 
@@ -41,6 +46,7 @@ use crate::update::Status;
 use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 use crate::ui::touch;
 
+mod access;
 mod view;
 
 pub(crate) use view::aurora;
@@ -82,7 +88,7 @@ thread_local! {
     static OPEN: Cell<isize> = const { Cell::new(0) };
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Hit {
     Nav(usize),
     Toggle(&'static str, &'static str, bool),
@@ -104,6 +110,60 @@ enum Hit {
     Cal(CalHit),
 }
 
+impl Hit {
+    fn same_control(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Toggle(a, b, _), Self::Toggle(c, d, _)) => (a, b) == (c, d),
+            (Self::Slider(a, _), Self::Slider(b, _)) => a == b,
+            (Self::Panel(a, _), Self::Panel(b, _)) => a == b,
+            _ => self == other,
+        }
+    }
+}
+
+fn next_control(current: Option<usize>, len: usize, backwards: bool) -> Option<usize> {
+    if len == 0 {
+        return None;
+    }
+    Some(match (current, backwards) {
+        (Some(i), true) if i > 0 => i - 1,
+        (_, true) => len - 1,
+        (Some(i), false) => (i + 1) % len,
+        (None, false) => 0,
+    })
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+
+    #[test]
+    fn settings_bounds_fit_scaled_and_signed_monitor_work_areas() {
+        for (scale, work) in [
+            (1.25, RECT { left: 0, top: 0, right: 1366, bottom: 728 }),
+            (1.5, RECT { left: 0, top: 0, right: 1366, bottom: 720 }),
+            (2.0, RECT { left: -1366, top: -216, right: 0, bottom: 520 }),
+        ] {
+            let (w, h) = minimum_settings_size(scale, Some(work));
+            assert!(w <= work.right - work.left && h <= work.bottom - work.top && w > 0 && h > 0);
+            let wanted = RECT { left: work.left + 200, top: work.top + 110, right: work.left + 1800, bottom: work.top + 1250 };
+            let fitted = fit_settings_rect(wanted, work);
+            assert!(fitted.left >= work.left && fitted.top >= work.top && fitted.right <= work.right && fitted.bottom <= work.bottom);
+        }
+    }
+
+    #[test]
+    fn focus_order_wraps_without_skipping_the_first_control() {
+        assert_eq!(next_control(None, 0, false), None);
+        assert_eq!(next_control(None, 4, false), Some(0));
+        assert_eq!(next_control(None, 4, true), Some(3));
+        assert_eq!(next_control(Some(0), 4, true), Some(3));
+        assert_eq!(next_control(Some(3), 4, false), Some(0));
+        assert_eq!(next_control(Some(2), 4, true), Some(1));
+        assert!(Hit::Toggle("general", "start_with_windows", false).same_control(&Hit::Toggle("general", "start_with_windows", true)));
+    }
+}
+
 /// Looks again while a calendar link is being checked.
 const TIMER_CHECK: usize = 1;
 const CHECK_MS: u32 = 250;
@@ -117,6 +177,9 @@ struct Win {
     text: TextCache,
     view: View,
     hits: Vec<(RectF, Hit)>,
+    controls: Vec<(RectF, Hit)>,
+    focus: Option<Hit>,
+    access: access::Access,
     /// A finger down: where, its last height, and whether it has dragged.
     finger: Option<((f32, f32), f32, bool)>,
     /// Windows will say when the mouse leaves.
@@ -158,6 +221,24 @@ pub fn reread() {
     }
 }
 
+fn work_area(monitor: HMONITOR) -> Option<RECT> {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(monitor, &mut info).as_bool() }.then_some(info.rcWork)
+}
+
+fn fit_settings_rect(wanted: RECT, work: RECT) -> RECT {
+    let w = (wanted.right - wanted.left).max(1).min((work.right - work.left).max(1));
+    let h = (wanted.bottom - wanted.top).max(1).min((work.bottom - work.top).max(1));
+    let x = wanted.left.clamp(work.left, (work.right - w).max(work.left));
+    let y = wanted.top.clamp(work.top, (work.bottom - h).max(work.top));
+    RECT { left: x, top: y, right: x + w, bottom: y + h }
+}
+
+fn minimum_settings_size(scale: f32, work: Option<RECT>) -> (i32, i32) {
+    let desired = ((MIN_W * scale).round() as i32, (MIN_H * scale).round() as i32);
+    work.map_or(desired, |r| (desired.0.min((r.right - r.left).max(1)), desired.1.min((r.bottom - r.top).max(1))))
+}
+
 fn create(dev: &RenderDevice) -> Result<()> {
     unsafe {
         let instance = GetModuleHandleW(None)?;
@@ -191,7 +272,13 @@ fn create(dev: &RenderDevice) -> Result<()> {
             None,
         )?;
         let scale = GetDpiForWindow(hwnd) as f32 / 96.0;
-        let _ = SetWindowPos(hwnd, None, 0, 0, (START_W * scale) as i32, (START_H * scale) as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE);
+        let mut r = RECT::default();
+        if GetWindowRect(hwnd, &mut r).is_ok() {
+            r.right = r.left + (START_W * scale).round() as i32;
+            r.bottom = r.top + (START_H * scale).round() as i32;
+            let r = work_area(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)).map_or(r, |work| fit_settings_rect(r, work));
+            let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         glass(hwnd);
         let win = Win::new(hwnd, dev.clone(), scale)?;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(Box::new(win)) as isize);
@@ -246,8 +333,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     if msg == WM_GETMINMAXINFO {
         let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
         let info = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
-        info.ptMinTrackSize.x = (MIN_W * scale) as i32;
-        info.ptMinTrackSize.y = (MIN_H * scale) as i32;
+        let work = work_area(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) });
+        let (w, h) = minimum_settings_size(scale, work);
+        info.ptMinTrackSize.x = w;
+        info.ptMinTrackSize.y = h;
         return LRESULT(0);
     }
     // These two send the window messages before they return, so no `&mut Win`
@@ -260,13 +349,41 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         if let Some(w) = state(hwnd) {
             w.scale = (wparam.0 & 0xFFFF) as f32 / 96.0;
         }
-        let r = unsafe { &*(lparam.0 as *const RECT) };
+        let requested = unsafe { *(lparam.0 as *const RECT) };
+        let monitor = unsafe { MonitorFromRect(&requested, MONITOR_DEFAULTTONEAREST) };
+        let r = work_area(monitor).map_or(requested, |work| fit_settings_rect(requested, work));
         unsafe {
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         // Also when only the scale changed, and no WM_SIZE came.
         if let Some(w) = state(hwnd) {
             w.layout();
+        }
+        return LRESULT(0);
+    }
+    // No mutable Window reference escapes to COM, even if Windows sends back
+    // another window message while registering a provider or notifying a client.
+    if msg == WM_GETOBJECT
+        && lparam.0 as i32 == UiaRootObjectId
+        && let Some(root) = state(hwnd).map(|w| w.access.root())
+    {
+        return unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, &root) };
+    }
+    if msg == access::NOTIFY {
+        if let Some(notifications) = state(hwnd).map(|w| w.access.notifications()) {
+            notifications.emit();
+        }
+        return LRESULT(0);
+    }
+    if msg == access::ACT {
+        let pending = state(hwnd).map(|w| w.access.drain()).unwrap_or_default();
+        for (id, action) in pending {
+            if action == access::Action::Focus {
+                let _ = unsafe { SetForegroundWindow(hwnd) };
+            }
+            if let Some(w) = state(hwnd) {
+                w.access_action(id, action);
+            }
         }
         return LRESULT(0);
     }
@@ -295,11 +412,25 @@ impl Win {
             surface,
             text: TextCache::default(),
             view: {
-                let mut v = View { pages: pages(), page: 0, cfg: Default::default(), scroll: 0.0, drag: None, provider: 0, ptr: Pointer::default(), size: (0.0, 0.0) };
+                let mut v = View {
+                    pages: pages(),
+                    page: 0,
+                    cfg: Default::default(),
+                    scroll: 0.0,
+                    nav_scroll: 0.0,
+                    measured: Default::default(),
+                    drag: None,
+                    provider: 0,
+                    ptr: Pointer::default(),
+                    size: (0.0, 0.0),
+                };
                 v.set_cfg(read_config());
                 v
             },
             hits: Vec::new(),
+            controls: Vec::new(),
+            focus: None,
+            access: access::Access::new(hwnd),
             finger: None,
             tracking: false,
             scale,
@@ -315,8 +446,11 @@ impl Win {
                 self.redraw();
                 return None;
             }
+            WM_KEYDOWN if self.on_key(VIRTUAL_KEY(wparam.0 as u16), lparam) => {}
+            WM_SETFOCUS | WM_KILLFOCUS => self.redraw(),
             WM_LBUTTONDOWN => {
                 let at = self.dip(lparam);
+                self.focus = None;
                 // A finger lost on the way never lifted: start afresh.
                 self.finger = None;
                 self.view.ptr = Pointer { at: Some(at), down: true };
@@ -376,7 +510,7 @@ impl Win {
             WM_MOUSELEAVE => self.on_leave(),
             WM_MOUSEWHEEL => {
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
-                self.view.scroll -= delta / 120.0 * WHEEL_STEP;
+                self.view.scroll_wheel(delta / 120.0 * WHEEL_STEP);
                 self.redraw();
             }
             WM_TIMER if wparam.0 == TIMER_CHECK => {
@@ -466,22 +600,120 @@ impl Win {
         // Before Windows 11 22H2 there is no acrylic behind a whole window.
         let blur = crate::render::blur_available() && crate::support::system_backdrop();
         let view = &self.view;
-        let res = draw_on(&surface, &dwrite, &self.text, &theme, self.scale, |p| view.draw(p, !blur, &mut hits));
+        let focus = self.focus.as_ref().filter(|_| unsafe { GetFocus() } == self.hwnd);
+        let res = draw_on(&surface, &dwrite, &self.text, &theme, self.scale, |p| {
+            view.draw_controls(p, !blur, &mut hits);
+            if let Some((r, hit)) = focus.and_then(|f| hits.iter().find(|(_, h)| f.same_control(h)))
+                && let Some(r) = view.clip_hit(*r, hit)
+            {
+                p.round_rect_stroke(r.inset(2.0), R_CONTROL, 2.0, WHITE);
+            }
+        });
         if let Err(e) = res {
             log::debug(&format!("settings draw failed: {e}"));
         }
-        self.hits = hits;
+        self.hits = hits.iter().filter_map(|(r, hit)| view.clip_hit(*r, hit).map(|r| (r, hit.clone()))).collect();
+        self.access.sync(view, self.scale, &hits, focus);
+        self.view.clamp_scroll();
+        self.controls = hits;
+    }
+
+    fn access_action(&mut self, id: i32, action: access::Action) {
+        let Some(hit) = self.access.hit(id) else { return };
+        match action {
+            access::Action::Focus => {
+                if let Some(i) = self.controls.iter().position(|(_, h)| h.same_control(&hit)) {
+                    self.focus_control(i);
+                }
+            }
+            access::Action::Activate => self.activate(hit, None),
+            access::Action::Slide(value) => {
+                if let Hit::Slider(i, _) = hit {
+                    self.set_slider(i, value);
+                }
+            }
+        }
+    }
+
+    fn focus_control(&mut self, i: usize) {
+        let Some((r, hit)) = self.controls.get(i).cloned() else { return };
+        self.view.reveal(r, &hit);
+        self.focus = Some(hit);
+        self.redraw();
+    }
+
+    fn on_key(&mut self, key: VIRTUAL_KEY, lparam: LPARAM) -> bool {
+        let current = self.focus.as_ref().and_then(|focus| self.controls.iter().position(|(_, h)| h.same_control(focus)));
+        match key {
+            VK_TAB => {
+                let back = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
+                if let Some(i) = next_control(current, self.controls.len(), back) {
+                    self.focus_control(i);
+                }
+            }
+            VK_RETURN | VK_SPACE => {
+                // Holding Enter must not toggle options repeatedly or open many windows.
+                if lparam.0 & (1 << 30) == 0
+                    && let Some((_, hit)) = current.and_then(|i| self.controls.get(i).cloned())
+                {
+                    self.activate(hit, None);
+                }
+            }
+            VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END => {
+                if let Some((_, Hit::Slider(i, _))) = current.and_then(|i| self.controls.get(i)) {
+                    let i = *i;
+                    if let Some((_, _, min, max, step, value)) = self.view.slider_info(i) {
+                        let value = match key {
+                            VK_HOME => min,
+                            VK_END => max,
+                            VK_LEFT | VK_DOWN => value - step,
+                            _ => value + step,
+                        };
+                        self.set_slider(i, value);
+                    }
+                } else {
+                    let next = match key {
+                        VK_HOME => (!self.controls.is_empty()).then_some(0),
+                        VK_END => self.controls.len().checked_sub(1),
+                        _ => next_control(current, self.controls.len(), matches!(key, VK_LEFT | VK_UP)),
+                    };
+                    if let Some(i) = next {
+                        self.focus_control(i);
+                    }
+                }
+            }
+            VK_NEXT | VK_PRIOR => {
+                let page = (self.view.size.1 - TOP - 16.0).max(WHEEL_STEP);
+                self.view.scroll += if key == VK_NEXT { page } else { -page };
+                self.redraw();
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn set_slider(&mut self, i: usize, value: f32) {
+        if let Some((t, k, min, max, step, _)) = self.view.slider_info(i) {
+            let value = slider_value((value - min) / (max - min), min, max, step);
+            self.write(t, k, &slider_toml(value, step));
+            self.redraw();
+        }
     }
 
     /// What is under (`x`, `y`): the topmost hit.
     fn hit_at(&self, (x, y): (f32, f32)) -> Option<Hit> {
-        self.hits.iter().rev().find(|(r, _)| x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h).map(|(_, h)| h.clone())
+        self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h.clone())
     }
 
     fn on_down(&mut self, (x, y): (f32, f32)) {
         let Some(hit) = self.hit_at((x, y)) else {
+            self.redraw();
             return;
         };
+        self.activate(hit, Some(x));
+    }
+
+    fn activate(&mut self, hit: Hit, pointer_x: Option<f32>) {
         match hit {
             Hit::Nav(i) => {
                 self.view.page = i;
@@ -515,6 +747,7 @@ impl Win {
             Hit::InstallUpdate => crate::update::ask_install(),
             Hit::Uninstall => uninstall(),
             Hit::Slider(i, track) => {
+                let Some(x) = pointer_x else { return };
                 unsafe {
                     SetCapture(self.hwnd);
                 }
@@ -539,7 +772,10 @@ impl Win {
                     SetTimer(Some(self.hwnd), TIMER_CHECK, CHECK_MS, None);
                 }
             }
-            CalHit::Remove(i) => feeds::remove(i),
+            CalHit::Remove(i) => {
+                self.access.forget_calendar_removals();
+                feeds::remove(i);
+            }
         }
     }
 

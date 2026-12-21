@@ -25,7 +25,10 @@ pub fn write(file: &Path, bytes: Vec<u8>) -> io::Result<()> {
 
 /// What `write` wrote, sealed or not.
 pub fn read(file: &Path) -> io::Result<Vec<u8>> {
-    let bytes = std::fs::read(file)?;
+    unseal(std::fs::read(file)?)
+}
+
+fn unseal(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
     match bytes.strip_prefix(SEALED) {
         Some(s) => protect(s, false).ok_or_else(|| io::Error::other("another account's")),
         None => Ok(bytes),
@@ -60,6 +63,98 @@ pub fn save<T: Serialize>(file: &Path, v: &T) -> io::Result<()> {
     write(file, serde_json::to_vec(v)?)
 }
 
+/// The exact file this editing session read, or its confirmed absence.
+pub enum Snapshot {
+    Missing,
+    Loaded(Vec<u8>),
+}
+
+impl Snapshot {
+    /// A failed read, decrypt, or parse is different from a missing file.
+    /// Never move, delete, or replace its original bytes on a read failure.
+    pub fn load<T: DeserializeOwned + Default>(file: &Path) -> io::Result<(Self, T)> {
+        let raw = match std::fs::read(file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Self::Missing, T::default())),
+            Err(e) => return Err(e),
+        };
+        let decoded = if let Some(s) = raw.strip_prefix(SEALED) {
+            let plain = protect(s, false).ok_or_else(|| io::Error::other("another account's"))?;
+            serde_json::from_slice(&plain)?
+        } else {
+            serde_json::from_slice(&raw)?
+        };
+        Ok((Self::Loaded(raw), decoded))
+    }
+
+    /// Save to a unique sibling first, flush its contents, then publish it in
+    /// one rename. If no file was read, publishing must not replace anything.
+    /// For a loaded file the comparison happens immediately before publish.
+    /// Windows does not offer a compare-and-replace rename here, so arbitrary
+    /// writers do not share the editing session's serialization.
+    pub fn save<T: Serialize>(&mut self, file: &Path, value: &T) -> Result<(), GuardedSaveError> {
+        self.save_inner(file, value, STORE)
+    }
+
+    /// Recovery may use an alternate folder; never place a plain draft there.
+    pub fn save_protected<T: Serialize>(&mut self, file: &Path, value: &T) -> Result<(), GuardedSaveError> {
+        self.save_inner(file, value, true)
+    }
+
+    fn save_inner<T: Serialize>(&mut self, file: &Path, value: &T, protected: bool) -> Result<(), GuardedSaveError> {
+        use std::fs::OpenOptions;
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        use windows::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW};
+        use windows::core::HSTRING;
+
+        let bytes = serde_json::to_vec(value).map_err(io::Error::from)?;
+        let bytes = if protected { sealed(&bytes).ok_or_else(|| io::Error::other("not encrypted"))? } else { bytes };
+        static SERIAL: AtomicU64 = AtomicU64::new(0);
+        let mut name = file.as_os_str().to_owned();
+        name.push(format!(".{}.{}.tmp", std::process::id(), SERIAL.fetch_add(1, Ordering::Relaxed)));
+        let temp = std::path::PathBuf::from(name);
+        let mut staged = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        let prepared = staged.write_all(&bytes).and_then(|_| staged.sync_all());
+        drop(staged);
+
+        let attempt = || {
+            prepared?;
+            let flags = match self {
+                Self::Missing => MOVEFILE_WRITE_THROUGH,
+                Self::Loaded(expected) => match std::fs::read(file) {
+                    Ok(current) if current == *expected => MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING,
+                    Ok(_) => return Err(GuardedSaveError::Changed),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(GuardedSaveError::Changed),
+                    Err(e) => return Err(e.into()),
+                },
+            };
+            match unsafe { MoveFileExW(&HSTRING::from(temp.as_path()), &HSTRING::from(file), flags) }.map_err(io::Error::from) {
+                Ok(()) => Ok(()),
+                Err(e) if matches!(self, Self::Missing) && e.kind() == io::ErrorKind::AlreadyExists => Err(GuardedSaveError::Changed),
+                Err(e) => Err(e.into()),
+            }
+        };
+        if let Err(e) = attempt() {
+            let _ = std::fs::remove_file(&temp);
+            return Err(e);
+        }
+        *self = Self::Loaded(bytes);
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub enum GuardedSaveError {
+    Changed,
+    Io(io::Error),
+}
+
+impl From<io::Error> for GuardedSaveError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e)
+    }
+}
 #[cfg(test)]
 pub fn test_file(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("deskmate-{name}-{}.json", std::process::id()))

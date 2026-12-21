@@ -63,6 +63,15 @@ impl Tip {
         self.shown = None;
     }
 
+    pub(super) fn snap(&mut self) {
+        if let Some(t) = &self.shown
+            && let Err(e) = t.visual.snap_pop(true)
+        {
+            log::debug(&format!("taskbar tip snap failed: {e}"));
+            self.hide();
+        }
+    }
+
     pub fn is_shown(&self) -> bool {
         self.shown.is_some()
     }
@@ -75,7 +84,7 @@ pub fn tip_lines(text: &str) -> Vec<String> {
 
 struct TipWindow {
     hwnd: HWND,
-    _visual: IslandVisual,
+    visual: IslandVisual,
 }
 
 fn register_class() {
@@ -127,14 +136,18 @@ impl TipWindow {
             visual.set_shape(Vector2 { x: w as f32, y: h as f32 }, Vector2 { x: 0.0, y: 0.0 }, RADIUS * s, None, 0.0, false)?;
             let r = geometry::beside(anchor, w, h, mon.rect, px(GAP), side);
             let (ox, oy) = pop_origin(r, anchor);
-            visual.pop(Vector2 { x: ox, y: oy }, true)?;
+            if crate::window::motion::enabled() {
+                visual.pop(Vector2 { x: ox, y: oy }, true)?;
+            } else {
+                visual.snap_pop(true)?;
+            }
             unsafe {
                 SetWindowPos(hwnd, Some(HWND_TOPMOST), r.left, r.top, w, h, SWP_SHOWWINDOW | SWP_NOACTIVATE)?;
             }
             Ok(visual)
         })();
         match built {
-            Ok(visual) => Ok(TipWindow { hwnd, _visual: visual }),
+            Ok(visual) => Ok(TipWindow { hwnd, visual }),
             Err(e) => {
                 unsafe {
                     let _ = DestroyWindow(hwnd);

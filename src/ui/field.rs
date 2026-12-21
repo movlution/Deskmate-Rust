@@ -20,6 +20,12 @@ pub struct Keyboard {
 }
 
 impl Keyboard {
+    /// For a picture of an active editor without taking the keyboard.
+    #[cfg(test)]
+    pub fn for_picture() -> Self {
+        Self { active: true, ..Self::default() }
+    }
+
     pub fn active(&self) -> bool {
         self.active
     }
@@ -75,7 +81,7 @@ impl Field {
     /// Being typed into, for a picture: without a window.
     #[cfg(test)]
     pub fn typed(text: &str) -> Field {
-        Field { text: text.into(), keys: Keyboard { active: true, ..Keyboard::default() } }
+        Field { text: text.into(), keys: Keyboard::for_picture() }
     }
 
     pub fn active(&self) -> bool {
@@ -131,11 +137,7 @@ impl Field {
 /// characters are ignored). At most `MAX_TEXT` characters.
 fn edited(text: &str, c: char) -> String {
     match c {
-        '\u{8}' => {
-            let mut s = text.to_string();
-            s.pop();
-            s
-        }
+        '\u{8}' => text[..super::edit::previous_grapheme(text, text.len())].to_owned(),
         '\u{1b}' => String::new(),
         c if c.is_control() || text.chars().count() >= MAX_TEXT => text.to_string(),
         c => format!("{text}{c}"),

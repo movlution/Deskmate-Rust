@@ -14,45 +14,38 @@ Right-click an app in Recent, All apps or search, or use the keyboard context-me
 
 ## Window card feedback
 
-`[taskbar] window_effect` (Settings: Window effect) picks what plays between
-an icon and its window once Windows confirms the window opened, closed or was
-minimised: `casino` (the default), `glide`, or `off`.
+`[taskbar] window_effect` (Settings: Window effect) chooses `casino` (the
+default), `glide`, or `off`. Casino also gives feedback for native window
+controls, without taking over the action from Windows.
 
-**Casino** (`taskbar/card/casino.rs`). An ace is thrown from the icon onto
-the window's middle on a curve, spinning, lands face down and turns face up
-with a little pop: the dealer's reveal. On the window it is three times its size in DIPs (less on a small window), drawn at that size so its corners and pip are sharp, and at once widens and fades as the window grows out of it (lands at 220 ms, face up at 320 ms, the window in front by about 560 ms after the throw). It becomes a thin gold frame that
-springs out to the window's edges, its corners glint one after another, and
-it is gone by about 900 ms. If the app was started, the ace comes off the dealt fan
-and the other cards go home. A window that is already there (focus, or
-restore from minimised) waits for the show: the cards are dealt at the
-click, the ace is drawn out of the fan while it still opens (300 ms) and
-thrown onto where the window will be,
-where it lands face down and turns face up (`casino::Part::Throw`, then
-`Reveal`). Then it widens and fades and the window grows out of it, inside
-the gold frame, on the frame's spring (`casino::grown`):
-- a minimised window by Windows' own restore animation, which starts from
-  the card because the dock answers `HSHELL_GETMINRECT` with the card's place
-  for that one restore (`card_min_rect`);
-- any other as its live picture (`card/grow.rs`, a DWM thumbnail on a
-  click-through window just under the casino's); where the picture ends,
-  the window itself is brought in front, the same, and the picture goes.
-The app's window is never moved or resized. The show never keeps a window away: a second
-click on the same icon brings it at once, and so does anything that stops
-the show (animations switched off, screens changed). Another window coming
-in front meanwhile means the user moved on: the show ends and its window
-stays where it is. For a starting app, a window that comes while its ace is
-still on the way waits until the ace has turned, and any other show takes a
-waiting ace away. A new click drops a waiting throw. A starting app's window can't
-be held back, so its ace goes first: it is drawn out of the opening fan and thrown to
-where the app's window last was (or the middle of the screen), turns face
-up and waits there (`casino::Part::Land`), and when the window comes,
-however long the app took, it widens and fades into it from there while
-the frame springs out to where the window really is (`Part::Grow`). A
-window that is already up before the ace is thrown gets the whole show at once. On close or minimise a gold line folds the
-window into the card, which turns face down and is drawn into the icon,
-faster and faster, spinning back. The icon swallows it (`motion::Kind::Gulp`)
-and gold coins spring out, spinning, and fall back under gravity. The ace's
-suit is in the app's own colour.
+**Casino**: a click-through overlay adds feedback after Windows confirms the
+action (`taskbar/card/title_motion.rs` and `title_motion/window_morph.rs`). The
+overlay draws an ace and gold outlines, not a capture or thumbnail of the
+app. It never delays activation or launch, moves or hides the real window,
+takes focus, overrides Windows' own minimize/restore animation, or catches
+input.
+
+- **Minimize:** The window's outline contracts into a face-up ace, then the
+  ace travels to its actual dock icon. The window stays open and its
+  running indicator remains. If the icon isn't visible, Windows minimizes
+  normally without the extra effect.
+- **Open / reopen from the dock:** The ace travels from the clicked icon and
+  expands into the confirmed, visible window bounds. The card-to-window
+  morph reverses the same shape, corner and opacity progression used by
+  minimize. Reopening a minimized window requires the same window identity.
+  A launch requires a successful shell request and a newly observed foreground
+  window in the clicked app's group. The overlay starts only after the
+  destination settles and plays once. A failed or late launch, a different
+  foreground app, a missing icon, opening outside the dock, and switching
+  to an already-visible window leave the action to Windows alone.
+- **Maximize / Restore:** Gold corners move between the actual window bounds.
+  The dock follows its existing hide setting. Ordinary moves, true
+  fullscreen and reopening a minimized window are not caption restores.
+- **Close:** After the window is gone, the card turns face down and fades
+  inside the former window bounds. Hiding to tray or cancelling a save
+  prompt is not a close. Other grouped windows keep their running indicator.
+
+When Windows animation effects are off, Casino skips these extra cues.
 
 **Glide**:
 When Windows confirms that a window opened or came back, a thin line of
@@ -83,9 +76,10 @@ icon first, by its press; no outline waits on the icon. A timeout is
 unconfirmed, not a successful close, so the native running marker stays
 truthful. With Windows animation effects off, the dock uses static cues.
 
-While an app is starting, which can take seconds, the icon also deals its
-three-card deck, based on the separate `DockWindowMotion` effect in Deskmate
-.NET: the cards rise as a face-down stack, then spin out like a dealer's
+With Glide or Off selected, while an app is starting, the dock can still deal
+its three-card deck at the icon. This separate press feedback is based on
+the `DockWindowMotion` effect in Deskmate .NET: the cards rise as a face-down
+stack, then spin out like a dealer's
 flourish, each turning over three times in a small arc, the middle one
 first, and land face up in a fan with a slight pop. A close or minimise
 whose window can't be measured gathers the cards back instead of the light.

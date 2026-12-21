@@ -8,7 +8,7 @@
 use std::sync::mpsc::Receiver;
 
 use windows::Foundation::Numerics::Vector2;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_NEXT, VK_PRIOR,
@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetTimer, SetWindowPos, ShowWindow, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN,
     WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSCHAR, WM_SYSKEYUP, WM_TIMER,
 };
-use windows::core::{Result, w};
+use windows::core::{HSTRING, Result, w};
 
 use crate::i18n::{tr, trf};
 use crate::config::{self, Config, ConfigHolder, Dodge, FollowMode, OpenOn, Rgba};
@@ -45,13 +45,16 @@ use crate::tools::{
 };
 use crate::ui::hit::{Action, HitRegion, drag_action, drag_out, hit_test};
 use crate::ui::painter::{Painter, TextCache, TextStyle, draw_on, draw_part};
-use crate::ui::tabs::{TAB_ROW_HEIGHT, TabWheel, draw_tabs, draw_update, step_tab};
+#[cfg(test)]
+use crate::ui::tabs::draw_tabs;
+use crate::ui::tabs::{TAB_ROW_HEIGHT, TabWheel, draw_controls_title_tip, draw_tabs_with_update, draw_update, step_tab};
 use crate::ui::touch::{self, Lift, TouchDrag};
 use crate::update::{self, Finished, Status};
 use crate::window::tray::{Tray, TrayCommand};
 use crate::window::hotkeys::{Hotkeys, JOBS, Job, Refused};
 use crate::window::{foreground, motion::enabled as windows_animates, overlay};
 
+mod access;
 mod flap;
 mod frames;
 mod messages;
@@ -99,6 +102,10 @@ const TIMER_SWITCH: usize = 14;
 const TIMER_KEYS: usize = 10;
 /// Frames of the closed island's redrawn animations (`frames`).
 const TIMER_FRAMES: usize = 15;
+const TIMER_CONFIG_RETRY: usize = 16;
+const TIMER_EVENT_RETRY: usize = 17;
+const CONFIG_RETRY_MS: u32 = 350;
+const CONFIG_READ_RETRIES: u8 = 3;
 const DAILY_MS: u32 = 30 * 60_000;
 /// The idle island while a timer runs.
 const COUNTDOWN_MS: u32 = 1000;
@@ -139,7 +146,8 @@ const TAB_HOVER_RADIUS: f32 = 8.0;
 
 pub struct App {
     pub cfg: ConfigHolder,
-    config_text: String,
+    config_error: Option<config::ConfigError>,
+    config_retries: u8,
     tx: EventSender,
     rx: Receiver<AppEvent>,
     dev: RenderDevice,
@@ -186,6 +194,14 @@ pub struct App {
     touch: Option<TouchDrag>,
     /// The active panel follows the pointer until the button is up.
     pressed_in: bool,
+    /// The press that opened the notch must not activate a freshly shown control.
+    opening_press: bool,
+    /// Non-drag action at button-down; a different target at release cancels it.
+    click_press: Option<Action>,
+    notch_keys: crate::ui::field::Keyboard,
+    key_focus: Option<Action>,
+    editor_focus: Option<Action>,
+    notch_access: crate::window::notch_access::Access,
     /// A part lit only because it is held down (DIP); it goes dark again
     /// when let go. Tabs are lit by hovering already.
     press_lit: Option<RectF>,
@@ -221,8 +237,10 @@ pub struct App {
     stood_in: bool,
     tray: Tray,
     taskbar_created: u32,
-    /// Single-instance mutex; released early on Restart.
-    mutex: HANDLE,
+    /// An emergency restore stays in effect even if settings cannot be saved.
+    taskbar_released: bool,
+    restarting: bool,
+    batch_paint: Option<bool>,
 }
 
 /// Whether an event that changed the panels needs the island redrawn. The slim
@@ -273,11 +291,18 @@ fn can_open_tab(paused: bool, presence: Presence) -> bool {
 /// The tab row with tab `selected` lit, and the update button when there is
 /// one; returns the area below it.
 fn draw_tab_row(p: &mut Painter, full: RectF, order: &[PanelId], selected: usize, hits: &mut Vec<HitRegion>) -> RectF {
-    let area = draw_tabs(p, full, order, order[selected], hits);
-    if matches!(update::status(), Status::Ready(_)) {
+    let ready = matches!(update::status(), Status::Ready(_));
+    let area = draw_tabs_with_update(p, full, order, order[selected], ready, hits);
+    if ready {
         draw_update(p, full, order.len(), hits);
     }
     area
+}
+
+// Pointer hover lights the target in the compositor only, as on every tab.
+// The auxiliary full name is reserved for explicit keyboard focus.
+fn draw_notch_keyboard_title(p: &mut Painter, full: RectF, area: RectF, active: PanelId, hits: &[HitRegion], focus: Option<&Action>) -> bool {
+    matches!(focus, Some(Action::SelectTab(PanelId::Controls))) && draw_controls_title_tip(p, full, area, active, hits.first().map(|tab| tab.rect.x))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -384,26 +409,24 @@ fn arrange_panels(ids: &[PanelId], mut old: Vec<Box<dyn Panel>>, tx: &EventSende
         .collect()
 }
 
-fn read_config_text() -> String {
-    std::fs::read_to_string(config::config_path()).unwrap_or_default()
-}
-
 impl App {
-    pub fn new(cfg: Config, tx: EventSender, rx: Receiver<AppEvent>, mutex: HANDLE) -> Result<Self> {
+    pub fn new(holder: ConfigHolder, start_error: Option<config::ReloadError>, tx: EventSender, rx: Receiver<AppEvent>) -> Result<Self> {
+        let cfg = &holder.current;
         let hwnd = tx.hwnd();
         let dev = RenderDevice::new()?;
         let mut visual = IslandVisual::new(&dev, hwnd)?;
         visual.content_from_island();
         visual.set_theme(cfg.active_theme())?;
-        let monitor = choose_monitor(&cfg).unwrap_or(MonitorInfo { id: String::new(), rect: RectI { left: 0, top: 0, right: 1920, bottom: 1080 }, scale: 1.0, primary: true });
+        let monitor = choose_monitor(cfg).unwrap_or(MonitorInfo { id: String::new(), rect: RectI { left: 0, top: 0, right: 1920, bottom: 1080 }, scale: 1.0, primary: true });
         let tray = Tray::add(hwnd, cfg.general.show_tray_icon);
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
         crate::calendar::feeds::set_notes(cfg.calendar.notes);
-        let panels = arrange_panels(&panel_ids(&cfg), Vec::new(), &tx);
+        let panels = arrange_panels(&panel_ids(cfg), Vec::new(), &tx);
         config::watch::spawn(config::data_dir(), tx.clone());
         let mut app = App {
-            cfg: ConfigHolder { current: cfg },
-            config_text: read_config_text(),
+            cfg: holder,
+            config_error: None,
+            config_retries: CONFIG_READ_RETRIES,
             tx,
             rx,
             dev,
@@ -434,6 +457,12 @@ impl App {
             tab_wheel: TabWheel::default(),
             touch: None,
             pressed_in: false,
+            opening_press: false,
+            click_press: None,
+            notch_keys: Default::default(),
+            key_focus: None,
+            editor_focus: None,
+            notch_access: crate::window::notch_access::Access::new(hwnd),
             press_lit: None,
             half_char: None,
             frames: frames::Frames::default(),
@@ -456,7 +485,9 @@ impl App {
             stood_in: false,
             tray,
             taskbar_created,
-            mutex,
+            taskbar_released: false,
+            restarting: false,
+            batch_paint: None,
         };
         app.resize_content()?;
         overlay::set_click_through(hwnd, true);
@@ -473,7 +504,12 @@ impl App {
         if let Err(e) = crate::clipboard::watch::listen(hwnd) {
             log::debug(&format!("clipboard listener failed: {e}"));
         }
-        app.apply_autostart();
+        if let Some(error) = start_error {
+            // Defaults let the UI open but must not alter sign-in settings on a failed read.
+            app.config_failed(error);
+        } else {
+            app.apply_autostart();
+        }
         app.look_at_wallpaper(false);
         match update::finish() {
             Some(Finished::New) => app.note(GLYPH_UPDATE, tr("Updated"), &trf("This is Deskmate {}", &[&env!("CARGO_PKG_VERSION")])),
@@ -627,6 +663,7 @@ impl App {
         let cover_turn = if size == SizeClass::Collapsed { live.as_ref().and_then(|l| self.cover_turn(l.art.as_ref())) } else { None };
         // Without a picture there is no colour of its own to take.
         self.follow_music_colour(live.as_ref().filter(|l| l.art.is_some()).map(|l| l.color));
+        let key_focus = self.key_focus.as_ref().filter(|_| self.notch_keys.has_keyboard());
         let panels = &mut self.panels;
         let mut hits = Vec::new();
         let res = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| {
@@ -634,6 +671,10 @@ impl App {
                 SizeClass::Expanded => {
                     let area = draw_tab_row(p, full, &order, active, &mut hits);
                     panels[active].draw(p, area, &mut hits);
+                    if let Some(hit) = key_focus.and_then(|a| hits.iter().find(|h| &h.action == a)) {
+                        p.round_rect_stroke(messages::notch_focus_face(&hits, hit), 6.0, 2.0, p.theme.text);
+                    }
+                    draw_notch_keyboard_title(p, full, area, order[active], &hits, key_focus);
                 }
                 SizeClass::Slim => {
                     // No room for art here: the line glows in the music's colour.
@@ -678,6 +719,7 @@ impl App {
             log::debug(&format!("redraw failed: {e}"));
         }
         self.hits = hits;
+        self.sync_notch_access();
         self.keep_frames(size);
         self.update_tick();
     }
@@ -724,15 +766,24 @@ impl App {
         let hwnd = self.tx.hwnd();
         let before = self.panels.iter().find_map(|p| p.live()).map(|l| l.color);
         let mut changed = false;
-        for p in self.panels.iter_mut() {
+        for (i, p) in self.panels.iter_mut().enumerate() {
             let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd, dev: &self.dev };
-            changed |= p.on_event(e, &mut ctx);
+            let panel_changed = p.on_event(e, &mut ctx);
+            changed |= panel_changed && (self.size != SizeClass::Expanded || i == self.active);
         }
         let after = self.panels.iter().find_map(|p| p.live()).map(|l| l.color);
+        if changed && matches!((e, self.panels[self.active].id()), (AppEvent::NotesReady, PanelId::Notes) | (AppEvent::Search(_), PanelId::Search)) {
+            // These updates can replace index-based hits under a cached provider.
+            self.notch_access.invalidate();
+        }
         let rest_changed = self.rest_changed();
         // About to change size or mid-closing fade: drawn once settled.
         if should_redraw_panel_update(self.content_shown, rest_changed, self.size, changed, before, after) {
-            self.redraw();
+            if let Some(needed) = &mut self.batch_paint {
+                *needed = true;
+            } else {
+                self.redraw();
+            }
         }
         if self.content_shown && !rest_changed {
             self.update_bars();
@@ -775,9 +826,11 @@ impl App {
     }
 
     fn cancel_pointer_interaction(&mut self) {
-        let had_capture = self.dragging.is_some() || self.pressed_in;
+        let had_touch = self.touch.take().is_some();
+        let had_capture = self.dragging.is_some() || self.pressed_in || had_touch;
         self.dragging = None;
         self.press = None;
+        self.click_press = None;
         self.pressed_in = false;
         self.release_part();
         if had_capture {
@@ -794,6 +847,9 @@ impl App {
             return;
         }
         overlay::set_click_through(self.hwnd(), true);
+        self.key_focus = None;
+        self.editor_focus = None;
+        self.notch_keys.release();
         self.clear_hover_highlight();
         self.dwell.block_until_leave();
         self.cancel_pointer_interaction();
@@ -866,7 +922,11 @@ impl App {
     fn on_click(&mut self, x_px: i32, y_px: i32) {
         let s = self.monitor.scale;
         let Some(hit) = hit_test(&self.hits, x_px as f32 / s, y_px as f32 / s).cloned() else { return };
-        match classify_click(self.size, self.content_shown, &hit.action) {
+        self.activate_notch_action(&hit.action);
+    }
+
+    fn activate_notch_action(&mut self, action: &Action) {
+        match classify_click(self.size, self.content_shown, action) {
             ClickTarget::Ignore => return,
             ClickTarget::PopupNotif(id) => {
                 let aumid = match self.popups.peek() {
@@ -884,7 +944,9 @@ impl App {
             }
             ClickTarget::Panel => {}
         }
-        let redraw = match &hit.action {
+        self.notch_access.invalidate();
+        self.editor_focus = self.is_notch_field(action).then(|| action.clone());
+        let redraw = match action {
             Action::SelectTab(id) => {
                 self.select_tab(*id);
                 // Clicked to search: type at once (on the way there, `open_tab` does).
@@ -899,8 +961,21 @@ impl App {
             }
             a => self.with_active(|p, ctx| p.on_action(a, ctx)),
         };
+        if redraw && self.notch_keys.has_keyboard() {
+            use crate::controls::tiles::CtlAction;
+            let next = match action {
+                Action::Ctl(CtlAction::OpenMixer) => Some(CtlAction::CloseMixer),
+                Action::Ctl(CtlAction::CloseMixer) => Some(CtlAction::OpenMixer),
+                _ => None,
+            };
+            if let Some(next) = next {
+                self.key_focus = Some(Action::Ctl(next));
+            }
+        }
         if redraw && should_redraw_surface(self.content_shown, self.rest_changed()) {
             self.redraw();
+        } else {
+            self.sync_notch_access();
         }
     }
 
@@ -952,8 +1027,8 @@ impl App {
                 self.route_to_panels(&e);
             }
             AppEvent::ConfigError(e) => {
-                log::debug(&format!("config.toml: {e}"));
-                self.push_popup(PopupKind::Error(e.to_string()));
+                log::debug(&e.to_string());
+                self.show_action_error(e.to_string());
             }
             AppEvent::AudioDeviceChanged => {
                 if let Some(a) = &mut self.audio {
@@ -971,7 +1046,7 @@ impl App {
             AppEvent::BluetoothConnected { name, battery } if self.cfg.current.popups.bluetooth => {
                 self.push_popup(PopupKind::Bluetooth { name, battery });
             }
-            AppEvent::Media(_)
+            AppEvent::Media { .. }
             | AppEvent::Lyrics { .. }
             | AppEvent::Weather { .. }
             | AppEvent::TimerEnded(_)
@@ -981,8 +1056,11 @@ impl App {
             | AppEvent::Wallpaper(_)
             | AppEvent::DailyWallpaper
             | AppEvent::Search(_)
-            | AppEvent::TaskSample(_)
+            | AppEvent::TaskSample { .. }
+            | AppEvent::TaskIcon(_)
             | AppEvent::ClipboardChanged
+            | AppEvent::ClipboardReady
+            | AppEvent::NotesReady
             | AppEvent::Notifications(_)
             | AppEvent::NotificationAccess(_)
             | AppEvent::NotificationIcon(_)
@@ -1007,34 +1085,61 @@ impl App {
         crate::wallpaper::colours::look(false, self.tx.clone());
     }
 
+    /// A03: explicit app operations must never discard a live, unprotected draft.
+    /// OS-forced logout remains on the separate window shutdown path.
+    fn notes_can_leave(&mut self) -> bool {
+        if self.panels.iter_mut().find(|p| p.id() == PanelId::Notes).is_none_or(|p| p.prepare_remove()) {
+            return true;
+        }
+        let message = HSTRING::from(tr("Notes could not be saved. Retry, or copy edits before closing Deskmate."));
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW};
+            MessageBoxW(Some(self.hwnd()), &message, &HSTRING::from(tr("Notes")), MB_OK | MB_ICONWARNING);
+        }
+        false
+    }
+
     fn run_tray(&mut self, cmd: TrayCommand) {
         match cmd {
             TrayCommand::OpenSettings => self.open_settings(),
             TrayCommand::TogglePause => self.set_paused(!self.paused),
-            TrayCommand::Restart => unsafe {
-                // Release the single-instance mutex so the new copy can start.
-                let _ = CloseHandle(self.mutex);
-                self.mutex = HANDLE::default();
-                if let Ok(exe) = std::env::current_exe() {
-                    let _ = std::process::Command::new(exe).spawn();
+            TrayCommand::Restart => {
+                if self.restarting || !self.notes_can_leave() {
+                    return;
                 }
-                self.quit();
-            },
-            TrayCommand::Quit => self.quit(),
+                match crate::restart_process(|| unsafe { PostMessageW(Some(self.hwnd()), WM_APP_QUIT, WPARAM(0), LPARAM(0)) }) {
+                    Ok(()) => self.restarting = true,
+                    Err(e) => {
+                        log::debug(&format!("restart failed: {e}"));
+                        self.show_action_error(tr("Couldn't restart Deskmate. It is still running.").into());
+                    }
+                }
+            }
+            TrayCommand::Quit => {
+                if self.notes_can_leave() {
+                    self.quit();
+                }
+            }
             TrayCommand::Update => self.install_update(),
-            TrayCommand::ShowWindowsTaskbar => match crate::settings::edit::save_key("taskbar", "enabled", "false") {
-                // Act at once; the config watcher's reload then finds nothing to change.
-                Ok(cfg) => taskbar::sync(&cfg, &self.dev, &self.tx),
-                Err(e) => {
-                    log::debug(&format!("taskbar off failed: {e}"));
-                    self.push_popup(PopupKind::Error(e));
+            TrayCommand::ShowWindowsTaskbar => {
+                self.taskbar_released = true;
+                taskbar::shutdown();
+                match crate::settings::edit::save_key("taskbar", "enabled", "false") {
+                    Ok(_) => self.reload_config(),
+                    Err(e) => {
+                        log::debug(&format!("taskbar off setting couldn't be saved: {e}"));
+                        self.show_action_error(tr("Deskmate stopped replacing the taskbar, but couldn't save the setting.").into());
+                    }
                 }
-            },
+            }
         }
     }
 
     /// The setup takes over, and starts the new version.
     fn install_update(&mut self) {
+        if !self.notes_can_leave() {
+            return;
+        }
         match update::install() {
             Ok(()) => self.quit(),
             Err(e) => self.push_popup(PopupKind::Error(e)),
@@ -1093,11 +1198,6 @@ impl Drop for App {
         if let Some(h) = self.brightness.take() {
             sources::unregister_brightness(h);
         }
-        if !self.mutex.is_invalid() {
-            unsafe {
-                let _ = CloseHandle(self.mutex);
-            }
-        }
     }
 }
 
@@ -1115,14 +1215,6 @@ fn choose_monitor(cfg: &Config) -> Option<MonitorInfo> {
     let list = monitors::enumerate();
     let cursor = monitors::cursor_monitor().map(|m| m.id);
     monitors::pick_monitor(cfg.general.follow, cfg.general.fixed_monitor.as_deref(), cursor.as_deref(), &list).cloned()
-}
-
-/// Loads config at startup; on error returns defaults plus the error.
-pub fn load_startup_config() -> (Config, Option<config::ConfigError>) {
-    match config::parse(&read_config_text()) {
-        Ok(c) => (c, None),
-        Err(e) => (Config::default(), Some(e)),
-    }
 }
 
 /// How long the notch, opened from the dock, waits for the pointer.
@@ -1199,6 +1291,102 @@ mod tests {
         assert_eq!(app_of_popup(Some(&notice(""))), None, "nothing known to open");
         assert_eq!(app_of_popup(Some(&PopupKind::Error("x".into()))), None);
         assert_eq!(app_of_popup(None), None);
+    }
+
+    #[test]
+    fn controls_hover_only_highlights_like_other_tabs() {
+        let cfg = Config::default();
+        let order = panel_ids(&cfg);
+        for (w, h) in [(520, 200), (560, 260)] {
+            let shoulder = crate::layout::shoulder_snapped_dip(&cfg.island, SizeClass::Expanded, 1.0);
+            let full = RectF { x: shoulder, y: 0.0, w: w as f32 - 2.0 * shoulder, h: h as f32 };
+            for (slug, hovered, focus) in
+                [("controls", PanelId::Controls, None), ("sibling", PanelId::Calendar, None), ("keyboard-reference", PanelId::Controls, Some(Action::SelectTab(PanelId::Controls)))]
+            {
+                crate::ui::painter::shot::themed(&format!("notch-hover-title-{slug}-{w}"), w, h, &cfg.themes["glass"], |p| {
+                    let mut hits = Vec::new();
+                    let area = draw_tabs(p, full, &order, PanelId::Notes, &mut hits);
+                    p.text("Sample note", RectF { h: 28.0, ..area }, &TextStyle { color: p.theme.text, ..TextStyle::default() });
+                    let tab = hits.iter().find(|hit| hit.action == Action::SelectTab(hovered)).unwrap();
+                    let mark = messages::notch_hover_mark(&hits, tab.rect.x + tab.rect.w / 2.0, tab.rect.y + tab.rect.h / 2.0).unwrap();
+                    assert_eq!(mark.rect, tab.rect);
+                    assert_eq!(mark.radius, TAB_HOVER_RADIUS);
+                    p.round_rect(mark.rect, mark.radius, mark.ink(p.theme));
+                    assert_eq!(draw_notch_keyboard_title(p, full, area, PanelId::Notes, &hits, focus.as_ref()), focus.is_some());
+                    assert!(messages::notch_hover_mark(&hits, full.x + 20.0, full.y + 16.0).is_none(), "the header's text is not itself a hover target");
+                });
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "synthetic Direct2D capture of the actual Notch target and painter paths"]
+    fn quick_controls_feedback_stays_on_its_tile_face() {
+        use crate::controls::{
+            panel::ControlsPanel,
+            tiles::{CtlAction, TileId},
+        };
+        use crate::ui::painter::shot;
+        let cfg = Config::default();
+        let order = panel_ids(&cfg);
+        let center = |r: RectF| (r.x + r.w * 0.5, r.y + r.h * 0.5);
+        let inside = |a: RectF, b: RectF| a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w + 0.01 && a.y + a.h <= b.y + b.h + 0.01;
+        let steps = [
+            ("wifi-details", CtlAction::More(TileId::Wifi)),
+            ("wifi-toggle", CtlAction::Toggle(TileId::Wifi)),
+            ("bluetooth-details", CtlAction::More(TileId::Bluetooth)),
+            ("bluetooth-toggle", CtlAction::Toggle(TileId::Bluetooth)),
+            ("neighbor-airplane", CtlAction::Toggle(TileId::Airplane)),
+        ];
+        for (w, h) in [(520, 200), (560, 260)] {
+            let shoulder = crate::layout::shoulder_snapped_dip(&cfg.island, SizeClass::Expanded, 1.0);
+            let full = RectF { x: shoulder, y: 0.0, w: w as f32 - shoulder * 2.0, h: h as f32 };
+            for theme_name in ["glass", "light"] {
+                let theme = &cfg.themes[theme_name];
+                let mut panel = ControlsPanel::for_tile_feedback_picture();
+                let mut hits = Vec::new();
+                let label = |tag: &str| format!("controls-feedback-{theme_name}-{w}-{tag}");
+                let paint_panel = |p: &mut Painter, panel: &mut ControlsPanel, hits: &mut Vec<HitRegion>| {
+                    let body = draw_tabs(p, full, &order, PanelId::Controls, hits);
+                    panel.draw(p, body, hits);
+                };
+                shot::themed(&label("idle"), w, h, theme, |p| paint_panel(p, &mut panel, &mut hits));
+                let target = |action: CtlAction| hits.iter().find(|hit| hit.action == Action::Ctl(action.clone())).unwrap();
+                let mut previous = None::<RectF>;
+                for (slug, action) in &steps {
+                    let hit = target(action.clone());
+                    let (x, y) = center(hit.rect);
+                    let mark = messages::notch_hover_mark(&hits, x, y).unwrap();
+                    assert!(inside(mark.rect, hit.rect));
+                    assert!(mark.rect.h == 2.0 && mark.rect.w <= 18.0);
+                    assert!(hit.rect.w >= 36.0 && hit.rect.h >= 45.0);
+                    assert_eq!(messages::notch_pressed_mark(&hits, hit).rect, mark.rect);
+                    assert_eq!(messages::notch_hover_mark(&hits, x, hit.rect.y + hit.rect.h - 1.0).unwrap().rect, mark.rect);
+                    assert!(previous.is_none_or(|r| r != mark.rect), "moving to a different action moves its own mark");
+                    previous = Some(mark.rect);
+                    shot::themed(&label(slug), w, h, theme, |p| {
+                        // The live compositor places the mark below the D2D content, too.
+                        p.round_rect(mark.rect, mark.radius, mark.ink(p.theme));
+                        paint_panel(p, &mut panel, &mut Vec::new());
+                    });
+                }
+                for id in [TileId::Wifi, TileId::Bluetooth] {
+                    let toggle = target(CtlAction::Toggle(id));
+                    let detail = target(CtlAction::More(id));
+                    assert!(toggle.rect.x + toggle.rect.w <= detail.rect.x + 0.01);
+                    for (tag, hit) in [("toggle", toggle), ("details", detail)] {
+                        let face = messages::notch_focus_face(&hits, hit);
+                        assert!(inside(face, hit.rect));
+                        shot::themed(&label(&format!("key-{id:?}-{tag}")), w, h, theme, |p| {
+                            paint_panel(p, &mut panel, &mut Vec::new());
+                            p.round_rect_stroke(face, 6.0, 2.0, p.theme.text);
+                        });
+                    }
+                }
+                assert!(messages::notch_hover_mark(&hits, full.x + full.w + 1.0, full.y + full.h + 1.0).is_none());
+                shot::themed(&label("leave"), w, h, theme, |p| paint_panel(p, &mut panel, &mut Vec::new()));
+            }
+        }
     }
 
     #[test]

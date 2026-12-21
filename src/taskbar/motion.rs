@@ -6,6 +6,37 @@
 
 use std::f32::consts::TAU;
 
+/// Only an impact that has not yet occurred is canceled with its flight.
+pub(super) fn is_obsolete_gulp(who: Option<&str>, kind: Kind, scheduled: u64, dock_app: &str, now: u64) -> bool {
+    who == Some(dock_app) && kind == Kind::Gulp && scheduled > now
+}
+
+impl super::Host {
+    /// Rolls back both queued and running interactions when Windows disables
+    /// motion. Keep a visible flyout or tooltip usable, but finish its pop.
+    pub(super) fn cancel_dock_motion_for_accessibility(&mut self) {
+        use windows::Win32::UI::WindowsAndMessaging::KillTimer;
+
+        for bar in &mut self.bars {
+            bar.stop_motions();
+            bar.lens = super::lens::Lens::default();
+            unsafe {
+                let _ = KillTimer(Some(bar.hwnd), super::TIMER_MOTION);
+                let _ = KillTimer(Some(bar.hwnd), super::TIMER_LENS);
+            }
+        }
+        self.drop_faded();
+        self.tip.snap();
+        if let Some(f) = &mut self.flyout {
+            f.flyout.snap_shown();
+            if let Some(start) = &mut f.start {
+                start.snap_motion();
+                self.draw_start();
+            }
+        }
+    }
+}
+
 /// One frame (ms).
 pub const FRAME_MS: u32 = 15;
 
@@ -199,6 +230,14 @@ pub fn badge_count(label: Option<&str>) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replaced_glide_cancels_only_its_future_icon_impact() {
+        assert!(is_obsolete_gulp(Some("first"), Kind::Gulp, 320, "first", 120));
+        assert!(!is_obsolete_gulp(Some("first"), Kind::Gulp, 320, "first", 321));
+        assert!(!is_obsolete_gulp(Some("second"), Kind::Gulp, 320, "first", 120));
+        assert!(!is_obsolete_gulp(Some("first"), Kind::Bounce, 320, "first", 120));
+    }
 
     fn extremes(kind: Kind, f: impl Fn(Pose) -> f32) -> (f32, f32) {
         let all: Vec<f32> = (0..kind.length_ms()).filter_map(|ms| pose(kind, ms)).map(f).collect();

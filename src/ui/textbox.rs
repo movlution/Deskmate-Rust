@@ -39,6 +39,7 @@ pub struct TextBox {
     follow: bool,
     /// Where up and down keep to.
     column: Option<f32>,
+    clipboard_problem: bool,
 }
 
 fn held(key: VIRTUAL_KEY) -> bool {
@@ -50,17 +51,34 @@ fn into_view(scroll: f32, top: f32, bottom: f32, h: f32) -> f32 {
     scroll.max(bottom - h).min(top).max(0.0)
 }
 
+/// A position marker in the right margin, outside the text and selection.
+fn scroll_marker(area: RectF, height: f32, scroll: f32) -> Option<RectF> {
+    if height <= area.h || area.h <= 18.0 {
+        return None;
+    }
+    let h = (area.h * area.h / height).max(18.0);
+    let y = area.y + (area.h - h) * (scroll / (height - area.h));
+    Some(RectF { x: area.x + area.w + 5.0, y, w: 2.5, h })
+}
+
 impl TextBox {
     pub fn text(&self) -> &str {
         self.text.as_str()
     }
 
-    /// Another text, with the caret at its end.
+    /// Open at the first line. Only editing or moving the caret should scroll.
     pub fn set(&mut self, text: &str) {
         self.text = Text::new(text);
+        self.text.go_to(0, false);
         self.lines = None;
         self.scroll = 0.0;
-        self.moved();
+        self.follow = false;
+        self.column = None;
+        self.clipboard_problem = false;
+    }
+
+    pub fn clipboard_problem(&self) -> bool {
+        self.clipboard_problem
     }
 
     fn moved(&mut self) {
@@ -164,13 +182,9 @@ impl TextBox {
             '\u{8}' => self.text.backspace(false),
             CTRL_BACKSPACE => self.text.backspace(true),
             CTRL_A => self.text.select_all(),
-            CTRL_C => self.copy(hwnd),
-            CTRL_X => {
-                self.copy(hwnd);
-                if !self.text.selection().is_empty() {
-                    self.text.backspace(false);
-                }
-            }
+            CTRL_C | CTRL_X => self.copy_selection(c == CTRL_X, |selected| {
+                watch::write(hwnd, Payload::Text(&selected.replace('\n', "\r\n"))).inspect_err(|e| log::debug(&format!("copying from a note failed: {e}"))).is_ok()
+            }),
             CTRL_V => {
                 if let Some(t) = watch::read_text(hwnd) {
                     self.text.insert(&t);
@@ -186,12 +200,14 @@ impl TextBox {
         self.moved();
     }
 
-    fn copy(&self, hwnd: HWND) {
+    fn copy_selection(&mut self, cut: bool, write: impl FnOnce(&str) -> bool) {
         if self.text.selection().is_empty() {
             return;
         }
-        if let Err(e) = watch::write(hwnd, Payload::Text(&self.text.selected().replace('\n', "\r\n"))) {
-            log::debug(&format!("copying from a note failed: {e}"));
+        self.clipboard_problem = !write(self.text.selected());
+        // A02: a locked or failing clipboard must never turn Cut into Delete.
+        if cut && !self.clipboard_problem {
+            self.text.backspace(false);
         }
     }
 
@@ -199,6 +215,7 @@ impl TextBox {
         self.scroll -= delta as f32 / 120.0 * WHEEL_STEP;
     }
 
+    /// Leave 8 DIPs to the right of `r` for the scroll marker.
     pub fn draw(&mut self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
         let theme = p.theme.clone();
         let st = TextStyle { size, color: theme.text, ..TextStyle::default() };
@@ -209,7 +226,8 @@ impl TextBox {
         if let Some((_, y, h)) = caret.filter(|_| std::mem::take(&mut self.follow)) {
             self.scroll = into_view(self.scroll, y, y + h, r.h);
         }
-        self.scroll = self.scroll.min(self.height().unwrap_or(0.0) - r.h).max(0.0);
+        let height = self.height().unwrap_or(0.0);
+        self.scroll = self.scroll.min(height - r.h).max(0.0);
         p.push_clip(r);
         let origin = (r.x, r.y - self.scroll);
         if self.keys.active() {
@@ -223,6 +241,10 @@ impl TextBox {
             p.round_rect(RectF { x, y: origin.1 + y, w: CARET_W, h }, CARET_W / 2.0, theme.text);
         }
         p.pop_clip();
+        if let Some(mark) = scroll_marker(r, height, self.scroll) {
+            let c = theme.text;
+            p.round_rect(mark, mark.w / 2.0, Rgba(c.0, c.1, c.2, 0x77));
+        }
         if self.text().is_empty() && !self.keys.active() {
             p.text(hint, RectF { h: size * 1.4, ..r }, &TextStyle { color: theme.subtext, ..st });
         }
@@ -253,11 +275,62 @@ mod tests {
         shot::drawn(&shot::device(), (200, 100), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| b.draw(p, AREA, "", 13.0));
     }
 
-    fn with(text: &str) -> TextBox {
+    fn typed(text: &str) -> TextBox {
         let mut b = TextBox::default();
-        b.set(text);
+        for c in text.chars() {
+            b.on_char(c, HWND::default());
+        }
         drawn(&mut b);
         b
+    }
+
+    #[test]
+    fn a02_cut_keeps_text_and_selection_when_the_clipboard_refuses() {
+        let mut b = TextBox::default();
+        b.set("keep this");
+        b.text.go_to(4, true);
+        b.copy_selection(true, |text| {
+            assert_eq!(text, "keep");
+            false
+        });
+        assert_eq!(b.text(), "keep this");
+        assert_eq!(b.text.selected(), "keep");
+        assert!(b.clipboard_problem());
+        b.copy_selection(true, |text| text == "keep");
+        assert_eq!(b.text(), " this");
+        assert!(!b.clipboard_problem());
+    }
+
+    #[test]
+    fn opening_long_text_starts_at_the_top_and_scrolling_stays_put() {
+        let mut b = TextBox::default();
+        for text in ["First line\n".repeat(40), "One long paragraph that wraps. ".repeat(40)] {
+            b.set(&text);
+            drawn(&mut b);
+            assert!(b.height().unwrap() > AREA.h);
+            assert_eq!(b.scroll, 0.0);
+            assert_eq!(b.text.selection(), 0..0);
+
+            b.on_wheel(-120);
+            drawn(&mut b);
+            drawn(&mut b);
+            assert_eq!(b.scroll, WHEEL_STEP);
+
+            b.on_char(CTRL_A, HWND::default());
+            drawn(&mut b);
+            assert!(b.scroll > WHEEL_STEP);
+        }
+    }
+
+    #[test]
+    fn the_scroll_marker_tracks_overflow_without_covering_text() {
+        assert!(scroll_marker(AREA, AREA.h, 0.0).is_none());
+        let top = scroll_marker(AREA, 600.0, 0.0).unwrap();
+        let bottom = scroll_marker(AREA, 600.0, 600.0 - AREA.h).unwrap();
+        assert!(top.x >= AREA.x + AREA.w && top.x + top.w <= AREA.x + AREA.w + 8.0);
+        assert_eq!(top.y, AREA.y);
+        assert!(bottom.y > top.y && bottom.h == top.h);
+        assert_eq!(bottom.y + bottom.h, AREA.y + AREA.h);
     }
 
     #[test]
@@ -269,7 +342,7 @@ mod tests {
 
     #[test]
     fn a_click_puts_the_caret_there_and_dragging_selects() {
-        let mut b = with("one\ntwo\nthree");
+        let mut b = typed("one\ntwo\nthree");
         assert!(!b.press(5.0, 5.0));
         assert!(b.press(11.0, 12.0));
         assert_eq!(b.text.caret(), 0);
@@ -281,7 +354,7 @@ mod tests {
 
     #[test]
     fn up_and_down_keep_to_their_column() {
-        let mut b = with("long line\nx\nlong line");
+        let mut b = typed("long line\nx\nlong line");
         let end = b.text.caret();
         b.step(false, false);
         assert_eq!(b.text.caret(), "long line\nx".len());
@@ -299,7 +372,7 @@ mod tests {
 
     #[test]
     fn an_empty_last_line_has_the_caret() {
-        let mut b = with("one\n");
+        let mut b = typed("one\n");
         let (x, y, h) = b.caret().unwrap();
         assert!(x < 1.0 && y >= h * 0.9, "{x} {y} {h}");
         b.on_char('\r', HWND::default());
@@ -309,7 +382,7 @@ mod tests {
 
     #[test]
     fn home_and_end_go_by_the_lines_on_show() {
-        let mut b = with("a sentence that needs several lines here");
+        let mut b = typed("a sentence that needs several lines here");
         b.line_end(false, false);
         let start = b.text.caret();
         assert!(start > 0);
@@ -320,7 +393,7 @@ mod tests {
 
     #[test]
     fn long_texts_scroll_to_where_one_writes() {
-        let b = with(&"line\n".repeat(40));
+        let b = typed(&"line\n".repeat(40));
         assert!(b.scroll > 400.0);
     }
 }

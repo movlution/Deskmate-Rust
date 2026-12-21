@@ -34,6 +34,7 @@ Apps listed in the Task Manager tab	Apps im Tab „Task-Manager“
 Apps on each screen	Apps auf jedem Bildschirm
 Apps, Windows settings and your files, by name	Apps, Windows-Einstellungen und Ihre Dateien nach Namen
 Area	Bereich
+Audio session	Audiositzung
 Auto	Auto
 Auto-hide	Automatisch ausblenden
 Back	Zurück
@@ -58,6 +59,7 @@ Cancel	Abbrechen
 Caps Lock	Feststelltaste
 Cast	Übertragen
 Change	Ändern
+Change temperature unit	Temperatureinheit ändern
 Changing…	Wird geändert…
 Check for updates	Nach Updates suchen
 Checking the link…	Link wird geprüft…
@@ -72,6 +74,7 @@ Clear?	Löschen?
 Clicking an item also pastes it where you were typing	Ein Klick auf ein Element fügt es auch dort ein, wo Sie geschrieben haben
 Clipboard	Zwischenablage
 Clipboard history	Zwischenablageverlauf
+Clipboard history could not be saved.	Der Zwischenablageverlauf konnte nicht gespeichert werden.
 Clipboard history, screenshots and wallpapers	Zwischenablageverlauf, Screenshots und Hintergründe
 Clipboard settings	Zwischenablage-Einstellungen
 Clock	Uhr
@@ -91,11 +94,14 @@ Colours of the island	Farben der Insel
 Connect	Verbinden
 Connected	Verbunden
 Connected, secured	Verbunden, gesichert
+Controls	Steuerung
 Convert	Konvertieren
 Convert files	Dateien konvertieren
 Converted	Konvertiert
 Copied, and kept in the Tools tab	Kopiert und im Tab „Tools“ gespeichert
+Copied; paste failed	Kopiert; Einfügetastenkürzel konnte nicht gesendet werden
 Copy	Kopieren
+Copy clipboard item	Zwischenablageelement kopieren
 Copy screenshots	Screenshots kopieren
 Copy text, links, pictures or files and they show up here	Kopieren Sie Text, Links, Bilder oder Dateien – sie erscheinen hier
 Copy the ICS link, then press Paste link.	Kopieren Sie den ICS-Link und klicken Sie dann auf „Link einfügen“.
@@ -117,6 +123,7 @@ Data usage	Datennutzung
 Date and time	Datum und Uhrzeit
 Default apps	Standard-Apps
 Delete it?	Löschen?
+Delete note	Notiz löschen
 Delete settings and history too	Auch Einstellungen und Verlauf löschen
 Disconnect	Trennen
 Display	Bildschirm
@@ -184,6 +191,7 @@ Hide in fullscreen	Im Vollbild ausblenden
 Hide the dock	Dock ausblenden
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Blendet die Windows-Taskleiste aus, solange aktiv. Rechtsklick auf das Dock für „Windows-Taskleiste anzeigen“.
 Hold it down and drag	Gedrückt halten und ziehen
+Hotspot	Hotspot
 How fast the dock moves	Wie schnell sich das Dock bewegt
 How long the pointer rests before it opens	Verweildauer des Zeigers vor dem Öffnen
 How long volume, caps lock… popups stay	Anzeigedauer der Popups (Lautstärke, Feststelltaste…)
@@ -193,6 +201,7 @@ How thick the line is over maximised windows	Dicke der Linie über maximierten F
 Icon zoom	Symbolzoom
 Icons grow under the pointer	Symbole vergrößern sich unter dem Zeiger
 Images	Bilder
+Import	Importieren
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	Im Explorer und auf dem Desktop; Pfeiltasten blättern, Leertaste oder Esc schließt
 In {} days	In {} Tagen
 Install	Installieren
@@ -236,6 +245,7 @@ Loading recent items...	Zuletzt verwendete Elemente werden geladen…
 Location	Standort
 Lock screen	Sperrbildschirm
 Look for updates	Nach Updates suchen
+Looking for audio apps.	Apps mit Audio werden gesucht.
 Looking for lyrics…	Songtext wird gesucht…
 Looking outside…	Blick nach draußen…
 Looking…	Suche läuft…
@@ -245,6 +255,7 @@ Magnifier	Bildschirmlupe
 Main screen	Hauptbildschirm
 Make it…	Umwandeln in…
 Make them… (one PDF for all)	Umwandeln in… (ein PDF für alle)
+Master volume	Gesamtlautstärke
 Measuring…	Wird gemessen…
 Memory	Speicher
 Microphone	Mikrofon
@@ -254,6 +265,8 @@ Microphone mute	Mikrofon stumm
 Microphone on the dock	Mikrofon im Dock
 Minimal	Minimal
 Mirror Windows notifications in the island	Windows-Benachrichtigungen in der Insel spiegeln
+Mixed volumes	Unterschiedliche Lautstärken
+Mixer	Mixer
 Mobile hotspot	Mobiler Hotspot
 Mobile hotspot isn't available on this connection	Mobiler Hotspot ist bei dieser Verbindung nicht verfügbar
 Mono audio	Monoaudio
@@ -268,6 +281,8 @@ Mouse	Maus
 Move	Verschieben
 Multitasking	Multitasking
 Music	Musik
+Mute or unmute	Ton stummschalten oder wieder einschalten
+Mute {}	{} stummschalten
 Muted	Stumm
 Muted apps	Stummgeschaltete Apps
 NET	NETZ
@@ -285,11 +300,15 @@ New notifications from your apps show up here	Neue Benachrichtigungen Ihrer Apps
 New private window	Neues privates Fenster
 New wallpaper every day	Jeden Tag ein neuer Hintergrund
 New window	Neues Fenster
+Next month	Nächster Monat
+Next page	Nächste Seite
 Next to the original, which is unchanged	Neben dem Original, das unverändert bleibt
+Next track	Nächster Titel
 Next: {}	Nächster: {}
 Night light	Nachtmodus
 Night light can't be changed on this Windows build	Nachtmodus kann in diesem Windows-Build nicht geändert werden
 No Wi-Fi adapter	Kein WLAN-Adapter
+No apps have audio sessions yet.	Noch keine Apps mit Audiositzungen.
 No lyrics for this track	Kein Songtext für diesen Titel
 No matches	Keine Treffer
 No more fit	Kein Platz mehr
@@ -315,16 +334,42 @@ Not supported on this Windows build	In diesem Windows-Build nicht unterstützt
 Not there now	Nicht mehr da
 Notch	Notch
 Notes	Notizen
+Notes could not be saved. An encrypted recovery copy was kept.	Die Notizen konnten nicht gespeichert werden. Eine verschlüsselte Wiederherstellungskopie wurde aufbewahrt.
 Nothing came out of that file	Aus dieser Datei kam nichts heraus
 Copied	Kopiert
-Pasted	Eingefügt
 Couldn't copy	Kopieren fehlgeschlagen
 Deleted	Gelöscht
+Page {}	Seite {}
+Partly muted	Teilweise stummgeschaltet
+Paste shortcut sent	Einfügetastenkürzel gesendet
+Pause or resume recording	Aufnahme pausieren oder fortsetzen
+Pause or resume timer	Timer pausieren oder fortsetzen
+Pin clipboard item	Zwischenablageelement anheften
+Play or pause	Wiedergabe starten oder pausieren
+Playback position	Wiedergabeposition
+Previous month	Vorheriger Monat
+Previous page	Vorherige Seite
+Previous track	Vorheriger Titel
+Recovered notes are available as separate copies.	Wiederhergestellte Notizen sind als separate Kopien verfügbar.
+Recovered notes are available. Make space to import them.	Wiederhergestellte Notizen sind verfügbar. Schaffen Sie Platz, um sie zu importieren.
+Remove clipboard item	Zwischenablageelement entfernen
+Remove reminder	Erinnerung entfernen
+Retrying Clipboard history…	Zwischenablageverlauf wird erneut gespeichert…
+Selected	Ausgewählt
+Stop timer	Timer stoppen
+System Sounds	Systemtöne
+That audio session changed. Select the app again.	Diese Audiositzung hat sich geändert. Wähle die App erneut aus.
+The app volume mixer is unavailable.	Der App-Lautstärkemixer ist nicht verfügbar.
+Toggle {}	{} umschalten
 Undo	Rückgängig
 Uninstall	Deinstallieren
 Tray icon	Infobereich-Symbol
 Settings, pause and quit; without it, open Settings from the Start menu	Einstellungen, Pause und Beenden; ohne es öffnet das Startmenü die Einstellungen
 Removed	Entfernt
+Unmute {}	Stummschaltung für {} aufheben
+Unpin clipboard item	Anheftung des Zwischenablageelements lösen
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows kann einen leeren Hintergrund nicht auf nur einem dieser Monitore wiederherstellen. Es wurden keine Hintergrundbilder geändert.
+Windows could not change this app's audio.	Windows konnte den Ton dieser App nicht ändern.
 {} removed	{} entfernt
 Reminder deleted	Erinnerung gelöscht
 Nothing copied yet	Noch nichts kopiert
@@ -486,7 +531,6 @@ Task Manager order	Task-Manager-Reihenfolge
 Task Manager rows	Task-Manager-Zeilen
 Taskbar	Taskleiste
 Taskbar settings	Taskleisteneinstellungen
-Tasks	Aufgaben
 Temperature	Temperatur
 Text	Text
 Text size	Textgröße
@@ -659,6 +703,7 @@ under 1 min	unter 1 Min.
 {} sound files	{} Audiodateien
 {} spreadsheets	{} Tabellen
 {} videos	{} Videos
+{} volume	Lautstärke von {}
 {} — {} windows	{} — {} Fenster
 {}, feels like {}	{}, gefühlt {}
 {}: open the island and click Update	{}: Öffnen Sie die Insel und klicken Sie auf „Update“
@@ -702,3 +747,21 @@ No cards to deal	Keine Karten zum Austeilen
 No recent apps yet · dealing your pinned apps	Noch keine zuletzt verwendeten Apps · deine angehefteten Apps werden ausgeteilt
 Pinned	Angeheftet
 Enter to open	Eingabe zum Öffnen
+
+An earlier update backup is still present. Deskmate did not overwrite it.	Eine Sicherung von einem früheren Update ist noch vorhanden. Deskmate hat sie nicht überschrieben.
+Close Deskmate and reopen it without administrator rights to install the update.	Schließen Sie Deskmate und öffnen Sie es ohne Administratorrechte erneut, um das Update zu installieren.
+Couldn't read the settings file.	Die Einstellungsdatei konnte nicht gelesen werden.
+Couldn't restart Deskmate. It is still running.	Deskmate konnte nicht neu gestartet werden. Die App läuft noch.
+Deskmate Setup is already running	Das Deskmate-Installationsprogramm läuft bereits
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate ersetzt die Taskleiste nicht mehr, konnte die Einstellung aber nicht speichern.
+Loading notes…	Notizen werden geladen…
+Move down	Nach unten verschieben
+Move up	Nach oben verschieben
+Not saved yet	Noch nicht gespeichert
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	Die Notizdatei wurde geändert. Kopieren Sie ungespeicherte Änderungen, bevor Sie Deskmate schließen.
+Notes could not be read. The original file has not been changed.	Die Notizen konnten nicht gelesen werden. Die Originaldatei wurde nicht verändert.
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	Die Notizen konnten nicht gespeichert werden. Versuchen Sie es erneut oder kopieren Sie Ihre Änderungen, bevor Sie Deskmate schließen.
+Open settings	Einstellungen öffnen
+Remove calendar	Kalender entfernen
+Retry	Erneut versuchen
+Unmute	Stummschaltung aufheben

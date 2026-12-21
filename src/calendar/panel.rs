@@ -73,9 +73,9 @@ pub struct CalendarPanel {
     wheel: i32,
     reminders: Reminders,
     field: Field,
-    /// Rows of the day's reminders scrolled past, and whether the wheel is
-    /// over them.
-    first: usize,
+    /// Pixel-like DIP scroll also reaches the bottom of a wrapped reminder.
+    scroll: f32,
+    reveal: Option<usize>,
     over_day: bool,
     /// The day's column as drawn last.
     day_area: RectF,
@@ -95,7 +95,8 @@ impl CalendarPanel {
             wheel: 0,
             reminders: Reminders::default(),
             field: Field::default(),
-            first: 0,
+            scroll: 0.0,
+            reveal: None,
             over_day: false,
             day_area: RectF::default(),
             popups: Vec::new(),
@@ -118,7 +119,7 @@ impl CalendarPanel {
             let day = Day::from_number(at.div_euclid(DAY_MIN));
             self.go_to(day);
             let mine = self.reminders.on(day).iter().position(|r| r.at == at && r.what == what).unwrap_or(0);
-            self.first = mine;
+            self.reveal = Some(mine);
         }
     }
 
@@ -139,10 +140,11 @@ impl CalendarPanel {
         self.month = Month::of(d);
         // Those still to come are what matters (events come first).
         let events = feeds::on(d).len();
-        self.first = if events > 0 { 0 } else { self.reminders.on(d).iter().position(|r| !r.said).unwrap_or(0) };
+        self.scroll = 0.0;
+        self.reveal = Some(if events > 0 { 0 } else { self.reminders.on(d).iter().position(|r| !r.said).unwrap_or(0) });
     }
 
-    fn draw_day(&self, p: &mut Painter, r: RectF, today: Day) {
+    fn draw_day(&self, p: &mut Painter, r: RectF, today: Day, preview: Option<(&str, bool)>) {
         let theme = p.theme.clone();
         let d = self.picked;
         let line = |size: f32, weight: u16, color: Rgba| TextStyle { size, weight, color, ..TextStyle::default() };
@@ -152,7 +154,12 @@ impl CalendarPanel {
         let side = RectF { x: r.x + nw + 10.0, w: r.w - nw - 10.0, ..r };
         p.text(&d.text("dddd"), RectF { h: 20.0, ..side }, &line(14.5, 600, theme.accent));
         p.text(&format!("{}  ·  {}", distance(d, today), trf("W{}", &[&d.week()])), RectF { y: r.y + 19.0, h: 17.0, ..side }, &line(12.0, 400, theme.subtext));
-        p.text(&clock_text().0, RectF { y: r.y + 35.0, h: 19.0, ..side }, &line(13.5, 600, theme.text));
+        let clock = RectF { y: r.y + 35.0, h: 19.0, ..side };
+        if let Some((words, good)) = preview {
+            p.text(words, clock, &line(10.0, 600, if good { theme.accent } else { theme.subtext }));
+        } else {
+            p.text(&clock_text().0, clock, &line(13.5, 600, theme.text));
+        }
     }
 
     fn draw_reminders(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -173,27 +180,42 @@ impl CalendarPanel {
         items.sort_by_key(Item::order);
         let rows: Vec<Option<Row>> = items.iter().map(|i| if let Item::Mine(one) = i { Some(Row::of(p, one, r.w)) } else { None }).collect();
         let heights: Vec<f32> = rows.iter().map(|w| w.as_ref().map_or(ROW_H, |w| w.h)).collect();
-        let (first, shown) = fitting(&heights, self.first, r.h, MORE_H);
-        self.first = first;
-        let mut y = r.y;
-        for ((item, row), h) in items.iter().zip(&rows).zip(&heights).skip(first).take(shown) {
+        let total = heights.iter().sum::<f32>();
+        let (view, hint) = reminder_viewport(r, total);
+        if let Some(i) = self.reveal.take() {
+            self.scroll = heights.iter().take(i).sum();
+        }
+        self.scroll = self.scroll.clamp(0.0, (total - view.h).max(0.0));
+        let mut y = r.y - self.scroll;
+        let mut fully_visible = 0;
+        p.push_clip(view);
+        for ((item, row), h) in items.iter().zip(&rows).zip(&heights) {
             let at = RectF { y, h: *h, ..r };
+            y += h;
+            if y <= view.y || at.y >= view.y + view.h {
+                continue;
+            }
+            if at.y >= view.y && y <= view.y + view.h {
+                fully_visible += 1;
+            }
             match (item, row) {
                 (Item::Mine(one), Some(row)) => {
                     row.draw(p, at, one);
                     let x = RectF { x: r.x + r.w - 22.0, w: 22.0, h: ROW_H, ..at };
                     p.icon(GLYPH_REMOVE, x, 9.0, theme.subtext);
-                    hits.push(HitRegion { rect: x, action: Action::Cal(CalAction::Remove(one.at, one.what.clone())), drag: false });
+                    if let Some(rect) = clip_reminder_hit(x, view) {
+                        hits.push(HitRegion { rect, action: Action::Cal(CalAction::Remove(one.at, one.what.clone())), drag: false });
+                    }
                 }
                 (Item::Event(colour, e), _) => draw_event(p, at, *colour, e, self.picked),
                 (Item::Mine(_), None) => {}
             }
-            y += h;
         }
-        let hidden = items.len() - shown;
-        if hidden > 0 {
+        p.pop_clip();
+        if let Some(hint) = hint {
+            let hidden = items.len().saturating_sub(fully_visible);
             let st = TextStyle { size: 11.0, color: theme.subtext, ..TextStyle::default() };
-            p.text(&trf("{} more, scroll here", &[&hidden]), RectF { x: r.x + 20.0, y, w: r.w - 20.0, h: MORE_H }, &st);
+            p.text(&trf("{} more, scroll here", &[&hidden]), RectF { x: hint.x + 20.0, w: hint.w - 20.0, ..hint }, &st);
         }
     }
 
@@ -318,20 +340,21 @@ fn draw_event(p: &mut Painter, r: RectF, colour: Rgba, e: &Event, day: Day) {
     p.text(&e.title, RectF { x, w: r.x + r.w - x, ..line }, &TextStyle { weight: 400, ellipsis: true, ..bold });
 }
 
-/// Which of the rows show from `first` on in `room`, as (first, how many).
-/// When not all do, `more` is kept free for saying so.
-fn fitting(heights: &[f32], first: usize, room: f32, more: f32) -> (usize, usize) {
-    if heights.iter().sum::<f32>() <= room {
-        return (0, heights.len());
+// C01: split before drawing. Rows and their controls are clipped to the
+// same viewport, so even a tall reminder cannot run into the preview.
+fn reminder_viewport(area: RectF, total: f32) -> (RectF, Option<RectF>) {
+    let area = RectF { h: area.h.max(0.0), ..area };
+    if total <= area.h || area.h < ROW_H + MORE_H {
+        return (area, None);
     }
-    let fits = |h: &mut f32, row: &f32| {
-        *h += row;
-        (*h <= room - more).then_some(())
-    };
-    // The last page is full.
-    let last = heights.iter().rev().scan(0.0, fits).count().max(1);
-    let first = first.min(heights.len() - last);
-    (first, heights[first..].iter().scan(0.0, fits).count().max(1))
+    let height = area.h - MORE_H;
+    (RectF { h: height, ..area }, Some(RectF { y: area.y + height, h: MORE_H, ..area }))
+}
+
+fn clip_reminder_hit(rect: RectF, view: RectF) -> Option<RectF> {
+    let y = rect.y.max(view.y);
+    let h = (rect.y + rect.h).min(view.y + view.h) - y;
+    (h > 0.0).then_some(RectF { y, h, ..rect })
 }
 
 /// A reminder in the day's list: on one line, or its words below the time.
@@ -408,17 +431,20 @@ impl Panel for CalendarPanel {
         let today = Day::today();
         let left = RectF { w: DAY_W, ..area };
         self.day_area = left;
-        self.draw_day(p, RectF { h: DAY_H, ..left }, today);
         let write = RectF { y: left.y + left.h - WRITE_H, h: WRITE_H, ..left };
         let list = RectF { y: left.y + DAY_H, h: left.h - DAY_H - WRITE_H - 6.0, ..left };
-        match self.understood(remind::now()) {
-            Some((words, good)) => {
+        let understood = self.understood(remind::now());
+        let compact = list.h - 18.0 < ROW_H + MORE_H;
+        let head_hint = if compact { understood.as_ref().map(|(words, good)| (words.as_str(), *good)) } else { None };
+        self.draw_day(p, RectF { h: DAY_H, ..left }, today, head_hint);
+        match understood {
+            Some((words, good)) if !compact => {
                 let h = 18.0;
                 self.draw_reminders(p, RectF { h: list.h - h, ..list }, hits);
                 let color = if good { p.theme.accent } else { p.theme.subtext };
                 p.text(&words, RectF { x: list.x + 4.0, y: write.y - h - 3.0, w: list.w - 4.0, h }, &TextStyle { size: 11.5, weight: 600, color, ..TextStyle::default() });
             }
-            None => self.draw_reminders(p, list, hits),
+            _ => self.draw_reminders(p, list, hits),
         }
         self.undo.expire(crate::clipboard::panel::tick_ms());
         if self.undo.is_held() {
@@ -497,13 +523,14 @@ impl Panel for CalendarPanel {
 
     /// One notch, one month; touchpads send notches in small pieces.
     fn on_wheel(&mut self, delta: i32) -> bool {
+        if self.over_day {
+            self.reveal = None;
+            self.scroll -= delta as f32 * ROW_H / WHEEL_NOTCH as f32;
+            return delta != 0;
+        }
         self.wheel += delta;
         let notches = self.wheel / WHEEL_NOTCH;
         self.wheel -= notches * WHEEL_NOTCH;
-        if self.over_day {
-            self.first = self.first.saturating_add_signed(-notches as isize);
-            return notches != 0;
-        }
         self.month = self.month.moved(-notches);
         notches != 0
     }
@@ -556,14 +583,16 @@ mod tests {
     }
 
     #[test]
-    fn a_full_day_scrolls_to_its_last_reminder_and_no_further() {
-        assert_eq!(fitting(&[25.0, 25.0], 5, 100.0, 15.0), (0, 2));
-        let many = [25.0; 7];
-        assert_eq!(fitting(&many, 0, 100.0, 15.0), (0, 3));
-        assert_eq!(fitting(&many, 2, 100.0, 15.0), (2, 3));
-        assert_eq!(fitting(&many, 99, 100.0, 15.0), (4, 3));
-        // Long ones: at least one always shows.
-        assert_eq!(fitting(&[25.0, 89.0, 25.0], 1, 80.0, 15.0), (1, 1));
+    fn c01_compact_reminder_viewport_keeps_rows_actions_and_hint_separate() {
+        let area = RectF { x: 28.0, y: 110.0, w: 196.0, h: 42.0 };
+        let (view, hint) = reminder_viewport(area, 114.0);
+        let hint = hint.unwrap();
+        assert_eq!(view.y + view.h, hint.y);
+        assert_eq!(hint.y + hint.h, area.y + area.h);
+        let cut = clip_reminder_hit(RectF { y: hint.y - 4.0, h: ROW_H, ..area }, view).unwrap();
+        assert_eq!(cut.h, 4.0);
+        assert!(clip_reminder_hit(RectF { y: hint.y + 2.0, h: ROW_H, ..area }, view).is_none());
+        assert!(reminder_viewport(RectF { h: 24.0, ..area }, ROW_H).1.is_none());
     }
 
     #[test]

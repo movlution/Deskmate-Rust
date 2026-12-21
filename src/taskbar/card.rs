@@ -1,6 +1,5 @@
 //! Click-through dock feedback. Window outlines follow confirmed native state only.
 
-use std::collections::HashMap;
 use std::sync::Once;
 use windows::Foundation::{
     TimeSpan,
@@ -11,34 +10,36 @@ use windows::UI::{
     Composition::{CompositionColorBrush, CompositionRoundedRectangleGeometry, ContainerVisual, ShapeVisual, Desktop::DesktopWindowTarget},
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows::Win32::System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount64, WinRT::Composition::ICompositorDesktopInterop};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, HSTRING, Interface, Result, w};
 
+#[cfg(test)]
 mod casino;
 mod deck;
 mod glide;
+#[cfg(test)]
 mod grow;
+mod open_motion;
+mod title_motion;
+pub(super) const TIMER_OPEN: usize = open_motion::TIMER;
 
-use super::{Host, bar::BarHit, geometry::Side, tasks::Group, winwatch};
+use super::{
+    Host,
+    bar::BarHit,
+    geometry::Side,
+    tasks::Group,
+    window_motion::{Anchor, MinimizeOrigin},
+    winwatch,
+};
 use crate::{
     config::{Rgba, WindowEffect},
     layout::RectI,
     render::device::RenderDevice,
 };
 
-/// An app's colour dark enough to read on a white card.
-fn darker(c: Rgba) -> Rgba {
-    let d = |v: u8| (v as f32 * 0.78).round() as u8;
-    Rgba(d(c.0), d(c.1), d(c.2), 255)
-}
-
 pub(super) const TIMER: usize = 17;
-/// The steps of a casino focus: the ace drawn out of the opening fan, then
-/// its flight and the window growing out of it.
-pub(super) const TIMER_THROW: usize = 21;
 const WAIT_MS: u64 = 2_000;
 const LAUNCH_MS: u64 = 5_000;
 const CLOSE_MS: u64 = 1_350;
@@ -63,71 +64,14 @@ pub(super) struct Feedback {
     outline: Option<Outline>,
     /// The light that flies between an icon and its window.
     glide: Option<glide::Glide>,
-    /// The ace thrown between an icon and its window.
-    casino: Option<casino::Casino>,
+    glide_impact: Option<(HWND, String)>,
+    native: Option<title_motion::TitleMotion>,
+    native_during_open: Option<title_motion::TitleMotion>,
+    local_open: Option<title_motion::TitleMotion>,
+    open: Option<open_motion::Pending>,
     decks: Vec<deck::Deck>,
     /// Clicks still waiting for Windows' answer, at most one per app.
     pending: Vec<Request>,
-    /// A window brought forward only once the ace has been thrown onto it.
-    throw: Option<Throw>,
-    /// A minimised window coming back out of the ace, the card's place
-    /// (screen px) and until when (tick ms): Windows animates it from there.
-    min_rect: Option<(isize, RectI, u64)>,
-    /// Where each app's window last was, to throw the ace to while it
-    /// starts again.
-    last_frames: HashMap<String, RectI>,
-}
-
-/// A casino focus: the cards are dealt at the click, the ace is thrown
-/// once they rest and turns face up on the window's place, and the window
-/// grows out of it as it widens and fades.
-struct Throw {
-    h: isize,
-    bar: HWND,
-    anchor: RectI,
-    key: String,
-    /// The window in front at the click: another coming in front means the
-    /// user has moved on.
-    front: Option<isize>,
-    /// Set once the ace is on its way.
-    flight: Option<Flight>,
-}
-
-struct Flight {
-    /// Where the ace lands: the window's place, or the one it comes back to.
-    frame: RectI,
-    /// When it was thrown (tick ms).
-    at: u64,
-    revealed: bool,
-    /// Whether the window has been asked to come.
-    grown: bool,
-    /// The window's picture growing out of the card, since when, and when
-    /// the window itself was brought in front where it ended.
-    growth: Option<(grow::Growth, u64, Option<u64>)>,
-}
-
-/// When the ace is drawn out of the fan and thrown, while the fan still
-/// opens: the dealer's quick hand, and the window soon after.
-const THROW_AT_MS: u64 = 300;
-/// How often a thrown ace's show is moved on.
-const FLIGHT_TICK_MS: u32 = 15;
-/// How long a restored window asks for the card's place to grow out of.
-const MIN_RECT_MS: u64 = 1_000;
-/// How long the window's picture stays once the window has been asked in
-/// front: until the window is there, and at most this.
-const SWAP_MS: u64 = 600;
-
-/// Whether window `now` in front, while a show for `target` plays (begun
-/// with `then` in front), means the user went elsewhere. Our own windows
-/// and the target's own don't count.
-fn moved_on(now: isize, target: isize, then: Option<isize>, ours_or_target: bool) -> bool {
-    now != target && Some(now) != then && !ours_or_target
-}
-
-/// What of a thrown ace's show is due `since` ms after it left: its reveal,
-/// and the window growing out of it.
-fn throw_due(since: f32, pace: f32) -> (bool, bool) {
-    (since >= casino::FLY_MS * pace, since >= casino::GROW_AT * pace)
 }
 
 struct Request {
@@ -140,12 +84,6 @@ struct Request {
     closing: Vec<isize>,
     frame: Option<RectI>,
     cutoff: u64,
-    /// When the click came (tick ms).
-    started: u64,
-    /// Whether the ace already waits where a starting app's window is
-    /// likely to come, and since when it was thrown there.
-    landed: bool,
-    landed_at: u64,
 }
 
 enum Resolution {
@@ -154,14 +92,43 @@ enum Resolution {
     Unconfirmed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConfirmationLane {
+    Primary,
+    WarmTarget,
+    BelowWarm,
+}
+
+fn confirmation_lane(warm_window: Option<isize>, window: isize) -> ConfirmationLane {
+    match warm_window {
+        Some(target) if target == window => ConfirmationLane::WarmTarget,
+        Some(_) => ConfirmationLane::BelowWarm,
+        None => ConfirmationLane::Primary,
+    }
+}
+
 impl Host {
     pub(super) fn start_card(&mut self, bar: usize, group: &Group, action: Action, closing: Vec<isize>) {
+        self.start_card_at(bar, group, action, closing, None);
+    }
+
+    fn start_card_at(&mut self, bar: usize, group: &Group, action: Action, closing: Vec<isize>, exact: Option<RectI>) {
+        if self.cfg.window_effect == WindowEffect::Casino {
+            match action {
+                Action::Minimize(w) => self.note_native_minimize_request(w, MinimizeOrigin::Observed),
+                Action::Close => {
+                    self.cancel_open_motion();
+                    closing.iter().for_each(|w| self.note_native_close_request(*w));
+                }
+                _ => {}
+            }
+        }
         // A newer click on the same app replaces its older one; clicks on
         // other apps keep waiting for their own answer and animation.
         self.card.pending.retain(|p| p.key != group.key);
         let Some(b) = self.bars.get(bar) else { return };
         let Some(index) = self.bar_groups(bar).iter().position(|g| g.key == group.key) else { return };
-        let Some(anchor) = b.part_on_screen(BarHit::Task(index)).or_else(|| b.part_on_screen(BarHit::More)) else { return };
+        let Some(anchor) = exact.or_else(|| b.part_on_screen(BarHit::Task(index)).or_else(|| b.part_on_screen(BarHit::More))) else { return };
         let frame = match action {
             Action::Minimize(h) => frame_of(h),
             Action::Close => closing.iter().find_map(|h| frame_of(*h)),
@@ -178,9 +145,6 @@ impl Host {
             closing,
             frame,
             previous_front: winwatch::foreground(),
-            started: now,
-            landed: false,
-            landed_at: 0,
             cutoff: now
                 + match action {
                     Action::Close => CLOSE_MS,
@@ -206,7 +170,8 @@ impl Host {
     }
 
     pub(super) fn cancel_card(&mut self) {
-        self.finish_throw();
+        self.release_open_motion();
+        self.hide_title_motion();
         for p in self.card.pending.drain(..) {
             unsafe {
                 let _ = KillTimer(Some(p.bar), TIMER);
@@ -218,9 +183,7 @@ impl Host {
         if let Some(glide) = &self.card.glide {
             glide.hide();
         }
-        if let Some(casino) = &self.card.casino {
-            casino.hide();
-        }
+        self.cancel_glide_impact();
         for deck in &mut self.card.decks {
             deck.hide();
         }
@@ -229,7 +192,6 @@ impl Host {
     pub(super) fn card_tick(&mut self, hwnd: HWND) {
         let front = winwatch::foreground();
         let now = unsafe { GetTickCount64() };
-        self.land_for_launches(hwnd, now);
         let mut answered = Vec::new();
         let mut i = 0;
         while i < self.card.pending.len() {
@@ -248,23 +210,18 @@ impl Host {
         }
         let Some(bar) = self.bar_index(hwnd) else { return };
         for (p, result) in answered {
+            if self.cfg.window_effect == WindowEffect::Casino && matches!(p.action, Action::Minimize(_) | Action::Close) {
+                // Native state owns Casino feedback, including when motion
+                // is disabled. The old request only prevents duplicate clicks.
+                continue;
+            }
             if self.motion && matches!(result, Resolution::Confirmed(None, false)) {
                 self.play_deck(bar, p.anchor, false);
             }
-            // An ace waiting for a window that didn't come goes.
-            if p.landed
-                && !matches!(result, Resolution::Confirmed(Some(_), true))
-                && let Some(c) = &self.card.casino
-            {
-                c.hide();
-            }
             match result {
                 Resolution::Confirmed(Some(frame), opening) if self.motion => match self.cfg.window_effect {
-                    WindowEffect::Casino => {
-                        // A landed ace widens into the window just as it comes.
-                        let part = if p.landed { casino::Part::Grow } else { casino::Part::Whole };
-                        self.play_casino(frame, p.anchor, &p.key, bar, opening, part);
-                    }
+                    // Casino uses only the confirmed native observer.
+                    WindowEffect::Casino => {}
                     WindowEffect::Glide => self.play_glide(frame, &p, bar, opening),
                     WindowEffect::Off => {}
                 },
@@ -275,55 +232,12 @@ impl Host {
         }
     }
 
-    /// Throws the ace of each app still starting on dock `hwnd`, once its
-    /// fan opens, to where its window is likely to come, to wait there face
-    /// up: the window then grows out of it when it comes, however long the
-    /// app takes.
-    fn land_for_launches(&mut self, hwnd: HWND, now: u64) {
-        if !self.motion || self.cfg.window_effect != WindowEffect::Casino {
-            return;
-        }
-        let Some(bar) = self.bar_index(hwnd) else { return };
-        let due: Vec<(String, RectI)> = self
-            .card
-            .pending
-            .iter()
-            .filter(|p| p.bar == hwnd && p.action == Action::Launch && !p.landed && now >= p.started + THROW_AT_MS)
-            .map(|p| (p.key.clone(), p.anchor))
-            .collect();
-        for (key, anchor) in due {
-            let frame = self.likely_frame(&key, bar);
-            let landed = self.play_casino(frame, anchor, &key, bar, true, casino::Part::Land);
-            // Only one ace waits at a time: an earlier one is gone now.
-            for p in &mut self.card.pending {
-                p.landed = landed && p.key == key;
-                if p.landed {
-                    p.landed_at = now;
-                }
-            }
-        }
-    }
-
-    /// Where `key`'s window is likely to come: where it last was, or in
-    /// the middle of dock `bar`'s screen.
-    fn likely_frame(&self, key: &str, bar: usize) -> RectI {
-        if let Some(r) = self.card.last_frames.get(key) {
-            return *r;
-        }
-        let m = self.bars[bar].monitor.rect;
-        let (w, h) = (m.width() as f32, m.height() as f32);
-        RectI { left: m.left + (w * 0.2) as i32, top: m.top + (h * 0.15) as i32, right: m.right - (w * 0.2) as i32, bottom: m.bottom - (h * 0.2) as i32 }
-    }
-
     /// What Windows has done about click `p` so far.
     fn resolve(&self, p: &Request, front: Option<isize>, now: u64) -> Resolution {
         let result = match p.action {
             Action::Focus(h) if front.is_some_and(|f| f == h || owned_by(f, h)) && !winwatch::is_minimized(h) => Resolution::Confirmed(frame_of(h), true),
             Action::Minimize(h) if winwatch::is_minimized(h) => Resolution::Confirmed(p.frame, false),
-            Action::Close if !p.closing.is_empty() && p.closing.iter().all(|h| !visible(*h)) => Resolution::Confirmed(p.frame, false),
-            // A window that comes while its ace is still on the way waits
-            // for it to land and turn, so it grows out of the card.
-            Action::Launch if p.landed && (now.saturating_sub(p.landed_at) as f32) < casino::GROW_AT * super::pace() => Resolution::Waiting,
+            Action::Close if !p.closing.is_empty() && p.closing.iter().all(|h| !unsafe { IsWindow(Some(HWND(*h as *mut _))) }.as_bool()) => Resolution::Confirmed(p.frame, false),
             Action::Launch => {
                 let group = self.tasks.groups().iter().find(|g| g.key == p.key);
                 match group.and_then(|g| g.windows.iter().copied().find(|h| (Some(*h) == front && front != p.previous_front) || !p.previous.contains(h))) {
@@ -365,6 +279,94 @@ impl Host {
         }
     }
 
+    pub(super) fn hide_title_motion(&mut self) {
+        if let Some(native) = &self.card.native {
+            native.hide();
+        }
+        if let Some(local) = &self.card.local_open {
+            local.hide();
+        }
+        if let Some(parallel) = &self.card.native_during_open {
+            parallel.hide();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn play_confirmed_title_motion(
+        &mut self,
+        window: isize,
+        kind: super::window_motion::Kind,
+        from: RectI,
+        to: Option<RectI>,
+        mut screens: RectI,
+        scale: f32,
+        anchor: Option<super::window_motion::Anchor>,
+    ) {
+        use super::window_motion::{Kind, union};
+        use title_motion::Motion;
+
+        if self.cfg.window_effect != WindowEffect::Casino || !self.motion || !crate::window::motion::enabled() {
+            return;
+        }
+        let lane = confirmation_lane(self.card.open.as_ref().map(|p| p.window), window);
+        if lane == ConfirmationLane::WarmTarget {
+            // A late minimize event for the app being reopened must not
+            // make a second card or invalidate that app's prepared reveal.
+            return;
+        }
+        let action = match kind {
+            Kind::Resize => {
+                let Some(to) = to else { return };
+                Motion::Resize { from, to }
+            }
+            Kind::Minimize => {
+                let Some(anchor) = anchor else { return };
+                let Some(bar) =
+                    self.bars.iter().find(|b| b.hwnd.0 as isize == anchor.bar && b.hiding.place() == super::hide::Place::Out && b.current_dock().overlaps(&anchor.rect))
+                else {
+                    return;
+                };
+                screens = union(screens, bar.monitor.rect);
+                Motion::Minimize { from, dock: anchor.rect, side: bar.side }
+            }
+            // Closing never flies toward a launcher and never changes the
+            // state of another window grouped under the same icon.
+            Kind::Close => Motion::Close { from },
+        };
+        // Keep at most one unrelated visual while the warm reopen owns
+        // its slot. Place the independent cue behind that prepared plate,
+        // never replay a queued effect after its real transition is stale.
+        let (slot, upper) = if lane == ConfirmationLane::BelowWarm {
+            let Some(warm) = &self.card.native else { return };
+            (&mut self.card.native_during_open, Some(warm.overlay_hwnd()))
+        } else {
+            if let Some(other) = &self.card.native_during_open {
+                other.hide();
+            }
+            (&mut self.card.native, None)
+        };
+        if slot.is_none() {
+            match title_motion::TitleMotion::new(&self.dev) {
+                Ok(native) => *slot = Some(native),
+                Err(e) => {
+                    crate::log::debug(&format!("native window effect unavailable: {e}"));
+                    return;
+                }
+            }
+        }
+        if let Some(native) = slot {
+            let result = if let Some(upper) = upper {
+                native.play_ranked(&self.dev, &self.text, &self.theme, action, screens, scale, super::pace(), Some(upper))
+            } else {
+                native.play(&self.dev, &self.text, &self.theme, action, screens, scale, super::pace())
+            };
+            if let Err(e) = result {
+                native.hide();
+                crate::log::debug(&format!("native window effect failed: {e}"));
+            }
+        }
+    }
+
     /// The screens a window effect from dock `bar` onto `frame` spans.
     fn effect_screens(&self, frame: RectI, bar: usize) -> RectI {
         let b = &self.bars[bar];
@@ -374,54 +376,12 @@ impl Host {
         RectI { left: screen.left.min(dock.left), top: screen.top.min(dock.top), right: screen.right.max(dock.right), bottom: screen.bottom.max(dock.bottom) }
     }
 
-    /// The ace off the icon (or off its dealt fan, which is gathered) onto
-    /// `frame` (`opening`), or back into the icon, which swallows it.
-    fn play_casino(&mut self, frame: RectI, anchor: RectI, key: &str, bar: usize, opening: bool, part: casino::Part) -> bool {
-        if self.bars[bar].hiding.place() != super::hide::Place::Out {
-            return false;
+    fn cancel_glide_impact(&mut self) {
+        if let Some((hwnd, key)) = self.card.glide_impact.take()
+            && let Some(bar) = self.bar_index(hwnd)
+        {
+            self.bars[bar].cancel_pending_gulp(&key, unsafe { GetTickCount64() });
         }
-        if self.card.casino.is_none() {
-            match casino::Casino::new(&self.dev) {
-                Ok(c) => self.card.casino = Some(c),
-                Err(e) => {
-                    crate::log::debug(&format!("dock casino creation failed: {e}"));
-                    return false;
-                }
-            }
-        }
-        let screens = self.effect_screens(frame, bar);
-        let size = deck::card_size(self.cfg.height_set());
-        let b = &self.bars[bar];
-        let (scale, side, pace) = (b.monitor.scale, b.side, super::pace());
-        let now = unsafe { GetTickCount64() };
-        // Dealt while the app started: the ace comes off the fan, and the
-        // other cards go home.
-        if part != casino::Part::Land {
-            self.card.last_frames.insert(key.to_string(), frame);
-        }
-        // There is one ace: any other show takes the waiting one away.
-        if matches!(part, casino::Part::Whole | casino::Part::Throw) {
-            self.card.pending.iter_mut().for_each(|p| p.landed = false);
-        }
-        let fan = opening && !matches!(part, casino::Part::Reveal | casino::Part::Grow) && self.card.decks.iter().any(|d| d.busy_on(anchor, now));
-        let from = fan.then(|| {
-            let icon = (((anchor.left + anchor.right) / 2) as f32, ((anchor.top + anchor.bottom) / 2) as f32);
-            let (x, y) = casino::fan_top(icon, side, scale * size);
-            (x as i32, y as i32)
-        });
-        if fan {
-            self.play_deck(bar, anchor, false);
-        }
-        let ink = self.icons.accent(key).map(darker).unwrap_or(Rgba(157, 25, 51, 255));
-        let played = self.card.casino.as_mut().map(|c| c.play(&self.dev, &self.text, &self.theme, frame, anchor, from, screens, scale, size, side, ink, opening, part, pace));
-        if let Some(Err(e)) = played {
-            crate::log::debug(&format!("dock casino failed: {e}"));
-            return false;
-        }
-        if !opening {
-            self.move_icon_later(bar, Some(key.to_string()), super::motion::Kind::Gulp, (casino::HOME_MS * pace) as u64);
-        }
-        true
     }
 
     /// The light out of the icon onto `frame` (`opening`), or back into it,
@@ -444,13 +404,19 @@ impl Host {
         let b = &self.bars[bar];
         let accent = self.icons.accent(&p.key).unwrap_or(self.theme.accent);
         let (scale, side, pace) = (b.monitor.scale, b.side, super::pace());
-        let played = self.card.glide.as_mut().map(|g| g.play(&self.dev, frame, p.anchor, screens, scale, side, accent, opening, pace));
-        if let Some(Err(e)) = played {
-            crate::log::debug(&format!("dock glide failed: {e}"));
+        let Some(g) = &mut self.card.glide else { return };
+        let played = g.play(&self.dev, frame, p.anchor, screens, scale, side, accent, opening, pace);
+        if matches!(played, Ok(glide::Played::KeptPrevious)) {
             return;
         }
-        if !opening {
-            self.move_icon_later(bar, Some(p.key.clone()), super::motion::Kind::Gulp, (glide::SUCK_MS * pace) as u64);
+        self.cancel_glide_impact();
+        match played {
+            Err(e) => crate::log::debug(&format!("dock glide failed: {e}")),
+            Ok(glide::Played::Shown) if !opening => {
+                self.card.glide_impact = Some((self.bars[bar].hwnd, p.key.clone()));
+                self.move_icon_later(bar, Some(p.key.clone()), super::motion::Kind::Gulp, (glide::SUCK_MS * pace) as u64);
+            }
+            _ => {}
         }
     }
 
@@ -487,198 +453,31 @@ impl Host {
         }
     }
 
-    pub(super) fn focus_with_card(&mut self, h: isize) {
-        // Clicked again while its show plays: the window comes now.
-        if self.card.throw.as_ref().is_some_and(|t| t.h == h) {
-            return self.finish_throw();
-        }
-        // The latest click wins: an earlier throw no longer brings its window.
-        self.drop_throw();
-        if self.motion && self.cfg.window_effect == WindowEffect::Casino && self.deal_for(h) {
-            return;
-        }
-        self.card_for_window(h, Action::Focus(h), Vec::new());
-        winwatch::activate(h);
-    }
-
-    /// Deals the cards on `h`'s icon and holds its window back until the
-    /// ace has been thrown, as in the casino's picture; false when there is
-    /// no icon in view to deal from.
-    fn deal_for(&mut self, h: isize) -> bool {
-        let Some((bar, anchor, key)) = self.icon_of(h) else { return false };
-        let hwnd = self.bars[bar].hwnd;
-        if unsafe { SetTimer(Some(hwnd), TIMER_THROW, THROW_AT_MS as u32, None) } == 0 {
-            return false;
-        }
-        self.card.pending.retain(|p| p.key != key);
-        self.play_deck(bar, anchor, true);
-        self.card.throw = Some(Throw { h, bar: hwnd, anchor, key, front: winwatch::foreground(), flight: None });
-        true
-    }
-
-    /// The next step of a casino focus: throw the ace out of the opening fan,
-    /// turn it face up when it lands, then let the window grow out of it:
-    /// a minimised one by Windows' own animation from the card's place, any
-    /// other as its picture, until the window itself comes where it ends.
-    pub(super) fn throw_tick(&mut self, hwnd: HWND) {
-        let now = unsafe { GetTickCount64() };
-        let Some(mut t) = self.card.throw.take().filter(|t| t.bar == hwnd) else {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), TIMER_THROW);
-            }
-            return;
-        };
-        let bar = self.bar_index(hwnd);
-        let pace = super::pace();
-        let Some(f) = &mut t.flight else {
-            // Out of the opening fan: throw.
-            let thrown = bar.and_then(|bar| target_of(t.h).filter(|frame| self.play_casino(*frame, t.anchor, &t.key, bar, true, casino::Part::Throw)));
-            match thrown {
-                Some(frame) if unsafe { SetTimer(Some(hwnd), TIMER_THROW, FLIGHT_TICK_MS, None) } != 0 => {
-                    t.flight = Some(Flight { frame, at: now, revealed: false, grown: false, growth: None });
-                    self.card.throw = Some(t);
-                }
-                _ => {
-                    // Nothing to throw onto: the cards go home and the window comes.
-                    unsafe {
-                        let _ = KillTimer(Some(hwnd), TIMER_THROW);
-                    }
-                    if let Some(bar) = bar {
-                        self.play_deck(bar, t.anchor, false);
-                    }
-                    winwatch::activate(t.h);
-                }
-            }
-            return;
-        };
-        let since = now.saturating_sub(f.at) as f32;
-        let (reveal, grow) = throw_due(since, pace);
-        if reveal && !f.revealed {
-            f.revealed = true;
-            if let Some(bar) = bar {
-                self.play_casino(f.frame, t.anchor, &t.key, bar, true, casino::Part::Reveal);
-            }
-        }
-        let mut done = false;
-        if grow && !f.grown {
-            f.grown = true;
-            let landing = self.card.casino.as_ref().and_then(|c| c.landing());
-            if winwatch::is_minimized(t.h) {
-                if let Some((card, _)) = landing {
-                    self.card.min_rect = Some((t.h, card, now + MIN_RECT_MS));
-                }
-                winwatch::activate(t.h);
-                done = true;
-            } else {
-                match landing.and_then(|(card, above)| frame_of(t.h).and_then(|frame| grow::Growth::start(t.h, card, frame, above))) {
-                    Some(g) => f.growth = Some((g, now, None)),
-                    None => {
-                        winwatch::activate(t.h);
-                        done = true;
-                    }
-                }
-            }
-        }
-        if let Some((g, from, asked)) = &mut f.growth {
-            let ms = now.saturating_sub(*from) as f32 / pace;
-            g.step(ms);
-            match asked {
-                None if ms >= casino::GROW_MS => {
-                    winwatch::activate(t.h);
-                    *asked = Some(now);
-                }
-                Some(at) => {
-                    let front = winwatch::foreground().is_some_and(|w| w == t.h || owned_by(w, t.h));
-                    done = (front && now >= *at + 50) || now >= *at + SWAP_MS;
-                }
-                None => {}
-            }
-        }
-        // Whatever happens, the show ends.
-        if !done && since >= (casino::GROW_AT + casino::GROW_MS) * pace + 2_000.0 {
-            if !f.growth.as_ref().is_some_and(|g| g.2.is_some()) {
-                winwatch::activate(t.h);
-            }
-            done = true;
-        }
-        if done {
-            unsafe {
-                let _ = KillTimer(Some(hwnd), TIMER_THROW);
-            }
+    pub(super) fn focus_with_card(&mut self, h: isize, source: usize, click: Option<RectI>) {
+        if self.cfg.window_effect == WindowEffect::Casino {
+            self.focus_with_casino(h, source, click);
         } else {
-            self.card.throw = Some(t);
+            self.card_for_window(h, Action::Focus(h), Vec::new());
+            winwatch::activate(h);
         }
     }
 
-    /// Where minimised window `h` comes back from, when it comes out of the
-    /// ace (asked by Windows for its animation): once, and only shortly.
-    pub(super) fn card_min_rect(&mut self, h: isize) -> Option<RectI> {
-        let now = unsafe { GetTickCount64() };
-        let (w, r, until) = self.card.min_rect?;
-        if now > until {
-            self.card.min_rect = None;
-            return None;
+    pub(super) fn minimize_with_card(&mut self, h: isize, source: usize, clicked: Option<RectI>) {
+        self.cancel_open_motion();
+        let clicked_dock = self.tasks.group_of(h).and_then(|g| {
+            let group = &self.tasks.groups()[g];
+            let bar = self.bars.get(source).filter(|b| b.hiding.place() == super::hide::Place::Out)?;
+            let i = self.bar_groups(source).iter().position(|g| g.key == group.key)?;
+            let actual = bar.part_on_screen(BarHit::Task(i))?;
+            let rect = open_motion::click_origin(clicked, actual, bar.monitor.rect)?;
+            Some((group.clone(), Anchor { bar: bar.hwnd.0 as isize, rect }))
+        });
+        if self.cfg.window_effect == WindowEffect::Casino {
+            self.note_native_minimize_request(h, MinimizeOrigin::DockClick(clicked_dock.map(|(_, anchor)| anchor)));
+        } else if let Some((group, anchor)) = clicked_dock {
+            self.start_card_at(source, &group, Action::Minimize(h), Vec::new(), Some(anchor.rect));
         }
-        (w == h).then(|| {
-            self.card.min_rect = None;
-            r
-        })
-    }
-
-    /// Forgets a casino focus that has not finished; an ace still waiting
-    /// face down goes with it. Its window doesn't come.
-    fn drop_throw(&mut self) -> Option<Throw> {
-        let t = self.card.throw.take()?;
-        unsafe {
-            let _ = KillTimer(Some(t.bar), TIMER_THROW);
-        }
-        if t.flight.is_some()
-            && let Some(c) = &self.card.casino
-        {
-            c.hide();
-        }
-        Some(t)
-    }
-
-    /// Ends a casino focus at once and brings its window, unless that has
-    /// been done: the show must never keep a window away.
-    fn finish_throw(&mut self) {
-        let Some(t) = self.drop_throw() else { return };
-        let asked = t.flight.as_ref().is_some_and(|f| f.growth.as_ref().is_some_and(|g| g.2.is_some()));
-        if !asked {
-            winwatch::activate(t.h);
-        }
-    }
-
-    /// Another window came in front while a casino focus plays: the user
-    /// has moved on, and the show ends without bringing its window.
-    pub(super) fn throw_front_changed(&mut self, front: Option<isize>) {
-        let Some(t) = &self.card.throw else { return };
-        let asked = t.flight.as_ref().is_some_and(|f| f.growth.as_ref().is_some_and(|g| g.2.is_some()));
-        if let Some(f) = front
-            && !asked
-            && moved_on(f, t.h, t.front, self.is_ours(f) || owned_by(f, t.h))
-        {
-            self.drop_throw();
-        }
-    }
-
-    /// The dock showing `h`'s icon, where the icon is, and its app's key.
-    fn icon_of(&self, h: isize) -> Option<(usize, RectI, String)> {
-        let group = &self.tasks.groups()[self.tasks.group_of(h)?];
-        let (bar, index) = self
-            .bars
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| b.hiding.place() == super::hide::Place::Out)
-            .find_map(|(i, _)| self.bar_groups(i).iter().position(|g| g.key == group.key).map(|n| (i, n)))?;
-        let b = &self.bars[bar];
-        let anchor = b.part_on_screen(BarHit::Task(index)).or_else(|| b.part_on_screen(BarHit::More))?;
-        Some((bar, anchor, group.key.clone()))
-    }
-
-    pub(super) fn minimize_with_card(&mut self, h: isize) {
-        self.card_for_window(h, Action::Minimize(h), Vec::new());
+        // Confirmation affects only the cue. Windows always gets the click.
         winwatch::minimize(h);
     }
 
@@ -697,34 +496,6 @@ fn visible(h: isize) -> bool {
 
 fn owned_by(foreground: isize, owner: isize) -> bool {
     unsafe { GetAncestor(HWND(foreground as *mut _), GA_ROOTOWNER).0 as isize == owner }
-}
-
-/// Where `h` is, or, while minimised, where it comes back to.
-fn target_of(h: isize) -> Option<RectI> {
-    if !winwatch::is_minimized(h) {
-        return frame_of(h);
-    }
-    let hwnd = HWND(h as *mut _);
-    let mut place = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-    unsafe { GetWindowPlacement(hwnd, &mut place).ok()? };
-    let normal = place.rcNormalPosition;
-    // The normal place is in work-area terms; it comes back maximised
-    // when it went down so.
-    let mon = unsafe { MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST) };
-    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-    let info = unsafe { GetMonitorInfoW(mon, &mut info).as_bool() }.then_some(info)?;
-    let r = restored_rect(normal, info.rcWork, info.rcMonitor, place.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0);
-    (r.width() >= 48 && r.height() >= 48).then_some(r)
-}
-
-/// The screen rectangle a minimised window comes back to, from its normal
-/// place in work-area terms.
-fn restored_rect(normal: RECT, work: RECT, monitor: RECT, maximised: bool) -> RectI {
-    if maximised {
-        return RectI { left: work.left, top: work.top, right: work.right, bottom: work.bottom };
-    }
-    let (dx, dy) = (work.left - monitor.left, work.top - monitor.top);
-    RectI { left: normal.left + dx, top: normal.top + dy, right: normal.right + dx, bottom: normal.bottom + dy }
 }
 
 fn frame_of(h: isize) -> Option<RectI> {
@@ -1017,6 +788,13 @@ fn shift_toward(frame: RectI, anchor: RectI, dpi: f32) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confirmed_unrelated_window_uses_a_separate_visual_below_warm_reopen() {
+        assert_eq!(confirmation_lane(None, 81), ConfirmationLane::Primary);
+        assert_eq!(confirmation_lane(Some(41), 41), ConfirmationLane::WarmTarget);
+        assert_eq!(confirmation_lane(Some(41), 81), ConfirmationLane::BelowWarm);
+    }
 
     #[test]
     #[ignore = "draws a non-activating card over its own test-only surface"]
@@ -1368,37 +1146,6 @@ mod tests {
             pump(620);
             assert!(!unsafe { IsWindowVisible(mini.hwnd()).as_bool() }, "deck must hide after animation");
         }
-    }
-
-    #[test]
-    fn only_another_window_in_front_ends_a_show_without_its_window() {
-        // The window that was in front at the click stays there meanwhile.
-        assert!(!moved_on(1, 9, Some(1), false));
-        // Ours, or the target (or its own dialog), coming in front is no move.
-        assert!(!moved_on(9, 9, Some(1), true));
-        assert!(!moved_on(5, 9, Some(1), true));
-        // Something else: the user went there.
-        assert!(moved_on(5, 9, Some(1), false));
-    }
-
-    #[test]
-    fn a_thrown_ace_turns_on_landing_and_the_window_grows_out_of_it_after() {
-        assert_eq!(throw_due(casino::FLY_MS - 10.0, 1.0), (false, false));
-        assert_eq!(throw_due(casino::FLY_MS, 1.0), (true, false));
-        assert_eq!(throw_due(casino::GROW_AT, 1.0), (true, true));
-        // A slower dock waits longer for both.
-        assert_eq!(throw_due(casino::GROW_AT * 2.0 - 1.0, 2.0), (true, false));
-    }
-
-    #[test]
-    fn a_minimised_window_is_aimed_at_where_it_comes_back() {
-        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
-        // Work area below a dock at the top: normal places are 40 px higher.
-        let (work, monitor) = (r(0, 40, 1920, 1080), r(0, 0, 1920, 1080));
-        let back = restored_rect(r(100, 100, 900, 700), work, monitor, false);
-        assert_eq!((back.left, back.top, back.right, back.bottom), (100, 140, 900, 740));
-        let full = restored_rect(r(100, 100, 900, 700), work, monitor, true);
-        assert_eq!((full.left, full.top, full.right, full.bottom), (0, 40, 1920, 1080));
     }
 
     #[test]

@@ -17,6 +17,7 @@ use windows::core::{PCWSTR, Result, w};
 
 use crate::app::App;
 use crate::events::{WM_APP_EVENT, WM_APP_QUIT};
+use super::notch_access;
 
 pub const CLASS_NAME: PCWSTR = w!("DeskmateOverlay");
 
@@ -26,6 +27,7 @@ thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) };
     /// Events arrived while busy; drain them once the outer call returns.
     static PENDING_DRAIN: Cell<bool> = const { Cell::new(false) };
+    static PENDING_ACCESS: Cell<bool> = const { Cell::new(false) };
     /// Asked to quit while busy: destroying the window frees the `App`.
     static PENDING_QUIT: Cell<bool> = const { Cell::new(false) };
 }
@@ -99,6 +101,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             PostQuitMessage(0);
             return LRESULT(0);
         }
+        if msg == windows::Win32::UI::WindowsAndMessaging::WM_GETOBJECT
+            && let Some(result) = notch_access::get_object(hwnd, wparam, lparam)
+        {
+            return result;
+        }
+        if msg == notch_access::NOTIFY {
+            notch_access::notify(hwnd);
+            return LRESULT(0);
+        }
         if msg == WM_MOUSEACTIVATE {
             return LRESULT(MA_NOACTIVATE as isize);
         }
@@ -114,6 +125,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
         if !app.is_null() {
             if BUSY.get() {
+                if msg == notch_access::ACT {
+                    PENDING_ACCESS.set(true);
+                    return LRESULT(0);
+                }
                 if msg == WM_APP_EVENT {
                     PENDING_DRAIN.set(true);
                     return LRESULT(0);
@@ -121,8 +136,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             } else {
                 BUSY.set(true);
                 let handled = (*app).handle_message(msg, wparam, lparam);
-                while PENDING_DRAIN.replace(false) {
-                    (*app).handle_message(WM_APP_EVENT, WPARAM(0), LPARAM(0));
+                while !PENDING_QUIT.get() {
+                    let events = PENDING_DRAIN.replace(false);
+                    let access = PENDING_ACCESS.replace(false);
+                    if !events && !access {
+                        break;
+                    }
+                    if events {
+                        (*app).handle_message(WM_APP_EVENT, WPARAM(0), LPARAM(0));
+                    }
+                    if access {
+                        (*app).handle_message(notch_access::ACT, WPARAM(0), LPARAM(0));
+                    }
                 }
                 BUSY.set(false);
                 if PENDING_QUIT.replace(false) {

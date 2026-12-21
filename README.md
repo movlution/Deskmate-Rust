@@ -198,8 +198,9 @@ Windows' taskbar:
 - hanging from the edge like the island, floating, or along the whole edge
   like Windows' own taskbar
 - hidden while a window is maximised, always, or never
-- a little show when an app's window opens or closes: an ace dealt onto it
-  and gold coins on the way back, a line of light, or nothing
+- optional window effects: Casino deals an ace on open, sends it to the visible
+  dock on minimize, traces gold corners on maximize or restore, and discards
+  it in place on close; Glide uses a line of light
 - casino icons if you like: they lift and fan out like cards under the
   pointer, turn over when clicked, run on poker chips, count unread
   notifications in gold coins and are dealt in when pinned; the Start menu

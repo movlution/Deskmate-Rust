@@ -542,7 +542,7 @@ impl Host {
             }
             MenuCmd::Launch(key) => {
                 if let Some(g) = find(&key) {
-                    self.launch_group(&groups[g]);
+                    self.launch_group(i, &groups[g]);
                 }
             }
             MenuCmd::Browser(exe, args) => app_menu::launch_browser(exe, args),

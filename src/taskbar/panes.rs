@@ -1,9 +1,11 @@
 //! The flyouts of the tray buttons: Quick Settings and the calendar.
 
-use windows::Win32::Foundation::{LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer, WM_CAPTURECHANGED, WM_CLOSE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_RETURN, VK_SHIFT, VK_SPACE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    KillTimer, SetTimer, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER,
+};
 use super::buttons::{OpenFlyout, TIMER_CALENDAR, TIMER_QUICK_REFRESH, now_ms};
 use super::bar::BarHit;
 use super::cal_flyout::{self, CalFlyoutAction, CalState};
@@ -16,6 +18,21 @@ use crate::log;
 use crate::panels::PanelId;
 
 const CALENDAR_TICK_MS: u32 = 1000;
+
+/// Repeat is useful for navigation, but holding a key must not repeatedly
+/// toggle a speaker or page. Bit 30 is the key's previous down state.
+fn quick_key_press(key: u16, flags: isize) -> bool {
+    flags & (1 << 30) == 0 || ![VK_RETURN.0, VK_SPACE.0].contains(&key)
+}
+
+/// An old or replaced flyout must not release another surface's capture.
+pub(super) fn release_quick_capture(hwnd: HWND) {
+    unsafe {
+        if GetCapture() == hwnd {
+            let _ = ReleaseCapture();
+        }
+    }
+}
 
 impl Host {
     /// Opens the Quick Settings flyout anchored to `part` (Wi-Fi, Volume, Battery).
@@ -102,7 +119,8 @@ impl Host {
         let Some(q) = f.quick.as_mut() else { return };
         if let Err(e) = f.flyout.draw(&self.dev, &self.text, &self.theme, |p| q.draw(p)) {
             q.hits.clear();
-            q.reset_pointer();
+            q.cancel_drag();
+            release_quick_capture(f.flyout.hwnd);
             log::debug(&format!("taskbar quick settings draw failed: {e}"));
         }
     }
@@ -130,12 +148,25 @@ impl Host {
                 let (px, py) = point(lp);
                 let (x, y) = f.flyout.to_dip(px, py);
                 let q = f.quick.as_mut()?;
-                if let Some(QuickAction::Slider(s, track)) = q.press_at(x, y) {
-                    q.dragging = Some((s, track));
-                    unsafe {
-                        SetCapture(hwnd);
+                let start = match q.press_at(x, y) {
+                    Some(QuickAction::Slider(slider, track)) => {
+                        q.dragging = Some((slider, track));
+                        true
                     }
-                    let dock_vol = q.drag_to(x, false);
+                    Some(QuickAction::MixerSlider(id, track)) => q.begin_mixer_drag(id, track),
+                    _ => false,
+                };
+                if start {
+                    let captured = unsafe {
+                        SetCapture(hwnd);
+                        GetCapture() == hwnd
+                    };
+                    let dock_vol = if captured {
+                        q.drag_to(x, false)
+                    } else {
+                        q.cancel_drag();
+                        None
+                    };
                     self.draw_quick();
                     if let Some(v) = dock_vol {
                         self.apply_dock_volume(v);
@@ -155,7 +186,7 @@ impl Host {
                         f.tracking = true;
                     }
                     let q = f.quick.as_mut()?;
-                    if q.dragging.is_some() { (true, q.drag_to(x, false)) } else { (q.move_pointer(Some((x, y))), None) }
+                    if q.has_drag() { (true, q.drag_to(x, false)) } else { (q.move_pointer(Some((x, y))), None) }
                 };
                 if redraw {
                     self.draw_quick();
@@ -171,13 +202,13 @@ impl Host {
                     self.draw_quick();
                 }
             }
-            WM_CAPTURECHANGED => {
-                if let Some(f) = self.flyout.as_mut()
-                    && let Some(q) = f.quick.as_mut()
-                {
-                    q.dragging = None;
-                    q.reset_pointer();
+            WM_CANCELMODE | WM_CAPTURECHANGED => {
+                let f = self.flyout.as_mut()?;
+                f.quick.as_mut()?.cancel_drag();
+                if msg == WM_CANCELMODE {
+                    release_quick_capture(f.flyout.hwnd);
                 }
+                self.draw_quick();
             }
             WM_LBUTTONUP => {
                 let (was_drag, dock_vol) = {
@@ -185,11 +216,10 @@ impl Host {
                     let (px, py) = point(lp);
                     let (x, _y) = f.flyout.to_dip(px, py);
                     let q = f.quick.as_mut()?;
-                    if q.dragging.is_some() {
+                    if q.has_drag() {
                         let v = q.drag_to(x, true);
-                        unsafe {
-                            let _ = ReleaseCapture();
-                        }
+                        q.cancel_drag();
+                        release_quick_capture(f.flyout.hwnd);
                         (true, v)
                     } else {
                         (false, None)
@@ -241,6 +271,22 @@ impl Host {
                 }
                 if let Some(v) = dock_vol {
                     self.apply_dock_volume(v);
+                }
+            }
+            WM_KEYDOWN => {
+                // Only our active flyout receives these messages. Keep the
+                // existing generic Escape/focus-loss dismissal in Flyout.
+                let key = wp.0 as u16;
+                if !quick_key_press(key, lp.0) {
+                    return Some(LRESULT(0));
+                }
+                let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) < 0 };
+                let (redraw, dock_vol) = self.flyout.as_mut()?.quick.as_mut()?.on_key(key, shift)?;
+                if redraw {
+                    self.draw_quick();
+                }
+                if let Some(volume) = dock_vol {
+                    self.apply_dock_volume(volume);
                 }
             }
             WM_CLOSE => self.close_flyout(),
@@ -329,5 +375,23 @@ impl Host {
             _ => return None,
         }
         Some(LRESULT(0))
+    }
+}
+
+#[cfg(test)]
+mod quick_input_tests {
+    use super::*;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{VK_RIGHT, VK_TAB};
+
+    #[test]
+    fn dock_keyboard_repeats_navigation_but_not_activation() {
+        let repeat = 1 << 30;
+        for activate in [VK_SPACE.0, VK_RETURN.0] {
+            assert!(quick_key_press(activate, 1));
+            assert!(!quick_key_press(activate, repeat | 1));
+        }
+        for navigate in [VK_RIGHT.0, VK_TAB.0] {
+            assert!(quick_key_press(navigate, repeat | 1));
+        }
     }
 }

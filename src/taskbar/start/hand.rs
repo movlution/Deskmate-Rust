@@ -86,6 +86,14 @@ pub(super) fn hand_apps(set: HandSet, recent: Vec<Found>, pinned: &[String], app
     }
 }
 
+pub(super) fn hand_count(set: HandSet, recent: usize, pins: &[String], apps: &[AppItem]) -> usize {
+    match set {
+        HandSet::Recent => recent,
+        HandSet::Pinned => pinned_apps(pins, apps).len(),
+        HandSet::All => apps.len(),
+    }
+}
+
 /// How many whole cards fit in a hand `w` wide.
 pub(super) fn seen(w: f32) -> usize {
     (((w + GAP) / STEP).floor() as usize).max(1)
@@ -159,6 +167,10 @@ mod tests {
         let (cards, fell) = hand_apps(HandSet::Recent, Vec::new(), &pins, &[]);
         assert!(fell);
         assert_eq!(cards[0].name, "a");
+        assert_eq!(hand_count(HandSet::Recent, 0, &pins, &[]), 0);
+        assert_eq!(hand_count(HandSet::Pinned, 0, &pins, &[]), 1);
+        assert_eq!(hand_count(HandSet::Recent, 2, &[], &[]), 2);
+        assert_eq!(hand_count(HandSet::Pinned, 0, &[], &[]), 0);
         let all = [app("B", "b"), app("C", "c")];
         assert_eq!(hand_apps(HandSet::All, Vec::new(), &pins, &all).0.len(), 2);
         assert!(!hand_apps(HandSet::Pinned, Vec::new(), &pins, &all).1);

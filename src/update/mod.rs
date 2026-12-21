@@ -7,6 +7,7 @@ pub mod offer;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
@@ -28,6 +29,8 @@ const FEED: &str = match option_env!("DESKMATE_FEED") {
     None => "https://github.com/movlution/Deskmate-Rust/releases/latest/download/",
 };
 const SETUP: &str = "Deskmate-Setup.exe";
+const MAX_OFFER_BYTES: u32 = 16 * 1024;
+static TRIAL_READY: AtomicBool = AtomicBool::new(false);
 const EVERY: Duration = Duration::from_secs(10 * 60);
 /// After signing in, the network takes a moment.
 const FIRST: Duration = Duration::from_secs(20);
@@ -136,16 +139,22 @@ fn fetched(offer: &Offer) -> Option<Vec<u8>> {
     std::fs::read(folder().join(SETUP)).ok().filter(|f| offer.matches(f))
 }
 
+/// Missing, malformed or unsigned metadata cannot establish that we are up to date.
+fn release_offer(body: Option<&[u8]>, current: offer::Version) -> Result<Option<Offer>, String> {
+    let body = body.ok_or("the release has no usable update metadata")?;
+    let json = serde_json::from_slice(body).map_err(|e| format!("invalid update metadata: {e}"))?;
+    match offer::read(json, current) {
+        Found::Latest => Ok(None),
+        Found::Refused => Err("the release metadata isn't a signed update offer".into()),
+        Found::Newer(o) => Ok(Some(o)),
+    }
+}
+
 /// Looks at the newest release, and fetches its setup if it is newer.
 fn look(ready: &Option<Offer>) -> Result<Status, String> {
     let net = Net::new().map_err(|e| e.to_string())?;
-    // No release yet: nothing newer than this.
-    let Some(json) = net.json(&format!("{FEED}update.json")).map_err(|e| e.to_string())? else { return Ok(Status::Latest) };
-    let offer = match offer::read(json, offer::current()) {
-        Found::Latest => return Ok(Status::Latest),
-        Found::Refused => return Err("the release isn't signed by the project".into()),
-        Found::Newer(o) => o,
-    };
+    let body = net.bytes_up_to(&format!("{FEED}update.json"), MAX_OFFER_BYTES).map_err(|e| e.to_string())?;
+    let Some(offer) = release_offer(body.as_deref(), offer::current())? else { return Ok(Status::Latest) };
     if ready.as_ref() == Some(&offer) && fetched(&offer).is_some() {
         return Ok(Status::Ready(offer));
     }
@@ -161,18 +170,22 @@ fn look(ready: &Option<Offer>) -> Result<Status, String> {
 /// place and starts it again.
 pub fn install() -> Result<(), String> {
     let Status::Ready(offer) = status() else { return Err(tr("There is no update").into()) };
+    if install::is_elevated() {
+        return Err(tr("Close Deskmate and reopen it without administrator rights to install the update.").into());
+    }
     // Once more: it has been lying there.
     let Some(file) = fetched(&offer) else {
         check_now();
         return Err(tr("The update is being fetched again").into());
     };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = exe.parent().ok_or("no folder")?;
+    install::check_update_backup(dir)?;
     // Outside our folder, which it works on.
     let setup = std::env::temp_dir().join(SETUP);
     std::fs::write(&setup, file).map_err(|e| e.to_string())?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = exe.parent().ok_or("no folder")?;
     let from = folder().join("from.txt");
-    let _ = std::fs::write(&from, env!("CARGO_PKG_VERSION"));
+    std::fs::write(&from, env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?;
     install::start_setup(&setup, crate::setup::UPDATE, dir).inspect_err(|_| {
         // Nothing was tried, so the next start has nothing to report.
         let _ = std::fs::remove_file(&from);
@@ -191,6 +204,13 @@ fn how_it_went(from: &str) -> Finished {
     if from.trim() == env!("CARGO_PKG_VERSION") { Finished::Not } else { Finished::New }
 }
 
+/// The replacement has attached its window. The setup may now discard its backup.
+pub(crate) fn mark_ready() {
+    if !STORE && install::signal_ready() {
+        TRIAL_READY.store(true, Ordering::Release);
+    }
+}
+
 /// At the start: tidies up after an update; None: there was none.
 pub fn finish() -> Option<Finished> {
     if STORE {
@@ -201,11 +221,13 @@ pub fn finish() -> Option<Finished> {
     }
     let dir = folder();
     let from = std::fs::read_to_string(dir.join("from.txt")).ok()?;
+    let trial = install::in_update_trial();
     net::spawn("update-tidy", move || {
-        // The setup that started us is about to end.
+        // Keep the outcome marker for the original app if this trial never starts.
+        // The setup that started us is also still using its executable.
         for _ in 0..20 {
             let setup = std::env::temp_dir().join(SETUP);
-            if (!setup.exists() || std::fs::remove_file(&setup).is_ok()) && std::fs::remove_dir_all(&dir).is_ok() {
+            if (!trial || TRIAL_READY.load(Ordering::Acquire)) && (!setup.exists() || std::fs::remove_file(&setup).is_ok()) && std::fs::remove_dir_all(&dir).is_ok() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(500));
@@ -223,6 +245,16 @@ mod tests {
         let json = serde_json::from_str(offer::SIGNED).unwrap();
         let Found::Newer(o) = offer::read(json, [0, 0, 0]) else { panic!() };
         o
+    }
+
+    #[test]
+    fn only_a_signed_offer_can_say_this_is_the_newest() {
+        for body in [None, Some(&b"not JSON"[..]), Some(&b"{}"[..])] {
+            assert!(release_offer(body, [0, 0, 1]).is_err());
+        }
+        let signed = Some(offer::SIGNED.as_bytes());
+        assert_eq!(release_offer(signed, [0, 0, 1]).unwrap(), None);
+        assert_eq!(release_offer(signed, [0, 0, 0]).unwrap(), Some(offer()));
     }
 
     #[test]

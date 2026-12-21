@@ -84,12 +84,11 @@ pub enum BarShape {
     Full,
 }
 
-/// What plays between a dock icon and its window when the window opens,
-/// closes or is minimised.
+/// Optional visual feedback for dock windows and native window controls.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum WindowEffect {
-    /// An ace thrown onto the window, a gold frame, coins on the way back.
+    /// An ace on launch, with distinct cues for minimize, maximize, restore and close.
     #[default]
     Casino,
     /// A line of light in the app's colour, sparks on the way back.

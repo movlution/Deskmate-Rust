@@ -34,6 +34,7 @@ Apps listed in the Task Manager tab	任务管理器标签页中显示的应用�
 Apps on each screen	每个屏幕上的应用
 Apps, Windows settings and your files, by name	按名称查找应用、Windows 设置和文件
 Area	区域
+Audio session	音频会话
 Auto	自动
 Auto-hide	自动隐藏
 Back	返回
@@ -58,6 +59,7 @@ Cancel	取消
 Caps Lock	大写锁定
 Cast	投放
 Change	更改
+Change temperature unit	切换温度单位
 Changing…	正在更改…
 Check for updates	检查更新
 Checking the link…	正在检查链接…
@@ -72,6 +74,7 @@ Clear?	清除？
 Clicking an item also pastes it where you were typing	单击项目时，也会将其粘贴到你正在输入的位置
 Clipboard	剪贴板
 Clipboard history	剪贴板历史记录
+Clipboard history could not be saved.	无法保存剪贴板历史记录。
 Clipboard history, screenshots and wallpapers	剪贴板历史记录、屏幕截图和壁纸
 Clipboard settings	剪贴板设置
 Clock	时钟
@@ -91,11 +94,14 @@ Colours of the island	灵动岛的颜色
 Connect	连接
 Connected	已连接
 Connected, secured	已连接，安全
+Controls	控制
 Convert	转换
 Convert files	转换文件
 Converted	已转换
 Copied, and kept in the Tools tab	已复制，并保存在“工具”标签页中
+Copied; paste failed	已复制，但未能发送粘贴快捷键
 Copy	复制
+Copy clipboard item	复制剪贴板项目
 Copy screenshots	复制屏幕截图
 Copy text, links, pictures or files and they show up here	复制文本、链接、图片或文件后，它们会显示在这里
 Copy the ICS link, then press Paste link.	复制 ICS 链接，然后按“粘贴链接”。
@@ -117,6 +123,7 @@ Data usage	数据使用量
 Date and time	日期和时间
 Default apps	默认应用
 Delete it?	删除？
+Delete note	删除笔记
 Delete settings and history too	同时删除设置和历史记录
 Disconnect	断开连接
 Display	屏幕
@@ -184,6 +191,7 @@ Hide in fullscreen	全屏时隐藏
 Hide the dock	隐藏程序坞
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	开启后会隐藏 Windows 任务栏。右键单击程序坞可选择“显示 Windows 任务栏”。
 Hold it down and drag	按住并拖动
+Hotspot	热点
 How fast the dock moves	程序坞的移动速度
 How long the pointer rests before it opens	指针停留多久后打开
 How long volume, caps lock… popups stay	音量、大写锁定等弹窗的显示时长
@@ -193,6 +201,7 @@ How thick the line is over maximised windows	窗口最大化时细线的粗细
 Icon zoom	图标放大
 Icons grow under the pointer	指针下方的图标会放大
 Images	图片
+Import	导入
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	在文件资源管理器和桌面中；方向键切换，空格键或 Esc 关闭
 In {} days	{} 天后
 Install	安装
@@ -236,6 +245,7 @@ Loading recent items...	正在加载最近使用的项目…
 Location	位置
 Lock screen	锁屏界面
 Look for updates	自动检查更新
+Looking for audio apps.	正在查找使用音频的应用。
 Looking for lyrics…	正在查找歌词…
 Looking outside…	正在获取天气…
 Looking…	正在查找…
@@ -245,6 +255,7 @@ Magnifier	放大镜
 Main screen	主屏幕
 Make it…	转换为…
 Make them… (one PDF for all)	转换为…（全部合成一个 PDF）
+Master volume	主音量
 Measuring…	正在测量…
 Memory	内存
 Microphone	麦克风
@@ -254,6 +265,8 @@ Microphone mute	麦克风静音
 Microphone on the dock	程序坞上的麦克风
 Minimal	极简
 Mirror Windows notifications in the island	在灵动岛中同步显示 Windows 通知
+Mixed volumes	音量不一致
+Mixer	混音器
 Mobile hotspot	移动热点
 Mobile hotspot isn't available on this connection	此连接无法使用移动热点
 Mono audio	单声道音频
@@ -268,6 +281,8 @@ Mouse	鼠标
 Move	移动
 Multitasking	多任务处理
 Music	音乐
+Mute or unmute	静音或取消静音
+Mute {}	将 {} 静音
 Muted	已静音
 Muted apps	已静音的应用
 NET	网络
@@ -285,11 +300,15 @@ New notifications from your apps show up here	应用的新通知会显示在这�
 New private window	新建隐私窗口
 New wallpaper every day	每天换新壁纸
 New window	新建窗口
+Next month	下个月
+Next page	下一页
 Next to the original, which is unchanged	保存在原文件旁边，原文件不变
+Next track	下一首
 Next: {}	下一个：{}
 Night light	夜间模式
 Night light can't be changed on this Windows build	此 Windows 版本无法更改夜间模式
 No Wi-Fi adapter	没有 WLAN 适配器
+No apps have audio sessions yet.	尚无应用启动音频会话。
 No lyrics for this track	此曲目没有歌词
 No matches	无匹配项
 No more fit	已满
@@ -315,16 +334,42 @@ Not supported on this Windows build	此 Windows 版本不支持
 Not there now	已不在原处
 Notch	刘海
 Notes	笔记
+Notes could not be saved. An encrypted recovery copy was kept.	无法保存笔记。已保留加密的恢复副本。
 Nothing came out of that file	该文件未生成任何内容
 Copied	已复制
-Pasted	已粘贴
 Couldn't copy	无法复制
 Deleted	已删除
+Page {}	第 {} 页
+Partly muted	部分静音
+Paste shortcut sent	已发送粘贴快捷键
+Pause or resume recording	暂停或继续录制
+Pause or resume timer	暂停或继续计时器
+Pin clipboard item	固定剪贴板项目
+Play or pause	播放或暂停
+Playback position	播放位置
+Previous month	上个月
+Previous page	上一页
+Previous track	上一首
+Recovered notes are available as separate copies.	已恢复的笔记作为独立副本提供。
+Recovered notes are available. Make space to import them.	有已恢复的笔记。请腾出空间后再导入。
+Remove clipboard item	移除剪贴板项目
+Remove reminder	移除提醒
+Retrying Clipboard history…	正在重试保存剪贴板历史记录…
+Selected	已选中
+Stop timer	停止计时器
+System Sounds	系统声音
+That audio session changed. Select the app again.	此音频会话已更改。请重新选择应用。
+The app volume mixer is unavailable.	应用音量混合器不可用。
+Toggle {}	开启或关闭{}
 Undo	撤销
 Uninstall	卸载
 Tray icon	托盘图标
 Settings, pause and quit; without it, open Settings from the Start menu	设置、暂停和退出；没有它时，从开始菜单打开设置
 Removed	已移除
+Unmute {}	取消 {} 的静音
+Unpin clipboard item	取消固定剪贴板项目
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows 无法仅在其中一台显示器上恢复空白背景。未更改任何壁纸。
+Windows could not change this app's audio.	Windows 无法更改此应用的音频。
 {} removed	已移除 {} 项
 Reminder deleted	提醒已删除
 Nothing copied yet	尚未复制任何内容
@@ -486,7 +531,6 @@ Task Manager order	任务管理器排序
 Task Manager rows	任务管理器行数
 Taskbar	任务栏
 Taskbar settings	任务栏设置
-Tasks	任务
 Temperature	温度
 Text	文本
 Text size	文本大小
@@ -659,6 +703,7 @@ under 1 min	不到 1 分钟
 {} sound files	{} 个音频文件
 {} spreadsheets	{} 个电子表格
 {} videos	{} 个视频
+{} volume	{} 的音量
 {} — {} windows	{} — {} 个窗口
 {}, feels like {}	{}，体感 {}
 {}: open the island and click Update	{}：打开灵动岛并单击“更新”
@@ -702,3 +747,21 @@ No cards to deal	没有可发的牌
 No recent apps yet · dealing your pinned apps	还没有最近使用的应用 · 正在发放已固定的应用
 Pinned	已固定
 Enter to open	按 Enter 打开
+
+An earlier update backup is still present. Deskmate did not overwrite it.	先前更新的备份仍然存在。Deskmate 未覆盖该备份。
+Close Deskmate and reopen it without administrator rights to install the update.	请关闭 Deskmate，再以非管理员身份打开它以安装更新。
+Couldn't read the settings file.	无法读取设置文件。
+Couldn't restart Deskmate. It is still running.	无法重启 Deskmate。应用仍在运行。
+Deskmate Setup is already running	Deskmate 安装程序已在运行
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate 已停止替换任务栏，但未能保存该设置。
+Loading notes…	正在加载笔记…
+Move down	下移
+Move up	上移
+Not saved yet	尚未保存
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	磁盘上的笔记文件已更改。请在关闭 Deskmate 前复制尚未保存的修改。
+Notes could not be read. The original file has not been changed.	无法读取笔记。原文件未被修改。
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	无法保存笔记。请重试，或在关闭 Deskmate 前复制修改内容。
+Open settings	打开设置
+Remove calendar	移除日历
+Retry	重试
+Unmute	取消静音

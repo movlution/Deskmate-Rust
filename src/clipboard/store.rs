@@ -1,10 +1,13 @@
 //! Clipboard history: newest first, pinned items kept, unpinned capped,
 //! saved as JSON in the data folder (atomic temp-then-rename).
 
+#[cfg(test)]
 use std::io;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+
+use std::sync::Arc;
 
 use crate::kept;
 
@@ -26,7 +29,8 @@ pub enum ClipKind {
 pub struct ClipItem {
     pub id: u64,
     pub kind: ClipKind,
-    pub text: Option<String>,
+    #[serde(default, serialize_with = "write_text", deserialize_with = "read_text")]
+    pub text: Option<Arc<str>>,
     pub files: Vec<String>,
     pub image_file: Option<String>,
     pub pinned: bool,
@@ -35,6 +39,15 @@ pub struct ClipItem {
     /// history: shown masked, kept encrypted on disk, never searched.
     #[serde(default)]
     pub private: bool,
+}
+
+// Keep the JSON shape unchanged while allowing cheap snapshots of long text.
+fn write_text<S: serde::Serializer>(text: &Option<Arc<str>>, s: S) -> Result<S::Ok, S::Error> {
+    text.as_deref().serialize(s)
+}
+
+fn read_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Arc<str>>, D::Error> {
+    Option::<String>::deserialize(d).map(|text| text.map(Arc::from))
 }
 
 #[derive(Debug, Default)]
@@ -53,14 +66,23 @@ impl ClipStore {
     /// Adds `item` as the newest. Copying the same thing again bumps the
     /// newest item instead of duplicating it. Returns image files that
     /// pruning dropped, for the caller to delete.
+    #[cfg(test)]
     pub fn add(&mut self, item: ClipItem) -> Vec<String> {
-        if let Some(top) = self.items.first_mut() {
-            if same_content(top, &item) {
-                top.at_ms = item.at_ms;
-                return Vec::new();
-            }
+        self.record(item)
+    }
+
+    /// An image may finish encoding after a later text copy. Preserve the
+    /// order in which the clipboard was read rather than worker completion.
+    pub fn record(&mut self, item: ClipItem) -> Vec<String> {
+        let at = self.items.iter().position(|old| old.at_ms <= item.at_ms).unwrap_or(self.items.len());
+        if at == 0
+            && let Some(top) = self.items.first_mut()
+            && same_content(top, &item)
+        {
+            top.at_ms = item.at_ms;
+            return Vec::new();
         }
-        self.items.insert(0, item);
+        self.items.insert(at, item);
         self.prune()
     }
 
@@ -111,30 +133,44 @@ impl ClipStore {
         self.items.remove(at).image_file
     }
 
-    /// Items whose text or file names contain `q` (any case), in `tab`.
-    pub fn search(&self, q: &str, tab: Option<ClipKind>) -> Vec<&ClipItem> {
+    /// Matching row indices, newest first. Called when the query or data changes.
+    pub fn matching(&self, q: &str, tab: Option<ClipKind>) -> Vec<usize> {
         let q = q.trim().to_lowercase();
         self.items
             .iter()
-            .filter(|i| tab.is_none_or(|t| i.kind == t))
-            .filter(|i| q.is_empty() || !i.private && i.text.as_ref().is_some_and(|t| t.to_lowercase().contains(&q)) || i.files.iter().any(|f| f.to_lowercase().contains(&q)))
+            .enumerate()
+            .filter(|(_, i)| tab.is_none_or(|t| i.kind == t))
+            .filter(|(_, i)| q.is_empty() || !i.private && i.text.as_ref().is_some_and(|t| t.to_lowercase().contains(&q)) || i.files.iter().any(|f| f.to_lowercase().contains(&q)))
+            .map(|(at, _)| at)
             .collect()
+    }
+
+    #[cfg(test)]
+    fn search(&self, q: &str, tab: Option<ClipKind>) -> Vec<&ClipItem> {
+        self.matching(q, tab).into_iter().map(|at| &self.items[at]).collect()
     }
 
     /// Writes `<path>.tmp`, then renames it over `path`.
     /// Private text is sealed (DPAPI) first; if sealing fails the text is
     /// left out rather than written in the clear.
+    #[cfg(test)]
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let items: Vec<ClipItem> = self
-            .items
+        let (mut snapshot, _) = kept::Snapshot::load::<Vec<ClipItem>>(path)?;
+        Self::save_items(path, &self.items, &mut snapshot).map_err(|e| match e {
+            kept::GuardedSaveError::Changed => io::Error::other("history changed"),
+            kept::GuardedSaveError::Io(e) => e,
+        })
+    }
+
+    pub fn save_items(path: &Path, items: &[ClipItem], snapshot: &mut kept::Snapshot) -> Result<(), kept::GuardedSaveError> {
+        let items: Vec<ClipItem> = items
             .iter()
             .map(|i| match (&i.text, i.private) {
-                (Some(t), true) => ClipItem { text: super::secret::seal(t), ..i.clone() },
+                (Some(t), true) => ClipItem { text: super::secret::seal(t).map(Arc::from), ..i.clone() },
                 _ => i.clone(),
             })
             .collect();
-        let json = serde_json::to_vec(&items).map_err(io::Error::other)?;
-        kept::write(path, json)
+        snapshot.save(path, &items)
     }
 
     /// A missing file gives an empty history; a damaged one is put aside
@@ -144,7 +180,7 @@ impl ClipStore {
             .into_iter()
             .filter_map(|i| match (&i.text, i.private) {
                 // Unreadable sealed text (another account) is dropped.
-                (Some(t), true) => super::secret::unseal(t).map(|t| ClipItem { text: Some(t), ..i }),
+                (Some(t), true) => super::secret::unseal(t).map(|t| ClipItem { text: Some(t.into()), ..i }),
                 _ => Some(i),
             })
             .collect();
@@ -155,7 +191,7 @@ impl ClipStore {
 }
 
 fn same_content(a: &ClipItem, b: &ClipItem) -> bool {
-    a.kind == b.kind && a.text == b.text && a.files == b.files && a.kind != ClipKind::Image
+    a.kind == b.kind && a.private == b.private && a.text == b.text && a.files == b.files && a.kind != ClipKind::Image
 }
 
 /// `Link` for a lone http(s) URL, otherwise `Text`.
@@ -226,6 +262,15 @@ mod tests {
     }
 
     #[test]
+    fn capture_deduplication_does_not_cross_privacy_boundaries() {
+        let mut s = ClipStore::new(10);
+        s.add(secret(1, "same"));
+        s.add(text(2, "same"));
+        assert_eq!(s.items.len(), 2);
+        assert_eq!(s.search("same", None)[0].id, 2);
+    }
+
+    #[test]
     fn total_text_is_capped_oldest_unpinned_first() {
         let mut s = ClipStore::new(100);
         let big = "a".repeat(MAX_TEXT_BYTES);
@@ -250,6 +295,15 @@ mod tests {
         s.add(text(3, "c"));
         assert_eq!(s.set_max(2), vec!["a.png".to_string()]);
         assert_eq!(s.items.len(), 2);
+    }
+
+    #[test]
+    fn delayed_image_keeps_its_order_among_newer_text() {
+        let mut s = ClipStore::new(10);
+        s.record(text(3, "later"));
+        s.record(image(2, "2.png"));
+        s.record(text(1, "earlier"));
+        assert_eq!(s.items.iter().map(|i| i.id).collect::<Vec<_>>(), [3, 2, 1]);
     }
 
     #[test]

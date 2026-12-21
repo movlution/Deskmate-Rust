@@ -2,8 +2,62 @@
 //! routed to the methods that act on them.
 
 use super::*;
+use windows::Win32::UI::WindowsAndMessaging::{HTTRANSPARENT, WM_NCHITTEST};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
+
+// B01: an up event is not proof that this control was pressed.
+fn same_click(pressed: Option<&Action>, released: Option<&Action>) -> bool {
+    pressed.is_some() && pressed == released
+}
+
+fn next_keyboard_action(current: Option<usize>, total: usize, backward: bool) -> Option<usize> {
+    if total == 0 {
+        return None;
+    }
+    Some(match (current, backward) {
+        (Some(i), true) if i > 0 => i - 1,
+        (_, true) => total - 1,
+        (Some(i), false) => (i + 1) % total,
+        (None, false) => 0,
+    })
+}
+
+// B07: a scheduled pointer-leave cannot interrupt capture or keyboard edits.
+fn may_collapse(inside: bool, held: bool, busy: bool) -> bool {
+    !inside && !held && !busy
+}
 
 impl App {
+    fn focus_notch(&mut self) {
+        if !can_open_tab(self.paused, self.presence) {
+            return;
+        }
+        if self.notch_keys.has_keyboard() {
+            self.collapse();
+            return;
+        }
+        if self.size != SizeClass::Expanded {
+            self.pick_first_tab();
+            self.expand();
+        }
+        if self.size == SizeClass::Expanded {
+            self.notch_keys.focus(self.hwnd());
+            self.key_focus = Some(Action::SelectTab(self.panels[self.shown_tab()].id()));
+            self.redraw();
+        }
+    }
+
+    fn move_notch_focus(&mut self, backward: bool) {
+        let candidates: Vec<_> = self.hits.iter().filter(|h| !h.drag || self.panels[self.active].slider_value(&h.action).is_some()).map(|h| &h.action).collect();
+        if candidates.is_empty() {
+            return;
+        }
+        let current = self.key_focus.as_ref().and_then(|focus| candidates.iter().position(|candidate| *candidate == focus));
+        let next = next_keyboard_action(current, candidates.len(), backward);
+        self.key_focus = next.map(|i| candidates[i].clone());
+        self.redraw();
+    }
+
     fn track_leave(&mut self) {
         if self.tracking_leave {
             return;
@@ -12,9 +66,16 @@ impl App {
         self.tracking_leave = unsafe { TrackMouseEvent(&mut tme).is_ok() };
     }
 
-    fn hover_colour(&self) -> Rgba {
-        let t = self.cfg.current.active_theme().text;
-        Rgba(t.0, t.1, t.2, TAB_HOVER_ALPHA)
+    /// Draw the small mark in physical coordinates, independently of the
+    /// rectangle used for targeting and the held-pointer lifetime.
+    fn show_notch_mark(&mut self, mark: Option<NotchMark>) {
+        let s = self.monitor.scale;
+        let (px, radius, ink) = mark.map_or((None, 0.0, Rgba(0, 0, 0, 0)), |mark| {
+            let r = mark.rect;
+            let rect = RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s };
+            (Some(rect), mark.radius * s, mark.ink(self.cfg.current.active_theme()))
+        });
+        let _ = self.visual.set_highlight(px, radius, ink);
     }
 
     /// Answers a press on the part under (`x`, `y`) at once: its light
@@ -23,10 +84,9 @@ impl App {
     fn press_part(&mut self, x: f32, y: f32) {
         let Some(h) = hit_test(&self.hits, x, y).filter(|h| !h.drag) else { return };
         if !matches!(h.action, Action::SelectTab(_) | Action::Update) {
-            let (r, s) = (h.rect, self.monitor.scale);
-            let px = RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s };
-            let _ = self.visual.set_highlight(Some(px), press_radius(r) * s, self.hover_colour());
-            self.press_lit = Some(r);
+            let mark = notch_pressed_mark(&self.hits, h);
+            self.press_lit = Some(h.rect);
+            self.show_notch_mark(Some(mark));
         }
         if let Err(e) = self.visual.press(true, windows_animates()) {
             log::debug(&format!("island press failed: {e}"));
@@ -54,24 +114,49 @@ impl App {
             Some(_) => self.release_part(),
             None => {}
         }
-        let s = self.monitor.scale;
-        let col = self.hover_colour();
-        let hit = hit_test(&self.hits, x, y).and_then(|h| match h.action {
-            Action::SelectTab(_) => Some((h.rect, TAB_HOVER_RADIUS)),
-            Action::Update => Some((h.rect, h.rect.h / 2.0)),
-            _ => None,
-        });
-        let px = hit.map(|(r, _)| RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s });
-        let rad = hit.map_or(0.0, |(_, r)| r * s);
-        let _ = self.visual.set_highlight(px, rad, col);
+        let mark = notch_hover_mark(&self.hits, x, y);
+        self.show_notch_mark(mark);
     }
 
     /// Returns `Some` when the message was fully handled.
     pub fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
-            WM_APP_EVENT => {
-                while let Ok(e) = self.rx.try_recv() {
-                    self.on_event(e);
+            crate::window::notch_access::ACT => {
+                self.notch_access_action();
+                Some(LRESULT(0))
+            }
+            WM_NCHITTEST if !self.owns_pointer_sequence() => {
+                // A drag can reach the transparent part between two cursor
+                // polls. Screen coordinates are signed on secondary monitors.
+                let x = i32::from(lparam.0 as i16);
+                let y = i32::from((lparam.0 >> 16) as i16);
+                if !self.target_rect.contains(x, y) {
+                    overlay::set_click_through(self.hwnd(), true);
+                    Some(LRESULT(HTTRANSPARENT as isize))
+                } else {
+                    None
+                }
+            }
+            WM_APP_EVENT | WM_TIMER if msg == WM_APP_EVENT || wparam.0 == TIMER_EVENT_RETRY => {
+                if msg == WM_TIMER {
+                    let _ = unsafe { KillTimer(Some(self.hwnd()), TIMER_EVENT_RETRY) };
+                }
+                self.tx.begin_drain();
+                self.batch_paint = Some(false);
+                let began = std::time::Instant::now();
+                let may_have_more = crate::events::drain_turn(
+                    || {
+                        let Ok(event) = self.rx.try_recv() else { return false };
+                        self.on_event(event);
+                        true
+                    },
+                    || began.elapsed() >= std::time::Duration::from_millis(4),
+                );
+                if self.batch_paint.take() == Some(true) && should_redraw_surface(self.content_shown, self.rest_changed()) {
+                    self.redraw();
+                }
+                if may_have_more && !self.tx.wake_ui() {
+                    let _ = unsafe { SetTimer(Some(self.hwnd()), TIMER_EVENT_RETRY, 1, None) };
                 }
                 Some(LRESULT(0))
             }
@@ -103,6 +188,10 @@ impl App {
                 }
                 Some(LRESULT(0))
             }
+            WM_TIMER if wparam.0 == TIMER_CONFIG_RETRY => {
+                self.retry_config();
+                Some(LRESULT(0))
+            }
             WM_TIMER if wparam.0 == TIMER_SWITCH => {
                 self.on_switch();
                 Some(LRESULT(0))
@@ -131,15 +220,22 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_LBUTTONDOWN => {
+                // A previous release might have landed in another window.
+                self.opening_press = false;
+                self.click_press = None;
+                self.key_focus = None;
+                self.editor_focus = None;
                 if !can_interact_with_panel(self.size, self.content_shown) {
                     let notification = self.size == SizeClass::Popup && matches!(self.popups.peek(), Some(PopupKind::Notification { .. }));
                     if press_opens(self.cfg.current.island.open_on, self.size, notification) {
                         self.open_from_pointer(unsafe { GetTickCount64() });
+                        self.opening_press = self.size == SizeClass::Expanded;
                         return Some(LRESULT(0));
                     }
                     // A notification's popup opens its app when clicked.
                     if self.size == SizeClass::Popup {
                         let (x, y) = self.dip_from_lparam(lparam);
+                        self.click_press = hit_test(&self.hits, x, y).map(|h| h.action.clone());
                         self.press_part(x, y);
                     }
                     return Some(LRESULT(0));
@@ -159,10 +255,14 @@ impl App {
                         SetCapture(self.hwnd());
                     }
                     self.pressed_in = true;
+                    self.editor_focus = hit_test(&self.hits, x, y).filter(|h| self.is_notch_field(&h.action)).map(|h| h.action.clone());
                     self.redraw();
                 }
-                if self.dragging.is_none() && !self.pressed_in && self.switch.is_none() {
-                    self.press_part(x, y);
+                if self.dragging.is_none() && !self.pressed_in {
+                    self.click_press = hit_test(&self.hits, x, y).map(|h| h.action.clone());
+                    if self.switch.is_none() {
+                        self.press_part(x, y);
+                    }
                 }
                 self.touch = None;
                 // A finger may swipe or scroll: it doesn't drag items out.
@@ -213,6 +313,27 @@ impl App {
             }
             WM_CHAR if can_interact_with_panel(self.size, self.content_shown) => {
                 let c = joined(&mut self.half_char, wparam.0 as u16);
+                if let Some(ch) = c
+                    && self.notch_keys.has_keyboard()
+                {
+                    // Handle text-producing navigation keys here, not in both
+                    // KEYDOWN and CHAR. Enter that focuses a field must not
+                    // submit that field or insert a stray newline as well.
+                    if ch == '\t' {
+                        self.move_notch_focus(unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0);
+                        return Some(LRESULT(0));
+                    }
+                    if ch == '\u{1b}' && !self.panels[self.active].holds_open() {
+                        self.collapse();
+                        return Some(LRESULT(0));
+                    }
+                    if let Some(action) = self.key_focus.clone() {
+                        if matches!(ch, '\r' | ' ') && lparam.0 & (1 << 30) == 0 && self.hits.iter().any(|h| h.action == action && !h.drag) {
+                            self.activate_access_action(&action);
+                        }
+                        return Some(LRESULT(0));
+                    }
+                }
                 if c.is_some_and(|c| self.with_active(|p, ctx| p.on_char(c, ctx))) {
                     self.redraw();
                 }
@@ -254,7 +375,11 @@ impl App {
             }
             WM_HOTKEY => {
                 match Job::from_id(wparam.0) {
-                    Some(Job::Search) if self.picker.is_none() => self.toggle_search(),
+                    Some(Job::Search) if self.picker.is_none() => {
+                        self.key_focus = None;
+                        self.toggle_search();
+                    }
+                    Some(Job::Notch) if self.picker.is_none() => self.focus_notch(),
                     Some(Job::Screenshot) => self.take_shot(false),
                     _ => {}
                 }
@@ -262,10 +387,23 @@ impl App {
             }
             WM_KEYDOWN if can_interact_with_panel(self.size, self.content_shown) => {
                 let key = VIRTUAL_KEY(wparam.0 as u16);
+                if self.notch_keys.has_keyboard()
+                    && let Some(action) = self.key_focus.as_ref()
+                    && self.hits.iter().any(|hit| hit.drag && &hit.action == action)
+                    && let Some(value) = self.panels[self.active].slider_value(action)
+                    && let Some(value) = super::access::new_slider_value(value, key)
+                {
+                    self.panel_action(&drag_action(action, value, true));
+                    return Some(LRESULT(0));
+                }
                 if matches!(key, VK_PRIOR | VK_NEXT) && unsafe { GetKeyState(VK_CONTROL.0.into()) } < 0 {
                     let step = if key == VK_PRIOR { -1 } else { 1 };
                     let to = step_tab(self.shown_tab(), self.panels.len(), step);
-                    self.select_tab(self.panels[to].id());
+                    let id = self.panels[to].id();
+                    self.select_tab(id);
+                    if self.notch_keys.has_keyboard() {
+                        self.key_focus = Some(Action::SelectTab(id));
+                    }
                     return Some(LRESULT(0));
                 }
                 if self.switch.is_none() && self.with_active(|p, ctx| p.on_key(key, ctx)) {
@@ -324,6 +462,7 @@ impl App {
                 }
                 let (x, y) = self.dip_from_lparam(lparam);
                 if let Some((_, _, a)) = self.press.take_if(|(px, py, _)| (x - *px).hypot(y - *py) >= DRAG_START_DIP) {
+                    self.click_press = None;
                     self.panel_action(&a);
                 }
                 Some(LRESULT(0))
@@ -334,8 +473,7 @@ impl App {
                 self.dragging = None;
                 self.press = None;
                 self.pressed_in = false;
-                self.dragging = None;
-                self.press = None;
+                self.click_press = None;
                 // A finger kept the island open; with it gone, close as a
                 // pointer that left would.
                 if self.touch.take().is_some() && !self.cursor_inside() {
@@ -379,6 +517,9 @@ impl App {
             }
             WM_MOUSELEAVE => {
                 self.tracking_leave = false;
+                if !self.owns_pointer_sequence() {
+                    self.click_press = None;
+                }
                 self.release_part();
                 self.clear_hover_highlight();
                 self.schedule_collapse();
@@ -389,7 +530,9 @@ impl App {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
                 }
                 self.collapse_pending = false;
-                if !self.cursor_inside() && !held_open(self.held_until, Self::now_ms()) && !self.panels[self.active].holds_open() {
+                let held = held_open(self.held_until, Self::now_ms()) || self.panels[self.active].holds_open() || self.notch_keys.has_keyboard();
+                let busy = self.owns_pointer_sequence() || self.picker.is_some();
+                if may_collapse(self.cursor_inside(), held, busy) {
                     self.collapse();
                 }
                 Some(LRESULT(0))
@@ -419,6 +562,11 @@ impl App {
                 Some(LRESULT(1))
             }
             WM_LBUTTONUP => {
+                let pressed = self.click_press.take();
+                if std::mem::take(&mut self.opening_press) {
+                    // The matching down opened the island, not a control in it.
+                    return Some(LRESULT(0));
+                }
                 self.release_part();
                 if let Some(t) = self.touch.take() {
                     unsafe {
@@ -462,7 +610,10 @@ impl App {
                     return Some(LRESULT(0));
                 }
                 let (x, y) = self.island_px(lparam);
-                self.on_click(x, y);
+                let (dx, dy) = self.dip_from_lparam(lparam);
+                if same_click(pressed.as_ref(), hit_test(&self.hits, dx, dy).map(|h| &h.action)) {
+                    self.on_click(x, y);
+                }
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_TICK => {
@@ -495,6 +646,58 @@ impl App {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct NotchMark {
+    pub(super) rect: RectF,
+    pub(super) radius: f32,
+    tile: bool,
+}
+
+impl NotchMark {
+    fn fill(rect: RectF, radius: f32) -> Self {
+        Self { rect, radius, tile: false }
+    }
+
+    pub(super) fn ink(self, theme: &crate::config::Theme) -> Rgba {
+        let c = if self.tile { theme.accent_ink() } else { theme.text };
+        Rgba(c.0, c.1, c.2, if self.tile { 0xDC } else { TAB_HOVER_ALPHA })
+    }
+}
+
+fn is_quick_controls_tile(hits: &[HitRegion], hit: &HitRegion) -> bool {
+    use crate::controls::tiles::CtlAction;
+    matches!(hit.action, Action::Ctl(CtlAction::Toggle(_) | CtlAction::More(_))) && !hits.iter().any(|target| matches!(target.action, Action::Ctl(CtlAction::Back)))
+}
+
+/// The whole button or split half remains clickable. Its visual feedback
+/// is one small, contained mark, not another filled backplate.
+fn quick_controls_mark(hits: &[HitRegion], hit: &HitRegion) -> Option<NotchMark> {
+    if !is_quick_controls_tile(hits, hit) {
+        return None;
+    }
+    let r = hit.rect;
+    let w = (r.w - 8.0).clamp(0.0, 18.0);
+    Some(NotchMark { rect: RectF { x: r.x + (r.w - w) / 2.0, y: r.y + r.h - 8.0, w, h: 2.0 }, radius: 1.0, tile: true })
+}
+
+pub(super) fn notch_hover_mark(hits: &[HitRegion], x: f32, y: f32) -> Option<NotchMark> {
+    let h = hit_test(hits, x, y)?;
+    match h.action {
+        Action::SelectTab(_) => Some(NotchMark::fill(h.rect, TAB_HOVER_RADIUS)),
+        Action::Update => Some(NotchMark::fill(h.rect, h.rect.h / 2.0)),
+        Action::Ctl(_) if !h.drag => quick_controls_mark(hits, h).or_else(|| Some(NotchMark::fill(h.rect, 7.0))),
+        _ => None,
+    }
+}
+
+pub(super) fn notch_pressed_mark(hits: &[HitRegion], h: &HitRegion) -> NotchMark {
+    quick_controls_mark(hits, h).unwrap_or_else(|| NotchMark::fill(h.rect, press_radius(h.rect)))
+}
+
+pub(super) fn notch_focus_face(hits: &[HitRegion], hit: &HitRegion) -> RectF {
+    hit.rect.inset(if is_quick_controls_tile(hits, hit) { 2.0 } else { 1.0 })
+}
+
 /// The corners of a part lit while held: round like a tab, and never more
 /// than half its height (DIP).
 fn press_radius(r: RectF) -> f32 {
@@ -504,6 +707,32 @@ fn press_radius(r: RectF) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn b01_only_same_target_release_activates() {
+        let pin = Action::Clip(crate::clipboard::panel::ClipAction::Pin(1, true));
+        let remove = Action::Clip(crate::clipboard::panel::ClipAction::Delete(1));
+        assert!(!same_click(Some(&pin), Some(&remove)));
+        assert!(!same_click(None, Some(&remove)));
+        assert!(!same_click(Some(&remove), None));
+        assert!(same_click(Some(&remove), Some(&remove)));
+    }
+
+    #[test]
+    fn b06_explicit_focus_wraps_in_both_directions() {
+        assert_eq!(next_keyboard_action(None, 0, false), None);
+        assert_eq!(next_keyboard_action(None, 3, false), Some(0));
+        assert_eq!(next_keyboard_action(Some(0), 3, true), Some(2));
+        assert_eq!(next_keyboard_action(Some(2), 3, false), Some(0));
+    }
+
+    #[test]
+    fn b07_pending_collapse_never_interrupts_a_gesture_or_keyboard_hold() {
+        assert!(may_collapse(false, false, false));
+        assert!(!may_collapse(false, false, true));
+        assert!(!may_collapse(false, true, false));
+        assert!(!may_collapse(true, false, false));
+    }
 
     #[test]
     fn a_held_part_is_rounded_like_a_tab_but_never_more_than_it_is_tall() {

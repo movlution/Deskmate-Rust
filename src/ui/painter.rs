@@ -145,13 +145,15 @@ fn draw<F: FnOnce(&mut Painter)>(
         }
         place(&ctx, scale, offset);
         ctx.Clear(Some(&D2D1_COLOR_F::default()));
-        let brush = ctx.CreateSolidColorBrush(&d2d_color(theme.text), None)?;
-        let mut p = Painter { ctx, theme, dwrite, cache, brush };
-        f(&mut p);
+        let painted = ctx.CreateSolidColorBrush(&d2d_color(theme.text), None).map(|brush| {
+            let mut p = Painter { ctx: ctx.clone(), theme, dwrite, cache, brush };
+            f(&mut p);
+        });
         if part.is_some() {
-            p.ctx.PopAxisAlignedClip();
+            ctx.PopAxisAlignedClip();
         }
-        interop.EndDraw()
+        // Even a failed brush allocation must finish the successful BeginDraw.
+        painted.and(interop.EndDraw())
     }
 }
 
@@ -582,7 +584,11 @@ pub mod shot {
     }
 
     /// The `w` by `h` pixels `f` draws, when Windows puts the surface at `offset`.
-    pub fn drawn(dev: &ID2D1Device, (w, h): (u32, u32), scale: f32, offset: (i32, i32), back: Rgba, f: impl FnOnce(&mut Painter)) -> Vec<u8> {
+    pub fn drawn(dev: &ID2D1Device, size: (u32, u32), scale: f32, offset: (i32, i32), back: Rgba, f: impl FnOnce(&mut Painter)) -> Vec<u8> {
+        drawn_in(dev, size, scale, offset, back, &Theme::default(), f)
+    }
+
+    fn drawn_in(dev: &ID2D1Device, (w, h): (u32, u32), scale: f32, offset: (i32, i32), back: Rgba, theme: &Theme, f: impl FnOnce(&mut Painter)) -> Vec<u8> {
         unsafe {
             let ctx = dev.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE).unwrap();
             let size = D2D_SIZE_U { width: w + 64, height: h + 64 };
@@ -599,9 +605,9 @@ pub mod shot {
             place(&ctx, scale, POINT { x: offset.0, y: offset.1 });
             ctx.Clear(Some(&d2d_color(back)));
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
-            let (theme, cache) = (Theme::default(), TextCache::default());
+            let cache = TextCache::default();
             let brush = ctx.CreateSolidColorBrush(&d2d_color(theme.text), None).unwrap();
-            f(&mut Painter { ctx: ctx.clone(), theme: &theme, dwrite: &dwrite, cache: &cache, brush });
+            f(&mut Painter { ctx: ctx.clone(), theme, dwrite: &dwrite, cache: &cache, brush });
             ctx.EndDraw(None, None).unwrap();
             read.CopyFromBitmap(None, &target, None).unwrap();
             let map = read.Map(D2D1_MAP_OPTIONS_READ).unwrap();
@@ -625,23 +631,43 @@ pub mod shot {
         keep(name, w, h, Rgba(0, 0, 0, 0), f);
     }
 
-    /// A tab as it is in the open island (NP_WIDTH: another width than usual).
+    /// A tab in the open island. Test-only NP_WIDTH/NP_HEIGHT set its outer DIP dimensions;
+    /// NP_THEME uses production paint over an opaque tint and NP_LANG selects localized labels.
     pub fn tab(id: PanelId, f: impl FnOnce(&mut Painter, RectF, &mut Vec<HitRegion>)) {
         tab_as(&format!("tab-{}", id.config_name()), id, f);
     }
 
     /// One of several of the same tab, for scripts/film.py.
     pub fn tab_as(name: &str, id: PanelId, f: impl FnOnce(&mut Painter, RectF, &mut Vec<HitRegion>)) {
-        let order = crate::panels::panel_order(&crate::config::Config::default().panels);
-        let island = crate::config::IslandCfg::default();
-        let shoulders = 2.0 * crate::layout::shoulder_dip(&island, crate::layout::SizeClass::Expanded);
+        use crate::i18n::{Lang, current, set};
+        struct Locale(Lang);
+        impl Drop for Locale {
+            fn drop(&mut self) {
+                set(self.0);
+            }
+        }
+        let _locale = std::env::var("NP_LANG").ok().and_then(|code| Lang::from_code(&code)).map(|lang| {
+            let previous = Locale(current());
+            set(lang);
+            previous
+        });
+        let cfg = crate::config::Config::default();
+        let order = crate::panels::panel_order(&cfg.panels);
+        let island = &cfg.island;
+        let shoulders = 2.0 * crate::layout::shoulder_dip(island, crate::layout::SizeClass::Expanded);
         let w = std::env::var("NP_WIDTH").ok().and_then(|w| w.parse().ok()).unwrap_or(island.expanded_w) - shoulders;
-        clear(name, w as u32, 260, |p| {
+        let h = std::env::var("NP_HEIGHT").ok().and_then(|h| h.parse().ok()).unwrap_or(island.expanded_h);
+        let draw = |p: &mut Painter| {
             let mut hits = Vec::new();
-            let full = RectF { x: 0.0, y: 0.0, w, h: 260.0 };
+            let full = RectF { x: 0.0, y: 0.0, w, h };
             let area = crate::ui::tabs::draw_tabs(p, full, &order, id, &mut hits);
             f(p, area, &mut hits);
-        });
+        };
+        if let Some(theme) = std::env::var("NP_THEME").ok().and_then(|name| cfg.themes.get(&name)) {
+            themed(name, w as u32, h as u32, theme, draw);
+        } else {
+            clear(name, w as u32, h as u32, draw);
+        }
     }
 
     /// A made-up app's icon, `px` large: `glyph` on a colour.
@@ -702,8 +728,30 @@ pub mod shot {
         unsafe { p.ctx.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(px.as_ptr().cast()), w * 4, &how).unwrap() }
     }
 
+    /// Uses production paint tokens over their representative opaque backing. Not a DWM capture.
+    pub fn themed(name: &str, w: u32, h: u32, theme: &Theme, f: impl FnOnce(&mut Painter)) {
+        let Rgba(r, g, b, _) = theme.tint;
+        let px = drawn_in(&device(), (w * SCALE, h * SCALE), SCALE as f32, (0, 0), Rgba(r, g, b, 255), theme, f);
+        save(name, w, h, px);
+    }
+
+    /// Theme-accurate offscreen pixels at a specific physical/DIP scale; no desktop capture.
+    pub fn themed_at(name: &str, w: u32, h: u32, scale: f32, theme: &Theme, f: impl FnOnce(&mut Painter)) -> Vec<u8> {
+        let Rgba(r, g, b, _) = theme.tint;
+        let (pw, ph) = ((w as f32 * scale).round() as u32, (h as f32 * scale).round() as u32);
+        let px = drawn_in(&device(), (pw, ph), scale, (0, 0), Rgba(r, g, b, 255), theme, f);
+        if let Some(dir) = std::env::var_os("NP_SHOTS") {
+            std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{pw}x{ph}.raw")), &px).unwrap();
+        }
+        px
+    }
+
     fn keep(name: &str, w: u32, h: u32, back: Rgba, f: impl FnOnce(&mut Painter)) {
         let px = drawn(&device(), (w * SCALE, h * SCALE), SCALE as f32, (0, 0), back, f);
+        save(name, w, h, px);
+    }
+
+    fn save(name: &str, w: u32, h: u32, px: Vec<u8>) {
         if let Some(dir) = std::env::var_os("NP_SHOTS") {
             std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{}x{}.raw", w * SCALE, h * SCALE)), px).unwrap();
         }

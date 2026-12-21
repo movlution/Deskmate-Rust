@@ -32,7 +32,13 @@ When extending a feature, use the narrowest existing seam:
   icon cache. A new consumer of Shell pixels does not import `taskbar::icons`.
 - **Compatibility:** keep settings keys, defaults, saved data and command-line
   behavior stable. For Windows taskbar replacement, preserve the recovery
-  marker, shutdown ordering, and watchdog behavior documented in CLAUDE.md.
+  marker and shutdown ordering. Explorer stays available until the requested
+  docks have painted, a watchdog holding the process handle acknowledges
+  readiness, and the original setting is recorded. A failed display or shell
+  handoff gives Explorer its taskbar back. The current takeover and older
+  watchdogs serialize recovery through a session lock; a watcher may recover
+  only its own marker. After failed recovery the marker remains for retry.
+  Legacy markers without an owner are still accepted at normal startup.
 
 The initial dependency guard, `platform::tests::shell_adapter_does_not_depend_on_ui_or_features`,
 checks direct crate paths in the Shell adapter. It is a smoke test of that seam,

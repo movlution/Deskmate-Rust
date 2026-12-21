@@ -2,10 +2,34 @@
 //! island's colours from the wallpaper or music, starting with Windows.
 
 use super::*;
+use crate::window::hotkeys::Hotkey;
+
+fn search_key(enabled: bool, paused: bool, presence: Presence, configured: Hotkey) -> Hotkey {
+    if enabled && can_open_tab(paused, presence) { configured } else { Hotkey::default() }
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn b04_search_releases_alt_space_while_hidden_paused_or_disabled() {
+        let key = Hotkey::parse("alt+space").unwrap();
+        assert_eq!(search_key(true, false, Presence::Normal, key), key);
+        assert_eq!(search_key(true, true, Presence::Normal, key), Hotkey::default());
+        assert_eq!(search_key(true, false, Presence::Hidden, key), Hotkey::default());
+        assert_eq!(search_key(false, false, Presence::Normal, key), Hotkey::default());
+    }
+}
 
 impl App {
     /// Starts/stops popup sources to match `popups.*` flags.
     pub(super) fn update_sources(&mut self) {
+        if !self.cfg.has_confirmed_text() {
+            // In the startup fallback there are no saved opt-ins yet. Do not
+            // start background sources, claim hotkeys, or contact the updater.
+            return;
+        }
         let p = self.cfg.current.popups.clone();
         let hwnd = self.hwnd();
         let t = &self.cfg.current.taskbar;
@@ -64,8 +88,10 @@ impl App {
         for job in JOBS {
             let has = |id| self.panels.iter().any(|p| p.id() == id);
             let key = match job {
-                Job::Search if has(PanelId::Search) => self.cfg.current.search.key,
+                // B04: give Windows its own Alt+Space back if Search cannot open.
+                Job::Search => search_key(has(PanelId::Search), self.paused, self.presence, self.cfg.current.search.key),
                 Job::Screenshot if has(PanelId::Tools) => self.cfg.current.screenshots.key,
+                Job::Notch if can_open_tab(self.paused, self.presence) => crate::window::hotkeys::Hotkey::parse("ctrl+alt+space").unwrap_or_default(),
                 _ => Default::default(),
             };
             if !self.hotkeys.set(hwnd, job, key) {
@@ -111,25 +137,63 @@ impl App {
         volume_keys::set_taking(shows && self.volume_keys.is_some());
     }
 
-    /// Re-reads config.toml; on a parse error the last good config stays.
+    /// Editors can briefly remove or lock the file while saving. Retry a few times.
     pub(super) fn reload_config(&mut self) {
-        let text = read_config_text();
-        if text == self.config_text {
-            return;
+        self.config_retries = CONFIG_READ_RETRIES;
+        self.try_reload_config();
+    }
+
+    pub(super) fn retry_config(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd()), TIMER_CONFIG_RETRY);
         }
-        self.config_text = text;
-        if let Err(e) = self.cfg.reload(&self.config_text) {
-            self.on_event(AppEvent::ConfigError(e));
-            return;
+        if self.config_retries != 0 {
+            self.config_retries -= 1;
+            self.try_reload_config();
         }
-        self.apply_config();
-        self.apply_autostart();
-        self.look_at_wallpaper(false);
+    }
+
+    fn try_reload_config(&mut self) {
+        match self.cfg.reload_file(config::read_text()) {
+            Err(error) => self.config_failed(error),
+            Ok(changed) => {
+                self.config_retries = 0;
+                if let Some(previous) = self.config_error.take() {
+                    let previous = previous.to_string();
+                    self.waiting.retain(|kind| !matches!(kind, PopupKind::Error(text) if text == &previous));
+                }
+                if changed {
+                    self.apply_config();
+                    self.apply_autostart();
+                    self.look_at_wallpaper(false);
+                }
+            }
+        }
+    }
+
+    pub(super) fn config_failed(&mut self, error: config::ReloadError) {
+        let error = match error {
+            config::ReloadError::Read(error) => {
+                log::debug(&format!("can't read config.toml: {error}"));
+                if self.config_retries != 0 && unsafe { SetTimer(Some(self.hwnd()), TIMER_CONFIG_RETRY, CONFIG_RETRY_MS, None) } != 0 {
+                    return;
+                }
+                config::ConfigError { line: None, message: tr("Couldn't read the settings file.").into() }
+            }
+            config::ReloadError::Parse(error) => {
+                self.config_retries = 0;
+                error
+            }
+        };
+        if self.config_error.as_ref() != Some(&error) {
+            self.config_error = Some(error.clone());
+            self.on_event(AppEvent::ConfigError(error));
+        }
     }
 
     /// The desktop's picture has other colours: the config means them now.
     pub(super) fn on_wallpaper_colours(&mut self) {
-        if self.cfg.reload(&self.config_text).is_ok() && self.cfg.current.theme == config::WALLPAPER_THEME {
+        if self.cfg.refresh_wallpaper_theme() {
             self.apply_config();
         }
         crate::settings::window::reread();
@@ -188,9 +252,22 @@ impl App {
         crate::calendar::feeds::set_notes(self.cfg.current.calendar.notes);
         self.tray.set_shown(self.cfg.current.general.show_tray_icon);
         let cfg = &self.cfg.current;
-        taskbar::sync(cfg, &self.dev, &self.tx);
-        let new_order = panel_ids(cfg);
+        // After emergency restore, do not hide Windows' bar again until the file
+        // records "off". This also lets a later explicit off/on re-enable the dock.
+        self.taskbar_released &= cfg.taskbar.enabled;
+        if !self.taskbar_released {
+            taskbar::sync(cfg, &self.dev, &self.tx);
+        }
+        let mut new_order = panel_ids(cfg);
         let old_order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
+        if !new_order.contains(&PanelId::Notes)
+            && let Some(index) = old_order.iter().position(|id| *id == PanelId::Notes)
+            && !self.notes_can_leave()
+        {
+            // The setting is recorded, but the current instance must keep a
+            // draft the worker couldn't save. Reevaluate on later config edits.
+            new_order.insert(index.min(new_order.len()), PanelId::Notes);
+        }
         if new_order != old_order {
             let active_id = old_order.get(self.active).copied();
             let old = std::mem::take(&mut self.panels);
@@ -203,12 +280,9 @@ impl App {
         }
         self.update_foreground_watch();
         self.tell_tabs();
-        self.presence = self.compute_presence();
-        if self.size != SizeClass::Expanded {
-            self.size = self.rest_size();
-        }
+        // refresh_monitor selects the new output before evaluating its
+        // fullscreen presence, sizing the notch, or showing it.
         self.refresh_monitor();
-        self.apply_visibility();
         self.update_sources();
         self.redraw();
     }

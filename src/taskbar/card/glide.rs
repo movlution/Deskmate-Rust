@@ -234,6 +234,15 @@ fn clip<T: Copy>(keys: &[(f32, T)], (from, to): (f32, f32)) -> Vec<(f32, T)> {
     out
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Played {
+    /// A throttled open does not replace the existing flight or its impact.
+    KeptPrevious,
+    /// Previous flight canceled; the new one couldn't display.
+    NotShown,
+    Shown,
+}
+
 pub(super) struct Glide {
     hwnd: HWND,
     _target: DesktopWindowTarget,
@@ -327,17 +336,17 @@ impl Glide {
     /// Plays from dock cell `cell` onto window `frame` (`opening`), or back.
     /// `screens` holds both; `pace` stretches it as the dock's speed does.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn play(&mut self, dev: &RenderDevice, frame: RectI, cell: RectI, screens: RectI, dpi: f32, side: Side, accent: Rgba, opening: bool, pace: f32) -> Result<()> {
+    pub(super) fn play(&mut self, dev: &RenderDevice, frame: RectI, cell: RectI, screens: RectI, dpi: f32, side: Side, accent: Rgba, opening: bool, pace: f32) -> Result<Played> {
         let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
         let calm = opening && now.saturating_sub(self.last) < CALM_MS;
         self.last = now;
         if calm {
-            return Ok(());
+            return Ok(Played::KeptPrevious);
         }
         self.hide();
         let view = bounds(frame, cell, screens, (96.0 * dpi).ceil() as i32);
         if view.width() <= 0 || view.height() <= 0 {
-            return Ok(());
+            return Ok(Played::NotShown);
         }
         let c = &dev.compositor;
         let size = v2(view.width() as f32, view.height() as f32);
@@ -407,9 +416,10 @@ impl Glide {
             if SetTimer(Some(self.hwnd), self.timer, ms + 30, None) != 0 {
                 let _ = SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, self.timer as isize);
                 SetWindowPos(self.hwnd, Some(HWND_TOPMOST), view.left, view.top, view.width(), view.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
+                return Ok(Played::Shown);
             }
         }
-        Ok(())
+        Ok(Played::NotShown)
     }
 }
 

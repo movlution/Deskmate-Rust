@@ -5,7 +5,7 @@
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_RETURN, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_RETURN, VK_UP};
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SHELLHOOKINFO, SetTimer, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER};
 
 use super::app_menu::Recent;
@@ -84,12 +84,27 @@ pub(super) struct OpenFlyout {
     pub cal: Option<CalState>,
     /// The Start menu.
     pub start: Option<StartMenu>,
+    pub(super) start_return: Option<super::access::ReturnTo>,
 }
 
 impl OpenFlyout {
     /// A flyout with nothing of its own in it yet.
     pub(super) fn plain(flyout: Flyout, bar: usize, anchor: RectI) -> OpenFlyout {
-        OpenFlyout { flyout, bar, anchor, rows: Vec::new(), items: Vec::new(), recent: None, hover: None, tracking: false, tray: Vec::new(), quick: None, cal: None, start: None }
+        OpenFlyout {
+            flyout,
+            bar,
+            anchor,
+            rows: Vec::new(),
+            items: Vec::new(),
+            recent: None,
+            hover: None,
+            tracking: false,
+            tray: Vec::new(),
+            quick: None,
+            cal: None,
+            start: None,
+            start_return: None,
+        }
     }
 
     /// The "^" flyout with `tray`'s icons.
@@ -184,12 +199,10 @@ impl Host {
     }
 
     /// The app in front has shown what it had to say.
-    pub(super) fn saw_active(&mut self) {
-        let g = self.tasks.active().and_then(|a| self.tasks.group_of(a)).map(|k| self.tasks.groups()[k].clone());
-        if let Some(g) = g {
-            let ids = self.app_ids(&g);
-            self.badges.saw(&ids);
-        }
+    pub(super) fn saw_active(&mut self) -> bool {
+        let Some(k) = self.tasks.active().and_then(|a| self.tasks.group_of(a)) else { return false };
+        let ids = self.app_ids(&self.tasks.groups()[k]);
+        self.badges.saw(&ids)
     }
 
     /// Win and a digit: app `n`, on the main dock.
@@ -199,10 +212,10 @@ impl Host {
         self.close_peek();
         let active = winwatch::active_task(self.tasks.active(), |h| self.is_ours(h));
         match tasks::number_action(&g, active) {
-            _ if new_window => self.launch_group(&g),
-            TaskClick::Launch | TaskClick::Choose => self.launch_group(&g),
-            TaskClick::Activate(h) => self.focus_with_card(h),
-            TaskClick::Minimize(h) => self.minimize_with_card(h),
+            _ if new_window => self.launch_group(i, &g),
+            TaskClick::Launch | TaskClick::Choose => self.launch_group(i, &g),
+            TaskClick::Activate(h) => self.focus_with_card(h, i, None),
+            TaskClick::Minimize(h) => self.minimize_with_card(h, i, None),
         }
     }
 
@@ -263,31 +276,31 @@ impl Host {
         };
         if shift {
             self.close_peek();
-            return self.launch_group(&group);
+            return self.launch_group_at(i, &group, anchor);
         }
         let active = winwatch::active_task(self.tasks.active(), |h| self.is_ours(h));
         match click_action(&group, active) {
             TaskClick::Launch => {
                 self.close_peek();
-                self.launch_group(&group);
+                self.launch_group_at(i, &group, anchor);
             }
             TaskClick::Activate(h) => {
                 self.close_peek();
-                self.focus_with_card(h);
+                self.focus_with_card(h, i, anchor);
             }
             TaskClick::Minimize(h) => {
                 self.close_peek();
                 if winwatch::is_minimized(h) {
-                    self.focus_with_card(h);
+                    self.focus_with_card(h, i, anchor);
                 } else {
-                    self.minimize_with_card(h);
+                    self.minimize_with_card(h, i, anchor);
                 }
             }
             TaskClick::Choose => {
                 if self.peek.as_ref().is_some_and(|p| p.bar == i && p.key == group.key) {
                     if let TaskClick::Activate(h) = tasks::number_action(&group, active) {
                         self.close_peek();
-                        self.focus_with_card(h);
+                        self.focus_with_card(h, i, anchor);
                     } else {
                         self.close_peek();
                     }
@@ -304,15 +317,15 @@ impl Host {
     }
 
     /// Opens the app (a new window when it's running) without blocking the UI thread.
-    pub(super) fn launch_group(&mut self, g: &Group) {
+    pub(super) fn launch_group(&mut self, origin: usize, g: &Group) {
+        self.launch_group_at(origin, g, None);
+    }
+
+    fn launch_group_at(&mut self, origin: usize, g: &Group, click: Option<RectI>) {
         let Some(e) = self.launch_entry(g) else { return };
-        if let Some(i) =
-            self.bars.iter().enumerate().find(|(i, b)| b.hiding.place() == super::hide::Place::Out && self.bar_groups(*i).iter().any(|shown| shown.key == g.key)).map(|(i, _)| i)
-        {
-            self.start_card(i, g, super::card::Action::Launch, Vec::new());
-        }
+        let bar = self.bars.get(origin).filter(|b| b.hiding.place() == super::hide::Place::Out && self.bar_groups(origin).iter().any(|shown| shown.key == g.key)).map(|_| origin);
         let fallback = self.first_window(g).map(|w| w.exe.clone()).filter(|exe| !exe.is_empty() && *exe != e);
-        pins::launch_async(e, fallback);
+        self.launch_from_dock(bar, g, e, fallback, click);
     }
 
     /// Saves one of the dock's settings; the change arrives with the config.
@@ -434,13 +447,11 @@ impl Host {
                     let _ = KillTimer(Some(old.flyout.hwnd), TIMER_CALENDAR);
                 }
             }
-            if let Some(mut q) = old.quick.take() {
+            if old.quick.take().is_some() {
                 unsafe {
                     let _ = KillTimer(Some(old.flyout.hwnd), TIMER_QUICK_REFRESH);
-                    if q.dragging.take().is_some() {
-                        let _ = ReleaseCapture();
-                    }
                 }
+                super::panes::release_quick_capture(old.flyout.hwnd);
             }
             if old.start.is_some() {
                 unsafe {
@@ -473,13 +484,11 @@ impl Host {
                     let _ = KillTimer(Some(f.flyout.hwnd), TIMER_CALENDAR);
                 }
             }
-            if let Some(mut q) = f.quick.take() {
+            if f.quick.take().is_some() {
                 unsafe {
                     let _ = KillTimer(Some(f.flyout.hwnd), TIMER_QUICK_REFRESH);
-                    if q.dragging.take().is_some() {
-                        let _ = ReleaseCapture();
-                    }
                 }
+                super::panes::release_quick_capture(f.flyout.hwnd);
             }
             if f.start.is_some() {
                 unsafe {
@@ -500,6 +509,9 @@ impl Host {
 
     /// Lets a closed flyout shrink and fade before its window goes.
     fn fade(&mut self, f: Flyout) {
+        if !self.motion || !crate::window::motion::enabled() {
+            return; // The dropped window closes immediately, without a fade.
+        }
         f.fade_out();
         self.fading.push(f);
         if let Some(b) = self.bars.first() {
@@ -610,8 +622,8 @@ impl Host {
                 }
                 match hit {
                     Some(RowHit::Open(r)) => {
-                        // Activate first, while the flyout still holds the focus.
-                        self.focus_with_card(f.rows[r]);
+                        // Capture the launcher while the flyout still owns the click.
+                        self.focus_with_card(f.rows[r], f.bar, None);
                         self.close_flyout();
                     }
                     Some(RowHit::Close(r)) => self.close_task(f.rows[r]),
@@ -635,13 +647,6 @@ impl Host {
         // SAFETY: for HSHELL_GETMINRECT, lParam is a SHELLHOOKINFO Windows
         // keeps alive for this call.
         let hwnd = unsafe { (*info).hwnd.0 as isize };
-        // A window coming back out of the casino's ace grows from the card.
-        if let Some(r) = self.card_min_rect(hwnd) {
-            unsafe {
-                (*info).rc = RECT { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-            }
-            return LRESULT(1);
-        }
         let Some(bar) = self.bars.first() else { return LRESULT(0) };
         let Some(g) = self.tasks.group_of(hwnd) else { return LRESULT(0) };
         let part = if g < bar.shown_tasks() { BarHit::Task(g) } else { BarHit::More };

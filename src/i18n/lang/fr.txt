@@ -34,6 +34,7 @@ Apps listed in the Task Manager tab	Applications de l'onglet Gestionnaire des t�
 Apps on each screen	Applications sur chaque écran
 Apps, Windows settings and your files, by name	Applications, paramètres Windows et vos fichiers, par nom
 Area	Zone
+Audio session	Session audio
 Auto	Auto
 Auto-hide	Masquage auto
 Back	Retour
@@ -58,6 +59,7 @@ Cancel	Annuler
 Caps Lock	Verr. Maj
 Cast	Caster
 Change	Modifier
+Change temperature unit	Changer l’unité de température
 Changing…	Modification…
 Check for updates	Rechercher des mises à jour
 Checking the link…	Vérification du lien…
@@ -72,6 +74,7 @@ Clear?	Effacer ?
 Clicking an item also pastes it where you were typing	Cliquer sur un élément le colle aussi là où vous écriviez
 Clipboard	Presse-papiers
 Clipboard history	Historique du Presse-papiers
+Clipboard history could not be saved.	Impossible d’enregistrer l’historique du presse-papiers.
 Clipboard history, screenshots and wallpapers	Historique du Presse-papiers, captures d'écran et fonds d'écran
 Clipboard settings	Paramètres du Presse-papiers
 Clock	Horloge
@@ -91,11 +94,14 @@ Colours of the island	Couleurs de l'îlot
 Connect	Se connecter
 Connected	Connecté
 Connected, secured	Connecté, sécurisé
+Controls	Contrôles
 Convert	Convertir
 Convert files	Convertir des fichiers
 Converted	Converti
 Copied, and kept in the Tools tab	Copié et conservé dans l'onglet Outils
+Copied; paste failed	Copié ; envoi du raccourci de collage impossible
 Copy	Copier
+Copy clipboard item	Copier un élément du presse-papiers
 Copy screenshots	Copier les captures
 Copy text, links, pictures or files and they show up here	Copiez du texte, des liens, des images ou des fichiers : ils apparaîtront ici
 Copy the ICS link, then press Paste link.	Copiez le lien ICS, puis appuyez sur Coller le lien.
@@ -117,6 +123,7 @@ Data usage	Utilisation des données
 Date and time	Date et heure
 Default apps	Applications par défaut
 Delete it?	Le supprimer ?
+Delete note	Supprimer la note
 Delete settings and history too	Supprimer aussi les paramètres et l'historique
 Disconnect	Se déconnecter
 Display	Écran
@@ -184,6 +191,7 @@ Hide in fullscreen	Masquer en plein écran
 Hide the dock	Masquer le dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Masque la barre des tâches Windows quand activé. Clic droit sur le dock pour Afficher la barre des tâches Windows.
 Hold it down and drag	Maintenez enfoncé et faites glisser
+Hotspot	Point d’accès
 How fast the dock moves	Vitesse de déplacement du dock
 How long the pointer rests before it opens	Durée de survol avant l'ouverture
 How long volume, caps lock… popups stay	Durée d'affichage des popups (volume, Verr. Maj…)
@@ -193,6 +201,7 @@ How thick the line is over maximised windows	Épaisseur de la ligne sur les fen�
 Icon zoom	Zoom des icônes
 Icons grow under the pointer	Les icônes grossissent sous le pointeur
 Images	Images
+Import	Importer
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	Dans l'Explorateur et sur le Bureau ; les flèches passent au suivant, Espace ou Échap ferme
 In {} days	Dans {} jours
 Install	Installer
@@ -236,6 +245,7 @@ Loading recent items...	Chargement des éléments récents…
 Location	Localisation
 Lock screen	Écran de verrouillage
 Look for updates	Rechercher les mises à jour
+Looking for audio apps.	Recherche des applications utilisant le son.
 Looking for lyrics…	Recherche des paroles…
 Looking outside…	Coup d'œil dehors…
 Looking…	Recherche…
@@ -245,6 +255,7 @@ Magnifier	Loupe
 Main screen	Écran principal
 Make it…	Convertir en…
 Make them… (one PDF for all)	Convertir en… (un seul PDF)
+Master volume	Volume général
 Measuring…	Mesure…
 Memory	Mémoire
 Microphone	Microphone
@@ -254,6 +265,8 @@ Microphone mute	Micro coupé
 Microphone on the dock	Microphone sur le dock
 Minimal	Minimaliste
 Mirror Windows notifications in the island	Reproduire les notifications Windows dans l'îlot
+Mixed volumes	Volumes différents
+Mixer	Mélangeur
 Mobile hotspot	Point d'accès mobile
 Mobile hotspot isn't available on this connection	Point d'accès mobile indisponible sur cette connexion
 Mono audio	Audio mono
@@ -268,6 +281,8 @@ Mouse	Souris
 Move	Déplacer
 Multitasking	Multitâche
 Music	Musique
+Mute or unmute	Couper ou rétablir le son
+Mute {}	Couper le son de {}
 Muted	Muet
 Muted apps	Applications en sourdine
 NET	RÉSEAU
@@ -285,11 +300,15 @@ New notifications from your apps show up here	Les nouvelles notifications de vos
 New private window	Nouvelle fenêtre privée
 New wallpaper every day	Nouveau fond d'écran chaque jour
 New window	Nouvelle fenêtre
+Next month	Mois suivant
+Next page	Page suivante
 Next to the original, which is unchanged	À côté de l'original, qui reste intact
+Next track	Piste suivante
 Next: {}	Prochain : {}
 Night light	Éclairage nocturne
 Night light can't be changed on this Windows build	Impossible de modifier l'éclairage nocturne sur cette build de Windows
 No Wi-Fi adapter	Aucune carte Wi-Fi
+No apps have audio sessions yet.	Aucune application n’a encore de session audio.
 No lyrics for this track	Pas de paroles pour ce titre
 No matches	Aucun résultat
 No more fit	Plus de place
@@ -315,16 +334,42 @@ Not supported on this Windows build	Non pris en charge sur cette build de Window
 Not there now	Introuvable
 Notch	Encoche
 Notes	Notes
+Notes could not be saved. An encrypted recovery copy was kept.	Impossible d’enregistrer les notes. Une copie de récupération chiffrée a été conservée.
 Nothing came out of that file	Ce fichier n'a rien produit
 Copied	Copié
-Pasted	Collé
 Couldn't copy	Copie impossible
 Deleted	Supprimé
+Page {}	Page {}
+Partly muted	Son partiellement coupé
+Paste shortcut sent	Raccourci de collage envoyé
+Pause or resume recording	Mettre en pause ou reprendre l’enregistrement
+Pause or resume timer	Mettre en pause ou reprendre le minuteur
+Pin clipboard item	Épingler un élément du presse-papiers
+Play or pause	Lire ou mettre en pause
+Playback position	Position de lecture
+Previous month	Mois précédent
+Previous page	Page précédente
+Previous track	Piste précédente
+Recovered notes are available as separate copies.	Les notes récupérées sont disponibles sous forme de copies distinctes.
+Recovered notes are available. Make space to import them.	Des notes récupérées sont disponibles. Libérez de la place pour les importer.
+Remove clipboard item	Supprimer un élément du presse-papiers
+Remove reminder	Supprimer le rappel
+Retrying Clipboard history…	Nouvelle tentative d’enregistrement de l’historique du presse-papiers…
+Selected	Sélectionné
+Stop timer	Arrêter le minuteur
+System Sounds	Sons système
+That audio session changed. Select the app again.	Cette session audio a changé. Sélectionnez à nouveau l’application.
+The app volume mixer is unavailable.	Le mélangeur de volume par application est indisponible.
+Toggle {}	Activer ou désactiver {}
 Undo	Annuler
 Uninstall	Désinstaller
 Tray icon	Icône de la zone de notification
 Settings, pause and quit; without it, open Settings from the Start menu	Paramètres, pause et quitter ; sans elle, ouvrez les paramètres depuis le menu Démarrer
 Removed	Retiré
+Unmute {}	Rétablir le son de {}
+Unpin clipboard item	Désépingler un élément du presse-papiers
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows ne peut pas rétablir un fond vide sur un seul de ces écrans. Aucun fond d’écran n’a été modifié.
+Windows could not change this app's audio.	Windows n’a pas pu modifier le son de cette application.
 {} removed	{} retirés
 Reminder deleted	Rappel supprimé
 Nothing copied yet	Rien n'a encore été copié
@@ -486,7 +531,6 @@ Task Manager order	Ordre du Gestionnaire des tâches
 Task Manager rows	Lignes du Gestionnaire des tâches
 Taskbar	Barre des tâches
 Taskbar settings	Paramètres de la barre des tâches
-Tasks	Tâches
 Temperature	Température
 Text	Texte
 Text size	Taille du texte
@@ -659,6 +703,7 @@ under 1 min	moins d'1 min
 {} sound files	{} fichiers audio
 {} spreadsheets	{} feuilles de calcul
 {} videos	{} vidéos
+{} volume	Volume de {}
 {} — {} windows	{} — {} fenêtres
 {}, feels like {}	{}, ressenti {}
 {}: open the island and click Update	{} : ouvrez l'îlot et cliquez sur Mettre à jour
@@ -702,3 +747,21 @@ No cards to deal	Aucune carte à distribuer
 No recent apps yet · dealing your pinned apps	Pas encore d'apps récentes · vos apps épinglées sont distribuées
 Pinned	Épinglées
 Enter to open	Entrée pour ouvrir
+
+An earlier update backup is still present. Deskmate did not overwrite it.	Une sauvegarde d’une mise à jour précédente existe toujours. Deskmate ne l’a pas écrasée.
+Close Deskmate and reopen it without administrator rights to install the update.	Fermez Deskmate puis rouvrez-le sans droits d’administrateur pour installer la mise à jour.
+Couldn't read the settings file.	Impossible de lire le fichier de paramètres.
+Couldn't restart Deskmate. It is still running.	Impossible de redémarrer Deskmate. L’application est toujours en cours d’exécution.
+Deskmate Setup is already running	Le programme d’installation de Deskmate est déjà en cours d’exécution
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate ne remplace plus la barre des tâches, mais n’a pas pu enregistrer ce réglage.
+Loading notes…	Chargement des notes…
+Move down	Déplacer vers le bas
+Move up	Déplacer vers le haut
+Not saved yet	Pas encore enregistré
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	Le fichier de notes a changé. Copiez les modifications non enregistrées avant de fermer Deskmate.
+Notes could not be read. The original file has not been changed.	Impossible de lire les notes. Le fichier d’origine n’a pas été modifié.
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	Impossible d’enregistrer les notes. Réessayez ou copiez vos modifications avant de fermer Deskmate.
+Open settings	Ouvrir les paramètres
+Remove calendar	Retirer le calendrier
+Retry	Réessayer
+Unmute	Rétablir le son

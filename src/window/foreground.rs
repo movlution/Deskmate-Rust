@@ -13,21 +13,22 @@
 use std::cell::Cell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MonitorFromWindow};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GA_ROOT, GW_HWNDPREV, GWL_EXSTYLE, GetAncestor,
-    GetForegroundWindow, GetPropW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE,
-    SWP_NOOWNERZORDER, SWP_NOSIZE, SetWindowPos, WS_EX_TOPMOST, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GW_HWNDPREV, GetForegroundWindow, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    GUI_INMOVESIZE, GUITHREADINFO, GWL_STYLE, GetGUIThreadInfo, GetWindowTextLengthW, WS_CAPTION, WS_THICKFRAME, WS_MAXIMIZEBOX, WS_POPUP,
 };
-use windows::core::{BOOL, w};
+use windows::core::BOOL;
 
 use crate::events::WM_APP_FOREGROUND;
 use crate::layout::RectI;
-use crate::monitors::{is_desktop, is_fullscreen};
-use crate::taskbar::tasks::counts_as_task;
-use crate::taskbar::winwatch::{class_of, facts};
+use crate::monitors::{is_desktop, is_fullscreen, presents_fullscreen};
+use crate::taskbar::tasks::{WinFacts, counts_as_task};
+use crate::taskbar::winwatch::facts;
 
 thread_local! {
     static TARGET: Cell<isize> = const { Cell::new(0) };
@@ -45,6 +46,16 @@ const ABOVE_MOST: usize = 64;
 /// does), and among such windows the one put in front last is on top, so
 /// it can cover the island or the dock even after they were raised.
 pub fn covered(hwnd: HWND, ours: RectI) -> bool {
+    covered_by(hwnd, ours, false)
+}
+
+/// The notch may also be obscured by a floating editor pane that Windows
+/// deliberately omits from the dock. Use only the painted notch's bounds.
+pub fn notch_covered(hwnd: HWND, painted: RectI) -> bool {
+    covered_by(hwnd, painted, true)
+}
+
+fn covered_by(hwnd: HWND, ours: RectI, notch: bool) -> bool {
     let me = unsafe { GetCurrentProcessId() };
     let mut above = unsafe { GetWindow(hwnd, GW_HWNDPREV) };
     for _ in 0..ABOVE_MOST {
@@ -52,7 +63,7 @@ pub fn covered(hwnd: HWND, ours: RectI) -> bool {
         if w.is_invalid() {
             break;
         }
-        if covers(w, ours, me) {
+        if covers(w, ours, me, notch) {
             return true;
         }
         above = unsafe { GetWindow(w, GW_HWNDPREV) };
@@ -62,7 +73,7 @@ pub fn covered(hwnd: HWND, ours: RectI) -> bool {
 
 /// Whether `w` is an app's window, not ours, shown over `ours`. Menus,
 /// tooltips and the like are no app's window and are left on top.
-fn covers(w: HWND, ours: RectI, me: u32) -> bool {
+fn covers(w: HWND, ours: RectI, me: u32, notch: bool) -> bool {
     unsafe {
         if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
             return false;
@@ -73,98 +84,49 @@ fn covers(w: HWND, ours: RectI, me: u32) -> bool {
         if pid == me || GetWindowRect(w, &mut r).is_err() {
             return false;
         }
-        RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom }.overlaps(&ours) && counts_as_task(&facts(w))
+        let outer = RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        if !outer.overlaps(&ours) || (notch && !visible_bounds(w, outer).overlaps(&ours)) {
+            return false;
+        }
+        let f = facts(w);
+        counts_as_task(&f) || (notch && floating_editor_window(&f, has_caption(window_style(w)), GetWindowTextLengthW(w) > 0))
     }
 }
 
-/// What decides whether a window above the front one is stuck on top.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Above {
-    ours: bool,
-    /// An app's own window, as the dock would list it.
-    task: bool,
-    topmost: bool,
-    zoomed: bool,
-    /// Pinned on top on purpose, with PowerToys' "Always On Top".
-    pinned: bool,
-    /// Of the same program as the front window.
-    same_app: bool,
-    overlaps: bool,
+fn window_style(w: HWND) -> u32 {
+    unsafe { GetWindowLongPtrW(w, GWL_STYLE) as u32 }
 }
 
-/// A maximised app window that stays always on top while another app is in
-/// front: a fault some Chromium browsers have (BrowserOS does). Nobody keeps
-/// a maximised window on top on purpose; small ones (picture in picture,
-/// mini players) and pinned ones may be, and are left alone.
-fn is_stuck_over(a: &Above) -> bool {
-    !a.ours && a.task && a.topmost && a.zoomed && !a.pinned && !a.same_app && a.overlaps
+fn has_caption(style: u32) -> bool {
+    style & WS_CAPTION.0 == WS_CAPTION.0
 }
 
-fn pid_of(h: HWND) -> u32 {
-    let mut pid = 0;
-    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-    pid
+fn normal_frame(style: u32) -> bool {
+    has_caption(style) || style & WS_THICKFRAME.0 != 0
 }
 
-fn rect_of(h: HWND) -> Option<RectI> {
+pub(crate) fn frame_flags(hwnd: HWND) -> (bool, bool) {
+    let style = window_style(hwnd);
+    (normal_frame(style), style & WS_POPUP.0 != 0 && style & WS_MAXIMIZEBOX.0 == 0)
+}
+
+fn floating_editor_window(f: &WinFacts, caption: bool, titled: bool) -> bool {
+    f.visible && !f.cloaked && !f.deleted && (f.owned || f.tool) && caption && titled
+}
+
+/// Physical pixels, excluding invisible resize borders. Some windows don't
+/// expose this DWM attribute; the frame-style guard still applies to them.
+pub(crate) fn visible_bounds(w: HWND, outer: RectI) -> RectI {
     let mut r = RECT::default();
-    unsafe { GetWindowRect(h, &mut r) }.ok()?;
-    Some(RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+    let ok = unsafe { DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut r).cast(), size_of::<RECT>() as u32) }.is_ok();
+    if ok && r.right > r.left && r.bottom > r.top { RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom } } else { outer }
 }
 
-fn is_topmost(h: HWND) -> bool {
-    unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
-}
-
-/// Puts a window stuck on top just behind the app in front, which also
-/// takes its always-on-top flag away, so the app the user went to shows.
-/// Nothing changes while the front window is on top itself (it may be the
-/// stuck one, in use) or is one of ours. Returns whether one was moved.
-pub fn unstick_over_front() -> bool {
-    unsafe {
-        let fg = GetForegroundWindow();
-        if fg.is_invalid() {
-            return false;
-        }
-        let front = GetAncestor(fg, GA_ROOT);
-        let me = GetCurrentProcessId();
-        let front_pid = pid_of(front);
-        if front.is_invalid() || front_pid == me || is_topmost(front) || !counts_as_task(&facts(front)) {
-            return false;
-        }
-        let Some(front_rect) = rect_of(front) else { return false };
-        let mut moved = false;
-        let mut above = GetWindow(front, GW_HWNDPREV);
-        for _ in 0..ABOVE_MOST {
-            let Ok(w) = above else { break };
-            if w.is_invalid() {
-                break;
-            }
-            above = GetWindow(w, GW_HWNDPREV);
-            if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || !is_topmost(w) {
-                continue;
-            }
-            let pid = pid_of(w);
-            let f = facts(w);
-            let a = Above {
-                ours: pid == me,
-                task: counts_as_task(&f) && !f.owned,
-                topmost: true,
-                zoomed: IsZoomed(w).as_bool(),
-                pinned: !GetPropW(w, w!("AlwaysOnTop_Pinned")).is_invalid(),
-                same_app: pid == front_pid,
-                overlaps: rect_of(w).is_some_and(|r| r.overlaps(&front_rect)),
-            };
-            if is_stuck_over(&a) {
-                // Inserting after a window that is not on top drops the flag.
-                match SetWindowPos(w, Some(front), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS) {
-                    Ok(()) => moved = true,
-                    Err(e) => crate::log::debug(&format!("could not unstick a window on top: {e}")),
-                }
-            }
-        }
-        moved
-    }
+/// A native move/size gesture already belongs to the app under the notch.
+/// Do not open the notch when a title bar is dragged through its hover zone.
+pub fn moving_or_sizing() -> bool {
+    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    unsafe { GetGUIThreadInfo(0, &mut info) }.is_ok() && info.flags.0 & GUI_INMOVESIZE.0 != 0
 }
 
 /// An app's window on the island's screen.
@@ -173,15 +135,16 @@ pub struct AppWindow {
     pub rect: RectI,
     pub class: String,
     pub zoomed: bool,
+    /// An ordinary resizable frame or title bar, even on an oversized window.
+    pub framed: bool,
+    pub game_popup: bool,
 }
 
 /// (fullscreen, maximized) for a screen showing `windows`, front one first.
 /// Only apps count: Start, Windows' key popups, menus and our own windows
 /// come and go over a maximised window without uncovering it.
 pub fn screen_state(windows: &[AppWindow], screen: RectI) -> (bool, bool) {
-    // A maximized window can cover the whole monitor when no taskbar holds
-    // any of it; that is "maximized", not "fullscreen".
-    let fills = |w: &AppWindow| !w.zoomed && is_fullscreen(w.rect, screen, &w.class);
+    let fills = |w: &AppWindow| presents_fullscreen(w.rect, screen, &w.class, w.zoomed, w.framed, w.game_popup);
     // What is behind the desktop can't be seen.
     let windows = windows.split(|w| is_desktop(&w.class)).next().unwrap_or_default();
     (windows.first().is_some_and(fills), windows.iter().any(|w| w.zoomed || fills(w)))
@@ -203,23 +166,31 @@ pub fn app_windows(screen: RectI) -> Vec<AppWindow> {
             if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
                 return BOOL(1);
             }
-            // The desktop is one window over all screens.
-            if MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) != walk.monitor && !is_desktop(&class_of(hwnd)) {
-                return BOOL(1);
-            }
             let mut r = RECT::default();
             if GetWindowRect(hwnd, &mut r).is_err() {
                 return BOOL(1);
             }
-            let rect = RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+            let outer = RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+            let assigned = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) == walk.monitor;
+            let may_cover = is_fullscreen(outer, walk.screen, "");
+            if !assigned && !may_cover {
+                return BOOL(1);
+            }
             let zoomed = IsZoomed(hwnd).as_bool();
-            if !walk.found.is_empty() && !zoomed && !is_fullscreen(rect, walk.screen, "") {
+            if !walk.found.is_empty() && !zoomed && !may_cover {
                 return BOOL(1);
             }
             let f = facts(hwnd);
-            let desktop = is_desktop(&f.class) && is_fullscreen(rect, walk.screen, "");
+            let desktop = is_desktop(&f.class) && may_cover;
             if desktop || counts_as_task(&f) {
-                walk.found.push(AppWindow { rect, class: f.class, zoomed });
+                let (framed, game_popup) = frame_flags(hwnd);
+                let rect = if may_cover && !desktop { visible_bounds(hwnd, outer) } else { outer };
+                let presentation = presents_fullscreen(rect, walk.screen, &f.class, zoomed, framed, game_popup);
+                // A game spanning monitors can cover this screen even when
+                // Windows assigned its HWND to the other one.
+                if desktop || assigned || presentation {
+                    walk.found.push(AppWindow { rect, class: f.class, zoomed, framed, game_popup });
+                }
             }
         }
         BOOL(1)
@@ -310,23 +281,10 @@ pub fn stop() {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_a_maximised_app_window_stuck_on_top_of_another_app_is_moved() {
-        let stuck = Above { task: true, topmost: true, zoomed: true, overlaps: true, ..Default::default() };
-        assert!(is_stuck_over(&stuck));
-        assert!(!is_stuck_over(&Above { zoomed: false, ..stuck }), "picture in picture, mini players");
-        assert!(!is_stuck_over(&Above { pinned: true, ..stuck }), "pinned with PowerToys");
-        assert!(!is_stuck_over(&Above { ours: true, ..stuck }));
-        assert!(!is_stuck_over(&Above { task: false, ..stuck }), "menus, tooltips, owned windows");
-        assert!(!is_stuck_over(&Above { same_app: true, ..stuck }), "its own dialogs and windows");
-        assert!(!is_stuck_over(&Above { overlaps: false, ..stuck }), "on another screen");
-        assert!(!is_stuck_over(&Above { topmost: false, ..stuck }));
-    }
-
     const SCREEN: RectI = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
 
     fn app(rect: RectI, zoomed: bool) -> AppWindow {
-        AppWindow { rect, class: "App".into(), zoomed }
+        AppWindow { rect, class: "App".into(), zoomed, framed: zoomed, game_popup: false }
     }
 
     #[test]
@@ -345,6 +303,50 @@ mod tests {
         let small = app(RectI { left: 400, top: 200, right: 900, bottom: 600 }, false);
         assert_eq!(screen_state(&[full.clone(), small.clone()], SCREEN), (true, true));
         assert_eq!(screen_state(&[small, full], SCREEN), (false, true));
+    }
+
+    #[test]
+    fn a_restored_captioned_editor_never_counts_as_fullscreen() {
+        // An ordinary Unity-like title bar overlaps the notch and the
+        // editor happens to be slightly bigger than its monitor.
+        let small = RectI { left: 400, top: 0, right: 1550, bottom: 820 };
+        let oversized = RectI { left: -8, top: -8, right: 1928, bottom: 1088 };
+        for r in [small, SCREEN, oversized] {
+            assert_eq!(screen_state(&[AppWindow { framed: true, ..app(r, false) }], SCREEN), (false, false));
+        }
+        assert_eq!(screen_state(&[app(SCREEN, false)], SCREEN), (true, true));
+        assert_eq!(screen_state(&[app(SCREEN, true)], SCREEN), (false, true));
+        assert_eq!(screen_state(&[app(small, false)], SCREEN), (false, false));
+    }
+
+    #[test]
+    fn a_frameless_native_maximize_is_not_a_game_presentation() {
+        let plain_max = AppWindow { framed: false, ..app(SCREEN, true) };
+        let game = AppWindow { game_popup: true, class: "UnityWndClass".into(), ..plain_max.clone() };
+        assert_eq!(screen_state(&[plain_max], SCREEN), (false, true));
+        assert_eq!(screen_state(&[game], SCREEN), (true, true));
+    }
+
+    #[test]
+    fn fullscreen_bounds_are_local_to_the_selected_physical_monitor() {
+        let secondary = RectI { left: -2560, top: -320, right: 0, bottom: 1120 };
+        let almost = RectI { bottom: secondary.bottom - 1, ..secondary };
+        assert_eq!(screen_state(&[app(secondary, false)], secondary), (true, true));
+        assert_eq!(screen_state(&[app(almost, false)], secondary), (false, false));
+        assert_eq!(screen_state(&[app(secondary, false)], SCREEN), (false, false));
+    }
+
+    #[test]
+    fn framed_editor_panes_can_cover_the_notch_but_untitled_menus_cannot() {
+        assert!(normal_frame(WS_CAPTION.0));
+        assert!(normal_frame(WS_THICKFRAME.0));
+        assert!(!normal_frame(0));
+        let pane = WinFacts { visible: true, owned: true, tool: true, ..Default::default() };
+        assert!(!counts_as_task(&pane));
+        assert!(floating_editor_window(&pane, true, true));
+        assert!(!floating_editor_window(&pane, false, true));
+        assert!(!floating_editor_window(&pane, true, false));
+        assert!(!floating_editor_window(&WinFacts { cloaked: true, ..pane }, true, true));
     }
 
     #[test]

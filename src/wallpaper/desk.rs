@@ -1,5 +1,6 @@
 //! Windows' side: which picture each screen shows, and setting another.
 
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyW, RegGetValueW, RegOpenKeyExW};
 use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper};
@@ -48,30 +49,40 @@ pub fn now() -> Result<Vec<Slot>> {
 
 /// The pictures of Windows' virtual desktops (Win+Tab). Each has its own,
 /// and `now` only tells of the one in use.
-pub fn on_virtual_desktops() -> Vec<String> {
-    const DESKTOPS: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\VirtualDesktops\\Desktops");
-    let mut out = Vec::new();
+pub fn on_virtual_desktops() -> Result<Vec<String>> {
+    const DESKTOPS: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\VirtualDesktops\Desktops");
     unsafe {
         let mut key = HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, DESKTOPS, None, KEY_READ, &mut key).is_err() {
-            return out;
-        }
-        let mut name = [0u16; 256];
-        for i in 0.. {
-            if RegEnumKeyW(key, i, Some(&mut name)).is_err() {
-                break;
+        RegOpenKeyExW(HKEY_CURRENT_USER, DESKTOPS, None, KEY_READ, &mut key).ok()?;
+        let read = (|| {
+            let mut out = Vec::new();
+            let mut name = [0u16; 256];
+            for i in 0.. {
+                match RegEnumKeyW(key, i, Some(&mut name)) {
+                    ERROR_NO_MORE_ITEMS => return Ok(out),
+                    ERROR_SUCCESS => {}
+                    other => return Err(other.to_hresult().into()),
+                }
+                let mut path = [0u16; 1024];
+                let mut len = size_of_val(&path) as u32;
+                match RegGetValueW(key, PCWSTR(name.as_ptr()), w!("Wallpaper"), RRF_RT_REG_SZ, None, Some(path.as_mut_ptr().cast()), Some(&mut len)) {
+                    ERROR_SUCCESS => {
+                        let path = String::from_utf16_lossy(&path[..(len as usize / 2).saturating_sub(1)]);
+                        if !path.is_empty() {
+                            out.push(path);
+                        }
+                    }
+                    // A desktop without a custom picture uses the normal
+                    // background, which we check separately via GetWallpaper.
+                    ERROR_FILE_NOT_FOUND => {}
+                    other => return Err(other.to_hresult().into()),
+                }
             }
-            let mut path = [0u16; 1024];
-            let mut len = size_of_val(&path) as u32;
-            let read = RegGetValueW(key, PCWSTR(name.as_ptr()), w!("Wallpaper"), RRF_RT_REG_SZ, None, Some(path.as_mut_ptr().cast()), Some(&mut len));
-            if read.is_ok() {
-                out.push(String::from_utf16_lossy(&path[..(len as usize / 2).saturating_sub(1)]));
-            }
-        }
+            unreachable!()
+        })();
         let _ = RegCloseKey(key);
+        read
     }
-    out.retain(|p| !p.is_empty());
-    out
 }
 
 /// `path` on every screen.

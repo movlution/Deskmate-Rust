@@ -34,6 +34,7 @@ Apps listed in the Task Manager tab	タスク マネージャー タブに表示
 Apps on each screen	各画面のアプリ
 Apps, Windows settings and your files, by name	アプリ、Windows の設定、ファイルを名前で検索
 Area	範囲
+Audio session	オーディオ セッション
 Auto	自動
 Auto-hide	自動的に隠す
 Back	戻る
@@ -58,6 +59,7 @@ Cancel	キャンセル
 Caps Lock	Caps Lock
 Cast	キャスト
 Change	変更
+Change temperature unit	温度の単位を変更
 Changing…	変更中…
 Check for updates	更新の確認
 Checking the link…	リンクを確認中…
@@ -72,6 +74,7 @@ Clear?	クリア？
 Clicking an item also pastes it where you were typing	項目をクリックすると、入力中の場所にも貼り付けます
 Clipboard	クリップボード
 Clipboard history	クリップボードの履歴
+Clipboard history could not be saved.	クリップボード履歴を保存できませんでした。
 Clipboard history, screenshots and wallpapers	クリップボードの履歴、スクリーンショット、壁紙
 Clipboard settings	クリップボードの設定
 Clock	時計
@@ -91,11 +94,14 @@ Colours of the island	アイランドの色
 Connect	接続
 Connected	接続済み
 Connected, secured	接続済み、セキュリティ保護あり
+Controls	操作
 Convert	変換
 Convert files	ファイルを変換
 Converted	変換しました
 Copied, and kept in the Tools tab	コピーしました。ツール タブにも保存されています
+Copied; paste failed	コピーしましたが、貼り付けのショートカットは送信できませんでした
 Copy	コピー
+Copy clipboard item	クリップボード項目をコピー
 Copy screenshots	スクリーンショットをコピー
 Copy text, links, pictures or files and they show up here	テキスト、リンク、画像、ファイルをコピーするとここに表示されます
 Copy the ICS link, then press Paste link.	ICS リンクをコピーして、[リンクを貼り付け] を押します。
@@ -117,6 +123,7 @@ Data usage	データ使用状況
 Date and time	日付と時刻
 Default apps	既定のアプリ
 Delete it?	削除しますか？
+Delete note	メモを削除
 Delete settings and history too	設定と履歴も削除する
 Disconnect	切断
 Display	ディスプレイ
@@ -184,6 +191,7 @@ Hide in fullscreen	全画面表示で隠す
 Hide the dock	ドックを隠す
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	オンの間は Windows のタスクバーを隠します。ドックを右クリックすると [Windows タスクバーを表示] を選べます。
 Hold it down and drag	押したままドラッグ
+Hotspot	テザリング
 How fast the dock moves	ドックが動く速さ
 How long the pointer rests before it opens	開くまでポインターを置いておく時間
 How long volume, caps lock… popups stay	音量や Caps Lock などのポップアップの表示時間
@@ -193,6 +201,7 @@ How thick the line is over maximised windows	最大化ウィンドウ上での�
 Icon zoom	アイコンの拡大
 Icons grow under the pointer	ポインターの下のアイコンが大きくなります
 Images	画像
+Import	インポート
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	エクスプローラーとデスクトップで。矢印キーで次へ、Space または Esc で閉じる
 In {} days	{} 日後
 Install	インストール
@@ -236,6 +245,7 @@ Loading recent items...	最近使った項目を読み込み中…
 Location	位置情報
 Lock screen	ロック画面
 Look for updates	更新を自動確認
+Looking for audio apps.	オーディオを使用しているアプリを検索しています。
 Looking for lyrics…	歌詞を検索中…
 Looking outside…	天気を取得中…
 Looking…	検索中…
@@ -245,6 +255,7 @@ Magnifier	拡大鏡
 Main screen	メイン画面
 Make it…	変換先…
 Make them… (one PDF for all)	変換先…（PDF は 1 つにまとめます）
+Master volume	マスター音量
 Measuring…	測定中…
 Memory	メモリ
 Microphone	マイク
@@ -254,6 +265,8 @@ Microphone mute	マイクのミュート
 Microphone on the dock	ドックのマイク
 Minimal	ミニマル
 Mirror Windows notifications in the island	Windows の通知をアイランドにも表示
+Mixed volumes	音量が混在
+Mixer	ミキサー
 Mobile hotspot	モバイル ホットスポット
 Mobile hotspot isn't available on this connection	この接続ではモバイル ホットスポットを使用できません
 Mono audio	モノラル オーディオ
@@ -268,6 +281,8 @@ Mouse	マウス
 Move	移動
 Multitasking	マルチタスク
 Music	音楽
+Mute or unmute	ミュートまたはミュート解除
+Mute {}	{} をミュート
 Muted	ミュート
 Muted apps	ミュートしたアプリ
 NET	ネット
@@ -285,11 +300,15 @@ New notifications from your apps show up here	アプリからの新しい通知�
 New private window	新しいプライベートウィンドウ
 New wallpaper every day	毎日新しい壁紙
 New window	新しいウィンドウ
+Next month	次の月
+Next page	次のページ
 Next to the original, which is unchanged	元のファイルの隣に保存（元のファイルはそのまま）
+Next track	次の曲
 Next: {}	次：{}
 Night light	夜間モード
 Night light can't be changed on this Windows build	この Windows ビルドでは夜間モードを変更できません
 No Wi-Fi adapter	Wi-Fi アダプターがありません
+No apps have audio sessions yet.	オーディオ セッションを持つアプリはまだありません。
 No lyrics for this track	この曲の歌詞はありません
 No matches	一致する項目はありません
 No more fit	いっぱいです
@@ -315,16 +334,42 @@ Not supported on this Windows build	この Windows ビルドではサポート�
 Not there now	元の場所にありません
 Notch	ノッチ
 Notes	メモ
+Notes could not be saved. An encrypted recovery copy was kept.	メモを保存できませんでした。暗号化された復旧用コピーを保持しました。
 Nothing came out of that file	そのファイルからは何も出力されませんでした
 Copied	コピーしました
-Pasted	貼り付けました
 Couldn't copy	コピーできませんでした
 Deleted	削除しました
+Page {}	{} ページ
+Partly muted	一部ミュート
+Paste shortcut sent	貼り付けのショートカットを送信しました
+Pause or resume recording	収録を一時停止または再開
+Pause or resume timer	タイマーを一時停止または再開
+Pin clipboard item	クリップボード項目をピン留め
+Play or pause	再生または一時停止
+Playback position	再生位置
+Previous month	前の月
+Previous page	前のページ
+Previous track	前の曲
+Recovered notes are available as separate copies.	復旧したメモは別のコピーとして利用できます。
+Recovered notes are available. Make space to import them.	復旧したメモがあります。空きを確保してからインポートしてください。
+Remove clipboard item	クリップボード項目を削除
+Remove reminder	リマインダーを削除
+Retrying Clipboard history…	クリップボード履歴の保存を再試行しています…
+Selected	選択済み
+Stop timer	タイマーを停止
+System Sounds	システム音
+That audio session changed. Select the app again.	オーディオ セッションが変更されました。アプリを選び直してください。
+The app volume mixer is unavailable.	アプリの音量ミキサーは使用できません。
+Toggle {}	{}のオン／オフを切り替え
 Undo	元に戻す
 Uninstall	アンインストール
 Tray icon	トレイ アイコン
 Settings, pause and quit; without it, open Settings from the Start menu	設定、一時停止、終了。なしの場合はスタート メニューから設定を開きます
 Removed	外しました
+Unmute {}	{} のミュートを解除
+Unpin clipboard item	クリップボード項目のピン留めを解除
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows では、このうち 1 台のモニターだけ背景を空白に戻すことはできません。壁紙は変更されていません。
+Windows could not change this app's audio.	Windows でこのアプリの音声設定を変更できませんでした。
 {} removed	{} 件を外しました
 Reminder deleted	リマインダーを削除しました
 Nothing copied yet	まだ何もコピーしていません
@@ -486,7 +531,6 @@ Task Manager order	タスク マネージャーの並び順
 Task Manager rows	タスク マネージャーの行数
 Taskbar	タスクバー
 Taskbar settings	タスクバーの設定
-Tasks	タスク
 Temperature	温度
 Text	テキスト
 Text size	テキストのサイズ
@@ -659,6 +703,7 @@ under 1 min	1 分未満
 {} sound files	{} 個のサウンド ファイル
 {} spreadsheets	{} 個のスプレッドシート
 {} videos	{} 本の動画
+{} volume	{} の音量
 {} — {} windows	{} — {} 個のウィンドウ
 {}, feels like {}	{}、体感 {}
 {}: open the island and click Update	{}：アイランドを開いて [更新] をクリック
@@ -702,3 +747,21 @@ No cards to deal	配るカードがありません
 No recent apps yet · dealing your pinned apps	最近使ったアプリはまだありません · ピン留めしたアプリを配ります
 Pinned	ピン留め
 Enter to open	Enter で開く
+
+An earlier update backup is still present. Deskmate did not overwrite it.	以前の更新のバックアップが残っています。Deskmate はそのバックアップを上書きしませんでした。
+Close Deskmate and reopen it without administrator rights to install the update.	更新をインストールするには、Deskmate を終了し、管理者権限なしで開き直してください。
+Couldn't read the settings file.	設定ファイルを読み込めませんでした。
+Couldn't restart Deskmate. It is still running.	Deskmate を再起動できませんでした。アプリはまだ実行中です。
+Deskmate Setup is already running	Deskmate のセットアップはすでに実行中です
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate によるタスクバーの置き換えは停止しましたが、設定を保存できませんでした。
+Loading notes…	メモを読み込み中…
+Move down	下へ移動
+Move up	上へ移動
+Not saved yet	未保存
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	ディスク上のメモファイルが変更されました。Deskmate を閉じる前に未保存の変更をコピーしてください。
+Notes could not be read. The original file has not been changed.	メモを読み込めませんでした。元のファイルは変更されていません。
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	メモを保存できませんでした。再試行するか、Deskmate を閉じる前に変更をコピーしてください。
+Open settings	設定を開く
+Remove calendar	カレンダーを削除
+Retry	再試行
+Unmute	ミュート解除

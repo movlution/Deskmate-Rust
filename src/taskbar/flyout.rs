@@ -310,10 +310,14 @@ impl Flyout {
     /// Shows it, springing out of its button, and takes focus so a click
     /// elsewhere closes it.
     pub fn show(&self) {
-        let open = match self.kind {
-            FlyoutKind::Start => self.visual.fade_start(true, crate::window::motion::enabled()),
-            FlyoutKind::QuickSettings => self.visual.pop_quick(),
-            _ => self.visual.pop(self.origin, true),
+        let open = if !crate::window::motion::enabled() {
+            self.visual.snap_pop(true)
+        } else {
+            match self.kind {
+                FlyoutKind::Start => self.visual.fade_start(true, true),
+                FlyoutKind::QuickSettings => self.visual.pop_quick(),
+                _ => self.visual.pop(self.origin, true),
+            }
         };
         if let Err(e) = open {
             crate::log::debug(&format!("taskbar flyout animation failed: {e}"));
@@ -330,6 +334,12 @@ impl Flyout {
                     SwitchToThisWindow(self.hwnd, true);
                 }
             }
+        }
+    }
+
+    pub(super) fn snap_shown(&self) {
+        if let Err(e) = self.visual.snap_pop(true) {
+            crate::log::debug(&format!("taskbar flyout snap failed: {e}"));
         }
     }
 
@@ -444,6 +454,40 @@ mod tests {
             draw(&mut quick);
             assert!(capture() == second, "the second page retained pixels from the first");
         }
+    }
+
+    #[test]
+    fn dock_mixer_stays_in_the_same_flyout_on_scaled_secondary_outputs() {
+        use crate::events::EventSender;
+        use crate::taskbar::quick::{QuickAction, QuickSeed, QuickState};
+
+        let (tx, _events) = EventSender::new(HWND::default());
+        // Never start the pending service: these are pure geometry and route checks.
+        let mut quick = QuickState::open(tx, QuickSeed::default());
+        let closed = quick.size_dip();
+        assert!(quick.click(&QuickAction::OpenMixer).0);
+        let mixer = quick.size_dip();
+        assert_eq!(closed, mixer);
+
+        let rect = |left, top, right, bottom| RectI { left, top, right, bottom };
+        let monitor = MonitorInfo { id: "synthetic".into(), rect: rect(-2400, -300, -800, 600), scale: 1.5, primary: false };
+        let w = (mixer.0 * monitor.scale).round() as i32;
+        let h = (mixer.1 * monitor.scale).round() as i32;
+        let bottom_button = rect(-1150, 555, -1010, 595);
+        let left_button = rect(-2395, 120, -2350, 165);
+        for (side, button) in [(Side::Bottom, bottom_button), (Side::Left, left_button)] {
+            let pane = place(&FlyoutKind::QuickSettings, button, w, h, &monitor, side);
+            assert!((pane.left >= monitor.rect.left) && (pane.right <= monitor.rect.right) && (pane.top >= monitor.rect.top) && (pane.bottom <= monitor.rect.bottom));
+            assert_eq!((pane.width(), pane.height()), (w, h));
+            assert_eq!(pane, place(&FlyoutKind::QuickSettings, button, w, h, &monitor, side));
+            match side {
+                Side::Bottom => assert!(pane.bottom < button.top),
+                Side::Left => assert!(pane.left > button.right),
+                _ => unreachable!(),
+            }
+        }
+        assert!(quick.click(&QuickAction::Back).0);
+        assert_eq!(quick.size_dip(), closed);
     }
 
     #[test]

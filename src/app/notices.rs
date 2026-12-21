@@ -11,7 +11,21 @@ pub(super) fn app_of_popup(popup: Option<&PopupKind>) -> Option<&str> {
     }
 }
 
+/// Preserve the latest important error while the notch cannot display it.
+fn queue_action_error(waiting: &mut Vec<PopupKind>, text: String) {
+    waiting.retain(|kind| !matches!(kind, PopupKind::Error(_)));
+    waiting.push(PopupKind::Error(text));
+}
+
 impl App {
+    pub(super) fn show_action_error(&mut self, text: String) {
+        if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
+            queue_action_error(&mut self.waiting, text);
+        } else {
+            self.push_popup(PopupKind::Error(text));
+        }
+    }
+
     /// Queues a popup and shows it unless the island is open, hidden or paused.
     pub(super) fn push_popup(&mut self, k: PopupKind) {
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
@@ -106,5 +120,19 @@ impl App {
         if let Err(e) = self.visual.confetti(at, self.monitor.scale, accent) {
             log::debug(&format!("confetti failed: {e}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_important_error_waits_without_replacing_calendar_reminders() {
+        let reminder = PopupKind::Reminder { what: "Review".into(), when: "Tomorrow".into() };
+        let mut waiting = vec![reminder.clone()];
+        queue_action_error(&mut waiting, "Earlier problem".into());
+        queue_action_error(&mut waiting, "Current problem".into());
+        assert_eq!(waiting, [reminder, PopupKind::Error("Current problem".into())]);
     }
 }

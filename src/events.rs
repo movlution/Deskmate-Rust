@@ -4,7 +4,11 @@
 //! goes into a channel and the overlay window gets `WM_APP_EVENT`, so the UI
 //! thread drains the channel inside its normal message loop (no polling).
 
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc::{Receiver, Sender, channel},
+};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -41,6 +45,9 @@ pub const WM_APP_APPBAR: u32 = WM_APP + 12;
 /// toggle the menu.
 pub const WM_APP_START: u32 = WM_APP + 13;
 
+/// Native Casino window-action observation; window in wParam, WinEvent in lParam.
+pub const WM_APP_DOCK_WINDOW: u32 = WM_APP + 14;
+
 #[derive(Debug)]
 pub enum AppEvent {
     ConfigChanged,
@@ -61,7 +68,10 @@ pub enum AppEvent {
     /// The default audio device changed; re-bind volume watchers.
     AudioDeviceChanged,
     /// The media session to show changed (None: nothing is playing anywhere).
-    Media(Option<crate::music::MediaSnapshot>),
+    Media {
+        source: u64,
+        snapshot: Option<crate::music::MediaSnapshot>,
+    },
     /// Lyrics for (title, artist); empty when none were found.
     Lyrics {
         key: (String, String),
@@ -89,9 +99,18 @@ pub enum AppEvent {
     /// Time to see whether there is a new picture of the day.
     DailyWallpaper,
     /// A task manager sample (only while the task manager panel is open).
-    TaskSample(crate::taskmgr::sampler::SystemSample),
-    /// The Windows clipboard changed (read it on the UI thread).
+    TaskSample {
+        generation: u64,
+        sample: crate::taskmgr::sampler::SystemSample,
+    },
+    /// A Task Manager application icon, including completion on lookup failure.
+    TaskIcon(crate::search::News),
+    /// The Windows clipboard changed.
     ClipboardChanged,
+    /// The clipboard worker finished reading and preparing a capture.
+    ClipboardReady,
+    /// The Notes storage worker has a load or save result.
+    NotesReady,
     /// Every notification Windows currently holds.
     Notifications(Vec<crate::notifications::store::NotifItem>),
     /// Whether Windows allowed reading notifications.
@@ -143,6 +162,7 @@ pub enum AppEvent {
 #[derive(Clone)]
 pub struct EventSender {
     tx: Sender<AppEvent>,
+    wake_posted: Arc<AtomicBool>,
     /// Raw HWND value; HWND itself isn't `Send`.
     hwnd: isize,
 }
@@ -150,7 +170,7 @@ pub struct EventSender {
 impl EventSender {
     pub fn new(hwnd: HWND) -> (EventSender, Receiver<AppEvent>) {
         let (tx, rx) = channel();
-        (EventSender { tx, hwnd: hwnd.0 as isize }, rx)
+        (EventSender { tx, wake_posted: Arc::new(AtomicBool::new(false)), hwnd: hwnd.0 as isize }, rx)
     }
 
     pub fn hwnd(&self) -> HWND {
@@ -159,17 +179,77 @@ impl EventSender {
 
     pub fn send(&self, e: AppEvent) {
         if self.tx.send(e).is_ok() {
-            // If posting fails the window is gone and the app is shutting down.
-            unsafe {
-                let _ = PostMessageW(Some(self.hwnd()), WM_APP_EVENT, WPARAM(0), LPARAM(0));
-            }
+            self.wake_ui();
         }
     }
+
+    /// One queued Windows message is enough to wake the inbox even when
+    /// several producers finish together. The actual app events stay FIFO.
+    pub fn wake_ui(&self) -> bool {
+        if self.wake_posted.swap(true, Ordering::AcqRel) {
+            return true;
+        }
+        let posted = unsafe { PostMessageW(Some(self.hwnd()), WM_APP_EVENT, WPARAM(0), LPARAM(0)) }.is_ok();
+        if !posted {
+            self.begin_drain();
+        }
+        posted
+    }
+
+    pub fn begin_drain(&self) {
+        self.wake_posted.store(false, Ordering::Release);
+    }
+}
+
+const EVENTS_PER_TURN: usize = 24;
+
+/// Yield back to the window after a bounded FIFO slice. True means the
+/// receiver might have more events and should receive another wake.
+pub(crate) fn drain_turn(mut work: impl FnMut() -> bool, mut expired: impl FnMut() -> bool) -> bool {
+    for _ in 0..EVENTS_PER_TURN {
+        if !work() {
+            return false;
+        }
+        if expired() {
+            return true;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fifo_event_bursts_yield_and_keep_remaining_order() {
+        let mut source = 0..35;
+        let mut handled = Vec::new();
+        assert!(drain_turn(
+            || source.next().is_some_and(|n| {
+                handled.push(n);
+                true
+            }),
+            || false
+        ));
+        assert_eq!(handled, (0..24).collect::<Vec<_>>());
+        assert!(drain_turn(
+            || source.next().is_some_and(|n| {
+                handled.push(n);
+                true
+            }),
+            || true
+        ));
+        assert_eq!(handled.len(), 25);
+        assert!(!drain_turn(
+            || source.next().is_some_and(|n| {
+                handled.push(n);
+                true
+            }),
+            || false
+        ));
+        assert_eq!(handled, (0..35).collect::<Vec<_>>());
+    }
 
     #[test]
     fn every_app_message_has_a_number_of_its_own() {
@@ -186,6 +266,7 @@ mod tests {
             WM_APP_QUIT,
             WM_APP_APPBAR,
             WM_APP_START,
+            WM_APP_DOCK_WINDOW,
         ];
         for (i, a) in all.iter().enumerate() {
             assert!(all[i + 1..].iter().all(|b| b != a), "{a:#x} is used twice");

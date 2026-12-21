@@ -8,7 +8,7 @@
 
 use crate::config::BarHide;
 use crate::layout::RectI;
-use crate::monitors::{is_desktop, is_fullscreen};
+use crate::monitors::{is_desktop, presents_fullscreen};
 
 use super::geometry::Side;
 
@@ -44,16 +44,20 @@ pub struct Seen {
     pub snapped: bool,
     /// Has a resizable border or a title bar, even one it draws itself.
     pub framed: bool,
+    pub game_popup: bool,
     pub class: String,
+}
+
+impl Seen {
+    pub(super) fn presents_on(&self, screen: RectI) -> bool {
+        presents_fullscreen(self.rect, screen, &self.class, self.maximised, self.framed, self.game_popup)
+    }
 }
 
 /// What covers a screen showing `windows` (front one first) whose dock
 /// lies on `dock`.
 pub fn cover_of(windows: &[Seen], screen: RectI, dock: RectI, mode: BarHide) -> Cover {
-    // A maximised window only wants room, even one that is exactly the
-    // screen (apps drawing their own title bar are, over a tucked dock);
-    // one with no frame at all that is exactly the screen is a borderless game.
-    let fills = |w: &Seen| is_fullscreen(w.rect, screen, &w.class) && (!w.maximised || (!w.framed && w.rect == screen));
+    let fills = |w: &Seen| w.presents_on(screen);
     // What is behind the desktop can't be seen.
     let windows = windows.split(|w| is_desktop(&w.class)).next().unwrap_or_default();
     if windows.first().is_some_and(fills) {
@@ -150,7 +154,7 @@ mod tests {
     const DOCK: RectI = RectI { left: 0, top: 310, right: 50, bottom: 770 };
 
     fn win(rect: RectI, maximised: bool, snapped: bool) -> Seen {
-        Seen { rect, maximised, snapped, framed: true, class: "App".into() }
+        Seen { rect, maximised, snapped, framed: true, game_popup: false, class: "App".into() }
     }
 
     fn cover(windows: &[Seen], mode: BarHide) -> Cover {
@@ -170,7 +174,7 @@ mod tests {
     #[test]
     fn a_borderless_game_maximised_to_exactly_the_screen_removes_the_dock_in_every_mode() {
         // No frame at all: it is the whole screen, as a game is.
-        let game = Seen { framed: false, ..win(SCREEN, true, false) };
+        let game = Seen { framed: false, game_popup: true, class: "UnrealWindow".into(), ..win(SCREEN, true, false) };
         for mode in [BarHide::Off, BarHide::Maximized, BarHide::Always] {
             assert_eq!(cover(&[game.clone()], mode), Cover::Fullscreen, "{mode:?}");
         }
@@ -187,6 +191,19 @@ mod tests {
     }
 
     #[test]
+    fn restored_caption_and_custom_maximize_do_not_send_the_dock_away() {
+        let editor = win(RectI { left: -8, top: 0, right: 1928, bottom: 1088 }, false, false);
+        let ordinary = Seen { framed: false, ..win(SCREEN, true, false) };
+        for w in [editor.clone(), ordinary.clone()] {
+            assert_eq!(cover(&[w], BarHide::Off), Cover::Clear);
+        }
+        assert_eq!(cover(&[editor], BarHide::Maximized), Cover::Clear);
+        assert_eq!(cover(&[ordinary], BarHide::Maximized), Cover::Window);
+        let visible = RectI { left: 1, right: 1918, bottom: 1078, ..SCREEN };
+        assert_eq!(cover(&[Seen { framed: false, ..win(visible, false, false) }], BarHide::Maximized), Cover::Clear);
+    }
+
+    #[test]
     fn a_window_snapped_over_the_dock_covers_it_and_one_beside_it_does_not() {
         let left = win(RectI { left: 0, top: 0, right: 960, bottom: 1080 }, false, true);
         let right = win(RectI { left: 960, top: 0, right: 1920, bottom: 1080 }, false, true);
@@ -196,7 +213,7 @@ mod tests {
 
     #[test]
     fn a_fullscreen_app_in_front_removes_the_dock_in_every_mode() {
-        let full = win(SCREEN, false, false);
+        let full = Seen { framed: false, ..win(SCREEN, false, false) };
         let small = win(RectI { left: 400, top: 200, right: 900, bottom: 600 }, false, false);
         for mode in [BarHide::Off, BarHide::Maximized, BarHide::Always] {
             assert_eq!(cover(&[full.clone(), small.clone()], mode), Cover::Fullscreen);
@@ -241,7 +258,7 @@ mod tests {
     #[test]
     fn nothing_behind_the_lifted_desktop_hides_the_dock() {
         let desktop = Seen { class: "WorkerW".into(), ..win(SCREEN, false, false) };
-        let game = win(SCREEN, false, false);
+        let game = Seen { framed: false, ..win(SCREEN, false, false) };
         assert_eq!(cover(&[desktop.clone(), game.clone()], BarHide::Maximized), Cover::Clear);
         assert_eq!(cover(&[game, desktop], BarHide::Maximized), Cover::Fullscreen);
     }

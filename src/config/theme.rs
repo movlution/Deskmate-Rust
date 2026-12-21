@@ -20,6 +20,75 @@ impl Default for Theme {
     }
 }
 
+impl Theme {
+    /// Foreground accent for small text and glyphs, not for coloured fills.
+    pub(crate) fn accent_ink(&self) -> Rgba {
+        readable_ink(self.accent, self.ink_surface())
+    }
+
+    /// For light glass, contrast surviving a dark underlay matters more than
+    /// the nominal tint alone. Keep translucent fills unchanged.
+    pub(crate) fn ink_surface(&self) -> Rgba {
+        if self.backdrop == Backdrop::Glass && luminance(self.text) < luminance(self.tint) { over(self.tint, Rgba(0, 0, 0, 255)) } else { self.tint }
+    }
+}
+
+fn luminance(Rgba(r, g, b, _): Rgba) -> f64 {
+    let linear = |u: u8| {
+        let u = f64::from(u) / 255.0;
+        if u <= 0.04045 { u / 12.92 } else { ((u + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+/// Foreground colour composited on a representative opaque backing.
+pub(crate) fn over(Rgba(r, g, b, a): Rgba, Rgba(br, bg, bb, _): Rgba) -> Rgba {
+    let a = u16::from(a);
+    let blend = |s, d| ((u16::from(s) * a + u16::from(d) * (255 - a) + 127) / 255) as u8;
+    Rgba(blend(r, br), blend(g, bg), blend(b, bb), 255)
+}
+
+pub(crate) fn contrast_ratio(a: Rgba, b: Rgba) -> f64 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Keep the intended hue where possible; move it toward contrasting ink
+/// only for foreground use. Surfaces are representative opaque RGB tokens.
+pub(crate) fn readable_ink(Rgba(r, g, b, _): Rgba, surface: Rgba) -> Rgba {
+    let start = Rgba(r, g, b, 255);
+    if contrast_ratio(start, surface) >= 4.5 {
+        return start;
+    }
+    let white = Rgba(255, 255, 255, 255);
+    let black = Rgba(0, 0, 0, 255);
+    let end = if contrast_ratio(white, surface) > contrast_ratio(black, surface) { 255 } else { 0 };
+    let mix = |c: u8, step: u16| ((u16::from(c) * (32 - step) + end * step + 16) / 32) as u8;
+    (1..=32).map(|step| Rgba(mix(r, step), mix(g, step), mix(b, step), 255)).find(|&ink| contrast_ratio(ink, surface) >= 4.5).unwrap_or(Rgba(end as u8, end as u8, end as u8, 255))
+}
+
+#[cfg(test)]
+mod contrast_tests {
+    use super::*;
+
+    #[test]
+    fn small_semantic_inks_are_readable_on_light_and_dark_surfaces() {
+        let themes = builtin_themes();
+        for name in ["light", "glass", "graphite", "black"] {
+            let (_, theme) = themes.iter().find(|(key, _)| *key == name).expect("theme");
+            let surface = theme.ink_surface();
+            assert!(contrast_ratio(theme.accent_ink(), surface) >= 4.5, "{name}");
+            assert!(contrast_ratio(theme.accent_ink(), theme.tint) >= 4.5, "{name}");
+            assert!(contrast_ratio(readable_ink(Rgba(255, 184, 77, 255), surface), surface) >= 4.5, "{name}");
+            let selected = over(Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x33), surface);
+            assert!(contrast_ratio(readable_ink(theme.accent, selected), selected) >= 4.5, "{name}");
+        }
+        let danger = Rgba(255, 69, 58, 255);
+        assert!(contrast_ratio(readable_ink(WHITE, danger), danger) >= 4.5);
+        assert_eq!(Theme::default().accent_ink(), ACCENT);
+    }
+}
+
 const ACCENT: Rgba = Rgba(0x2B, 0xE4, 0xEA, 0xFF);
 
 const WHITE: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0xFF);

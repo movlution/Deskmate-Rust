@@ -452,6 +452,10 @@ impl Panel for WidgetsPanel {
         true
     }
 
+    fn holds_open(&self) -> bool {
+        self.field.has_keyboard()
+    }
+
     fn take_popups(&mut self) -> Vec<PopupKind> {
         std::mem::take(&mut self.popups)
     }

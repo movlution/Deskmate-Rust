@@ -38,6 +38,7 @@ impl App {
         overlay::set_click_through(self.hwnd(), true);
         self.content_shown = false;
         self.hits.clear();
+        self.sync_notch_access();
         if !windows_animates() {
             self.kill_content_swap();
             self.content_shown = true;
@@ -123,14 +124,11 @@ impl App {
         }
     }
 
-    /// Raises the island, and the dock, when an app's always-on-top window has
-    /// come over them since: some re-assert their place on their own.
+    /// Raise our own island without rearranging any other app's windows.
     pub(super) fn keep_on_top(&self) {
-        foreground::unstick_over_front();
-        if foreground::covered(self.hwnd(), self.window_rect) {
+        if !self.paused && self.presence != Presence::Hidden && foreground::notch_covered(self.hwnd(), self.target_rect) {
             self.raise();
         }
-        taskbar::keep_on_top();
     }
 
     fn move_window(&mut self, r: RectI) -> Result<()> {

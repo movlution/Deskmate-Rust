@@ -36,6 +36,7 @@ const YOURS: &str = "yours-";
 const OFFLINE: &str = k!("The picture service didn't answer");
 const NOT_SET: &str = k!("Windows didn't take the picture");
 const NOT_KEPT: &str = k!("Couldn't keep a copy of your own wallpaper, so nothing was changed");
+const CANT_CLEAR_ONE: &str = k!("Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.");
 
 /// A wallpaper in the tab.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -220,7 +221,8 @@ fn keep_yours(slots: &[Slot], kept: &Kept) -> std::io::Result<Kept> {
 /// Whether a file in our folder can go: only pictures we fetched that no
 /// screen shows, and only while Windows says what every screen shows. The
 /// copies of the user's own always stay.
-fn can_go(name: &str, slots: &[Slot], elsewhere: &[String], folder: &Path) -> bool {
+fn can_go(name: &str, slots: &[Slot], elsewhere: Option<&[String]>, folder: &Path) -> bool {
+    let Some(elsewhere) = elsewhere else { return false };
     let known = !slots.is_empty() && slots.iter().all(|s| !s.path.is_empty());
     let old_list = name == "pictures.json";
     let shown = slots.iter().map(|s| &s.path).chain(elsewhere).any(|p| same_path(Path::new(p), &folder.join(name)));
@@ -241,8 +243,8 @@ fn tidy(slots: &[Slot]) {
     let listed: Vec<String> = SECTIONS.iter().flat_map(|s| read_json::<Listed>(&list_file(s.0)).pictures).map(|p| format!("{}.jpg", p.id)).collect();
     // (A half-written card is another section's, being fetched now.)
     remove(&folder.join("small"), &|name| !name.ends_with(".part") && !listed.iter().any(|l| l == name));
-    let elsewhere = desk::on_virtual_desktops();
-    remove(&folder, &|name| can_go(name, slots, &elsewhere, &folder));
+    let elsewhere = desk::on_virtual_desktops().inspect_err(|e| log::debug(&format!("wallpaper cleanup deferred: {e}"))).ok();
+    remove(&folder, &|name| can_go(name, slots, elsewhere.as_deref(), &folder));
 }
 
 fn fetched(net: &Net, id: &str, size: (u32, u32), small: bool) -> Result<Vec<u8>, String> {
@@ -386,8 +388,16 @@ fn desk_now() -> Vec<Slot> {
 
 /// Puts picture `id` on every screen, keeping the user's own first.
 fn put_up(net: &Net, id: &str, size: (u32, u32)) -> Result<Kept, String> {
-    let file = full_file(net, id, size)?;
     let slots = desk::now().map_err(|_| NOT_SET)?;
+    if slots.is_empty() {
+        return Err(NOT_SET.into());
+    }
+    // No documented per-monitor API can clear just one picture. Do not
+    // overwrite a mixed wallpaper setup we would be unable to restore.
+    if mixed_blank(&slots) {
+        return Err(CANT_CLEAR_ONE.into());
+    }
+    let file = full_file(net, id, size)?;
     let kept = keep_yours(&slots, &read_kept()?).map_err(|e| {
         log::debug(&format!("keeping the old wallpaper failed: {e}"));
         NOT_KEPT
@@ -405,15 +415,28 @@ fn put_back() -> Result<(), String> {
     if kept.yours.is_empty() {
         return Err(k!("There is no wallpaper of your own to go back to").into());
     }
-    let slots = own_slots(&kept, &desk_now(), &dir());
+    let now = desk::now().map_err(|_| NOT_SET)?;
+    let slots = own_slots(&kept, &now, &dir());
+    if slots.is_empty() {
+        return Err(NOT_SET.into());
+    }
+    if !can_restore(&slots, &now) {
+        return Err(CANT_CLEAR_ONE.into());
+    }
     desk::set_each(&slots).map_err(|_| NOT_SET.to_string())?;
-    let shows = |now: &[Slot], s: &Slot| now.iter().any(|n| n.screen == s.screen && same_path(Path::new(&n.path), Path::new(&s.path)));
-    let folder = dir();
-    let done = |now: &[Slot]| {
-        let mut own = slots.iter().filter(|s| !s.path.is_empty()).peekable();
-        !now.is_empty() && if own.peek().is_some() { own.all(|s| shows(now, s)) } else { current(now, &folder) == Pick::Yours }
-    };
-    settled(done, desk_now, SETTLE).then_some(()).ok_or(NOT_SET.into())
+    settled(|now| all_slots_match(&slots, now), desk_now, SETTLE).then_some(()).ok_or(NOT_SET.into())
+}
+
+fn mixed_blank(slots: &[Slot]) -> bool {
+    slots.iter().any(|s| s.path.is_empty()) && slots.iter().any(|s| !s.path.is_empty())
+}
+
+fn all_slots_match(wanted: &[Slot], current: &[Slot]) -> bool {
+    !wanted.is_empty() && wanted.iter().all(|s| current.iter().any(|n| n.screen == s.screen && same_path(Path::new(&n.path), Path::new(&s.path))))
+}
+
+fn can_restore(wanted: &[Slot], current: &[Slot]) -> bool {
+    !mixed_blank(wanted) || wanted.iter().filter(|s| s.path.is_empty()).all(|s| current.iter().any(|n| n.screen == s.screen && n.path.is_empty()))
 }
 
 /// The user's own picture for every screen there is now; one that came later
@@ -496,6 +519,26 @@ mod tests {
     }
 
     #[test]
+    fn unknown_desktop_references_keep_every_wallpaper() {
+        let shown = [slot(r"E:\App\data\wallpapers\wh-active-jpg_1920x1080.jpg")];
+        let folder = Path::new(FOLDER);
+        assert!(!can_go("OHR.Old_EN-US1_1920x1080.jpg", &shown, None, folder));
+        assert!(can_go("OHR.Old_EN-US1_1920x1080.jpg", &shown, Some(&[]), folder));
+    }
+
+    #[test]
+    fn mixed_restore_cannot_claim_success_with_a_nonblank_monitor_left_over() {
+        let b = |path: &str| Slot { screen: "B".into(), path: path.into() };
+        let wanted = [slot(""), b("mine.jpg")];
+        assert!(mixed_blank(&wanted));
+        assert!(!can_restore(&wanted, &[slot("new.jpg"), b("new.jpg")]));
+        assert!(can_restore(&wanted, &[slot(""), b("new.jpg")]));
+        assert!(!all_slots_match(&wanted, &[slot("new.jpg"), b("mine.jpg")]));
+        assert!(all_slots_match(&wanted, &[slot(""), b("mine.jpg")]));
+        assert!(!all_slots_match(&[slot("")], &[slot("arbitrary-custom.jpg")]));
+    }
+
+    #[test]
     fn copies_keep_a_picture_extension() {
         assert_eq!(copy_ext(Path::new(r"C:\a\Holiday.PNG")), "png");
         assert_eq!(copy_ext(Path::new(r"C:\a\TranscodedWallpaper")), "jpg");
@@ -513,13 +556,13 @@ mod tests {
     fn pictures_on_the_desktop_and_the_users_own_are_never_deleted() {
         let folder = Path::new(FOLDER);
         let shown = [slot(r"E:\App\data\wallpapers\wh-ly9qzq-jpg_1920x1080.jpg")];
-        assert!(!can_go("wh-ly9qzq-jpg_1920x1080.jpg", &shown, &[], folder));
-        assert!(can_go("OHR.Old_EN-US1_1920x1080.jpg", &shown, &[], folder));
+        assert!(!can_go("wh-ly9qzq-jpg_1920x1080.jpg", &shown, Some(&[]), folder));
+        assert!(can_go("OHR.Old_EN-US1_1920x1080.jpg", &shown, Some(&[]), folder));
         // Another virtual desktop still shows it.
         let elsewhere = [r"e:\app\data\wallpapers\OHR.Old_EN-US1_1920x1080.jpg".to_string()];
-        assert!(!can_go("OHR.Old_EN-US1_1920x1080.jpg", &shown, &elsewhere, folder));
+        assert!(!can_go("OHR.Old_EN-US1_1920x1080.jpg", &shown, Some(&elsewhere), folder));
         for name in ["yours-1-0.jpg", "yours-1-0.png", "kept.json", "list-calm.json", "holiday.jpg"] {
-            assert!(!can_go(name, &shown, &[], folder), "{name}");
+            assert!(!can_go(name, &shown, Some(&[]), folder), "{name}");
         }
     }
 
@@ -527,7 +570,7 @@ mod tests {
     fn nothing_is_deleted_while_windows_does_not_say_what_it_shows() {
         // What happened: "no picture" was taken for "this one isn't needed".
         for slots in [vec![], vec![slot("")], vec![slot(r"D:\a.jpg"), slot("")]] {
-            assert!(!can_go("wh-ly9qzq-jpg_1920x1080.jpg", &slots, &[], Path::new(FOLDER)));
+            assert!(!can_go("wh-ly9qzq-jpg_1920x1080.jpg", &slots, Some(&[]), Path::new(FOLDER)));
         }
     }
 

@@ -1,11 +1,11 @@
-//! Reading and writing the Windows clipboard (UI thread only).
+//! Windows clipboard access. Passive capture reads on a worker; explicit paste/copy is UI-owned.
 
 use std::time::Duration;
 
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+    AddClipboardFormatListener, CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardFormatNameW, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
@@ -18,6 +18,8 @@ use windows::core::{HSTRING, Result};
 pub const INTERNAL_FORMAT: &str = "DeskmateInternal";
 /// Formats password managers and private apps use to opt out of history.
 pub const PRIVATE_FORMATS: [&str; 2] = ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"];
+// Enough for a 32-bit 8K frame; cap before copying from the clipboard.
+const MAX_RAW_DIB: usize = 128 << 20;
 const OPEN_TRIES: u32 = 3;
 const OPEN_RETRY_MS: u64 = 50;
 const DIB_HEADER: usize = 40;
@@ -132,11 +134,14 @@ fn open(hwnd: HWND) -> bool {
 }
 
 /// Bytes of a clipboard format (the clipboard must be open).
-fn bytes_of(fmt: u32) -> Option<Vec<u8>> {
+fn bytes_of(fmt: u32, limit: usize) -> Option<Vec<u8>> {
     unsafe {
         let h = GetClipboardData(fmt).ok()?;
         let g = HGLOBAL(h.0);
         let size = GlobalSize(g);
+        if size == 0 || size > limit {
+            return None;
+        }
         let p = GlobalLock(g) as *const u8;
         if p.is_null() {
             return None;
@@ -183,8 +188,8 @@ pub fn files_in(drop: HDROP) -> Vec<String> {
     }
 }
 
-fn text() -> Option<String> {
-    let b = bytes_of(CF_UNICODETEXT.0 as u32)?;
+fn text(limit: usize) -> Option<String> {
+    let b = bytes_of(CF_UNICODETEXT.0 as u32, limit)?;
     let wide: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&u| u != 0).collect();
     Some(String::from_utf16_lossy(&wide))
 }
@@ -192,18 +197,18 @@ fn text() -> Option<String> {
 fn read_open(paused: bool, keep_private: bool) -> Option<(Captured, bool)> {
     let can = format("CanIncludeInClipboardHistory");
     let can_include =
-        unsafe { IsClipboardFormatAvailable(can) }.is_ok().then(|| bytes_of(can)).flatten().and_then(|b| b.get(..4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]])));
+        unsafe { IsClipboardFormatAvailable(can) }.is_ok().then(|| bytes_of(can, 256)).flatten().and_then(|b| b.get(..4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]])));
     let private = capture_decision(paused, &format_names(), can_include, keep_private)?;
     let has = |f: u32| unsafe { IsClipboardFormatAvailable(f) }.is_ok();
     let png = format("PNG");
     let got = if has(CF_HDROP.0 as u32) {
         files().map(Captured::Files)
     } else if has(png) {
-        bytes_of(png).map(Captured::Image)
+        bytes_of(png, super::store::MAX_IMAGE_BYTES).map(Captured::Image)
     } else if has(CF_DIB.0 as u32) {
-        bytes_of(CF_DIB.0 as u32).and_then(|d| bmp_from_dib(&d)).map(Captured::Image)
+        bytes_of(CF_DIB.0 as u32, MAX_RAW_DIB).and_then(|d| bmp_from_dib(&d)).map(Captured::Image)
     } else if has(CF_UNICODETEXT.0 as u32) {
-        text().map(Captured::Text)
+        text(super::store::MAX_TEXT_BYTES * 2 + 2).map(Captured::Text)
     } else {
         None
     };
@@ -215,21 +220,24 @@ pub fn read_text(hwnd: HWND) -> Option<String> {
     if !open(hwnd) {
         return None;
     }
-    let out = unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32) }.ok().and_then(|_| text());
+    let out = unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32) }.ok().and_then(|_| text(usize::MAX));
     unsafe {
         let _ = CloseClipboard();
     }
     out
 }
 
-/// Reads the clipboard after `WM_CLIPBOARDUPDATE`; `None` when skipped,
-/// empty, or another app keeps it locked.
-/// Returns the content and whether it is private.
-pub fn read(hwnd: HWND, paused: bool, keep_private: bool) -> Option<(Captured, bool)> {
-    if paused || !open(hwnd) {
+pub fn sequence() -> u32 {
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+/// Captures this revision only. Run on the worker: opening can retry and
+/// a clipboard owner may need to render the data on demand.
+pub fn read(hwnd: HWND, expected: u32, keep_private: bool) -> Option<(Captured, bool)> {
+    if !open(hwnd) {
         return None;
     }
-    let out = read_open(paused, keep_private);
+    let out = if sequence() == expected { read_open(false, keep_private) } else { None };
     unsafe {
         let _ = CloseClipboard();
     }
@@ -273,16 +281,14 @@ pub fn foreground() -> (HWND, Option<String>) {
     }
 }
 
-/// Presses Ctrl+V in whatever app has keyboard focus.
-pub fn send_paste() {
+/// B02: whether the OS accepted all shortcut events, not whether the target pasted.
+pub fn send_paste(target: HWND) -> bool {
     let key = |vk: VIRTUAL_KEY, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() } },
     };
     let inputs = [key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)];
-    unsafe {
-        SendInput(&inputs, size_of::<INPUT>() as i32);
-    }
+    unsafe { !target.is_invalid() && GetForegroundWindow() == target && SendInput(&inputs, size_of::<INPUT>() as i32) as usize == inputs.len() }
 }
 
 /// What to put back on the clipboard for an item.

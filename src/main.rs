@@ -41,9 +41,9 @@ mod wallpaper;
 mod widgets;
 mod window;
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions};
 use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, FindWindowW, GetMessageW, MSG, PostMessageW, TranslateMessage};
 use windows::System::DispatcherQueueController;
@@ -71,6 +71,54 @@ pub fn ui_thread() -> Result<DispatcherQueueController> {
     }
 }
 
+const RESTART_AFTER_EXIT: &str = "--restart-after-exit";
+const RESTART_WAIT_MS: u32 = 15_000;
+
+/// Keep exclusive ownership through the app's destruction, including Explorer restore.
+struct InstanceMutex {
+    handle: HANDLE,
+    owned: bool,
+}
+
+impl Drop for InstanceMutex {
+    fn drop(&mut self) {
+        unsafe {
+            if self.owned {
+                let _ = ReleaseMutex(self.handle);
+            }
+            let _ = CloseHandle(self.handle);
+        }
+    }
+}
+
+/// If the successor cannot start, keep the old instance. If quit cannot be
+/// queued, cancel the successor while it is still waiting on our mutex.
+fn restart_handoff<T>(
+    spawn: impl FnOnce() -> std::result::Result<T, String>,
+    quit: impl FnOnce() -> std::result::Result<(), String>,
+    cancel: impl FnOnce(&mut T),
+) -> std::result::Result<(), String> {
+    let mut successor = spawn()?;
+    if let Err(error) = quit() {
+        cancel(&mut successor);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn restart_process(post_quit: impl FnOnce() -> Result<()>) -> std::result::Result<(), String> {
+    restart_handoff(
+        || {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            std::process::Command::new(exe).arg(RESTART_AFTER_EXIT).spawn().map_err(|e| e.to_string())
+        },
+        || post_quit().map_err(|e| e.to_string()),
+        |child| {
+            let _ = child.kill();
+        },
+    )
+}
+
 fn run() -> Result<()> {
     // `deskmate.exe --settings` opens the Settings window.
     let args: Vec<String> = std::env::args().collect();
@@ -80,38 +128,43 @@ fn run() -> Result<()> {
         taskbar::watchdog::run(pid);
         return Ok(());
     }
-    // The words' language, for the setup window too.
-    i18n::apply(&app::load_startup_config().0.general.language);
     // Installing, updating, removing.
     let exe = std::env::current_exe().unwrap_or_default();
     if let Some(job) = setup::job(&exe, &args[1.min(args.len())..]) {
+        let (cfg, _) = config::ConfigHolder::startup(config::read_text());
+        i18n::apply(&cfg.current.general.language);
         std::process::exit(setup::run(job));
     }
     let settings = args.iter().any(|a| a == "--settings");
+    let restart = args.iter().any(|a| a == RESTART_AFTER_EXIT);
     unsafe {
-        let mutex = CreateMutexW(None, true, w!("Local\\Deskmate.Personal.SingleInstance"))?;
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            if let Ok(existing) = FindWindowW(window::overlay::CLASS_NAME, None) {
-                let _ = PostMessageW(Some(existing), events::WM_APP_SHOW, WPARAM(settings as usize), LPARAM(0));
+        let mut instance = InstanceMutex { handle: CreateMutexW(None, false, w!("Local\\Deskmate.Personal.SingleInstance"))?, owned: false };
+        match WaitForSingleObject(instance.handle, if restart { RESTART_WAIT_MS } else { 0 }) {
+            WAIT_OBJECT_0 | WAIT_ABANDONED => instance.owned = true,
+            WAIT_TIMEOUT => {
+                if restart {
+                    log::debug("restart: the previous instance is still running");
+                } else if let Ok(existing) = FindWindowW(window::overlay::CLASS_NAME, None) {
+                    let _ = PostMessageW(Some(existing), events::WM_APP_SHOW, WPARAM(settings as usize), LPARAM(0));
+                }
+                return Ok(());
             }
-            return Ok(());
+            _ => return Err(windows::core::Error::from_thread()),
         }
 
+        let _queue = ui_thread()?;
         // A run that ended without restoring Windows' taskbar left a marker.
+        // The packaged marker's folder needs COM, initialized by ui_thread().
         taskbar::explorer::recover_at_startup();
         store::come_back_after_updates();
-        let _queue = ui_thread()?;
 
         let hwnd = window::overlay::create()?;
         let (tx, rx) = events::EventSender::new(hwnd);
-        let (cfg, cfg_err) = app::load_startup_config();
-        let mut app = app::App::new(cfg, tx, rx, mutex)?;
-        // The defaults stand in for a config.toml that can't be read; say so,
-        // or the settings are lost without a word until the file changes.
-        if let Some(e) = cfg_err {
-            app.on_event(events::AppEvent::ConfigError(e));
-        }
+        let (cfg, cfg_err) = config::ConfigHolder::startup(config::read_text());
+        i18n::apply(&cfg.current.general.language);
+        let app = app::App::new(cfg, cfg_err, tx, rx)?;
         window::overlay::attach(hwnd, Box::new(app));
+        update::mark_ready();
         if settings {
             let _ = PostMessageW(Some(hwnd), events::WM_APP_SHOW, WPARAM(1), LPARAM(0));
         }
@@ -122,5 +175,35 @@ fn run() -> Result<()> {
             DispatchMessageW(&msg);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::restart_handoff;
+    use std::cell::RefCell;
+
+    #[test]
+    fn restart_does_not_quit_if_the_replacement_cannot_start() {
+        let result = restart_handoff::<()>(|| Err("spawn failed".into()), || panic!("must keep running"), |_| panic!("no child to cancel"));
+        assert_eq!(result, Err("spawn failed".into()));
+    }
+
+    #[test]
+    fn restart_cancels_the_waiting_child_if_quit_cannot_be_queued() {
+        let steps = RefCell::new(Vec::new());
+        let result = restart_handoff(
+            || {
+                steps.borrow_mut().push("start");
+                Ok(())
+            },
+            || {
+                steps.borrow_mut().push("quit");
+                Err("queue failed".into())
+            },
+            |_| steps.borrow_mut().push("cancel"),
+        );
+        assert_eq!(result, Err("queue failed".into()));
+        assert_eq!(steps.into_inner(), ["start", "quit", "cancel"]);
     }
 }

@@ -68,6 +68,7 @@ impl App {
             log::debug(&format!("tab row redraw failed: {e}"));
         }
         self.hits = hits;
+        self.sync_notch_access();
     }
 
     /// Goes to tab `id` (see `Switch`). Opening a tab can take a moment (its

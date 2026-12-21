@@ -25,8 +25,10 @@ impl Badges {
     }
 
     /// The app with these ids (lower case) is in front: all of its are seen.
-    pub fn saw(&mut self, app_ids: &[String]) {
+    pub fn saw(&mut self, app_ids: &[String]) -> bool {
+        let old = self.seen.len();
         self.seen.extend(self.items.iter().filter(|(_, a)| app_ids.contains(a)).map(|(id, _)| *id));
+        self.seen.len() != old
     }
 
     pub fn count(&self, app_ids: &[String]) -> usize {
@@ -58,7 +60,8 @@ mod tests {
         let chat = ["chat.app!main".to_string()];
         assert_eq!((b.count(&chat), b.count(&["mail".into()]), b.count(&["x".into()])), (2, 1, 0));
         // Opening it clears them; a new one counts from one again.
-        b.saw(&chat);
+        assert!(b.saw(&chat));
+        assert!(!b.saw(&chat));
         assert_eq!(b.count(&chat), 0);
         b.update(&[note(1, "chat.app!main"), note(4, "chat.app!main")]);
         assert_eq!(b.count(&chat), 1);

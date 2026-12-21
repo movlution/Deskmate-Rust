@@ -792,3 +792,5 @@ Open settings	Открыть настройки
 Remove calendar	Убрать календарь
 Retry	Повторить попытку
 Unmute	Включить звук
+Thin line length	Длина тонкой линии
+How long the line is over maximised windows	Длина линии над развернутыми окнами

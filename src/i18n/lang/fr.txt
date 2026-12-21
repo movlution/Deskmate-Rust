@@ -792,3 +792,5 @@ Open settings	Ouvrir les paramètres
 Remove calendar	Retirer le calendrier
 Retry	Réessayer
 Unmute	Rétablir le son
+Thin line length	Longueur de la ligne fine
+How long the line is over maximised windows	Longueur de la ligne sur les fenêtres agrandies

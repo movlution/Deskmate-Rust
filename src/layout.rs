@@ -90,11 +90,13 @@ pub const OPEN_WIDTH_MIN: f32 = 520.0;
 /// How thin and thick the thin line may be (DIP).
 pub const SLIM_H_MIN: f32 = 2.0;
 pub const SLIM_H_MAX: f32 = 12.0;
+pub const SLIM_W_MIN: f32 = 40.0;
+pub const SLIM_W_MAX: f32 = 320.0;
 
 /// Island size in DIPs for a state.
 pub fn island_size_dip(cfg: &IslandCfg, size: SizeClass) -> (f32, f32) {
     match size {
-        SizeClass::Slim => (cfg.slim_w, cfg.slim_h.clamp(SLIM_H_MIN, SLIM_H_MAX)),
+        SizeClass::Slim => (cfg.slim_w.clamp(SLIM_W_MIN, SLIM_W_MAX), cfg.slim_h.clamp(SLIM_H_MIN, SLIM_H_MAX)),
         SizeClass::Idle => ((IDLE_WIDTH + 2.0 * shoulder_dip(cfg, size)).min(cfg.collapsed_w), IDLE_HEIGHT.min(cfg.collapsed_h)),
         SizeClass::Collapsed => (cfg.collapsed_w, cfg.collapsed_h),
         SizeClass::Level | SizeClass::Popup => {

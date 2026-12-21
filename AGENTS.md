@@ -39,3 +39,12 @@ source of truth; tool-specific instruction files only point here.
    through `support::is_windows_11` or `support::system_backdrop`, keep the
    decision a pure function with a test for both builds, and say in the
    report what could only be checked on Windows 11.
+8. Keep the Settings window in step with every change. A new or changed
+   config key, choice, range or default gets its row in
+   `settings/model.rs` (with its words in every language file), or a line
+   with the reason in `NOT_IN_SETTINGS` there;
+   `every_config_key_has_a_place_in_settings` fails otherwise. A row must
+   show what the app really uses: when config.toml holds a value no choice
+   stands for, show none chosen rather than a wrong one. When a feature's
+   behaviour changes, check that the Settings text describing it is still
+   true.

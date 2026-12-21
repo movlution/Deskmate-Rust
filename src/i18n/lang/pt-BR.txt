@@ -792,3 +792,5 @@ Open settings	Abrir configurações
 Remove calendar	Remover calendário
 Retry	Tentar novamente
 Unmute	Reativar som
+Thin line length	Comprimento da linha fina
+How long the line is over maximised windows	O comprimento da linha sobre janelas maximizadas

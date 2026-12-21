@@ -792,3 +792,5 @@ Open settings	Einstellungen öffnen
 Remove calendar	Kalender entfernen
 Retry	Erneut versuchen
 Unmute	Stummschaltung aufheben
+Thin line length	Länge der Linie
+How long the line is over maximised windows	Länge der Linie über maximierten Fenstern

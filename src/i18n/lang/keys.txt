@@ -233,6 +233,7 @@ Hover look
 Hover rests the pointer on it; a click lets it pass over
 How fast the dock moves
 How large an icon grows under the pointer
+How long the line is over maximised windows
 How long the pointer rests before it opens
 How long volume, caps lock… popups stay
 How quickly the island opens and closes
@@ -618,6 +619,7 @@ There is no update
 There is no wallpaper of your own to go back to
 These never pop up
 Thin line
+Thin line length
 Thin line thickness
 Thin line while music plays
 This file can't be made into that format

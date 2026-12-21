@@ -79,7 +79,9 @@ all, and put aside as `.bad` when it can't be read. Text is typed into a
 **Config.** `data\config.toml` next to the exe. Every key is optional, unknown
 keys are reported, and edits take effect at once (`config/watch.rs`). The
 Settings window only changes single keys in the text (`settings/edit.rs`), so
-comments and order stay.
+comments and order stay. Every key has a row in Settings or a reason in
+`NOT_IN_SETTINGS` (`settings/model.rs`); a test holds to that (AGENTS.md
+rule 8).
 
 | Folder | What is in it |
 |---|---|

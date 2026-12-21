@@ -792,3 +792,5 @@ Open settings	打开设置
 Remove calendar	移除日历
 Retry	重试
 Unmute	取消静音
+Thin line length	细线长度
+How long the line is over maximised windows	窗口最大化时细线的长度

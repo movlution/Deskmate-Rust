@@ -792,3 +792,5 @@ Open settings	設定を開く
 Remove calendar	カレンダーを削除
 Retry	再試行
 Unmute	ミュート解除
+Thin line length	細い線の長さ
+How long the line is over maximised windows	最大化ウィンドウ上での線の長さ

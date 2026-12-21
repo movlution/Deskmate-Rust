@@ -30,6 +30,7 @@ use crate::log;
 use crate::panels::{Ctx, Panel, PanelId, TextInput};
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
+use crate::ui::scroll::{THUMB_W, into_view, thumb};
 use crate::ui::textbox::TextBox;
 
 const LIST_W: f32 = 158.0;
@@ -42,6 +43,7 @@ const PAD: f32 = 12.0;
 const FOOT_H: f32 = 22.0;
 const TEXT: f32 = 13.5;
 const DANGER: Rgba = Rgba(0xFF, 0x6B, 0x62, 0xFF);
+const THUMB_ALPHA: u8 = 0x66;
 
 const GLYPH_NEW: char = '\u{E710}';
 const GLYPH_DELETE: char = '\u{E74D}';
@@ -571,7 +573,7 @@ impl NotesPanel {
         let all = self.notes.len() as f32 * ROW_STEP - ROW_GAP;
         if std::mem::take(&mut self.reveal_open) {
             let top = self.open as f32 * ROW_STEP;
-            self.scroll = self.scroll.max(top + ROW_H - list.h).min(top);
+            self.scroll = into_view(self.scroll, top, top + ROW_H, list.h);
         }
         self.scroll = self.scroll.min(all - list.h).max(0.0);
         p.push_clip(list);
@@ -597,6 +599,9 @@ impl NotesPanel {
             hits.push(HitRegion { rect: seen, action: Action::Note(NoteAction::Open(i)), drag: false });
         }
         p.pop_clip();
+        if let Some((y, h)) = thumb(list.h, all, self.scroll) {
+            p.round_rect(RectF { x: list.x + list.w - THUMB_W - 2.0, y: list.y + y, w: THUMB_W, h }, THUMB_W / 2.0, faint(theme.text, THUMB_ALPHA));
+        }
     }
 
     fn draw_note(&mut self, p: &mut Painter, r: RectF, view: Surface, hits: &mut Vec<HitRegion>) {
@@ -733,6 +738,28 @@ impl NotesPanel {
         {
             self.painted_slash = slash_ui::draw(p, area, caret, view, &snapshot, hits);
         }
+    }
+    pub(super) fn handle_key_input(&mut self, key: VIRTUAL_KEY, shift: bool, ctrl: bool, hwnd: HWND) -> bool {
+        self.slash_key_ready = self.text.keys.active() && !self.ime_composing && slash_text_key(key);
+        if self.unavailable() || !self.text.keys.active() {
+            return false;
+        }
+        if !shift
+            && !ctrl
+            && matches!(key, VK_UP | VK_DOWN)
+            && self.slash_visible_to_input(hwnd)
+            && let Some(snapshot) = self.slash_snapshot()
+            && !snapshot.items.is_empty()
+            && let Some(menu) = self.slash.as_mut()
+        {
+            let len = snapshot.items.len();
+            menu.selected = (snapshot.selected + if key == VK_UP { len - 1 } else { 1 }) % len;
+            return true;
+        }
+        let dismissed = matches!(key, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_HOME | VK_END | VK_PRIOR | VK_NEXT | VK_DELETE) && self.dismiss_transient_input();
+        let meant = self.text.on_key(key, shift, ctrl);
+        self.written();
+        meant || dismissed
     }
 }
 
@@ -945,26 +972,7 @@ impl Panel for NotesPanel {
     }
 
     fn on_key_with_modifiers(&mut self, key: VIRTUAL_KEY, shift: bool, ctrl: bool, ctx: &mut Ctx) -> bool {
-        self.slash_key_ready = self.text.keys.active() && !self.ime_composing && slash_text_key(key);
-        if self.unavailable() || !self.text.keys.active() {
-            return false;
-        }
-        if !shift
-            && !ctrl
-            && matches!(key, VK_UP | VK_DOWN)
-            && self.slash_visible_to_input(ctx.hwnd)
-            && let Some(snapshot) = self.slash_snapshot()
-            && !snapshot.items.is_empty()
-            && let Some(menu) = self.slash.as_mut()
-        {
-            let len = snapshot.items.len();
-            menu.selected = (snapshot.selected + if key == VK_UP { len - 1 } else { 1 }) % len;
-            return true;
-        }
-        let dismissed = matches!(key, VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT | VK_HOME | VK_END | VK_PRIOR | VK_NEXT | VK_DELETE) && self.dismiss_transient_input();
-        let meant = self.text.on_key(key, shift, ctrl);
-        self.written();
-        meant || dismissed
+        self.handle_key_input(key, shift, ctrl, ctx.hwnd)
     }
 
     fn on_press(&mut self, x: f32, y: f32, ctx: &mut Ctx) -> bool {
@@ -1452,6 +1460,41 @@ mod tests {
         n.on_wheel(240);
         assert!(draw(&mut n).iter().all(|h| h.action != selected));
         assert_eq!(n.text.text(), "Note 9");
+    }
+
+    #[test]
+    fn page_keys_navigate_long_notes_and_dismiss_slash_menu() {
+        let mut n = slash_editor();
+        n.notes[0].text = "line\n".repeat(40).into();
+        n.open_note(0);
+        n.text.keys = crate::ui::field::Keyboard::for_picture();
+        let dev = shot::device();
+        let draw = |n: &mut NotesPanel| {
+            let mut hits = Vec::new();
+            shot::drawn(&dev, (464, 202), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
+                n.draw(p, RectF { x: 0.0, y: 0.0, w: 464.0, h: 202.0 }, &mut hits);
+            });
+        };
+        draw(&mut n);
+        let top_caret = n.text.caret_rect().expect("caret at top");
+        assert!(n.handle_key_input(VK_NEXT, false, false, HWND::default()));
+        draw(&mut n);
+        let paged_at = n.text.positions().0;
+        assert!(paged_at > 0);
+        assert!(n.text.caret_rect().is_some(), "caret stays visible after Page Down");
+        assert!(n.handle_key_input(VK_PRIOR, false, false, HWND::default()));
+        draw(&mut n);
+        assert_eq!(n.text.positions().0, 0);
+        assert_eq!(n.text.caret_rect(), Some(top_caret));
+        // Slash popup on an empty first line is dismissed by Page Down.
+        n.notes[0].text = format!("\n{}", "line\n".repeat(40)).into();
+        n.open_note(0);
+        n.text.keys = crate::ui::field::Keyboard::for_picture();
+        draw(&mut n);
+        direct_note_char(&mut n, '/');
+        assert!(n.slash_snapshot().is_some());
+        assert!(n.handle_key_input(VK_NEXT, false, false, HWND::default()));
+        assert!(n.slash_snapshot().is_none(), "Page Down dismisses slash popup");
     }
 
     #[test]

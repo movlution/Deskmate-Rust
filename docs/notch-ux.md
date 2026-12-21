@@ -100,10 +100,12 @@ search field, Enter copies the first match.
 
 Opening a note or returning to the tab shows its first line. The selected
 title comes into view in the list and has a short accent mark. The list and
-the note scroll independently. A slim mark along the right edge shows the
-reading position when the text overflows. The editor gains an outline when
-it takes the keyboard. Typing and keyboard navigation bring the caret into
-view again after scrolling.
+the note scroll independently, and each shows a slim mark along its right
+edge when more content is kept than fits. The editor gains an outline when
+it takes the keyboard. Page Up and Page Down step through a note by the
+visible height less a line, Ctrl+Home and Ctrl+End jump to the start or end,
+and typing or keyboard navigation brings the caret into view again after
+scrolling.
 
 ## Taking things off
 

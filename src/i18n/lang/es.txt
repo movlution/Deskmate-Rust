@@ -792,3 +792,5 @@ Open settings	Abrir configuración
 Remove calendar	Quitar calendario
 Retry	Reintentar
 Unmute	Quitar silencio
+Thin line length	Longitud de la línea fina
+How long the line is over maximised windows	La longitud de la línea sobre ventanas maximizadas

@@ -5,11 +5,12 @@ use std::ops::Range;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::DirectWrite::{DWRITE_HIT_TEST_METRICS, IDWriteTextLayout};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_DELETE, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RIGHT, VK_SHIFT, VK_UP};
 use windows::core::BOOL;
 
 use super::edit::{Text, from_utf16, to_utf16};
 use super::field::Keyboard;
+use super::scroll::{THUMB_W, into_view};
 use crate::clipboard::watch::{self, Payload};
 use crate::config::Rgba;
 use crate::layout::RectF;
@@ -55,11 +56,6 @@ fn held(key: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(key.0.into()) < 0 }
 }
 
-/// How far to scroll so that `top..bottom` shows in a view `h` high.
-fn into_view(scroll: f32, top: f32, bottom: f32, h: f32) -> f32 {
-    scroll.max(bottom - h).min(top).max(0.0)
-}
-
 /// A position marker in the right margin, outside the text and selection.
 fn scroll_marker(area: RectF, height: f32, scroll: f32) -> Option<RectF> {
     if height <= area.h || area.h <= 18.0 {
@@ -67,7 +63,7 @@ fn scroll_marker(area: RectF, height: f32, scroll: f32) -> Option<RectF> {
     }
     let h = (area.h * area.h / height).max(18.0);
     let y = area.y + (area.h - h) * (scroll / (height - area.h));
-    Some(RectF { x: area.x + area.w + 5.0, y, w: 2.5, h })
+    Some(RectF { x: area.x + area.w + 5.0, y, w: THUMB_W, h })
 }
 
 impl TextBox {
@@ -158,11 +154,29 @@ impl TextBox {
         }
     }
 
-    /// Up or down by lines.
+    /// Up or down by a line.
     fn step(&mut self, down: bool, select: bool) {
+        let Some((_, _, h)) = self.caret() else { return };
+        self.go_by(down, h, select);
+    }
+
+    /// Up or down by what shows less a line, as in Notepad. The view goes
+    /// along, so the caret keeps its place on the screen.
+    fn page(&mut self, down: bool, select: bool) {
+        let Some((_, _, h)) = self.caret() else { return };
+        let by = (self.area.h - h).max(h);
+        self.go_by(down, by, select);
+        let limit = (self.height().unwrap_or(0.0) - self.area.h).max(0.0);
+        self.scroll = (self.scroll + if down { by } else { -by }).clamp(0.0, limit);
+    }
+
+    /// To the line `by` below the caret's, or above it, in the same column;
+    /// past the first or the last line, to that end.
+    fn go_by(&mut self, down: bool, by: f32, select: bool) {
         let Some((x, y, h)) = self.caret() else { return };
         let column = self.column.unwrap_or(x);
-        let to = if down { y + h * 1.5 } else { y - h * 0.5 };
+        let middle = y + h / 2.0;
+        let to = if down { middle + by } else { middle - by };
         let edge = if down { self.text().len() } else { 0 };
         let at = if to < 0.0 { Some(edge) } else { self.at(column, to) };
         // On the last line there is nothing below it: to its end.
@@ -197,6 +211,10 @@ impl TextBox {
             VK_END if word => self.text.go_to(self.text().len(), select),
             VK_UP | VK_DOWN => {
                 self.step(key == VK_DOWN, select);
+                return true;
+            }
+            VK_PRIOR | VK_NEXT => {
+                self.page(key == VK_NEXT, select);
                 return true;
             }
             VK_HOME | VK_END => {
@@ -443,5 +461,27 @@ mod tests {
     fn long_texts_scroll_to_where_one_writes() {
         let b = typed(&"line\n".repeat(40));
         assert!(b.scroll > 400.0);
+    }
+
+    #[test]
+    fn page_keys_go_by_what_shows_and_keep_the_caret_in_view() {
+        let mut b = TextBox::default();
+        b.set(&"line\n".repeat(40));
+        drawn(&mut b);
+        assert!(b.on_key(VK_NEXT, false, false));
+        drawn(&mut b);
+        let (_, y, h) = b.caret().unwrap();
+        assert!(y > 1.5 * h && b.scroll > 0.0, "{y} {h} {}", b.scroll);
+        assert!(y >= b.scroll && y + h <= b.scroll + AREA.h, "{y} {h} {}", b.scroll);
+        assert!(b.on_key(VK_PRIOR, false, false));
+        drawn(&mut b);
+        assert_eq!((b.text.caret(), b.scroll), (0, 0.0));
+        let end = b.text().len();
+        (0..20).for_each(|_| {
+            assert!(b.on_key(VK_NEXT, true, false));
+        });
+        drawn(&mut b);
+        assert_eq!(b.text.caret(), end);
+        assert_eq!(b.text.selection(), 0..end);
     }
 }

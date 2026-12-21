@@ -792,3 +792,5 @@ Open settings	설정 열기
 Remove calendar	캘린더 제거
 Retry	다시 시도
 Unmute	음소거 해제
+Thin line length	얇은 선 길이
+How long the line is over maximised windows	최대화된 창 위에 표시되는 선의 길이

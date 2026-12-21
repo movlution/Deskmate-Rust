@@ -8,7 +8,7 @@ use crate::config::{
     FollowMode, Idle, OpenOn, PANELS, Shape, SortBy, with_panel,
 };
 use crate::i18n::Lang;
-use crate::layout::{OPEN_WIDTH_MIN, SLIM_H_MAX, SLIM_H_MIN};
+use crate::layout::{OPEN_WIDTH_MIN, SLIM_H_MAX, SLIM_H_MIN, SLIM_W_MAX, SLIM_W_MIN};
 use crate::panels::PanelId;
 use crate::window::hotkeys::Hotkey;
 
@@ -80,7 +80,37 @@ impl Row {
     }
 }
 
+/// Config keys Settings has no row for on purpose, and why. Every other key
+/// needs one: `every_config_key_has_a_place_in_settings` fails until a new
+/// key gets a row or a line here.
+#[cfg(test)]
+const NOT_IN_SETTINGS: &[(&str, &str)] = &[
+    ("general.fixed_monitor", "with follow = \"fixed\", a screen's id: config.toml only"),
+    ("themes", "own themes are written in config.toml"),
+    ("panels_version", "kept by the app itself"),
+    ("taskbar.preview", "for checking the dock's look while developing"),
+    ("taskbar.search", "ignored: the button was taken out"),
+    ("taskbar.icons", "ignored: zoom_size took its place"),
+    ("taskbar.pinned", "pinned, unpinned and ordered on the dock itself"),
+    ("widgets.place", "asked for in the Widgets tab"),
+    ("wallpapers.from", "chosen in the Wallpapers tab"),
+];
+
 impl Control {
+    /// The config keys this control writes, as `table.key` (or a top-level
+    /// `key`).
+    #[cfg(test)]
+    fn keys(&self) -> Vec<String> {
+        match self {
+            Control::Toggle { table, key, .. } | Control::Choice { table, key, .. } | Control::Slider { table, key, .. } => vec![format!("{table}.{key}")],
+            Control::Panel(_) => vec!["panels".into()],
+            Control::Themes => vec!["theme".into()],
+            Control::Muted => vec!["notifications.muted_apps".into()],
+            Control::Language => vec!["general.language".into()],
+            Control::DataFolder | Control::Updates | Control::Calendars => Vec::new(),
+        }
+    }
+
     /// Shows more than one line of things, so it has a card to itself.
     pub fn is_block(&self) -> bool {
         matches!(self, Control::Themes | Control::Muted | Control::DataFolder | Control::Updates | Control::Calendars | Control::Language)
@@ -150,9 +180,11 @@ pub fn pages() -> Vec<Page> {
                         table: "general",
                         key: "follow",
                         options: &[("follow", k!("Follow mouse")), ("primary", k!("Main screen"))],
+                        // A fixed screen is set in config.toml; neither choice is it.
                         get: |c| match c.general.follow {
                             FollowMode::Primary => "primary",
-                            _ => "follow",
+                            FollowMode::Follow => "follow",
+                            FollowMode::Fixed => "",
                         },
                     },
                 )
@@ -172,6 +204,11 @@ pub fn pages() -> Vec<Page> {
                     k!("Thin line thickness"),
                     k!("How thick the line is over maximised windows"),
                     slider("island", "slim_h", SLIM_H_MIN, SLIM_H_MAX, 1.0, "", |c| c.island.slim_h.clamp(SLIM_H_MIN, SLIM_H_MAX)),
+                ),
+                row(
+                    k!("Thin line length"),
+                    k!("How long the line is over maximised windows"),
+                    slider("island", "slim_w", SLIM_W_MIN, SLIM_W_MAX, 10.0, "", |c| c.island.slim_w.clamp(SLIM_W_MIN, SLIM_W_MAX)),
                 ),
                 row(
                     k!("When nothing is playing"),
@@ -626,6 +663,35 @@ mod tests {
     use super::*;
     use crate::settings::edit::{set_value, toml_string};
 
+    /// The keys the config accepts in `text`'s place, as serde names them
+    /// when it meets an unknown one.
+    fn accepted(table: Option<&str>) -> Vec<String> {
+        let text = match table {
+            Some(t) => format!("[{t}]\n__nothing__ = 1"),
+            None => "__nothing__ = 1".into(),
+        };
+        let Err(e) = toml::from_str::<Config>(&text) else { return Vec::new() };
+        let m = e.message().to_string();
+        m.find("expected").map_or(Vec::new(), |i| m[i..].split('`').skip(1).step_by(2).map(String::from).collect())
+    }
+
+    #[test]
+    fn every_config_key_has_a_place_in_settings() {
+        let shown: std::collections::HashSet<String> = pages().iter().flat_map(|p| p.rows.iter().flat_map(|r| r.control.keys())).collect();
+        let mut all = Vec::new();
+        for top in accepted(None) {
+            match accepted(Some(&top)).as_slice() {
+                [] => all.push(top),
+                keys => all.extend(keys.iter().map(|k| format!("{top}.{k}"))),
+            }
+        }
+        assert!(all.len() > 50, "the config's keys were read: {all:?}");
+        let missing: Vec<_> = all.iter().filter(|k| !shown.contains(*k) && !NOT_IN_SETTINGS.iter().any(|(n, _)| n == k)).collect();
+        assert!(missing.is_empty(), "give these a row in Settings, or a reason in NOT_IN_SETTINGS: {missing:?}");
+        let stale: Vec<_> = NOT_IN_SETTINGS.iter().filter(|(n, _)| !all.iter().any(|k| k == n) || shown.contains(*n)).collect();
+        assert!(stale.is_empty(), "no longer true: {stale:?}");
+    }
+
     #[test]
     fn every_row_writes_a_key_the_config_accepts() {
         let c = Config::default();
@@ -733,7 +799,7 @@ mod tests {
 
     #[test]
     fn rows_are_grouped_into_cards() {
-        assert_eq!(cards_of("General"), [0..3, 3..7, 7..9, 9..10]);
+        assert_eq!(cards_of("General"), [0..3, 3..8, 8..10, 10..11]);
         // The theme cards stand alone; sizes and corners each have their own card.
         assert_eq!(cards_of("Appearance"), [0..1, 1..3, 3..7, 7..10]);
         let behaviour = cards_of("Behaviour");

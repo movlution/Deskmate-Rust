@@ -5,6 +5,7 @@
 use super::*;
 use super::hand::{self, HandSet};
 use crate::taskbar::gold::{CARD_FACE, CARD_GOLD, COIN_TEXT, GOLD, GOLD_LIGHT, SUIT_BLACK, SUIT_RED};
+pub(super) use crate::ui::scroll::{THUMB_W, thumb as scroll_thumb};
 
 /// The suits the cards take in turn: the sign, and whether it is red.
 const SUITS: [(&str, bool); 4] = [("\u{2660}", false), ("\u{2665}", true), ("\u{2666}", true), ("\u{2663}", false)];
@@ -14,15 +15,6 @@ const FELT_LIGHT: Rgba = Rgba(0xCF, 0xE3, 0xD3, 0xF2);
 const EMPTY_HAND: &str = k!("No cards to deal");
 const PINS_INSTEAD: &str = k!("No recent apps yet \u{00B7} dealing your pinned apps");
 const OPEN_HINT: &str = k!("Enter to open");
-
-pub(super) fn scroll_thumb(view: f32, content: f32, scroll: f32) -> Option<(f32, f32)> {
-    let track = (view - 6.0).max(0.0);
-    if track < 24.0 || content <= view {
-        return None;
-    }
-    let h = (track * view / content).clamp(24.0, track);
-    Some((3.0 + (track - h) * (scroll / (content - view)).clamp(0.0, 1.0), h))
-}
 
 fn draw_tile(p: &mut Painter, r: RectF, f: &Found, icon: Option<&ID2D1Bitmap1>, failed: bool, theme: &Theme) {
     let i = RectF { x: r.x + (r.w - ICON) / 2.0, y: r.y + 8.0, w: ICON, h: ICON };
@@ -220,7 +212,7 @@ impl StartMenu {
         p.pop_clip();
         if let Some((y, h)) = scroll_thumb(list.h, laid.height(), scroll) {
             let thumb = if self.casino { fade(gold::on_glass(theme), 0x99) } else { fade(theme.text, 0x66) };
-            p.round_rect(RectF { x: WIDTH - 7.0, y: list.y + y, w: 2.5, h }, 1.25, thumb);
+            p.round_rect(RectF { x: WIDTH - 7.0, y: list.y + y, w: THUMB_W, h }, THUMB_W / 2.0, thumb);
         }
     }
 

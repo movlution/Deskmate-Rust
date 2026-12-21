@@ -792,3 +792,5 @@ Open settings	सेटिंग्स खोलें
 Remove calendar	कैलेंडर हटाएँ
 Retry	फिर से कोशिश करें
 Unmute	म्यूट हटाएँ
+Thin line length	पतली लाइन की लंबाई
+How long the line is over maximised windows	अधिकतम विंडो पर लाइन कितनी लंबी हो

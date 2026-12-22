@@ -64,6 +64,8 @@ mod placement;
 mod reconfig;
 mod switch;
 mod watching;
+#[cfg(test)]
+mod startup_hit_tests;
 
 use switch::{Switch, tab_split};
 
@@ -165,6 +167,9 @@ pub struct App {
     dwell: HoverDwell,
     /// Where the window currently is (physical px).
     window_rect: RectI,
+    startup_presented: bool,
+    shape_at_rest: bool,
+    rest_region: overlay::RestRegion,
     /// Where the island is heading (physical px).
     target_rect: RectI,
     paused: bool,
@@ -412,7 +417,8 @@ fn arrange_panels(ids: &[PanelId], mut old: Vec<Box<dyn Panel>>, tx: &EventSende
 }
 
 impl App {
-    pub fn new(holder: ConfigHolder, start_error: Option<config::ReloadError>, tx: EventSender, rx: Receiver<AppEvent>) -> Result<Self> {
+    /// Constructs a hidden UI. No taskbar takeover, source watchers, or first-show input dispatch here.
+    fn hidden(holder: ConfigHolder, tx: EventSender, rx: Receiver<AppEvent>) -> Result<Self> {
         let cfg = &holder.current;
         let hwnd = tx.hwnd();
         let dev = RenderDevice::new()?;
@@ -422,10 +428,8 @@ impl App {
         let monitor = choose_monitor(cfg).unwrap_or(MonitorInfo { id: String::new(), rect: RectI { left: 0, top: 0, right: 1920, bottom: 1080 }, scale: 1.0, primary: true });
         let tray = Tray::add(hwnd, cfg.general.show_tray_icon);
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-        crate::calendar::feeds::set_notes(cfg.calendar.notes);
         let panels = arrange_panels(&panel_ids(cfg), Vec::new(), &tx);
-        config::watch::spawn(config::data_dir(), tx.clone());
-        let mut app = App {
+        Ok(App {
             cfg: holder,
             config_error: None,
             config_retries: CONFIG_READ_RETRIES,
@@ -442,6 +446,9 @@ impl App {
             presence: Presence::Normal,
             dwell: HoverDwell::default(),
             window_rect: RectI::default(),
+            startup_presented: false,
+            shape_at_rest: false,
+            rest_region: overlay::RestRegion::default(),
             target_rect: RectI::default(),
             paused: false,
             polling: false,
@@ -491,7 +498,14 @@ impl App {
             taskbar_released: false,
             restarting: false,
             batch_paint: None,
-        };
+        })
+    }
+
+    pub fn new(holder: ConfigHolder, start_error: Option<config::ReloadError>, tx: EventSender, rx: Receiver<AppEvent>) -> Result<Self> {
+        crate::calendar::feeds::set_notes(holder.current.calendar.notes);
+        let hwnd = tx.hwnd();
+        let mut app = Self::hidden(holder, tx, rx)?;
+        config::watch::spawn(config::data_dir(), app.tx.clone());
         app.resize_content()?;
         overlay::set_click_through(hwnd, true);
         taskbar::sync(&app.cfg.current, &app.dev, &app.tx);
@@ -499,6 +513,7 @@ impl App {
         app.presence = app.compute_presence();
         app.place(app.rest_size(), false)?;
         app.redraw();
+        // Prepare services as before. The native show waits for overlay::attach.
         app.apply_visibility();
         app.update_sources();
         popup::osd::watch();
@@ -819,6 +834,7 @@ impl App {
             let Some(other) = self.panels.iter().position(|p| p.id() != PanelId::Notes) else { return };
             self.active = other;
         }
+        if !self.preflight_shape_change() { return; }
         // Reminders behind the one showing come once it is closed again.
         self.waiting.extend(self.popups.clear());
         self.kill_content_swap();
@@ -833,6 +849,7 @@ impl App {
         let _ = self.visual.set_bars(None);
         if let Err(e) = self.place(SizeClass::Expanded, true) {
             log::debug(&format!("expand failed: {e}"));
+            self.restore_failed_placement();
             return;
         }
         self.with_active(|p, ctx| p.on_open(ctx));
@@ -1108,6 +1125,7 @@ impl App {
             | AppEvent::CapsLock(_)
             | AppEvent::Brightness(_)
             | AppEvent::BluetoothConnected { .. }
+            | AppEvent::DockArtReady
             | AppEvent::TrayChanged
             | AppEvent::NetStatus(_)
             | AppEvent::AudioOutputName(_)

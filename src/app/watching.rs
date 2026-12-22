@@ -35,6 +35,15 @@ impl App {
         self.update_volume_keys();
         // Leave the system Search shortcut alone when the notch can't open.
         self.update_hotkeys();
+        if self.startup_presented { self.present_visibility(); }
+        for p in self.panels.iter_mut() { p.on_visibility(show); }
+        self.sync_notch_access();
+    }
+
+    /// Publish native input and pixels together, through the attached wndproc.
+    pub(super) fn present_visibility(&mut self) {
+        let show = self.notch_visible();
+        self.sync_rest_input(); // establish target before showing it, even when the pointer never moved
         let _ = self.visual.set_visible(show);
         unsafe {
             let _ = ShowWindow(self.hwnd(), if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
@@ -43,10 +52,29 @@ impl App {
         if !show {
             self.arm_dwell(None);
         }
-        for p in self.panels.iter_mut() {
-            p.on_visibility(show);
+    }
+
+    /// Only a settled, visibly clickable notch owns a native target while
+    /// the cursor is elsewhere. Hover, popups and moving shapes retain their
+    /// original per-position policy. No new window, capture, hook or click replay.
+    pub(super) fn sync_rest_input(&mut self) {
+        let hwnd = self.hwnd();
+        let visible = self.startup_presented && self.notch_visible() && self.picker.is_none();
+        let closed_click = visible && self.shape_at_rest && self.cfg.current.island.open_on == OpenOn::Click
+            && self.size != SizeClass::Expanded && !self.size.is_popup();
+        let r = self.target_rect;
+        let want = (closed_click && r.width() > 0 && r.height() > 0).then(|| overlay::relative_target(r, self.window_rect));
+        if let Err(e) = self.rest_region.apply(hwnd, want) {
+            log::debug(&format!("notch input region unavailable: {e}")); // retain pointer-poll fallback
         }
-        self.sync_notch_access();
+        if self.owns_pointer_sequence() { return; }
+        let mut pt = POINT::default();
+        let inside = unsafe { GetCursorPos(&mut pt) }.is_ok() && r.contains(pt.x, pt.y);
+        let popup = self.size == SizeClass::Popup && matches!(self.popups.peek(), Some(PopupKind::Notification { .. }));
+        let interactive = self.size == SizeClass::Expanded || popup || self.cfg.current.island.open_on == OpenOn::Click;
+        let drag = inside && foreground::moving_or_sizing();
+        let take = visible && interactive && !drag && ((want.is_some() && self.rest_region.bounded()) || inside);
+        overlay::set_click_through(hwnd, !take);
     }
 
     fn set_polling(&mut self, on: bool) {
@@ -203,7 +231,8 @@ impl App {
         let system_drag = inside && foreground::moving_or_sizing();
         // The HWND is fitted to the largest animation, not the painted
         // notch. Keep the space around the actual panel click-through.
-        let takes_pointer = should_take_pointer(self.target_rect, (pt.x, pt.y), interactive, system_drag);
+        let bounded = self.shape_at_rest && self.rest_region.bounded() && by_click && !self.size.is_popup() && self.size != SizeClass::Expanded;
+        let takes_pointer = if bounded { !system_drag } else { should_take_pointer(self.target_rect, (pt.x, pt.y), interactive, system_drag) };
         overlay::set_click_through(self.hwnd(), !takes_pointer);
         if system_drag {
             self.dwell.update(false, now, delay);

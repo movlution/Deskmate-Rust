@@ -153,6 +153,7 @@ impl Host {
         let revealed = self.bars[i].finish_reveal(seq);
         if revealed {
             let _ = unsafe { KillTimer(Some(self.bars[i].hwnd), tuck::TIMER_REVEAL) };
+            self.resume_reveal_hover(i);
         }
         if !self.bars[i].visual.is_current_anim(seq) {
             if revealed {

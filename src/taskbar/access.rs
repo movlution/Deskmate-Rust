@@ -13,12 +13,12 @@ use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThre
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Control(BarHit),
-    App(String),
+    App(String, Option<String>),
 }
 
-fn target(hit: BarHit, key: Option<&str>) -> Option<Target> {
+fn target(hit: BarHit, key: Option<&str>, pin_entry: Option<&str>) -> Option<Target> {
     match hit {
-        BarHit::Task(_) => Some(Target::App(key?.to_owned())),
+        BarHit::Task(_) => Some(Target::App(key?.to_owned(), pin_entry.map(str::to_owned))),
         // A notification icon needs shell-protocol keyboard activation and
         // a stable server identity, not a pointer click at the user's cursor.
         BarHit::Tray(_) => None,
@@ -202,15 +202,18 @@ impl Host {
             .hits
             .iter()
             .filter_map(|(_, hit)| {
-                let name = match hit {
-                    BarHit::Task(g) => {
-                        let live = groups.get(*g)?.key.as_str();
-                        (bar.key_of(*g).as_deref() == Some(live)).then_some(Some(live))?
-                    }
-                    _ => None,
-                };
                 let hit = *hit;
-                Some((hit, target(hit, name)?))
+                if let BarHit::Task(index) = hit {
+                    let live = groups.get(index)?;
+                    let pin = self.pin_entry(live);
+                    let (key, shown_pin) = bar.identity_of(index)?;
+                    if key != live.key.as_str() || shown_pin != pin.as_deref() {
+                        return None;
+                    }
+                    Some((hit, target(hit, Some(key), shown_pin)?))
+                } else {
+                    Some((hit, target(hit, None, None)?))
+                }
             })
             .collect();
         let old = cells.iter().position(|(_, id)| *id == nav.selected);
@@ -287,12 +290,24 @@ mod tests {
     }
 
     #[test]
+    fn same_exe_shortcuts_have_distinct_focus_and_keep_focus_through_reorder() {
+        let a = target(BarHit::Task(0), Some("editor.exe"), Some("alpha.lnk")).unwrap();
+        let b = target(BarHit::Task(1), Some("editor.exe"), Some("beta.lnk")).unwrap();
+        let cells = [a.clone(), b.clone(), Target::Control(BarHit::Clock)];
+        assert_ne!(a, b);
+        let current = cells.iter().position(|c| *c == b);
+        assert_eq!(selection(current, cells.len(), Key::Invoke), Some(1));
+        assert_eq!(selection(current, cells.len(), Key::Next), Some(2));
+        assert_eq!(target(BarHit::Task(0), Some("editor.exe"), Some("beta.lnk")), Some(b));
+    }
+
+    #[test]
     fn dock_keyboard_tracks_app_identity_not_layout_slot_and_ignores_pointer_only_tray() {
-        assert_eq!(target(BarHit::Task(0), Some("app-A")), target(BarHit::Task(5), Some("app-A")));
-        assert_ne!(target(BarHit::Task(0), Some("app-A")), target(BarHit::Task(0), Some("app-B")));
-        assert_eq!(target(BarHit::Task(0), None), None);
-        assert_eq!(target(BarHit::Tray(0), Some("app-A")), None);
-        assert_eq!(target(BarHit::Clock, None), Some(Target::Control(BarHit::Clock)));
-        assert_eq!(target(BarHit::Notes, None), Some(Target::Control(BarHit::Notes)));
+        assert_eq!(target(BarHit::Task(0), Some("app-A"), None), target(BarHit::Task(5), Some("app-A"), None));
+        assert_ne!(target(BarHit::Task(0), Some("app-A"), None), target(BarHit::Task(0), Some("app-B"), None));
+        assert_eq!(target(BarHit::Task(0), None, None), None);
+        assert_eq!(target(BarHit::Tray(0), Some("app-A"), None), None);
+        assert_eq!(target(BarHit::Clock, None, None), Some(Target::Control(BarHit::Clock)));
+        assert_eq!(target(BarHit::Notes, None, None), Some(Target::Control(BarHit::Notes)));
     }
 }

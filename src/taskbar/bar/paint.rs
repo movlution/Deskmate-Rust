@@ -18,6 +18,15 @@ pub(super) struct Look<'a> {
 }
 
 impl Look<'_> {
+    /// An icon may extend outside its cell only on the *published* detached
+    /// layer. The main surface is clipped to the panel, so always paint the
+    /// complete resting artwork there, including on a failed overlay upload.
+    pub(super) fn contain_icons(&mut self) {
+        self.lifted = false;
+        self.lens = Lens::default();
+        self.poses.clear();
+    }
+
     /// How much an icon in `cell` has grown: its size, and the pointer.
     fn zoom(&self, cell: RectF) -> f32 {
         let (centre, len) = if self.side.is_vertical() { (cell.y + cell.h / 2.0, cell.h) } else { (cell.x + cell.w / 2.0, cell.w) };
@@ -245,9 +254,7 @@ pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &Bar
         p.icon(chevron_glyph(side, open), cell, CHEVRON, theme.text);
     }
     for (cell, bmp) in parts.tray.iter().zip(&scene.tray) {
-        if let Some(bmp) = bmp {
-            p.crisp_image(bmp, centred(*cell, TRAY_ICON));
-        }
+        super::super::traybar::paint_cell(p, *cell, bmp.as_ref(), theme.subtext);
     }
     if let (Some(cell), Some(m)) = (parts.mic, scene.mic) {
         let (glyph, color) = mic_look(m, scene.accent, theme);

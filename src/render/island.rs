@@ -596,48 +596,34 @@ impl IslandVisual {
         if motion { light.give(c, pace, down) } else { light.rest(c) }
     }
 
-    /// Springs the whole visual in, or glides it out quickly to `by` px from
-    /// its place while fading to `opacity`. With `notify`, `WM_APP_ANIM_DONE`
-    /// is posted when it settles.
-    pub fn slide(&mut self, by: Vector2, opacity: f32, notify: bool) -> Result<()> {
-        let c = &self.dev_compositor;
-        let to = Vector3 { x: by.x, y: by.y, z: 0.0 };
+    /// Reveal the dock as one opacity group at its final physical location.
+    /// A translation by its thickness would carry the artwork outside the tight
+    /// top-level HWND; DWM then cuts every icon in half even if the brush is correct.
+    /// Keep the entire silhouette and hit locations fixed, including on reversal.
+    pub fn dock_presence(&mut self, visible: bool, animate: bool) -> Result<()> {
+        let opacity = if visible { 1.0 } else { 0.0 };
         self.anim_gen = self.anim_gen.wrapping_add(1);
+        let property = HSTRING::from("Opacity");
+        let c = &self.dev_compositor;
+        if !animate {
+            self.root.StopAnimation(&property)?;
+            self.root.SetOpacity(opacity)?;
+            return self.root.StartAnimation(&property, &at_once1(c, opacity)?);
+        }
         let seq = self.anim_gen as usize;
         let batch = c.CreateScopedBatch(CompositionBatchTypes::Animation)?;
-        if opacity <= 0.0 {
-            let ease = c.CreateCubicBezierEasingFunction(Vector2 { x: 0.22, y: 1.0 }, Vector2 { x: 0.36, y: 1.0 })?;
-            let move_out = c.CreateVector3KeyFrameAnimation()?;
-            move_out.InsertKeyFrameWithEasingFunction(1.0, to, &ease)?;
-            move_out.SetDuration(TimeSpan { duration: (SLIDE_OUT_MS as f32 * self.pace) as i64 * 10_000 })?;
-            self.root.StartAnimation(&HSTRING::from("Offset"), &move_out)?;
-            self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, self.pace, opacity, SLIDE_OUT_MS)?)?;
-        } else {
-            self.root.StartAnimation(&HSTRING::from("Offset"), &spring3(c, self.pace, to)?)?;
-            self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(c, self.pace, opacity, SLIDE_IN_MS)?)?;
-        }
+        let ms = if visible { SLIDE_IN_MS } else { SLIDE_OUT_MS };
+        let anim = fade(c, self.pace, opacity, ms)?;
+        self.root.StartAnimation(&property, &anim)?;
+        let hwnd = self.hwnd;
+        // Subscribe before End: short or interrupted batches may finish immediately.
+        let subscribed = batch.Completed(&TypedEventHandler::new(move |_, _| {
+            unsafe { let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP_ANIM_DONE, WPARAM(seq), LPARAM(0)); }
+            Ok(())
+        }));
         batch.End()?;
-        if notify {
-            let hwnd = self.hwnd;
-            batch.Completed(&TypedEventHandler::new(move |_, _| {
-                unsafe {
-                    let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP_ANIM_DONE, WPARAM(seq), LPARAM(0));
-                }
-                Ok(())
-            }))?;
-        }
+        subscribed?;
         Ok(())
-    }
-
-    /// Applies the same grouped position and opacity without motion.
-    pub fn snap_slide(&self, by: Vector2, opacity: f32) -> Result<()> {
-        self.root.StopAnimation(&HSTRING::from("Offset"))?;
-        self.root.StopAnimation(&HSTRING::from("Opacity"))?;
-        let to = Vector3 { x: by.x, y: by.y, z: 0.0 };
-        self.root.SetOffset(to)?;
-        self.root.SetOpacity(opacity)?;
-        self.root.StartAnimation(&HSTRING::from("Offset"), &at_once3(&self.dev_compositor, to)?)?;
-        self.root.StartAnimation(&HSTRING::from("Opacity"), &at_once1(&self.dev_compositor, opacity)?)
     }
 
     /// Springs the whole visual in from `origin` (px, from the window's

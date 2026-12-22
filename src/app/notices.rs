@@ -78,6 +78,12 @@ impl App {
         };
         let size = kind.size();
         if self.size != size {
+            if !self.preflight_shape_change() {
+                // Keep the previous surface and let this queued popup retry, but not past expiry.
+                let wait = self.popups.deadline().unwrap_or(now).saturating_sub(now).clamp(1, 100) as u32;
+                unsafe { SetTimer(Some(self.hwnd()), TIMER_POPUP, wait, None); }
+                return;
+            }
             self.kill_content_swap();
             self.content_shown = true;
             self.clear_hover_highlight();
@@ -85,6 +91,7 @@ impl App {
             let _ = self.visual.set_bars(None);
             if let Err(e) = self.place(size, true) {
                 log::debug(&format!("popup place failed: {e}"));
+                self.restore_failed_placement();
                 return;
             }
             self.redraw();

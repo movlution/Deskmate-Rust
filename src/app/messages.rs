@@ -121,6 +121,18 @@ impl App {
     /// Returns `Some` when the message was fully handled.
     pub fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
+            overlay::PRESENT => {
+                if !self.startup_presented {
+                    self.startup_presented = true;
+                    self.present_visibility();
+                    self.sync_notch_access();
+                    // A nested native loop during initialization may have consumed
+                    // a queued wake before our handler existed. Drain after attach.
+                    self.tx.begin_drain();
+                    self.tx.wake_ui();
+                }
+                Some(LRESULT(0))
+            }
             crate::window::notch_access::ACT => {
                 self.notch_access_action();
                 Some(LRESULT(0))
@@ -131,7 +143,7 @@ impl App {
                 let x = i32::from(lparam.0 as i16);
                 let y = i32::from((lparam.0 >> 16) as i16);
                 if !self.target_rect.contains(x, y) {
-                    overlay::set_click_through(self.hwnd(), true);
+                    if !self.rest_region.bounded() { overlay::set_click_through(self.hwnd(), true); }
                     Some(LRESULT(HTTRANSPARENT as isize))
                 } else {
                     None

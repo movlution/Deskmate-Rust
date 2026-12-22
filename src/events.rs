@@ -161,6 +161,8 @@ pub enum AppEvent {
         source: isize,
     },
     NotesWindow(crate::window::notes::Event),
+    /// Bounded app artwork worker has pixels ready for the dock's UI thread.
+    DockArtReady,
     /// Dismiss one notification (`Some(id)`) or all (`None`) from the dock's Calendar flyout.
     DismissNotif(Option<u32>),
 }

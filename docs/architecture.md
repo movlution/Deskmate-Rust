@@ -27,6 +27,12 @@ When extending a feature, use the narrowest existing seam:
   coalesce/deduplicate work by request key. Stop work when its owner closes
   when feasible; otherwise drop late results before applying them. Send plain
   data back via typed events and create graphics resources on the UI thread.
+- **Notch startup:** its HWND remains hidden until its guarded message handler is installed. In click mode only the settled visible button gets a native input region, so even the first click does not depend on the cursor-poll timer. Clear the region before geometry transitions; hover, drag and popup behavior remain separate.
+- **Dock cold start:** first-frame app artwork is a nonblocking request for the
+  visible slots only. The bounded Shell worker returns pixels; the UI uploads
+  those and repaints the same slots. Built-in Notes does not depend on that
+  worker: its icon or vector fallback and its hit target share the first frame.
+  Private Notes documents are still read only on demand.
 - **Sharing:** share the capability, not the feature. For example, Shell
   returns BGRA pixels, `render::image` uploads them, and the dock keeps its own
   icon cache. A new consumer of Shell pixels does not import `taskbar::icons`.

@@ -23,6 +23,38 @@ use crate::log;
 use crate::render::image::icon_bitmap;
 use crate::i18n::tr;
 
+/// Cache a good conversion for the lifetime of its handle, but retry transient
+/// conversion failures. Existing dock/overflow redraws drive retries, not a new timer.
+enum TrayPicture<T> {
+    Ready(T),
+    RetryAt(u64),
+}
+impl<T: Clone> TrayPicture<T> {
+    fn get(&mut self, now: u64, load: impl FnOnce() -> Option<T>) -> Option<T> {
+        match self {
+            Self::Ready(b) => return Some(b.clone()),
+            Self::RetryAt(at) if now < *at => return None,
+            _ => {}
+        }
+        let picture = load();
+        *self = match &picture {
+            Some(b) => Self::Ready(b.clone()),
+            None => Self::RetryAt(now.saturating_add(5000)),
+        };
+        picture
+    }
+}
+
+pub(super) fn paint_cell(p: &mut crate::ui::painter::Painter, cell: crate::layout::RectF, bmp: Option<&ID2D1Bitmap1>, ink: crate::config::Rgba) {
+    let bounds = centred(cell, TRAY_ICON);
+    if let Some(b) = bmp {
+        p.crisp_image(b, bounds);
+    } else {
+        // Keep the hit target discoverable until its owner provides artwork.
+        p.icon('\u{ECAA}', bounds, TRAY_ICON * 0.85, ink);
+    }
+}
+
 /// What the dock knows of the tray between redraws.
 #[derive(Default)]
 pub(super) struct TrayView {
@@ -37,8 +69,8 @@ pub(super) struct TrayView {
     /// Whether each icon is on the dock by those choices, worked out once:
     /// Windows keeps a long list, and apps change their icons often.
     promoted: HashMap<TrayId, bool>,
-    /// Pictures by icon, picture and size (a failed one is remembered).
-    bitmaps: HashMap<(TrayId, isize, i32), Option<ID2D1Bitmap1>>,
+    /// Pictures by stable tray entry, HICON and requested size.
+    bitmaps: HashMap<(TrayId, isize, i32), TrayPicture<ID2D1Bitmap1>>,
     /// The left button's next release ends a double click already sent.
     swallow_up: bool,
 }
@@ -62,6 +94,15 @@ fn guid_of(id: TrayId) -> Option<u128> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transient_tray_failure_recovers_same_handle_and_size_without_hot_loop() {
+        let mut picture = TrayPicture::RetryAt(0);
+        assert_eq!(picture.get(100, || None::<u8>), None);
+        assert_eq!(picture.get(101, || panic!("retry too soon")), None);
+        assert_eq!(picture.get(5100, || Some(7)), Some(7));
+        assert_eq!(picture.get(6000, || panic!("good bitmap must be cached")), Some(7));
+    }
 
     #[test]
     fn closed_overflow_uses_the_chevron_and_preserves_open_icon_cells() {
@@ -149,12 +190,10 @@ impl Host {
         let h = icon.icon.as_ref()?.handle();
         let px = crate::platform::shell::icons::native_icon_px(TRAY_ICON, scale);
         let key = (icon.id, h.0 as isize, px);
-        if let Some(b) = self.tray_view.bitmaps.get(&key) {
-            return b.clone();
-        }
-        let b = icon_bitmap(&self.dev, h, px.max(1) as u32).map_err(|e| log::debug(&format!("tray icon picture failed: {e}"))).ok();
-        self.tray_view.bitmaps.insert(key, b.clone());
-        b
+        let dev = &self.dev;
+        self.tray_view.bitmaps.entry(key).or_insert(TrayPicture::RetryAt(0)).get(super::buttons::now_ms(), || {
+            icon_bitmap(dev, h, px.max(1) as u32).map_err(|e| log::debug(&format!("tray icon picture failed: {e}"))).ok()
+        })
     }
 
     /// The dock that carries the tray: the primary monitor's (as Windows').
@@ -289,9 +328,7 @@ impl Host {
         let cells = flyout::overflow_cells(f.tray.len());
         let res = f.flyout.draw(&self.dev, &self.text, &self.theme, |p| {
             for (c, bmp) in cells.iter().zip(&pictures) {
-                if let Some(bmp) = bmp {
-                    p.crisp_image(bmp, centred(*c, TRAY_ICON));
-                }
+                paint_cell(p, *c, bmp.as_ref(), self.theme.subtext);
             }
         });
         if let Err(e) = res {

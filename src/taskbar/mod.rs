@@ -177,6 +177,7 @@ enum Deferred {
     Sync(Box<Config>, RenderDevice, EventSender),
     Foreground,
     NotesIcon,
+    DockArtReady,
     Displays,
     Shutdown,
     Clock,
@@ -398,6 +399,7 @@ fn run(job: Deferred) {
         Deferred::Sync(cfg, dev, tx) => sync_slot(slot, &cfg, &dev, &tx),
         Deferred::Foreground => slot.iter_mut().for_each(Host::on_foreground),
         Deferred::NotesIcon => slot.iter_mut().for_each(Host::redraw_all),
+        Deferred::DockArtReady => slot.iter_mut().for_each(Host::pump_dock_art),
         Deferred::Displays => slot.iter_mut().for_each(Host::on_displays_changed),
         Deferred::Shutdown => drop(slot.take()),
         Deferred::Clock => slot.iter_mut().for_each(Host::tick),
@@ -535,6 +537,7 @@ pub fn on_event(e: &AppEvent) {
         AppEvent::TrayChanged => run(Deferred::Tray),
         AppEvent::MicMuted(_) => run(Deferred::Mic),
         AppEvent::Volume { level, muted } => run(Deferred::Volume(*level, *muted)),
+        AppEvent::DockArtReady => run(Deferred::DockArtReady),
         AppEvent::AudioDeviceChanged => run(Deferred::AudioDevice),
         AppEvent::AudioOutputName(name) => run(Deferred::AudioOutputName(name.clone())),
         AppEvent::NetStatus(s) => run(Deferred::NetStatus(s.clone())),
@@ -701,7 +704,7 @@ impl Host {
             tasks: TaskList::new(),
             front: None,
             watching: None,
-            icons: icons::IconCache::default(),
+            icons: icons::IconCache::with_wake({ let tx = tx.clone(); move || tx.send(AppEvent::DockArtReady) }),
             card: card::Feedback::default(),
             native_motion: window_motion::Observer::default(),
             flyout: None,
@@ -814,6 +817,7 @@ impl Host {
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_DOCK_POINTER) };
             return;
         }
+        self.pump_dock_art();
         if self.bars.iter().any(|b| b.hiding.place() == Place::Tucked) {
             let mut pt = POINT::default();
             if unsafe { GetCursorPos(&mut pt) }.is_ok() {
@@ -827,6 +831,12 @@ impl Host {
         }
     }
 
+    fn pump_dock_art(&mut self) {
+        if self.icons.maintain(&self.dev, buttons::now_ms()) {
+            self.redraw_all();
+        }
+    }
+
     fn arm_paint_health(&self) -> bool {
         self.bars.first().is_some_and(|b| unsafe { SetTimer(Some(b.hwnd), TIMER_PAINT_HEALTH, PAINT_RETRY_MS, None) } != 0)
     }
@@ -836,6 +846,7 @@ impl Host {
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_PAINT_HEALTH) };
             return;
         }
+        self.pump_dock_art();
         for i in 0..self.bars.len() {
             if self.bars[i].paint_state() == bar::PaintState::Missing {
                 self.bars[i].retry_theme(&self.theme);
@@ -891,9 +902,8 @@ impl Host {
 
     fn scene(&mut self, i: usize) -> BarScene {
         let hwnd = self.bars[i].hwnd;
-        let tasks = self.task_cells(i);
         let (tray, chevron) = self.tray_scene(i);
-        BarScene {
+        let mut scene = BarScene {
             notes: self.notes_entry.then(crate::window::notes::running),
             notes_icon: self.notes_icon.clone(),
             clock: self.cfg.clock.then(|| if self.side.is_vertical() { clock::clock_text_short() } else { clock::clock_text() }),
@@ -904,12 +914,15 @@ impl Host {
             wifi: self.cfg.wifi.then(|| NetLook { icon: self.net_status.icon, internet: self.net_status.internet }),
             volume: self.cfg.sound.then(|| self.volume.unwrap_or((0.0, true))),
             battery: self.battery,
-            tasks,
+            tasks: Vec::new(),
             tray,
             chevron,
             desktop: self.cfg.desktop,
             desktop_line: self.cfg.desktop_line,
-        }
+        };
+        scene.tasks = self.task_cells(i, &scene);
+        self.icons.submit_due(buttons::now_ms());
+        scene
     }
 
     /// Draws dock `i`; one that is tucked away is drawn when it comes out.
@@ -961,6 +974,7 @@ impl Host {
     fn tick(&mut self) {
         // Explorer may have taken its strip back without a word.
         self.check_explorer();
+        self.icons.maintain(&self.dev, buttons::now_ms()); // recovery if Windows lost a completion wake
         self.battery = crate::controls::system::battery();
         self.redraw_all();
         self.arm_clock();
@@ -1084,7 +1098,7 @@ impl Host {
     /// grow or shrink.
     fn move_lens(&mut self, i: usize, at: Option<i32>) {
         let b = &mut self.bars[i];
-        if b.hiding.place() != Place::Out {
+        if !b.can_zoom() {
             return;
         }
         let next = match at {
@@ -1150,8 +1164,28 @@ impl Host {
         b.repaint(&self.dev, &self.text, &self.theme);
     }
 
+    /// A stationary pointer may not produce another WM_MOUSEMOVE after an
+    /// autohide reveal. Use the tracker's normal geometry and start from rest.
+    fn resume_reveal_hover(&mut self, i: usize) {
+        if !self.motion || !self.cfg.zoom || !self.bars[i].can_zoom() {
+            return;
+        }
+        let b = &self.bars[i];
+        let mut point = POINT::default();
+        if unsafe { GetCursorPos(&mut point) }.is_err()
+            || unsafe { windows::Win32::UI::WindowsAndMessaging::WindowFromPoint(point) } != b.hwnd
+            || !unsafe { ScreenToClient(b.hwnd, &mut point) }.as_bool()
+        {
+            return;
+        }
+        let hit = b.hit(point.x, point.y);
+        let launcher = matches!(hit, Some(BarHit::Start | BarHit::Notes | BarHit::Task(_)));
+        self.move_lens(i, launcher.then_some(if b.side.is_vertical() { point.y } else { point.x }));
+        self.set_hover(i, hit);
+    }
+
     fn on_lens_timer(&mut self, i: usize) {
-        let out = self.bars[i].hiding.place() == Place::Out;
+        let out = self.bars[i].can_zoom();
         match self.bars[i].lens.step(self.cfg.speed.pace()).filter(|_| out) {
             Some(l) => {
                 self.bars[i].lens = l;

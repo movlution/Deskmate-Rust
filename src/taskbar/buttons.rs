@@ -145,23 +145,26 @@ impl OpenFlyout {
 
 impl Host {
     /// One button per app, for a bar at `scale`.
-    pub(super) fn task_cells(&mut self, i: usize) -> Vec<TaskCell> {
+    pub(super) fn task_cells(&mut self, i: usize, scene: &super::bar::BarScene) -> Vec<TaskCell> {
         let scale = self.bars[i].scale();
         let px = native_icon_px(ICON, scale);
         let large_px = LARGE_PX.max(native_icon_px(ICON * 2.0, scale));
         let active = self.tasks.active();
         let groups = self.bar_groups(i);
         let mut out = Vec::with_capacity(groups.len());
-        for g in &groups {
-            let sources = self.icon_sources(g);
-            let icon = if self.cfg.zoom {
-                self.icons.get(&self.dev, &g.key, &sources, large_px).or_else(|| self.icons.get(&self.dev, &g.key, &sources, px))
+        let visible = self.bars[i].layout_scene(scene, groups.len()).0.tasks.len();
+        for (index, g) in groups.iter().enumerate() {
+            let icon = if index < visible {
+                let sources = self.icon_sources(g);
+                let (size, smaller) = if self.cfg.zoom { (large_px, Some(px)) } else { (px, None) };
+                self.icons.dock_art(&g.key, &sources, size, smaller)
             } else {
-                self.icons.get(&self.dev, &g.key, &sources, px)
+                None // Overflow gets its art on demand in its own menu.
             };
             let unread = if self.cfg.badges { self.badges.count(&self.app_ids(g)) } else { 0 };
             out.push(TaskCell {
                 key: g.key.clone(),
+                pin_entry: self.pin_entry(g),
                 icon,
                 badge: badges::label(unread),
                 running: !g.windows.is_empty(),
@@ -219,7 +222,7 @@ impl Host {
         }
     }
 
-    fn pin_entry(&self, g: &Group) -> Option<String> {
+    pub(super) fn pin_entry(&self, g: &Group) -> Option<String> {
         let slot = g.pin?;
         self.cfg.pinned.as_ref()?.get(slot).cloned()
     }

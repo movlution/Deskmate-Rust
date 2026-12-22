@@ -19,6 +19,9 @@ use crate::app::App;
 use crate::events::{WM_APP_EVENT, WM_APP_QUIT};
 use super::notch_access;
 
+/// Private synchronous startup handoff. The first ShowWindow must run through
+/// the normal guarded wndproc, not through a second mutable App reference.
+pub(crate) const PRESENT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x251;
 pub const CLASS_NAME: PCWSTR = w!("DeskmateOverlay");
 
 thread_local! {
@@ -80,6 +83,7 @@ pub fn create() -> Result<HWND> {
 pub fn attach(hwnd: HWND, app: Box<App>) {
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(app) as isize);
+        windows::Win32::UI::WindowsAndMessaging::SendMessageW(hwnd, PRESENT, Some(WPARAM(0)), Some(LPARAM(0)));
     }
 }
 
@@ -164,6 +168,41 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(0);
         }
         DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
+/// Occupied screen-space rectangle in coordinates relative to the native overlay.
+pub(crate) fn relative_target(target: crate::layout::RectI, frame: crate::layout::RectI) -> crate::layout::RectI {
+    crate::layout::RectI { left: target.left - frame.left, top: target.top - frame.top, right: target.right - frame.left, bottom: target.bottom - frame.top }
+}
+
+/// Resting click targets use Windows' own region. The otherwise-expanded
+/// animation canvas cannot cover another app. Windows owns a successfully
+/// attached HRGN; never free it or memoize a rejected request.
+#[derive(Default)]
+pub(crate) struct RestRegion(Option<crate::layout::RectI>, #[cfg(test)] pub(crate) bool);
+
+impl RestRegion {
+    pub fn bounded(&self) -> bool { self.0.is_some() }
+    pub fn apply(&mut self, hwnd: HWND, target: Option<crate::layout::RectI>) -> Result<()> {
+        use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+        if target == self.0 { return Ok(()); }
+        #[cfg(test)]
+        if target.is_none() && std::mem::take(&mut self.1) {
+            return Err(windows::Win32::Foundation::E_FAIL.into());
+        }
+        let handle = if let Some(r) = target {
+            let h = unsafe { CreateRectRgn(r.left, r.top, r.right, r.bottom) };
+            if h.is_invalid() { return Err(windows::core::Error::from_thread()); }
+            Some(h)
+        } else { None };
+        if unsafe { SetWindowRgn(hwnd, handle, true) } == 0 {
+            let err = windows::core::Error::from_thread();
+            if let Some(h) = handle { unsafe { let _ = DeleteObject(h.into()); } }
+            return Err(err);
+        }
+        self.0 = target;
+        Ok(())
     }
 }
 

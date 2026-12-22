@@ -307,9 +307,9 @@ fn live_shoulders_slide_and_anim_gen_work_without_error() {
     v.set_highlight(Some(RectF { x: 10.0, y: 4.0, w: 32.0, h: 32.0 }), 8.0, RED).unwrap();
     v.set_highlight(Some(RectF { x: 10.0, y: 4.0, w: 32.0, h: 32.0 }), 8.0, RED).unwrap();
     v.set_highlight(None, 0.0, RED).unwrap();
-    v.slide(Vector2 { x: 0.0, y: 50.0 }, 0.0, true).unwrap();
+    v.dock_presence(false, true).unwrap();
     wait(200);
-    v.slide(Vector2 { x: 0.0, y: 0.0 }, 1.0, false).unwrap();
+    v.dock_presence(true, true).unwrap();
     wait(40);
 }
 

@@ -22,7 +22,6 @@ impl App {
         if !self.rest_changed() {
             return;
         }
-        let _ = self.visual.set_bars(None);
         self.begin_closed_transition(self.rest_size());
     }
 
@@ -32,9 +31,30 @@ impl App {
         }
     }
 
+    /// Release a settled hit region before mutating visibility, content or panel state.
+    /// If Windows rejects the release, the previous image and hit target remain intact.
+    pub(super) fn preflight_shape_change(&mut self) -> bool {
+        let hwnd = self.hwnd();
+        if let Err(e) = self.rest_region.apply(hwnd, None) {
+            log::debug(&format!("notch shape release deferred: {e}"));
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn restore_failed_placement(&mut self) {
+        self.content_shown = true;
+        let _ = self.visual.set_content_opacity(1.0);
+        self.redraw();
+        self.update_bars();
+        self.sync_rest_input();
+    }
+
     /// Fades out old content, animates to `size`, and schedules the new closed
     /// content to appear once the fade-out finishes.
     pub(super) fn begin_closed_transition(&mut self, size: SizeClass) {
+        if !self.preflight_shape_change() { return; }
+        let _ = self.visual.set_bars(None);
         overlay::set_click_through(self.hwnd(), true);
         self.content_shown = false;
         self.hits.clear();
@@ -51,12 +71,7 @@ impl App {
         let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
         if let Err(e) = self.place_with(size, true, true) {
             log::debug(&format!("closed transition failed: {e}"));
-            self.content_shown = true;
-            let _ = self.visual.set_content_opacity(1.0);
-            if self.size == SizeClass::Expanded {
-                overlay::set_click_through(self.hwnd(), false);
-            }
-            self.redraw();
+            self.restore_failed_placement();
             return;
         }
         unsafe {
@@ -95,6 +110,10 @@ impl App {
     }
 
     fn place_with(&mut self, size: SizeClass, animate: bool, hold_content: bool) -> Result<()> {
+        // Clear the old native target before any animated, resized or moved visual.
+        // A failed release must not clip a larger or relocated surface.
+        let hwnd = self.hwnd();
+        self.rest_region.apply(hwnd, None)?;
         let island = &self.cfg.current.island;
         let scale = self.monitor.scale;
         let target = island_rect(self.monitor.rect, scale, island, size);
@@ -108,9 +127,12 @@ impl App {
             self.raise();
         }
         let offset = Vector2 { x: (target.left - frame.left) as f32, y: (target.top - frame.top) as f32 };
-        self.visual.set_shape_holding(tsize, offset, radius, hang, shoulder, animate && !moved && windows_animates(), hold_content)?;
+        let animated = animate && !moved && windows_animates();
+        self.visual.set_shape_holding(tsize, offset, radius, hang, shoulder, animated, hold_content)?;
+        self.shape_at_rest = !animated;
         self.size = size;
         self.target_rect = target;
+        self.sync_rest_input();
         self.update_volume_keys();
         Ok(())
     }
@@ -143,6 +165,8 @@ impl App {
     /// content & retracting shoulders, and fade closed content back in once.
     pub(super) fn finish_shrink(&mut self, from_anim: bool) {
         if from_anim {
+            self.shape_at_rest = true; // only a current compositor generation reaches this branch
+            self.sync_rest_input();
             self.kill_content_swap();
             if let Err(e) = self.visual.settle_content() {
                 log::debug(&format!("content settle failed: {e}"));

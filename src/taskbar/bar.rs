@@ -38,7 +38,7 @@ use crate::config::{Backdrop, BarShape, Rgba, TaskbarCfg, Theme};
 use crate::controls::tiles::{WIFI_BARS, battery_color, battery_glyph, volume_glyph};
 use crate::layout::{RectF, RectI, whole_px_dip};
 use crate::log;
-use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
 use crate::monitors::MonitorInfo;
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
@@ -185,6 +185,8 @@ pub struct BarScene {
 pub struct TaskCell {
     /// Which app it is (its group's key).
     pub key: String,
+    /// Original pin path / AppID distinguishes shortcuts that share a program.
+    pub pin_entry: Option<String>,
     pub icon: Option<ID2D1Bitmap1>,
     /// Unread notifications, as its badge says it.
     pub badge: Option<String>,
@@ -236,12 +238,19 @@ enum Reveal {
     #[default]
     Idle,
     Preparing,
-    Sliding(usize),
+    Sliding { token: usize, deadline: u64 },
 }
 
 impl Reveal {
+    fn wait_ms(self, now: u64) -> Option<u64> {
+        match self {
+            Self::Sliding { deadline, .. } => Some(deadline.saturating_sub(now)),
+            _ => None,
+        }
+    }
+
     fn finish(&mut self, token: usize) -> bool {
-        if *self != Self::Sliding(token) {
+        if !matches!(*self, Self::Sliding { token: active, .. } if token == active) {
             return false;
         }
         *self = Self::Idle;
@@ -311,6 +320,7 @@ pub struct Bar {
     pub hiding: Hiding,
     /// Sliding into its edge; the window becomes a strip when it ends.
     tucking: bool,
+    tuck_deadline: u64,
     /// Coming back out from tucked/hidden; the next lay_out jumps straight to the
     /// up-to-date dock size before sliding in.
     opening: bool,
@@ -430,6 +440,13 @@ fn bump(lens: &Lens) -> f32 {
     BUMP * lens.swell() / Lens::full(0.0).swell()
 }
 
+/// A cached HWND rectangle is an acknowledgement from Windows, not a request.
+fn record_applied<T, E>(cached: &mut T, next: T, operation: std::result::Result<(), E>) -> std::result::Result<(), E> {
+    operation?;
+    *cached = next;
+    Ok(())
+}
+
 /// Whether the dock, gone down to `dock`, stays in its `window`: moving a
 /// window and the glass's new place inside it reach the screen a frame
 /// apart, and the dock jumped.
@@ -441,6 +458,35 @@ fn settles_in(window: RectI, dock: RectI, place: Place) -> bool {
 /// pointer beside the dock goes to what is under it.
 fn region_in(dock: RectI, window: RectI) -> RectI {
     RectI { left: dock.left - window.left, top: dock.top - window.top, right: dock.right - window.left, bottom: dock.bottom - window.top }
+}
+
+/// SetWindowRgn takes ownership only on success. On allocation/transfer
+/// failure keep the old clip so the same request can retry on the next layout.
+fn apply_region<H: Copy>(
+    current: &mut Option<RectI>,
+    target: Option<RectI>,
+    make: impl FnOnce(RectI) -> Option<H>,
+    set: impl FnOnce(Option<H>) -> bool,
+    release: impl FnOnce(H),
+) -> bool {
+    if *current == target {
+        return true;
+    }
+    let handle = match target {
+        Some(r) => match make(r) {
+            Some(h) => Some(h),
+            None => return false, // Never mistake a failed allocation for a request to clear.
+        },
+        None => None,
+    };
+    if !set(handle) {
+        if let Some(h) = handle {
+            release(h);
+        }
+        return false;
+    }
+    *current = target;
+    true
 }
 
 impl Bar {
@@ -485,6 +531,7 @@ impl Bar {
             clipped: None,
             hiding: Hiding::default(),
             tucking: false,
+            tuck_deadline: 0,
             opening: false,
             reveal: Reveal::Idle,
             resizing: false,
@@ -594,15 +641,13 @@ impl Bar {
     fn set_window(&mut self, r: RectI) -> Result<()> {
         let place = self.hiding.place();
         let r = if place == Place::Tucked { hide::strip_rect(r, self.monitor.rect, STRIP_PX, self.side) } else { r };
-        self.rect = r;
         overlay::set_click_through(self.hwnd, false);
         let show = if place == Place::Tucked || (place == Place::Out && self.presented) { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
-        unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | show)? };
+        record_applied(&mut self.rect, r, unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | show) })?;
         if let Some(pop) = &self.pop {
             pop.raise();
         }
-        self.clip(None);
-        Ok(())
+        self.clip(None)
     }
 
     fn hide_pop(&mut self) {
@@ -659,19 +704,22 @@ impl Bar {
         Ok(())
     }
 
-    /// Lets the window take the pointer on `dock` only (or on all of it).
-    fn clip(&mut self, dock: Option<RectI>) {
-        if self.clipped == dock {
-            return;
-        }
-        self.clipped = dock;
-        unsafe {
-            // The window owns the region from here on.
-            let region = dock.map(|d| region_in(d, self.rect)).map(|r| CreateRectRgn(r.left, r.top, r.right, r.bottom));
-            if SetWindowRgn(self.hwnd, region, true) == 0 {
-                log::debug("taskbar region failed");
-            }
-        }
+    /// Clips visible pixels and input to the dock. Remember only the region
+    /// Windows actually accepted, in window-relative coordinates.
+    fn clip(&mut self, dock: Option<RectI>) -> Result<()> {
+        let target = dock.map(|d| region_in(d, self.rect));
+        let hwnd = self.hwnd;
+        let ok = apply_region(
+            &mut self.clipped,
+            target,
+            |r| {
+                let h = unsafe { CreateRectRgn(r.left, r.top, r.right, r.bottom) };
+                (!h.is_invalid()).then_some(h)
+            },
+            |h| unsafe { SetWindowRgn(hwnd, h, true) != 0 },
+            |h| unsafe { let _ = DeleteObject(h.into()); },
+        );
+        if ok { Ok(()) } else { Err(windows::Win32::Foundation::E_FAIL.into()) }
     }
 
     /// Puts the glass on `dock` at once, the window staying where it is when
@@ -680,12 +728,13 @@ impl Bar {
         if !settles_in(self.rect, dock, self.hiding.place()) {
             return self.jump_to(dock);
         }
-        self.dock = Some(dock);
+        self.dock = None;
         self.shrinking = false;
         self.resizing = false;
         let (r, sh) = (self.radius_px(), self.shoulder_px());
         self.visual.set_shape(size_of_rect(dock), offset_in(dock, self.rect), r, self.hang, sh, false)?;
-        self.clip(Some(dock));
+        self.clip(Some(dock))?;
+        self.dock = Some(dock);
         Ok(())
     }
 
@@ -740,19 +789,18 @@ impl Bar {
         hide::hover_zone(self.current_dock(), self.monitor.rect, self.side)
     }
 
+    pub fn tuck_wait_ms(&self, now: u64) -> Option<u64> {
+        self.tucking.then(|| self.tuck_deadline.saturating_sub(now))
+    }
+
     pub fn is_tucking(&self) -> bool {
         self.tucking
     }
 
-    /// From its place to just past its edge (px).
-    fn way_out(&self) -> Vector2 {
-        let t = ((self.thick + self.gap) * self.scale()).ceil();
-        match self.side {
-            Side::Left => Vector2 { x: -t, y: 0.0 },
-            Side::Right => Vector2 { x: t, y: 0.0 },
-            Side::Top => Vector2 { x: 0.0, y: -t },
-            Side::Bottom => Vector2 { x: 0.0, y: t },
-        }
+    /// Keep timer-driven magnification at rest while the whole panel is appearing.
+    /// Hover is resampled at handoff, even if the pointer never moved again.
+    pub(super) fn can_zoom(&self) -> bool {
+        self.presented && self.reveal == Reveal::Idle && !self.tucking && self.hiding.place() == Place::Out
     }
 
     /// Prepares to slide back out; the next `draw` jumps straight to the
@@ -760,18 +808,14 @@ impl Bar {
     pub fn open_up(&mut self) {
         self.unpresent();
         self.tucking = false;
+        self.lens = Lens::default();
         self.opening = true;
         self.reveal = Reveal::Preparing;
     }
 
-    pub fn slide_in(&mut self, motion: bool) -> Result<()> {
-        if !motion {
-            self.visual.snap_slide(ZERO, 1.0)?;
-            self.reveal = Reveal::Idle;
-        } else {
-            self.visual.slide(ZERO, 1.0, true)?;
-            self.reveal = Reveal::Sliding(self.visual.animation_token());
-        }
+    pub fn slide_in(&mut self, motion: bool, deadline: u64) -> Result<()> {
+        self.visual.dock_presence(true, motion)?;
+        self.reveal = if motion { Reveal::Sliding { token: self.visual.animation_token(), deadline } } else { Reveal::Idle };
         Ok(())
     }
 
@@ -781,13 +825,13 @@ impl Bar {
         self.reveal.finish(token)
     }
 
+    pub fn reveal_wait_ms(&self, now: u64) -> Option<u64> {
+        self.reveal.wait_ms(now)
+    }
+
     pub fn finish_reveal_without_notification(&mut self) -> Result<()> {
-        if matches!(self.reveal, Reveal::Sliding(_)) {
-            // No compositor completion is available. Make the whole dock
-            // visible, but keep icons clipped for this reveal.
-            self.reveal = Reveal::Preparing;
-            self.visual.snap_slide(ZERO, 1.0)?;
-        }
+        self.visual.dock_presence(true, false)?;
+        self.reveal = Reveal::Idle;
         Ok(())
     }
 
@@ -796,12 +840,12 @@ impl Bar {
         self.hiding = hiding;
         self.opening = false;
         self.reveal = Reveal::Idle;
-        self.visual.snap_slide(self.way_out(), 0.0)?;
+        self.visual.dock_presence(false, false)?;
         self.set_window(self.current_dock())
     }
 
     /// Off to where `hiding` says, coming from `was`.
-    pub fn put_away(&mut self, was: Place, motion: bool, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<()> {
+    pub fn put_away(&mut self, was: Place, motion: bool, deadline: u64, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<()> {
         self.opening = false;
         self.reveal = Reveal::Idle;
         self.lens = Lens::default();
@@ -811,14 +855,13 @@ impl Bar {
         self.hide_pop();
         let slides = motion && self.presented && was == Place::Out && self.hiding.place() == Place::Tucked;
         self.tucking = slides;
+        self.tuck_deadline = deadline;
         if slides {
             overlay::set_click_through(self.hwnd, true);
         }
-        if slides {
-            self.visual.slide(self.way_out(), 0.0, true)?;
-        } else {
-            self.visual.snap_slide(self.way_out(), 0.0)?;
-            self.presented = false;
+        self.visual.dock_presence(false, slides)?;
+        if !slides {
+            self.unpresent();
         }
         match self.dock {
             Some(d) if !slides => self.set_window(d),
@@ -828,14 +871,16 @@ impl Bar {
 
     /// Puts the window and the glass on `dock` at once.
     fn jump_to(&mut self, dock: RectI) -> Result<()> {
-        self.dock = Some(dock);
+        self.dock = None;
         self.shrinking = false;
         self.tucking = false;
         self.resizing = false;
         self.hide_pop();
         let (r, sh) = (self.radius_px(), self.shoulder_px());
         self.visual.set_shape(size_of_rect(dock), ZERO, r, self.hang, sh, false)?;
-        self.set_window(dock)
+        self.set_window(dock)?;
+        self.dock = Some(dock);
+        Ok(())
     }
 
     /// Springs the dock to `dock` (see the module notes).
@@ -844,28 +889,37 @@ impl Bar {
         if old == dock {
             return Ok(());
         }
-        self.dock = Some(dock);
+        // A partial move/resize must never satisfy the next equal-target early return.
+        // None forces jump_to to resynchronize the whole shape and HWND.
+        self.dock = None;
         let (r, hang, sh) = (self.radius_px(), self.hang, self.shoulder_px());
         self.resizing = true;
         self.hide_pop();
         if contains(self.rect, dock) {
             self.shrinking = true;
             // Growing back inside a window kept larger: all of it again.
-            self.clip(None);
-            return self.visual.set_shape(size_of_rect(dock), offset_in(dock, self.rect), r, hang, sh, true);
+            self.clip(None)?;
+            self.visual.set_shape(size_of_rect(dock), offset_in(dock, self.rect), r, hang, sh, true)?;
+            self.dock = Some(dock);
+            return Ok(());
         }
         // Growing: the glass starts where it was, inside the new window.
         self.shrinking = false;
         self.visual.set_shape(size_of_rect(old), offset_in(old, dock), r, hang, sh, false)?;
         self.set_window(dock)?;
-        self.visual.set_shape(size_of_rect(dock), ZERO, r, hang, sh, true)
+        self.visual.set_shape(size_of_rect(dock), ZERO, r, hang, sh, true)?;
+        self.dock = Some(dock);
+        Ok(())
     }
 
     /// Finishes a tuck animation that didn't receive `WM_APP_ANIM_DONE` in time.
     pub fn finish_tuck(&mut self) -> Result<()> {
-        if std::mem::take(&mut self.tucking) {
+        if self.tucking {
+            // Hide the group, never crop a still-visible card row to the wake strip.
+            self.visual.dock_presence(false, false)?;
+            self.unpresent();
+            self.tucking = false;
             self.shrinking = false;
-            self.presented = false;
             match self.rest.or(self.dock) {
                 Some(d) => self.jump_to(d)?,
                 None => self.set_window(self.rect)?,
@@ -913,16 +967,15 @@ impl Bar {
         }
     }
 
-    /// Puts the dock and its parts where the scene and the lens want them.
-    fn lay_out(&mut self) -> bool {
-        let Some(scene) = &self.scene else { return false };
+    /// One sizing policy for paint, input, and scheduling artwork for visible slots only.
+    pub(super) fn layout_scene(&self, scene: &BarScene, task_count: usize) -> (DockParts, f32) {
         let s = self.scale();
         let vertical = self.side.is_vertical();
         let area = self.draw_area();
         let span = if vertical { area.height() } else { area.width() } as f32 / s - 2.0 * self.shoulder();
         let contents = Contents {
             notes: scene.notes.is_some(),
-            tasks: scene.tasks.len(),
+            tasks: task_count,
             tray: scene.tray.len(),
             chevron: scene.chevron.is_some(),
             mic: scene.mic.is_some(),
@@ -934,20 +987,35 @@ impl Bar {
         };
         let swell = rest_swell() + bump(&self.lens);
         let parts = layout_dock(self.thick + swell, span, vertical, contents, BUTTON_W);
-        let parts = if self.full { parts.stretched(span, vertical) } else { parts };
+        (if self.full { parts.stretched(span, vertical) } else { parts }, swell)
+    }
+
+    /// Puts the dock and its parts where the scene and the lens want them.
+    fn lay_out(&mut self) -> bool {
+        let Some(scene) = &self.scene else { return false };
+        let s = self.scale();
+        let vertical = self.side.is_vertical();
+        let (parts, swell) = self.layout_scene(scene, scene.tasks.len());
         let dock = self.dock_for(parts.len, swell);
         let rest = self.dock_for(parts.len, rest_swell());
         self.rest = Some(rest);
         let swollen = !self.lens.at_rest() || self.dock.is_some_and(|d| across(d, vertical) != across(rest, vertical));
         let res = if std::mem::take(&mut self.opening) {
             self.jump_to(dock)
+        } else if self.reveal != Reveal::Idle && self.dock != Some(dock) {
+            // A task/tray update must not animate a second, smaller clip over the
+            // freshly laid-out icon row during a grouped appearance.
+            self.jump_to(dock)
         } else if swollen {
             self.swell_to(dock, parts.len)
         } else {
             self.spring_to(dock)
         };
-        if let Err(e) = &res {
+        if let Err(e) = res {
             log::debug(&format!("taskbar resize failed: {e}"));
+            // The pending hit rectangles do not correspond to a presented frame.
+            self.hits.clear();
+            return false;
         }
         // Into window coordinates: the window can be larger than the dock.
         let at = offset_in(dock, self.rect);
@@ -955,7 +1023,7 @@ impl Bar {
         let (dx, dy) = self.body_start();
         self.parts = parts.moved(at.x / s + dx, at.y / s + dy);
         self.hits = hits_of(&self.parts);
-        res.is_ok()
+        true
     }
 
     /// Puts the dock on `dock` at once, in a window with room for all it
@@ -965,19 +1033,21 @@ impl Bar {
             return self.settle(dock);
         }
         let window = self.dock_for(len, rest_swell() + BUMP);
-        self.dock = Some(dock);
+        self.dock = None;
         self.shrinking = false;
         self.resizing = false;
         if !contains(self.rect, window) {
             self.hide_pop();
             self.set_window(window)?;
         } else if self.rect != window {
-            self.clip(Some(window));
+            self.clip(Some(window))?;
         } else {
-            self.clip(None);
+            self.clip(None)?;
         }
         let (r, sh) = (self.radius_px(), self.shoulder_px());
-        self.visual.set_shape(size_of_rect(dock), offset_in(dock, self.rect), r, self.hang, sh, false)
+        self.visual.set_shape(size_of_rect(dock), offset_in(dock, self.rect), r, self.hang, sh, false)?;
+        self.dock = Some(dock);
+        Ok(())
     }
 
     /// Paints the last scene again, where everything already is.
@@ -1005,10 +1075,13 @@ impl Bar {
             })
             .collect();
         let mut look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, poses, lifted: lifted.is_some(), style: self.style };
+        if !look.lifted {
+            look.contain_icons();
+        }
         let keyboard_outline = self.keyboard.as_ref().filter(|_| super::access::focused(self.hwnd)).and_then(|nav| {
             let hit = match &nav.selected {
                 super::access::Target::Control(control) => *control,
-                super::access::Target::App(key) => BarHit::Task(scene.tasks.iter().position(|t| &t.key == key)?),
+                super::access::Target::App(key, pin) => BarHit::Task(scene.tasks.iter().position(|t| &t.key == key && &t.pin_entry == pin)?),
             };
             self.hits.iter().find_map(|(r, part)| (*part == hit).then_some(*r))
         });
@@ -1034,7 +1107,7 @@ impl Bar {
                 });
                 if let Err(e) = res {
                     log::debug(&format!("taskbar icons draw failed: {e}"));
-                    look.lifted = false;
+                    look.contain_icons();
                     return base(&look);
                 }
             }
@@ -1137,6 +1210,11 @@ impl Bar {
     /// What it shows of each app, to tell what changes next.
     pub fn seen(&self) -> Vec<Seen> {
         self.scene.as_ref().map_or_else(Vec::new, |s| seen(&s.tasks))
+    }
+
+    pub(super) fn identity_of(&self, g: usize) -> Option<(&str, Option<&str>)> {
+        let cell = self.scene.as_ref()?.tasks.get(g)?;
+        Some((cell.key.as_str(), cell.pin_entry.as_deref()))
     }
 
     /// The app under a task button.
@@ -1299,8 +1377,45 @@ fn clock(p: &mut Painter, cell: RectF, theme: &Theme, (time, date): &(String, St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rejected_hwnd_move_keeps_actual_rect_and_accepts_identical_retry() {
+        let mut actual = 24;
+        assert_eq!(super::record_applied(&mut actual, 48, Err("move failed")), Err("move failed"));
+        assert_eq!(actual, 24);
+        assert!(super::record_applied(&mut actual, 48, Ok::<_, &str>(())).is_ok());
+        assert_eq!(actual, 48);
+    }
     use super::paint::*;
     use super::*;
+
+    #[test]
+    fn region_retries_failed_set_and_clear_without_leaking_or_double_freeing() {
+        let clip = Some(RectI { left: 4, top: 7, right: 44, bottom: 47 });
+        let mut current = None;
+        let mut released = Vec::new();
+        assert!(!apply_region(&mut current, clip, |_| Some(1), |h| h == Some(99), |h| released.push(h)));
+        assert_eq!(current, None);
+        assert!(apply_region(&mut current, clip, |_| Some(2), |h| h == Some(2), |_| panic!("Windows owns the region")));
+        assert_eq!(current, clip);
+        assert!(apply_region::<u8>(&mut current, clip, |_| panic!("duplicate"), |_| panic!("duplicate"), |_| panic!()));
+        assert!(!apply_region::<u8>(&mut current, None, |_| panic!(), |h| { assert!(h.is_none()); false }, |_| panic!()));
+        assert_eq!(current, clip);
+        assert!(apply_region::<u8>(&mut current, None, |_| panic!(), |h| h.is_none(), |_| panic!()));
+        assert_eq!(current, None);
+        assert_eq!(released, vec![1]);
+    }
+
+    #[test]
+    fn region_allocation_failure_never_accidentally_clears_existing_region() {
+        let old = Some(RectI { left: 0, top: 0, right: 40, bottom: 40 });
+        let next = Some(RectI { left: 0, top: 0, right: 60, bottom: 40 });
+        let mut current = old;
+        assert!(!apply_region::<u8>(&mut current, next, |_| None, |_| panic!("must not clear"), |_| panic!()));
+        assert_eq!(current, old);
+        assert!(apply_region(&mut current, next, |_| Some(3), |h| h == Some(3), |_| panic!()));
+        assert_eq!(current, next);
+    }
+
 
     const MIC_TEST_ACCENT: Rgba = Rgba(1, 2, 3, 0xFF);
 
@@ -1662,7 +1777,7 @@ mod tests {
         let width = |lens| {
             let pix = shot::drawn(&dev, (64, 64), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
                 let icon = Some(shot::app_icon(p, 64, ' ', Rgba(220, 50, 30, 255)));
-                let cell_data = TaskCell { key: String::new(), icon, badge: None, running: false, grouped: false, active: false, flashing: false };
+                let cell_data = TaskCell { key: String::new(), pin_entry: None, icon, badge: None, running: false, grouped: false, active: false, flashing: false };
                 let look = Look { theme: &theme, side: Side::Bottom, lens, hair: 1.0, poses: Vec::new(), lifted: false, style: Style::default() };
                 task(p, cell, &cell_data, theme.text, &look);
             });
@@ -1676,10 +1791,123 @@ mod tests {
     }
 
     #[test]
+    fn reveal_geometry_keeps_complete_artwork_on_clipped_frames_at_every_edge() {
+        use crate::ui::painter::shot;
+        let dev = shot::device();
+        let theme = Theme::default();
+        let cell = RectF { x: 28.0, y: 28.0, w: 44.0, h: 44.0 };
+        for side in [Side::Bottom, Side::Top, Side::Left, Side::Right] {
+            for scale in [1.0, 1.25, 1.5] {
+                let w = (100.0 * scale) as u32;
+                let render = |lens: Lens, moving: bool, clipped: bool| shot::drawn(&dev, (w,w), scale, (3,5), Rgba(0,0,0,0), |p| {
+                    let pixels = [32,100,240,255].repeat(16*16);
+                    let bmp = shot::synthetic_pbgra(p,16,16,&pixels);
+                    let app = TaskCell { key: "fixture".into(), pin_entry: None, icon: Some(bmp), badge: None, running: false, grouped: false, active: false, flashing: false };
+                    let poses = if moving { vec![(cell, Pose { lift: 16.0, ..Pose::REST })] } else { vec![] };
+                    let mut look = Look { theme: &theme, side, lens, hair: 1.0 / scale, poses, lifted: false, style: Style::default() };
+                    if clipped { look.contain_icons(); }
+                    task(p,cell,&app,theme.text,&look);
+                });
+                let full = Lens { growth: 0.8, ..Lens::full(50.0) };
+                let rest = render(Lens::default(),false,false);
+                let legacy = render(full,true,false);
+                let safe = render(full,true,true);
+                let outside = |p: &[u8]| p.chunks_exact(4).enumerate().filter(|(i,c)| {
+                    let (x,y) = (((i % w as usize) as f32 + 0.5)/scale, ((i / w as usize) as f32 + 0.5)/scale);
+                    c[3]>192 && (x<cell.x || x>=cell.x+cell.w || y<cell.y || y>=cell.y+cell.h)
+                }).count();
+                assert!(outside(&legacy)>50, "legacy path must really reproduce edge clipping: {side:?} {scale}");
+                assert_eq!(outside(&safe),0);
+                assert_eq!(safe,rest,"every resting pixel survives during reveal and on pop failure");
+                assert!(rest.chunks_exact(4).filter(|p| p[2]>200 && p[3]>220).count()>600);
+            }
+        }
+    }
+
+    #[test]
+    fn reveal_ignores_cancelled_completion_and_early_watchdog_then_releases() {
+        let mut s = Reveal::Sliding { token: 8, deadline: 800 };
+        assert_eq!(s.wait_ms(200),Some(600));
+        assert!(!s.finish(7));
+        assert_eq!(s.wait_ms(799),Some(1));
+        assert!(s.finish(8));
+        assert_eq!(s.wait_ms(u64::MAX),None);
+        let s = Reveal::Sliding { token: 9, deadline: 1200 };
+        assert_eq!(s.wait_ms(800),Some(400));
+        assert_eq!(s.wait_ms(1300),Some(0));
+        assert_eq!(Reveal::Preparing.wait_ms(1300),None);
+    }
+
+    #[test]
+    #[ignore = "isolated non-input Windows desktop only; no real shell takeover, input or capture"]
+    fn owned_first_reveal_keeps_the_native_dock_whole_through_reversal() {
+        use std::ffi::c_void;
+        #[link(name="user32")]
+        unsafe extern "system" {
+            fn GetThreadDesktop(tid:u32)->*mut c_void;
+            fn GetUserObjectInformationW(h:*mut c_void,k:i32,p:*mut c_void,n:u32,used:*mut u32)->i32;
+            fn OpenInputDesktop(f:u32,inherit:i32,access:u32)->*mut c_void;
+            fn CloseDesktop(h:*mut c_void)->i32;
+        }
+        let name = |h:*mut c_void| {
+            let mut n=0; let mut s=[0u16;128];
+            assert!(!h.is_null() && unsafe{GetUserObjectInformationW(h,2,s.as_mut_ptr().cast(),256,&mut n)} != 0);
+            String::from_utf16_lossy(&s[..s.iter().position(|x|*x==0).unwrap()])
+        };
+        let expected=std::env::var("DESKMATE_QA_NONINPUT_DESKTOP").unwrap();
+        assert!(expected.starts_with("DotDeskmateQa-Notes-"));
+        assert_eq!(name(unsafe{GetThreadDesktop(windows::Win32::System::Threading::GetCurrentThreadId())}),expected);
+        let input=unsafe{OpenInputDesktop(0,0,1)}; assert_ne!(name(input),expected); unsafe{CloseDesktop(input);}
+        let _queue = crate::ui_thread().unwrap();
+        let dev=RenderDevice::new().unwrap(); let text=TextCache::default();
+        let theme=Theme::default();
+        let scene=|| BarScene { clock: None, accent: theme.accent, hover: Some(BarHit::Task(0)), start_open:false, notes:Some(false), notes_icon:None,
+            mic:None,wifi:None,volume:None,battery:None,tasks:vec![TaskCell{key:"synthetic".into(),pin_entry:None,icon:None,badge:None,running:true,grouped:false,active:false,flashing:false}],tray:vec![],chevron:None,desktop:false,desktop_line:false };
+        let monitor=|scale| MonitorInfo{id:"qa-fixture".into(), rect:RectI{left:31,top:23,right:751,bottom:491},scale,primary:true};
+        for (side,scale,speed) in [(Side::Bottom,1.0,crate::config::BarSpeed::Normal),(Side::Bottom,1.25,crate::config::BarSpeed::Calm),(Side::Left,1.5,crate::config::BarSpeed::Calm)] {
+            let cfg=TaskbarCfg { speed,..TaskbarCfg::default() };
+            let mut b=Bar::new(&dev,&monitor(scale),&cfg,side).unwrap();
+            b.set_theme(&theme).unwrap();
+            assert!(b.draw(&dev,&text,&theme,scene()));
+            let hidden=b.hiding.set_cover(hide::Cover::Window,false);
+            b.hiding=hidden; b.put_away(Place::Out,false,0,&dev,&text,&theme).unwrap();
+            let mut previous=None;
+            for (pass,wait) in [0u64,45,130].into_iter().enumerate() {
+                b.hiding=hidden.call();b.open_up(); assert_eq!(b.tuck_wait_ms(u64::MAX),None);
+                assert!(b.draw(&dev,&text,&theme,scene()));
+                let rest=b.current_dock();
+                let slot=b.part_on_screen(BarHit::Task(0)).unwrap();
+                let hit=||BarHit::Task(0);
+                assert_eq!(b.hit((slot.left+slot.right)/2-rest.left,(slot.top+slot.bottom)/2-rest.top),Some(hit()));
+                b.slide_in(true,1000+pass as u64).unwrap();
+                let token=b.visual.animation_token();
+                if let Some(stale)=previous { assert!(!b.finish_reveal(stale)); }
+                for delay in [0,15,30] {
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                    assert!(!b.can_zoom());
+                    assert!(b.repaint(&dev,&text,&theme));
+                    assert_eq!(b.current_dock(),rest); assert_eq!(b.part_on_screen(hit()),Some(slot)); assert!(b.pop.is_none());
+                }
+                if pass == 2 { b.finish_reveal_without_notification().unwrap(); } else { assert!(b.finish_reveal(token)); }
+                assert!(b.can_zoom()); assert_eq!(b.lens.strength,0.0);
+                let mut l=Lens{on:true,..b.lens};
+                l=l.step(speed.pace()).unwrap(); assert!(l.strength>0.0 && l.strength<0.5);
+                b.hiding=hidden; b.put_away(Place::Out,true,2000+pass as u64,&dev,&text,&theme).unwrap();
+                assert_eq!(b.tuck_wait_ms(1999),Some(1+pass as u64));
+                assert_eq!(b.current_dock(),rest);
+                std::thread::sleep(std::time::Duration::from_millis(wait));
+                previous=Some(b.visual.animation_token());
+            }
+            b.hiding=hidden.call(); b.open_up(); assert!(b.draw(&dev,&text,&theme,scene())); b.slide_in(false,0).unwrap();
+            assert!(b.can_zoom()); assert!(b.reveal_wait_ms(0).is_none()); assert_eq!(b.lens.strength,0.0);
+        }
+    }
+
+    #[test]
     fn detached_icons_wait_for_the_first_panel_and_its_current_slide() {
         assert!(!lift_ready(false, Reveal::Idle, false, Place::Out, true));
         assert!(!lift_ready(true, Reveal::Preparing, false, Place::Out, true));
-        let mut reveal = Reveal::Sliding(12);
+        let mut reveal = Reveal::Sliding { token: 12, deadline: 500 };
         assert!(!reveal.finish(11));
         assert!(!lift_ready(true, reveal, false, Place::Out, true));
         assert!(reveal.finish(12));
@@ -1729,6 +1957,32 @@ mod tests {
         assert!((x..(start.x + start.w).floor() as usize).any(|i| (y..(start.y + start.h).floor() as usize).any(|j| alpha(&first, i, j) > alpha(&panel_only, i, j))));
     }
 
+    #[test]
+    fn cold_notes_launcher_paints_and_accepts_first_hit_before_shell_art_arrives() {
+        use crate::ui::painter::shot;
+        let dev = shot::device();
+        let theme = Theme { tint: Rgba(12, 12, 12, 0), ..Theme::default() };
+        let parts = layout_dock(48.0, 240.0, false, Contents { notes: true, tasks: 1, ..Contents::default() }, BUTTON_W);
+        let cell = parts.notes.unwrap();
+        let hits = hits_of(&parts);
+        assert_eq!(hit_at(&hits, cell.x + cell.w / 2.0, cell.y + cell.h / 2.0), Some(BarHit::Notes));
+        let scene = BarScene {
+            notes: Some(false), notes_icon: None, clock: None, accent: theme.accent, hover: None, start_open: false, mic: None, wifi: None, volume: None, battery: None,
+            tasks: vec![TaskCell { key: "synthetic.pending".into(), pin_entry: None, icon: None, badge: None, running: false, grouped: false, active: false, flashing: false }],
+            tray: vec![], chevron: None, desktop: false, desktop_line: false,
+        };
+        // Replace the bitmap by the production vector fallback if a cold GPU upload fails.
+        // The launcher must be in the main surface before lifted icons can be enabled.
+        let render = |lifted| shot::drawn(&dev, (240, 48), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
+            let look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, poses: Vec::new(), lifted, style: Style::default() };
+            paint(p, &parts, RectF { x: 0.0, y: 0.0, w: 240.0, h: 48.0 }, &scene, &look);
+        });
+        let (first, panel_only) = (render(false), render(true));
+        let changed = (cell.y as usize..(cell.y + cell.h) as usize).flat_map(|y| (cell.x as usize..(cell.x + cell.w) as usize).map(move |x| (y*240+x)*4))
+            .filter(|o| first[*o..*o+4] != panel_only[*o..*o+4]).count();
+        assert!(changed > 150, "only {changed} Notes pixels in first frame");
+    }
+
     const THICK: f32 = 48.0;
 
     /// The dock with made-up apps, at the bottom of `h` DIP.
@@ -1742,6 +1996,7 @@ mod tests {
         use crate::ui::painter::shot;
         let app = |p: &mut Painter, glyph, c, (running, active): (bool, bool), badge: Option<&str>| TaskCell {
             key: format!("{glyph}"),
+            pin_entry: None,
             icon: Some(shot::app_icon(p, 40, glyph, c)),
             badge: badge.map(Into::into),
             running,

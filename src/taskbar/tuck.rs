@@ -148,10 +148,11 @@ impl Host {
             // Drawn before it slides in: it may be out of date.
             self.bars[i].open_up();
             if self.draw_bar(i) {
-                match self.bars[i].slide_in(self.motion) {
+                let timeout = (1800.0 * self.cfg.speed.pace()).ceil() as u32;
+                let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+                match self.bars[i].slide_in(self.motion, now.saturating_add(timeout as u64)) {
                     Ok(()) if self.motion => {
                         let hwnd = self.bars[i].hwnd;
-                        let timeout = (1800.0 * self.cfg.speed.pace()).ceil() as u32;
                         unsafe { SetTimer(Some(hwnd), TIMER_REVEAL, timeout, None) };
                         Ok(())
                     }
@@ -172,11 +173,12 @@ impl Host {
             if self.flyout.as_ref().is_some_and(|f| f.bar == i) {
                 self.close_flyout();
             }
-            let r = self.bars[i].put_away(was.place(), self.motion, &self.dev, &self.text, &self.theme);
+            let ms = ((TUCK_TIMEOUT_MS as f32 * self.cfg.speed.pace()).ceil() as u32).max(100);
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+            let r = self.bars[i].put_away(was.place(), self.motion, now.saturating_add(ms as u64), &self.dev, &self.text, &self.theme);
             unsafe {
                 if self.bars[i].is_tucking() {
-                    let ms = (TUCK_TIMEOUT_MS as f32 * self.cfg.speed.pace()).ceil() as u32;
-                    SetTimer(Some(self.bars[i].hwnd), TIMER_TUCK, ms.max(100), None);
+                    SetTimer(Some(self.bars[i].hwnd), TIMER_TUCK, ms, None);
                 } else {
                     let _ = KillTimer(Some(self.bars[i].hwnd), TIMER_TUCK);
                 }
@@ -204,9 +206,20 @@ impl Host {
 
     pub(super) fn on_reveal_timer(&mut self, i: usize) {
         let bar = &mut self.bars[i];
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
         let _ = unsafe { KillTimer(Some(bar.hwnd), TIMER_REVEAL) };
-        if let Err(e) = bar.finish_reveal_without_notification() {
-            log::debug(&format!("taskbar reveal settle failed: {e}"));
+        let Some(remaining) = bar.reveal_wait_ms(now) else { return };
+        if remaining != 0 {
+            // A queued WM_TIMER from an older reveal may outlive KillTimer.
+            unsafe { SetTimer(Some(bar.hwnd), TIMER_REVEAL, remaining.min(u32::MAX as u64) as u32, None) };
+            return;
+        }
+        match bar.finish_reveal_without_notification() {
+            Ok(()) => {
+                self.redraw(i);
+                self.resume_reveal_hover(i);
+            }
+            Err(e) => log::debug(&format!("taskbar reveal settle failed: {e}")),
         }
     }
 
@@ -248,6 +261,12 @@ impl Host {
     pub(super) fn on_tuck_timer(&mut self, i: usize) {
         unsafe {
             let _ = KillTimer(Some(self.bars[i].hwnd), TIMER_TUCK);
+        }
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        let Some(remaining) = self.bars[i].tuck_wait_ms(now) else { return };
+        if remaining != 0 {
+            unsafe { SetTimer(Some(self.bars[i].hwnd), TIMER_TUCK, remaining.min(u32::MAX as u64) as u32, None) };
+            return;
         }
         if let Err(e) = self.bars[i].finish_tuck() {
             log::debug(&format!("taskbar tuck settle failed: {e}"));

@@ -17,6 +17,26 @@ fn named(action: &Action, active: PanelId, index: Option<usize>, level: Option<f
     match action {
         Action::SelectTab(id) => Some((tr(id.title()).into(), Role::Tab { selected: *id == active })),
         Action::Update => plain("Update"),
+        Action::Assistant(crate::ai::panel::Command::Field(_)) => field("AI"),
+        Action::Ai(_) | Action::Assistant(_) => plain("AI"),
+        Action::Todo(todo) => {
+            use crate::todo::panel::TodoAction;
+            match todo {
+                TodoAction::Write => field(k!("Add a task, e.g. Pay rent friday")),
+                TodoAction::OpenFull => plain(k!("Open full Todo window")),
+                TodoAction::Search => field(k!("Search")),
+                TodoAction::Add => plain(k!("Add")),
+                TodoAction::Filter(_) => plain(k!("Filter")),
+                TodoAction::Edit(_, _) => numbered(k!("Edit")),
+                TodoAction::FocusEdit => field(k!("Edit")),
+                TodoAction::CancelEdit => plain(k!("Cancel")),
+                TodoAction::Toggle(_, done) => numbered(if *done { k!("Mark task incomplete") } else { k!("Mark task complete") }),
+                TodoAction::Remove(_, _) => numbered(k!("Remove")),
+                TodoAction::ShowDone => plain(k!("Todo")),
+                TodoAction::ClearDone => plain(k!("Clear")),
+                TodoAction::Retry => plain(k!("Retry")),
+            }
+        }
         Action::Note(NoteAction::New) => plain("New note"),
         Action::Note(NoteAction::FocusEdit) => field("Write something down…"),
         Action::Note(NoteAction::OpenFull) => plain(k!("Open full Notes window")),
@@ -56,6 +76,9 @@ fn named(action: &Action, active: PanelId, index: Option<usize>, level: Option<f
         Action::Cal(CalAction::Today) => plain("Today"),
         Action::Cal(CalAction::Write) => field("Reminder"),
         Action::Cal(CalAction::Remove(..)) => numbered(k!("Remove reminder")),
+        Action::Widget(WidgetAction::OpenDrive(letter, _)) => Some((format!("{}: {}", tr("Open"), trf("Drive {}", &[letter])), Role::Button)),
+        Action::Widget(WidgetAction::ChoosePlace(_, name)) => Some((name.clone(), Role::Button)),
+        Action::Widget(WidgetAction::NextPlaces(_, _, _)) => plain(k!("Next page")),
         Action::Widget(WidgetAction::EditPlace) => field("Weather"),
         Action::Widget(WidgetAction::SwitchUnit) => plain(k!("Change temperature unit")),
         Action::Widget(WidgetAction::Start(s)) => Some((format!("{}: {}", tr("Start"), trf("{} min", &[&(s / 60)])), Role::Button)),
@@ -74,6 +97,7 @@ fn named(action: &Action, active: PanelId, index: Option<usize>, level: Option<f
         Action::Music(crate::music::MusicAction::Next) => plain(k!("Next track")),
         Action::ToggleMute | Action::Ctl(CtlAction::SpeakerMute | CtlAction::MixerMute(_)) => plain(k!("Mute or unmute")),
         Action::Ctl(CtlAction::OpenMixer) => plain("Volume mixer"),
+        Action::Ctl(CtlAction::CycleScreen(_)) => plain("Screen"),
         Action::Ctl(CtlAction::ShowOutputs) => plain("Sound output"),
         Action::Ctl(CtlAction::Toggle(tile)) => Some((trf("Toggle {}", &[&tile_name(*tile)]), Role::Button)),
         Action::Ctl(CtlAction::More(tile)) => Some((trf("Open {}", &[&tile_name(*tile)]), Role::Button)),
@@ -106,6 +130,22 @@ fn output_picker_showing(hits: &[HitRegion]) -> bool {
     // Output indices alone are deliberately not published as UIA targets:
     // the OS can replace or reorder devices between enumeration and invocation.
     hits.iter().any(|h| matches!(h.action, Action::Ctl(CtlAction::PickOutput(_) | CtlAction::ScrollOutputs(_))))
+}
+
+/// Only painted task rows, in their visible order; never expose task text or persistent IDs.
+fn painted_todo_rows<'a>(actions: impl Iterator<Item = &'a Action>) -> Vec<u64> {
+    actions.filter_map(|a| match a {
+        Action::Todo(crate::todo::panel::TodoAction::Toggle(id, _)) => Some(*id),
+        _ => None,
+    }).collect()
+}
+
+fn todo_ordinal(a: &Action, visible: &[u64]) -> Option<usize> {
+    use crate::todo::panel::TodoAction::{Edit, Remove, Toggle};
+    match a {
+        Action::Todo(Toggle(id, _) | Remove(id, _) | Edit(id, _)) => visible.iter().position(|i| i == id).map(|i| i + 1),
+        _ => None,
+    }
 }
 
 fn with_index(label: &str, index: Option<usize>) -> String {
@@ -150,6 +190,9 @@ impl App {
                 _ => None,
             })
             .collect();
+        let todo_rows = painted_todo_rows(self.hits.iter()
+            .filter(|h| screen_bounds(self.target_rect, h.rect, self.monitor.scale).is_some())
+            .map(|h| &h.action));
         let output_picker = tabs == PanelId::Controls && output_picker_showing(&self.hits);
         let mut reminders = 0;
         let mut note_tasks = 0;
@@ -163,6 +206,7 @@ impl App {
                         note_tasks += 1;
                         Some(note_tasks)
                     }
+                    Action::Todo(_) => todo_ordinal(&h.action, &todo_rows),
                     Action::Cal(CalAction::Remove(..)) => {
                         reminders += 1;
                         Some(reminders)
@@ -211,7 +255,7 @@ impl App {
     }
 
     pub(super) fn is_notch_field(&self, action: &Action) -> bool {
-        named(action, self.panels[self.active].id(), None, None).is_some_and(|(_, role)| role == Role::Edit)
+        super::messages::is_edit_target(action)
     }
 
     pub(super) fn activate_access_action(&mut self, action: &Action) {
@@ -232,6 +276,22 @@ impl App {
 mod tests {
     use super::*;
     use windows::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_END, VK_LEFT, VK_RIGHT};
+
+    #[test]
+    fn todo_toggle_and_remove_share_the_visible_row_number_not_private_id_or_sorted_index() {
+        use crate::todo::panel::TodoAction::{Remove, ShowDone, Toggle};
+        let rows = [Action::Todo(Toggle(881122, false)), Action::Todo(Remove(881122, false)),
+                    Action::Todo(ShowDone), Action::Todo(Toggle(781111, true)), Action::Todo(Remove(781111, true))];
+        let ids = painted_todo_rows(rows.iter());
+        for (i, expected) in [Some(1), Some(1), None, Some(2), Some(2)].into_iter().enumerate() {
+            assert_eq!(todo_ordinal(&rows[i], &ids), expected);
+            if let Some(n) = expected {
+                let (name, _) = named(&rows[i], PanelId::Todo, expected, None).unwrap();
+                assert!(name.ends_with(&format!(" {n}")) && !name.contains("881122") && !name.contains("781111"));
+            }
+        }
+        assert_eq!(todo_ordinal(&Action::Todo(Remove(111111, false)), &ids), None);
+    }
 
     #[test]
     fn b06_accessible_names_do_not_publish_private_record_contents() {

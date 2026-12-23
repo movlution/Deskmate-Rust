@@ -172,12 +172,19 @@ fn pause_glyph(p: &mut Painter, cx: f32, cy: f32, s: f32, c: Rgba) {
     }
 }
 
+/// Where the flat sides of the two skip triangles, each `w` wide, go. A
+/// triangle is heavier at its flat side, so it is their weight that is centred
+/// on `cx`: with their edges centred they look off in the round light.
+fn skip_sides(cx: f32, w: f32, dir: f32) -> [f32; 2] {
+    let first = cx - dir * w * 5.0 / 6.0;
+    [first, first + dir * w]
+}
+
 /// Two triangles pointing right (`dir` = 1) or left (`dir` = -1).
 fn skip_glyph(p: &mut Painter, cx: f32, cy: f32, s: f32, dir: f32, c: Rgba) {
     let w = s * 0.5;
     let h = s * 0.62;
-    for i in [0.0, 1.0] {
-        let x0 = cx + dir * (i * w - w);
+    for x0 in skip_sides(cx, w, dir) {
         soft(p, &[v(x0, cy - h / 2.0), v(x0 + dir * w, cy), v(x0, cy + h / 2.0)], c);
     }
 }
@@ -437,6 +444,8 @@ pub struct MusicPanel {
     /// Speaker volume for the volume row, and the device it was read from.
     audio: Option<Audio>,
     volume: Option<(f32, bool)>,
+    volume_bar: Option<RectF>,
+    over_volume: bool,
     /// For while nothing plays.
     last: Option<empty::Last>,
     places: Vec<empty::Place>,
@@ -461,6 +470,8 @@ impl MusicPanel {
             shown_pos: None,
             audio: None,
             volume: None,
+            volume_bar: None,
+            over_volume: false,
             last: None,
             places: Vec::new(),
             brands: Brands::default(),
@@ -474,7 +485,7 @@ impl MusicPanel {
     }
 
     /// The volume row under the play buttons: a mute button and a bar.
-    fn draw_volume(&self, p: &mut Painter, r: RectF, accent: Rgba, hits: &mut Vec<HitRegion>) {
+    fn draw_volume(&mut self, p: &mut Painter, r: RectF, accent: Rgba, hits: &mut Vec<HitRegion>) {
         let Some((level, muted)) = self.volume else { return };
         let theme = p.theme.clone();
         let y = r.y + r.h - 10.0;
@@ -485,7 +496,19 @@ impl MusicPanel {
         let bar = RectF { x, y: y - 6.0, w: r.x + r.w - 10.0 - x, h: 12.0 };
         p.slider(bar, level, if muted { theme.subtext } else { accent });
         // A taller grab area than the bar; x and width must match the bar.
-        hits.push(HitRegion { rect: RectF { y: bar.y - 5.0, h: bar.h + 10.0, ..bar }, action: Action::VolumeBar, drag: true });
+        let grab = RectF { y: bar.y - 5.0, h: bar.h + 10.0, ..bar };
+        self.volume_bar = Some(grab);
+        hits.push(HitRegion { rect: grab, action: Action::VolumeBar, drag: true });
+    }
+
+    fn apply_volume(&mut self, level: f32) -> bool {
+        let Some(a) = &self.audio else { return false };
+        if !level.is_finite() { return false; }
+        let f = level.clamp(0.0, 1.0);
+        match a.set_volume(f) {
+            Ok(()) => { if let Some(v) = &mut self.volume { v.0 = f; } true },
+            Err(e) => { log::debug(&format!("music volume: {e}")); false },
+        }
     }
 
     fn lines_for(&self, key: &TrackKey) -> Option<&Vec<LyricLine>> {
@@ -651,6 +674,8 @@ impl Panel for MusicPanel {
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
+        self.volume_bar = None;
+        self.over_volume = false;
         let Some(s) = self.snap.clone() else { return empty::draw(p, area, self.last.as_ref(), &self.places, &mut self.brands, hits) };
         let accent = self.accent(theme.accent);
         let now = now_ms();
@@ -692,13 +717,13 @@ impl Panel for MusicPanel {
         let time_w = p.text_width(&format!("-{}", fmt_time(duration)), &mono).ceil();
         let bar = RectF { x: area.x + time_w + TIME_GAP, y: lay.seek_y, w: (area.w - 2.0 * (time_w + TIME_GAP)).max(0.0), h: 0.0 };
         draw_seek(p, bar, frac, phase, accent);
-        if duration > 0 {
+        if duration > 0 && !s.no_seek {
             hits.push(HitRegion { rect: RectF { y: bar.y - 12.0, h: 24.0, ..bar }, action: Action::Music(MusicAction::Seek(0.0)), drag: true });
         }
         let shown_ms = (frac.clamp(0.0, 1.0) as f64 * duration as f64) as u64;
         let times = RectF { x: area.x, y: lay.seek_y - 9.0, w: area.w, h: 18.0 };
-        p.text(&fmt_time(shown_ms), times, &mono);
-        let rem = format!("-{}", fmt_time(left_ms(duration, shown_ms)));
+        p.text(&if duration > 0 { fmt_time(shown_ms) } else if pos > 0 { fmt_time(pos) } else { "--:--".into() }, times, &mono);
+        let rem = if duration > 0 { format!("-{}", fmt_time(left_ms(duration, shown_ms))) } else { "--:--".into() };
         p.text(&rem, times, &TextStyle { align: Align::Right, ..mono });
     }
 
@@ -707,7 +732,7 @@ impl Panel for MusicPanel {
             Action::VolumeBar => self.volume.map(|(value, _)| value),
             Action::Music(MusicAction::Seek(_)) => {
                 let snap = self.snap.as_ref()?;
-                (snap.duration_ms > 0).then(|| self.drag.unwrap_or_else(|| estimate_position(snap, now_ms()) as f32 / snap.duration_ms as f32))
+                (!snap.no_seek && snap.duration_ms > 0).then(|| self.drag.unwrap_or_else(|| estimate_position(snap, now_ms()) as f32 / snap.duration_ms as f32))
             }
             _ => None,
         }
@@ -724,27 +749,16 @@ impl Panel for MusicPanel {
             }
             Action::Music(m) => {
                 self.drag = None;
-                if self.snap.as_ref().is_some_and(|snapshot| self.svc.act(snapshot.binding, *m)) {
+                if self.snap.as_ref().is_some_and(|s| (!matches!(m, MusicAction::Seek(_)) || (!s.no_seek && s.duration_ms > 0)) && self.svc.act(s.binding, *m)) {
                     self.apply_local(*m);
                 }
                 true
             }
             Action::SeekPreview(f) => {
-                self.drag = Some(f.clamp(0.0, 1.0));
+                self.drag = self.snap.as_ref().filter(|s| !s.no_seek && s.duration_ms > 0 && f.is_finite()).map(|_| f.clamp(0.0, 1.0));
                 true
             }
-            Action::SetVolume(f) => {
-                let f = f.clamp(0.0, 1.0);
-                if let Some(a) = &self.audio
-                    && let Err(e) = a.set_volume(f)
-                {
-                    log::debug(&format!("music volume: {e}"));
-                }
-                if let Some(v) = &mut self.volume {
-                    v.0 = f;
-                }
-                true
-            }
+            Action::SetVolume(f) => self.apply_volume(*f),
             Action::ToggleMute => {
                 if let (Some(a), Some(v)) = (&self.audio, &mut self.volume) {
                     let m = !v.1;
@@ -790,6 +804,19 @@ impl Panel for MusicPanel {
         }
     }
 
+    fn on_hover(&mut self, x: f32, y: f32) {
+        self.over_volume = self.volume_bar.is_some_and(|r| r.contains(x, y));
+    }
+
+    fn on_wheel(&mut self, delta: i32) -> bool {
+        if !self.over_volume || delta == 0 {
+            return false;
+        }
+        let Some((cur, _)) = self.volume else { return false };
+        let next = step_volume(cur, delta);
+        self.apply_volume(next)
+    }
+
     fn tick_ms(&self) -> Option<u32> {
         let now = now_ms();
         let sliding = self.lyric_step.as_ref().is_some_and(|(_, _, t)| now.saturating_sub(*t) < LYRIC_SLIDE_MS);
@@ -805,6 +832,13 @@ impl Panel for MusicPanel {
         }
         Some(Live { art: self.art.clone(), color: self.art_accent.unwrap_or(Rgba(0xFF, 0xFF, 0xFF, 0xFF)) })
     }
+}
+
+/// One wheel detent (`120`) moves the music volume by 2% (matching `taskbar::VOLUME_PER_NOTCH`).
+const VOLUME_WHEEL_STEP: f32 = 0.02;
+
+fn step_volume(current: f32, delta: i32) -> f32 {
+    (current + (delta as f32 / 120.0) * VOLUME_WHEEL_STEP).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -932,6 +966,32 @@ mod tests {
         assert_eq!(app_name("Some.Player"), "Some.player");
     }
 
+    #[test]
+    fn wheel_volume_uses_fractional_notches_and_stops_at_endpoints() {
+        assert!((step_volume(0.5, 60)-0.51).abs() < 0.001);
+        assert_eq!(step_volume(0.0,-120),0.0);
+        assert_eq!(step_volume(1.0,120),1.0);
+    }
+
+    #[test]
+    fn a_player_that_cant_seek_has_no_bar_to_drag() {
+        let seek_bars = |no_seek: bool| {
+            let mut m = playing();
+            if let Some(s) = m.snap.as_mut() {
+                s.no_seek = no_seek;
+            }
+            assert_eq!(m.slider_value(&Action::Music(MusicAction::Seek(0.0))).is_some(), !no_seek);
+            let mut n = 0;
+            shot::tab(PanelId::Music, |p, area, hits| {
+                m.draw(p, area, hits);
+                n = hits.iter().filter(|h| matches!(h.action, Action::Music(MusicAction::Seek(_)))).count();
+            });
+            n
+        };
+        assert_eq!(seek_bars(false), 1, "a player that seeks: the bar can be dragged");
+        assert_eq!(seek_bars(true), 0, "one that can't (#244): the bar only shows where it is");
+    }
+
     fn playing() -> MusicPanel {
         let (tx, _rx) = EventSender::new(Default::default());
         let mut m = MusicPanel::new(tx);
@@ -947,6 +1007,7 @@ mod tests {
             updated_at_ms: now_ms(),
             rate: 1.0,
             art: None,
+            no_seek: false,
         });
         m.art_accent = Some(Rgba(0xFF, 0xA8, 0x8C, 0xFF));
         m.volume = Some((0.62, false));
@@ -993,6 +1054,15 @@ mod tests {
         assert_eq!(ink_on(Rgba(0xFF, 0xA8, 0x8C, 0xFF)), ON_ACCENT);
         assert_eq!(ink_on(Rgba(0x2B, 0xE4, 0xEA, 0xFF)), ON_ACCENT);
         assert_eq!(ink_on(Rgba(0x5A, 0x2D, 0x82, 0xFF)), Rgba(0xFF, 0xFF, 0xFF, 0xFF));
+    }
+
+    #[test]
+    fn the_weight_of_the_skip_icons_is_in_the_middle_of_their_light() {
+        for dir in [-1.0, 1.0] {
+            // A triangle's weight is a third of the way from its flat side.
+            let weight = skip_sides(100.0, 9.0, dir).iter().map(|x| x + dir * 3.0).sum::<f32>() / 2.0;
+            assert!((weight - 100.0).abs() < 0.001, "{dir}: {weight}");
+        }
     }
 
     #[test]

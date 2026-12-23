@@ -79,6 +79,7 @@ pub(super) struct Pending {
     identity: Identity,
     origin: Launcher,
     previous_front: Option<isize>,
+    notes_epoch: Option<u64>,
     predicted: Frame,
     token: ReopenToken,
     gate: Gate,
@@ -134,6 +135,30 @@ fn ready_after_margin(since: &mut Option<u64>, at: u64, committed: bool) -> bool
     at.saturating_sub(*since.get_or_insert(at)) >= READY_MARGIN_MS
 }
 
+fn notes_epoch(w: isize) -> Option<u64> {
+    crate::window::notes::open_generation(HWND(w as *mut _))
+}
+
+/// Generic external HWNDs retain their historical focus helper; Notes must never inject
+/// input, switch desktops, or re-focus a stale/recycled document when Windows denies activation.
+fn activate_expected(w:isize, expected:Option<u64>) {
+    let hwnd=HWND(w as *mut _);
+    if let Some(epoch)=expected {
+        if notes_epoch(w)!=Some(epoch) { return; }
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow,SetForegroundWindow,SW_RESTORE};
+        if winwatch::is_minimized(w) { unsafe { let _=ShowWindow(hwnd,SW_RESTORE); } }
+        if notes_epoch(w)==Some(epoch) { unsafe{let _=SetForegroundWindow(hwnd);} }
+    } else if !crate::window::notes::owns(hwnd) { winwatch::activate(w); }
+}
+
+fn relevant_front(_w: isize, epoch: Option<u64>) -> Option<isize> {
+    if epoch.is_some() {
+        // Include Settings/Notch/another same-process owner as a real focus change.
+        return window_motion::root_foreground();
+    }
+    window_motion::external_foreground()
+}
+
 fn focus_allowed(front: Option<isize>, original: Option<isize>, target: isize) -> bool {
     front.is_none() || front == original || front == Some(target)
 }
@@ -154,12 +179,78 @@ impl Host {
         Some(Launcher { anchor: Anchor { bar: b.hwnd.0 as isize, rect }, side: b.side, screen, scale })
     }
 
+    fn notes_launcher(&self, source: usize, click: Option<RectI>) -> Option<Launcher> {
+        let b = self.bars.get(source).filter(|b| b.hiding.place() == Place::Out)?;
+        let actual = b.part_on_screen(BarHit::Notes)?;
+        let screen = b.monitor.rect;
+        let rect = click_origin(click, actual, screen)?;
+        Some(Launcher { anchor: Anchor { bar: b.hwnd.0 as isize, rect }, side:b.side, screen, scale:b.monitor.scale })
+    }
+
+    pub(in crate::taskbar) fn cancel_owned_open(&mut self, w: isize) {
+        if self.card.open.as_ref().is_some_and(|p| p.window == w) { self.cancel_open_motion(); }
+    }
+
+    pub(in crate::taskbar) fn owned_notes_dock(&mut self, hwnd: HWND, generation:u64, source:isize, kind:crate::taskbar::NotesDockMotion) -> bool {
+        use crate::taskbar::NotesDockMotion as Op;
+        let w = hwnd.0 as isize;
+        if notes_epoch(w) != Some(generation) { return false }
+        if !crate::window::notes::owns_custom_motion(hwnd) {
+            self.cancel_owned_open(w);
+            self.retire_notes_effects();
+            return false; // caller falls back to the real native state change
+        }
+        let index = self.bar_index(HWND(source as *mut _));
+        let origin = index.and_then(|i| self.notes_launcher(i, None));
+        match kind {
+            Op::Launched => {
+                self.retire_notes_effects();
+                self.sample_owned_notes(w,generation);
+                if self.open_effect_enabled() && let Some(origin) = origin {
+                    self.cancel_open_motion();
+                    self.play_local_open(origin);
+                    self.card.notes_local = true;
+                    #[cfg(test)]
+                    if self.card.local_open.as_ref().is_some_and(|v| unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(v.overlay_hwnd()) }.as_bool()) {
+                        crate::taskbar::notes_dock_fixture::record("launch",w,origin.anchor.rect);
+                    }
+                } else if let (Some(i), Some(o)) = (index, origin) { self.owned_glide(w, i, o.anchor.rect, None, true); }
+                false
+            }
+            Op::Restore => {
+                if !winwatch::is_minimized(w) { return false }
+                self.retire_notes_effects();
+                if self.open_effect_enabled() && let Some(i) = index {
+                    self.focus_with_casino(w,i,None);
+                    #[cfg(test)]
+                    if let Some(o) = origin && (self.card.open.as_ref().is_some_and(|p| p.window == w)
+                        || self.card.local_open.as_ref().is_some_and(|v| unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(v.overlay_hwnd()) }.as_bool())) {
+                        crate::taskbar::notes_dock_fixture::record("restore",w,o.anchor.rect);
+                    }
+                    true
+                } else {
+                    // For Glide, wait until the same window has actually restored before acknowledging.
+                    if self.cfg.window_effect == WindowEffect::Glide { self.note_owned_restore_source(w,generation,origin.map(|o|o.anchor)); }
+                    false
+                }
+            }
+            Op::Minimize => {
+                self.cancel_owned_open(w);
+                self.retire_notes_effects();
+                self.owned_notes_minimize_intent(w,generation,origin.map(|o|o.anchor));
+                false
+            }
+        }
+    }
+
     fn launcher_for_window(&self, window: isize, source: usize, click: Option<RectI>) -> Option<Launcher> {
+        if notes_epoch(window).is_some() { return self.notes_launcher(source, click) }
         let key = &self.tasks.groups()[self.tasks.group_of(window)?].key;
         self.launcher(source, key, click)
     }
 
     pub(super) fn focus_with_casino(&mut self, window: isize, source: usize, click: Option<RectI>) {
+        let epoch = notes_epoch(window);
         let minimized = winwatch::is_minimized(window);
         let origin = if self.open_effect_enabled() && minimized && !window_motion::owned_foreground(window) { self.launcher_for_window(window, source, click) } else { None };
         if self.stage_reopen(window, origin) {
@@ -168,13 +259,15 @@ impl Host {
         // A native dispatch is still immediate whenever a trustworthy
         // window-sized handoff couldn't be staged. Focusing a window that
         // is already visible doesn't imply an Open animation.
-        winwatch::activate(window);
+        activate_expected(window,epoch);
         if let Some(origin) = origin {
             self.play_local_open(origin);
+            self.card.notes_local = epoch.is_some();
         }
     }
 
     fn play_local_open(&mut self, origin: Launcher) {
+        self.card.notes_local = false;
         // A later native Minimize/Resize must not replace the cue before
         // its first frame. Neither layer captures app pixels or focus.
         if self.card.local_open.is_none() {
@@ -212,7 +305,7 @@ impl Host {
     }
 
     pub(in crate::taskbar) fn open_foreground_changed(&mut self) {
-        if self.card.open.as_ref().is_some_and(|p| !focus_allowed(window_motion::external_foreground(), p.previous_front, p.window) || window_motion::owned_foreground(p.window)) {
+        if self.card.open.as_ref().is_some_and(|p| !focus_allowed(relevant_front(p.window, p.notes_epoch), p.previous_front, p.window) || window_motion::owned_foreground(p.window)) {
             self.cancel_open_motion();
         }
     }
@@ -225,11 +318,12 @@ impl Host {
             self.clear_open_timer(&p);
             self.hide_pending_overlay(&p);
             if p.gate == Gate::Prelude
-                && focus_allowed(window_motion::external_foreground(), p.previous_front, p.window)
+                && p.notes_epoch == notes_epoch(p.window)
+                && focus_allowed(relevant_front(p.window,p.notes_epoch), p.previous_front, p.window)
                 && !window_motion::owned_foreground(p.window)
                 && window_motion::snapshot(p.window).is_some_and(|s| s.identity == p.identity && s.state == State::Minimized)
             {
-                winwatch::activate(p.window);
+                activate_expected(p.window,p.notes_epoch);
             }
         }
     }
@@ -242,12 +336,12 @@ impl Host {
             self.clear_open_timer(&p);
             self.hide_pending_overlay(&p);
             // A reused HWND is a new request, not a duplicate of this one.
-            if !window_motion::same_identity(window, p.identity) {
+            if p.notes_epoch != notes_epoch(window) || !window_motion::same_identity(window, p.identity) {
                 return false;
             }
             // A second explicit click fast-forwards, but cannot double-post.
             if p.gate == Gate::Prelude && window_motion::snapshot(window).is_some_and(|s| s.identity == p.identity && s.state == State::Minimized) {
-                winwatch::activate(window);
+                activate_expected(window,p.notes_epoch);
                 return true;
             }
             return p.gate != Gate::Prelude;
@@ -259,7 +353,8 @@ impl Host {
         if predicted.screen != screen || (predicted.scale - scale).abs() >= 0.001 {
             return false;
         }
-        let previous_front = window_motion::external_foreground().or(self.front);
+        let notes_epoch = notes_epoch(window);
+        let previous_front = relevant_front(window, notes_epoch).or(self.front);
         if self.card.native.is_none() {
             match TitleMotion::new(&self.dev) {
                 Ok(native) => self.card.native = Some(native),
@@ -270,6 +365,7 @@ impl Host {
             }
         }
         let Some(native) = &mut self.card.native else { return false };
+        if self.card.notes_lane == Some(native.overlay_hwnd()) { self.card.notes_lane = None; }
         let motion = Motion::Open { to: predicted.rect, dock: rect, side };
         let token = match native.prepare_reopen(&self.dev, &self.text, &self.theme, motion, screen, scale, crate::taskbar::pace()) {
             Ok(Some(token)) => token,
@@ -287,7 +383,7 @@ impl Host {
         if let Some(visual) = &self.card.local_open {
             visual.hide();
         }
-        self.card.open = Some(Pending { window, identity, origin, previous_front, predicted, token, gate: Gate::Prelude, expires, ready_at: None, candidate: None });
+        self.card.open = Some(Pending { window, identity, origin, previous_front, notes_epoch, predicted, token, gate: Gate::Prelude, expires, ready_at: None, candidate: None });
         true
     }
 
@@ -319,15 +415,16 @@ impl Host {
         }
         let at = now();
         let live = window_motion::snapshot(p.window);
-        let identity_ok = live.is_some_and(|s| s.identity == p.identity);
+        let identity_ok = live.is_some_and(|s| s.identity == p.identity) && p.notes_epoch == notes_epoch(p.window);
         let still_minimized = live.is_some_and(|s| s.state == State::Minimized);
-        let front = window_motion::external_foreground();
+        let front = relevant_front(p.window,p.notes_epoch);
         let context_ok = focus_allowed(front, p.previous_front, p.window) && !window_motion::owned_foreground(p.window);
         let output_ok = window_motion::current_output(p.window).is_some_and(|(rect, dpi)| p.predicted.screen == rect && (p.predicted.scale - dpi).abs() < 0.001);
         // The coordinates are a snapshot of the click, not a condition
         // for later hover, lens motion or automatic dock tucking.
         let anchor_ok = self.bars.iter().find(|b| b.hwnd == hwnd).is_some_and(|b| p.origin.still_on_output(b.side, b.monitor.rect, b.monitor.scale));
-        let visual_ok = self.open_effect_enabled() && output_ok && anchor_ok && !p.token.failed() && live.is_none_or(|s| s.state != State::Fullscreen);
+        let owned_motion = p.notes_epoch.is_none() || crate::window::notes::owns_custom_motion(HWND(p.window as *mut _));
+        let visual_ok = self.open_effect_enabled() && owned_motion && output_ok && anchor_ok && !p.token.failed() && live.is_none_or(|s| s.state != State::Fullscreen);
         let ready = ready_after_margin(&mut p.ready_at, at, p.token.ready());
 
         let valid = live.filter(|s| matches!(s.state, State::Normal | State::Maximized) && s.frame.is_some_and(|f| same_output(p.predicted, f)));
@@ -342,14 +439,14 @@ impl Host {
             Step::Wait => self.card.open = Some(p),
             Step::ShowWithHandoff => {
                 p.expires = at + NATIVE_CONFIRM_MS;
-                let target = p.window;
+                let (target,epoch) = (p.window,p.notes_epoch);
                 self.card.open = Some(p);
-                winwatch::activate(target);
+                activate_expected(target,epoch);
             }
             Step::ShowPlain => {
                 self.clear_open_timer(&p);
                 self.hide_pending_overlay(&p);
-                winwatch::activate(p.window);
+                activate_expected(p.window,p.notes_epoch);
             }
             Step::Finish => {
                 self.clear_open_timer(&p);

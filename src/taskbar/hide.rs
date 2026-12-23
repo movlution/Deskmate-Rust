@@ -82,6 +82,7 @@ pub struct Hiding {
     /// Brought out over the window by the pointer.
     called: bool,
     away: u32,
+    attention: u32,
 }
 
 impl Hiding {
@@ -106,7 +107,7 @@ impl Hiding {
         if cover == self.cover {
             return self;
         }
-        Hiding { cover, called: cover == Cover::Window && busy, away: 0 }
+        Hiding { cover, called: cover == Cover::Window && busy, away: 0, attention: 0 }
     }
 
     /// The pointer pushed against the edge.
@@ -114,10 +115,16 @@ impl Hiding {
         Hiding { called: self.cover == Cover::Window, away: 0, ..self }
     }
 
+    /// Show a background app asking for attention for about five seconds. Never cover a game.
+    pub fn flash(self) -> Self {
+        if self.cover != Cover::Window { return self; }
+        Self { called: true, away: 0, attention: 28, ..self } // 28 × 180 ms.
+    }
+
     /// A look at the pointer while the dock is out over a window.
     pub fn look(self, busy: bool) -> Hiding {
-        let away = if busy { 0 } else { self.away + 1 };
-        Hiding { away, called: self.called && away < AWAY_LOOKS, ..self }
+        let away = if busy || self.attention > 0 { 0 } else { self.away.saturating_add(1) };
+        Hiding { away, attention: self.attention.saturating_sub(1), called: self.called && away < AWAY_LOOKS, ..self }
     }
 }
 
@@ -261,6 +268,21 @@ mod tests {
         let game = Seen { framed: false, ..win(SCREEN, false, false) };
         assert_eq!(cover(&[desktop.clone(), game.clone()], BarHide::Maximized), Cover::Clear);
         assert_eq!(cover(&[game, desktop], BarHide::Maximized), Cover::Fullscreen);
+    }
+
+    #[test]
+    fn attention_reveals_temporarily_without_interrupting_a_game() {
+        let hidden = Hiding::default().set_cover(Cover::Window, false);
+        let notified = hidden.flash();
+        assert_eq!(notified.place(), Place::Out);
+        let held = (0..28).fold(notified, |h, _| h.look(false));
+        assert_eq!(held.place(), Place::Out);
+        assert_eq!((0..AWAY_LOOKS).fold(held, |h, _| h.look(false)).place(), Place::Tucked);
+        assert_eq!((0..40).fold(notified, |h, _| h.look(true)).place(), Place::Out);
+        let game = notified.set_cover(Cover::Fullscreen, false).flash();
+        assert_eq!(game.place(), Place::Gone);
+        assert_eq!(game.set_cover(Cover::Window, false).place(), Place::Tucked);
+        assert!(!Hiding::default().flash().watching());
     }
 
     #[test]

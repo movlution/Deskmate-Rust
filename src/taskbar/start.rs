@@ -114,7 +114,7 @@ fn glyph_of(t: &Target) -> char {
         Target::App(_) => GLYPH_APP,
         Target::Page(_) => GLYPH_SETTINGS,
         Target::File(_) => GLYPH_FILE,
-        Target::Web(_) => GLYPH_SEARCH,
+        Target::Web(_) | Target::Answer(_) => GLYPH_SEARCH,
     }
 }
 

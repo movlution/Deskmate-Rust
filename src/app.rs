@@ -60,6 +60,7 @@ mod frames;
 mod messages;
 mod notices;
 mod notes_window;
+mod todo_window;
 mod placement;
 mod reconfig;
 mod switch;
@@ -169,6 +170,7 @@ pub struct App {
     window_rect: RectI,
     startup_presented: bool,
     shape_at_rest: bool,
+    shape_recovery: Option<(usize, u64)>,
     rest_region: overlay::RestRegion,
     /// Where the island is heading (physical px).
     target_rect: RectI,
@@ -185,6 +187,7 @@ pub struct App {
     content_shown: bool,
     panels: Vec<Box<dyn Panel>>,
     notes_window: Option<crate::window::notes::Window>,
+    todo_window: Option<crate::window::notes::Window>,
     active: usize,
     /// A tab switch on its way.
     switch: Option<Switch>,
@@ -212,6 +215,8 @@ pub struct App {
     /// A part lit only because it is held down (DIP); it goes dark again
     /// when let go. Tabs are lit by hovering already.
     press_lit: Option<RectF>,
+    /// Existing public hit index only. Never retain note text, URLs or clipboard payloads for feedback.
+    ack_hit: Option<usize>,
     /// The first half of a character that comes in two.
     half_char: Option<u16>,
     /// The closed clock, a level's number and the cover, animated by redrawing.
@@ -283,6 +288,10 @@ fn can_select_tab(size: SizeClass) -> bool {
 /// on click, and not on a notification, whose press opens its app.
 fn press_opens(open_on: OpenOn, size: SizeClass, notification: bool) -> bool {
     open_on == OpenOn::Click && size != SizeClass::Expanded && !notification
+}
+
+fn is_open_full_note(action: &Action) -> bool {
+    matches!(action, Action::Note(crate::notes::panel::NoteAction::OpenFull))
 }
 
 /// Whether panel hit regions, actions, and hover highlights are active.
@@ -378,6 +387,7 @@ fn make_panel(id: PanelId, tx: &EventSender) -> Box<dyn Panel> {
         PanelId::Music => Box::new(MusicPanel::new(tx.clone())),
         PanelId::Ai => Box::new(crate::ai::panel::AiPanel::default()),
         PanelId::Calendar => Box::new(crate::calendar::panel::CalendarPanel::new(tx)),
+        PanelId::Todo => Box::new(crate::todo::panel::TodoPanel::new()),
         PanelId::Notes => Box::new(crate::notes::panel::NotesPanel::new()),
         PanelId::Shelf => Box::new(crate::shelf::panel::ShelfPanel::new()),
         PanelId::ScreenTime => Box::new(crate::screentime::panel::TimePanel::new()),
@@ -424,7 +434,7 @@ impl App {
         let dev = RenderDevice::new()?;
         let mut visual = IslandVisual::new(&dev, hwnd)?;
         visual.content_from_island();
-        visual.set_theme(cfg.active_theme())?;
+        visual.set_theme(&cfg.island_dock_theme())?;
         let monitor = choose_monitor(cfg).unwrap_or(MonitorInfo { id: String::new(), rect: RectI { left: 0, top: 0, right: 1920, bottom: 1080 }, scale: 1.0, primary: true });
         let tray = Tray::add(hwnd, cfg.general.show_tray_icon);
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
@@ -448,6 +458,7 @@ impl App {
             window_rect: RectI::default(),
             startup_presented: false,
             shape_at_rest: false,
+            shape_recovery: None,
             rest_region: overlay::RestRegion::default(),
             target_rect: RectI::default(),
             paused: false,
@@ -459,6 +470,7 @@ impl App {
             content_shown: true,
             panels,
             notes_window: None,
+            todo_window: None,
             active: 0,
             switch: None,
             hits: Vec::new(),
@@ -474,6 +486,7 @@ impl App {
             editor_focus: None,
             notch_access: crate::window::notch_access::Access::new(hwnd),
             press_lit: None,
+            ack_hit: None,
             half_char: None,
             frames: frames::Frames::default(),
             cheer: false,
@@ -554,6 +567,7 @@ impl App {
     fn take_shot(&mut self, whole: bool) {
         // Pressed again: never mind.
         if self.picker.take().is_some() {
+            self.sync_rest_input();
             return;
         }
         let at = if whole { self.monitor.rect } else { capture::whole() };
@@ -562,6 +576,7 @@ impl App {
                 capture::save(shot, self.tx.clone());
             } else {
                 self.picker = Some(Picker::open(shot, self.hwnd(), &self.dev, &self.text, self.cfg.current.active_theme())?);
+                self.sync_rest_input();
             }
             Ok(())
         });
@@ -575,6 +590,7 @@ impl App {
         let Some(p) = &mut self.picker else { return };
         let Some(end) = p.on_signal(s, lparam, &self.dev, &self.text, self.cfg.current.active_theme()) else { return };
         self.picker = None;
+        self.sync_rest_input();
         if let Picked::Part(shot) = end {
             capture::save(shot, self.tx.clone());
         }
@@ -630,7 +646,7 @@ impl App {
 
     /// Opens the island on a tab; false when it can't open now.
     fn show_tab(&mut self, id: PanelId) -> bool {
-        if id == PanelId::Notes && self.focus_notes_window() {
+        if (id == PanelId::Notes && self.focus_notes_window()) || (id == PanelId::Todo && self.focus_todo_window()) {
             return false;
         }
         if self.size == SizeClass::Expanded {
@@ -739,7 +755,7 @@ impl App {
         if let Err(e) = res {
             log::debug(&format!("redraw failed: {e}"));
         }
-        self.hits = hits;
+        self.replace_notch_hits(hits);
         self.sync_notch_access();
         self.keep_frames(size);
         self.update_tick();
@@ -830,8 +846,8 @@ impl App {
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
             return;
         }
-        if self.notes_window_open() && self.panels[self.active].id() == PanelId::Notes {
-            let Some(other) = self.panels.iter().position(|p| p.id() != PanelId::Notes) else { return };
+        if self.is_detached(self.panels[self.active].id()) {
+            let Some(other) = self.panels.iter().position(|p| !self.is_detached(p.id())) else { return };
             self.active = other;
         }
         if !self.preflight_shape_change() { return; }
@@ -892,7 +908,12 @@ impl App {
         self.editor_focus = None;
         self.notch_keys.release();
         self.clear_hover_highlight();
-        self.dwell.block_until_leave();
+        // An automatic close already saw a leave. Do not demand a second leave
+        // if the pointer returns between the close and the next 50ms sample.
+        let mut cursor = POINT::default();
+        let rest = island_rect(self.monitor.rect, self.monitor.scale, &self.cfg.current.island, self.rest_size());
+        let still_inside = unsafe { GetCursorPos(&mut cursor) }.is_ok() && rest.contains(cursor.x, cursor.y);
+        self.dwell.closed_at(still_inside);
         self.cancel_pointer_interaction();
         self.half_char = None;
         unsafe {
@@ -961,7 +982,8 @@ impl App {
         if !can_interact_with_panel(self.size, self.content_shown) {
             return;
         }
-        if matches!(a, Action::Note(crate::notes::panel::NoteAction::OpenFull)) {
+        if matches!(a, Action::Todo(crate::todo::panel::TodoAction::OpenFull)) { self.open_todo_window(None); return; }
+        if is_open_full_note(a) {
             self.open_notes_window(None);
             return;
         }
@@ -972,11 +994,17 @@ impl App {
 
     fn on_click(&mut self, x_px: i32, y_px: i32) {
         let s = self.monitor.scale;
-        let Some(hit) = hit_test(&self.hits, x_px as f32 / s, y_px as f32 / s).cloned() else { return };
-        self.activate_notch_action(&hit.action);
+        let (x,y)=(x_px as f32/s,y_px as f32/s);
+        let Some(i)=self.hits.iter().rposition(|h| h.rect.contains(x,y)) else {return};
+        let action=self.hits[i].action.clone();
+        self.activate_notch_action_at(&action,Some(i));
     }
 
     fn activate_notch_action(&mut self, action: &Action) {
+        self.activate_notch_action_at(action,None);
+    }
+
+    fn activate_notch_action_at(&mut self, action: &Action, hit: Option<usize>) {
         match classify_click(self.size, self.content_shown, action) {
             ClickTarget::Ignore => return,
             ClickTarget::PopupNotif(id) => {
@@ -994,6 +1022,14 @@ impl App {
                 return;
             }
             ClickTarget::Panel => {}
+        }
+        // Identical feedback for an accepted pointer, keyboard or accessibility
+        // invocation. It acknowledges input; it never claims an OS job succeeded.
+        self.acknowledge_notch_action(action,hit);
+        if matches!(action, Action::Todo(crate::todo::panel::TodoAction::OpenFull)) { self.open_todo_window(None); return; }
+        if is_open_full_note(action) {
+            self.open_notes_window(None);
+            return;
         }
         self.notch_access.invalidate();
         self.editor_focus = self.is_notch_field(action).then(|| action.clone());
@@ -1047,6 +1083,8 @@ impl App {
             AppEvent::OpenControls => self.open_controls(),
             AppEvent::ActivateDockNotes { ref display, source } => self.activate_dock_notes(display, source),
             AppEvent::NotesWindow(event) => self.on_notes_window(event),
+            AppEvent::ActivateDockTodo { ref display, source } => self.activate_dock_todo(display, source),
+            AppEvent::TodoWindow(event) => self.on_todo_window(event),
             AppEvent::OpenTab(id) => {
                 if self.show_tab(id) {
                     self.held_until = Some(Self::now_ms() + DOCK_HOLD_MS);
@@ -1102,6 +1140,7 @@ impl App {
             AppEvent::Media { .. }
             | AppEvent::Lyrics { .. }
             | AppEvent::Weather { .. }
+            | AppEvent::Places { .. }
             | AppEvent::TimerEnded(_)
             | AppEvent::ReminderDue
             | AppEvent::CalendarsChanged
@@ -1153,12 +1192,23 @@ impl App {
         false
     }
 
+    fn todo_can_leave(&mut self) -> bool {
+        if self.panels.iter_mut().find(|p| p.id() == PanelId::Todo).is_none_or(|p| p.prepare_remove()) { return true; }
+        let message = HSTRING::from(tr("Discard the unsaved Todo draft and continue?"));
+        // The default is No: an explicit Yes permits discarding only this
+        // in-memory draft at exit, never overwriting a rejected task file.
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO, MessageBoxW};
+            MessageBoxW(Some(self.hwnd()), &message, &HSTRING::from(tr("Todo")), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING) == IDYES
+        }
+    }
+
     fn run_tray(&mut self, cmd: TrayCommand) {
         match cmd {
             TrayCommand::OpenSettings => self.open_settings(),
             TrayCommand::TogglePause => self.set_paused(!self.paused),
             TrayCommand::Restart => {
-                if self.restarting || !self.notes_can_leave() {
+                if self.restarting || !self.notes_can_leave() || !self.todo_can_leave() {
                     return;
                 }
                 match crate::restart_process(|| unsafe { PostMessageW(Some(self.hwnd()), WM_APP_QUIT, WPARAM(0), LPARAM(0)) }) {
@@ -1170,7 +1220,7 @@ impl App {
                 }
             }
             TrayCommand::Quit => {
-                if self.notes_can_leave() {
+                if self.notes_can_leave() && self.todo_can_leave() {
                     self.quit();
                 }
             }
@@ -1191,7 +1241,7 @@ impl App {
 
     /// The setup takes over, and starts the new version.
     fn install_update(&mut self) {
-        if !self.notes_can_leave() {
+        if !self.notes_can_leave() || !self.todo_can_leave() {
             return;
         }
         match update::install() {
@@ -1239,7 +1289,8 @@ impl App {
     }
 
     fn clear_hover_highlight(&mut self) {
-        let _ = self.visual.set_highlight(None, 0.0, Rgba(0, 0, 0, 0));
+        self.clear_notch_ack();
+        let _ = self.visual.set_notch_highlight(None, 0.0, Rgba(0, 0, 0, 0), windows_animates());
     }
 }
 

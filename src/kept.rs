@@ -69,6 +69,15 @@ pub enum Snapshot {
     Loaded(Vec<u8>),
 }
 
+/// Exact byte match, including EOF. Read at most the snapshot plus one byte,
+/// even if another program has replaced the original with a much larger file.
+fn same_snapshot(reader: impl io::Read, expected: &[u8]) -> io::Result<bool> {
+    use io::Read;
+    let mut bytes = Vec::new();
+    reader.take(expected.len().saturating_add(1) as u64).read_to_end(&mut bytes)?;
+    Ok(bytes == expected)
+}
+
 impl Snapshot {
     /// A failed read, decrypt, or parse is different from a missing file.
     /// Never move, delete, or replace its original bytes on a read failure.
@@ -78,6 +87,26 @@ impl Snapshot {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Self::Missing, T::default())),
             Err(e) => return Err(e),
         };
+        Self::decode(raw)
+    }
+
+    /// The Todo panel bounds a possibly damaged input before parsing or decryption.
+    pub fn load_bounded<T: DeserializeOwned + Default>(file: &Path, max_bytes: u64) -> io::Result<(Self, T)> {
+        use std::io::Read;
+        let handle = match std::fs::File::open(file) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Self::Missing, T::default())),
+            Err(e) => return Err(e),
+        };
+        let mut raw = Vec::new();
+        handle.take(max_bytes.saturating_add(1)).read_to_end(&mut raw)?;
+        if raw.len() as u64 > max_bytes {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "task list is too large"));
+        }
+        Self::decode(raw)
+    }
+
+    fn decode<T: DeserializeOwned>(raw: Vec<u8>) -> io::Result<(Self, T)> {
         let decoded = if let Some(s) = raw.strip_prefix(SEALED) {
             let plain = protect(s, false).ok_or_else(|| io::Error::other("another account's"))?;
             serde_json::from_slice(&plain)?
@@ -122,8 +151,8 @@ impl Snapshot {
             prepared?;
             let flags = match self {
                 Self::Missing => MOVEFILE_WRITE_THROUGH,
-                Self::Loaded(expected) => match std::fs::read(file) {
-                    Ok(current) if current == *expected => MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING,
+                Self::Loaded(expected) => match std::fs::File::open(file).and_then(|reader| same_snapshot(reader, expected)) {
+                    Ok(true) => MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING,
                     Ok(_) => return Err(GuardedSaveError::Changed),
                     Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(GuardedSaveError::Changed),
                     Err(e) => return Err(e.into()),
@@ -163,6 +192,34 @@ pub fn test_file(name: &str) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guarded_compare_reads_at_most_one_byte_past_the_original() {
+        let mut big = io::Cursor::new(vec![b'x'; 600 * 1024]);
+        assert!(!same_snapshot(&mut big, b"xxx").unwrap());
+        assert_eq!(big.position(), 4);
+        assert!(same_snapshot(&b"xxx"[..], b"xxx").unwrap());
+        assert!(!same_snapshot(&b"xx"[..], b"xxx").unwrap());
+        assert!(!same_snapshot(&b"xyx"[..], b"xxx").unwrap());
+    }
+
+    #[test]
+    fn a_large_external_replacement_is_preserved_and_an_unchanged_file_can_save() {
+        let file = test_file("guarded-todo-large-external");
+        let first = b"[1]";
+        std::fs::write(&file, first).unwrap();
+        let (mut snap, _) = Snapshot::load_bounded::<Vec<u32>>(&file, 512 * 1024).unwrap();
+        let big = vec![b'z'; 600 * 1024];
+        std::fs::write(&file, &big).unwrap();
+        assert!(matches!(snap.save_protected(&file, &vec![2u32]), Err(GuardedSaveError::Changed)));
+        assert_eq!(std::fs::read(&file).unwrap(), big);
+        std::fs::write(&file, first).unwrap();
+        snap.save_protected(&file, &vec![2u32]).unwrap();
+        assert!(std::fs::read(&file).unwrap().starts_with(SEALED));
+        let (_, saved) = Snapshot::load_bounded::<Vec<u32>>(&file, 512 * 1024).unwrap();
+        assert_eq!(saved, [2u32]);
+        std::fs::remove_file(&file).unwrap();
+    }
 
     #[test]
     fn a_sealed_file_reads_as_it_was() {

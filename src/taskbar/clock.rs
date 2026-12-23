@@ -1,7 +1,7 @@
 //! The bar clock: its text and when to redraw it next.
 
 use windows::Win32::Foundation::SYSTEMTIME;
-use windows::Win32::Globalization::{DATE_LONGDATE, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx, TIME_FORMAT_FLAGS, TIME_NOSECONDS, TIME_NOTIMEMARKER};
+use windows::Win32::Globalization::{DATE_LONGDATE, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx, GetUserDefaultLocaleName, TIME_FORMAT_FLAGS, TIME_NOSECONDS, TIME_NOTIMEMARKER};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::core::{PCWSTR, w};
 
@@ -58,8 +58,24 @@ fn date_text() -> String {
 
 /// Today in short, with its weekday ("Mon 7 Dec").
 pub fn day_text() -> String {
+    let mut locale = [0u16; 85];
+    let size = unsafe { GetUserDefaultLocaleName(&mut locale) };
+    let locale = wide_to_string(&locale, size);
+    date_with_picture(PCWSTR::null(), None, day_order(&locale))
+}
+
+// The short weekday and date use Windows' own locale, not the app's language.
+fn day_order(locale: &str) -> PCWSTR {
+    match locale.split('-').next().unwrap_or_default().to_ascii_lowercase().as_str() {
+        "zh" | "ja" => w!("M'月'd'日' ddd"),
+        "ko" => w!("M'월' d'일' ddd"),
+        _ => w!("ddd d MMM"),
+    }
+}
+
+fn date_with_picture(locale: PCWSTR, day: Option<&SYSTEMTIME>, picture: PCWSTR) -> String {
     let mut buf = [0u16; 64];
-    let n = unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), None, w!("ddd d MMM"), Some(&mut buf), PCWSTR::null()) };
+    let n = unsafe { GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), day.map(std::ptr::from_ref), picture, Some(&mut buf), PCWSTR::null()) };
     wide_to_string(&buf, n)
 }
 
@@ -118,4 +134,17 @@ mod tests {
         assert!(!clock_text_seconds().is_empty());
         assert!(!long_date().is_empty());
     }
+    #[test]
+    fn weekday_date_uses_the_locale_month_day_order() {
+        let day = SYSTEMTIME { wYear: 2026, wMonth: 12, wDay: 19, ..Default::default() };
+        let shown = |locale: &str| {
+            let name = windows::core::HSTRING::from(locale);
+            date_with_picture(PCWSTR(name.as_ptr()), Some(&day), day_order(locale))
+        };
+        assert!(shown("zh-CN").starts_with("12月19日 "));
+        assert!(shown("ja-JP").starts_with("12月19日 "));
+        assert!(shown("ko-KR").starts_with("12월 19일 "));
+        assert!(shown("en-US").contains("19 Dec"));
+    }
+
 }

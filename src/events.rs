@@ -82,6 +82,8 @@ pub enum AppEvent {
         place: String,
         answer: Result<crate::widgets::weather::Report, crate::widgets::weather::Trouble>,
     },
+    /// The qualified choices for one deliberate weather lookup; never saved on a failed search.
+    Places { request: u64, names: Result<Vec<String>, crate::widgets::weather::Trouble> },
     /// The wait for this run of the timer is over.
     TimerEnded(u64),
     /// A reminder's time has come.
@@ -161,6 +163,8 @@ pub enum AppEvent {
         source: isize,
     },
     NotesWindow(crate::window::notes::Event),
+    ActivateDockTodo { display: String, source: isize },
+    TodoWindow(crate::window::notes::Event),
     /// Bounded app artwork worker has pixels ready for the dock's UI thread.
     DockArtReady,
     /// Dismiss one notification (`Some(id)`) or all (`None`) from the dock's Calendar flyout.

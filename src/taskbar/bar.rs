@@ -117,11 +117,34 @@ const GLYPH_AIRPLANE: char = '\u{E709}';
 const GLYPH_GLOBE: char = '\u{E774}';
 const STATUS_ICON: f32 = 18.0;
 
+/// State captured with the scene, not polled while the lens or impact paints.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum NotesMark { Closed, Background, Active }
+
+impl NotesMark {
+    pub(super) fn sample_todo() -> Self {
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, IsWindowVisible};
+        if !crate::window::notes::todo_running() { return Self::Closed; }
+        let front = unsafe { GetForegroundWindow() };
+        if crate::window::notes::todo_owns(front) && unsafe { IsWindowVisible(front).as_bool() && !IsIconic(front).as_bool() } { Self::Active } else { Self::Background }
+    }
+    pub(super) fn sample() -> Self {
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, IsWindowVisible};
+        if !crate::window::notes::running() { return Self::Closed; }
+        let front = unsafe { GetForegroundWindow() };
+        // A minimized last window can remain foreground briefly. It is running, not active.
+        if crate::window::notes::owns(front) && unsafe { IsWindowVisible(front).as_bool() && !IsIconic(front).as_bool() } {
+            Self::Active
+        } else { Self::Background }
+    }
+}
+
 /// What a point on the dock is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BarHit {
     Start,
     Notes,
+    Todo,
     Task(usize),
     More,
     Tray(usize),
@@ -158,8 +181,10 @@ pub struct BarScene {
     pub hover: Option<BarHit>,
     pub start_open: bool,
     /// The built-in Notes app button and its open state.
-    pub notes: Option<bool>,
+    pub(super) notes: Option<NotesMark>,
+    pub(super) todo: Option<NotesMark>,
     pub notes_icon: Option<ID2D1Bitmap1>,
+    pub todo_icon: Option<ID2D1Bitmap1>,
     /// `None` on a PC without one, or when its button is off.
     pub mic: Option<Mic>,
     /// Network / Wi-Fi button, when enabled.
@@ -346,8 +371,11 @@ pub struct Bar {
     zoom: f32,
     /// Along the whole edge, square, with the apps in the middle.
     full: bool,
+    align_top: bool,
     /// Icons in motion: Start (`None`) or an app, how, and since when (tick ms).
     motions: Vec<(Option<String>, Kind, u64)>,
+    wave: Option<super::ripple::Wave>,
+    last_motion_frame: bool,
     /// Unpinned apps' cards leaving.
     ghosts: Vec<Ghost>,
     pub style: Style,
@@ -498,7 +526,8 @@ impl Bar {
         let notch = cfg.shape == BarShape::Notch;
         let hang = notch.then(|| edge_of(side));
         let area = geometry::reserve_rect(mon.rect, mon.scale * zoom, thick + rest_swell(), gap, side);
-        let first = geometry::dock_rect(area, mon.scale * zoom, thick, gap, thick, side);
+        let align_top = side.is_vertical() && cfg.vertical_align == crate::config::VerticalAlign::Top;
+        let first = geometry::dock_rect(area, mon.scale * zoom, thick, gap, thick, side, align_top);
         let (hwnd, host_blur) = create_window(first)?;
         let visual = match IslandVisual::new(dev, hwnd) {
             Ok(v) => v,
@@ -546,7 +575,10 @@ impl Bar {
             hang,
             zoom,
             full: cfg.shape == BarShape::Full,
+            align_top,
             motions: Vec::new(),
+            wave: None,
+            last_motion_frame: false,
             pop: None,
             ghosts: Vec::new(),
             style: Style::of(cfg),
@@ -583,6 +615,7 @@ impl Bar {
     /// Takes the dock's strip on its monitor's edge (again after a monitor
     /// change) and puts a drawn dock back in the middle of it.
     pub fn place(&mut self, dev: &RenderDevice) -> Result<()> {
+        self.wave = None;
         let s = self.scale();
         self.area = geometry::reserve_rect(self.monitor.rect, s, self.thick + rest_swell(), self.gap, self.side);
         // One surface big enough for any size the dock can take.
@@ -601,6 +634,28 @@ impl Bar {
         Ok(())
     }
 
+    /// A committed metric/shape setting, on the same native bar. Discard
+    /// the old interaction geometry and any visual in flight before the
+    /// next layout publishes its hits. A covered bar stays covered.
+    pub fn reconfigure(&mut self, dev: &RenderDevice, cfg: &TaskbarCfg) -> Result<()> {
+        self.zoom = cfg.dock_zoom();
+        self.thick = cfg.height_dip();
+        self.gap = cfg.gap_dip() / self.zoom;
+        self.hang = (cfg.shape == BarShape::Notch).then(|| edge_of(self.side));
+        self.full = cfg.shape == BarShape::Full;
+        self.align_top = self.side.is_vertical() && cfg.vertical_align == crate::config::VerticalAlign::Top;
+        self.lens = Lens::default();
+        self.motions.clear();
+        self.ghosts.clear();
+        self.edge_touched = false;
+        self.hits.clear();
+        self.reveal = Reveal::Idle;
+        self.tucking = false;
+        self.opening = true; // fresh layout jumps; do not spring from old pixels
+        self.visual.dock_presence(self.hiding.place() == Place::Out, false)?;
+        self.place(dev)
+    }
+
     fn draw_area(&self) -> RectI {
         let screen = self.monitor.rect;
         // Display hotplug can invalidate the former shell reservation
@@ -610,7 +665,7 @@ impl Bar {
 
     /// Where a dock with contents `len` long goes, swollen by `swell` (DIP).
     fn dock_for(&self, len: f32, swell: f32) -> RectI {
-        geometry::dock_rect(self.draw_area(), self.scale(), self.thick + swell, self.gap, self.dock_len(len), self.side)
+        geometry::dock_rect(self.draw_area(), self.scale(), self.thick + swell, self.gap, self.dock_len(len), self.side, self.align_top)
     }
 
     fn radius_px(&self) -> f32 {
@@ -643,9 +698,10 @@ impl Bar {
         let r = if place == Place::Tucked { hide::strip_rect(r, self.monitor.rect, STRIP_PX, self.side) } else { r };
         overlay::set_click_through(self.hwnd, false);
         let show = if place == Place::Tucked || (place == Place::Out && self.presented) { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
-        record_applied(&mut self.rect, r, unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | show) })?;
+        let upper = self.wave_overlay();
+        record_applied(&mut self.rect, r, unsafe { SetWindowPos(self.hwnd, Some(upper.unwrap_or(HWND_TOPMOST)), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | show) })?;
         if let Some(pop) = &self.pop {
-            pop.raise();
+            pop.raise(upper);
         }
         self.clip(None)
     }
@@ -753,11 +809,12 @@ impl Bar {
     /// Back on top when an app's always-on-top window has come over it.
     pub fn raise_if_covered(&self) {
         if self.hiding.place() != Place::Gone && crate::window::foreground::covered(self.hwnd, self.rect) {
+            let upper = self.wave_overlay();
             unsafe {
-                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                let _ = SetWindowPos(self.hwnd, Some(upper.unwrap_or(HWND_TOPMOST)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             if let Some(pop) = &self.pop {
-                pop.raise();
+                pop.raise(upper);
             }
         }
     }
@@ -806,6 +863,7 @@ impl Bar {
     /// Prepares to slide back out; the next `draw` jumps straight to the
     /// up-to-date dock size before `slide_in` reveals it.
     pub fn open_up(&mut self) {
+        self.wave = None;
         self.unpresent();
         self.tucking = false;
         self.lens = Lens::default();
@@ -836,6 +894,7 @@ impl Bar {
     }
 
     pub fn restore_hidden(&mut self, hiding: Hiding) -> Result<()> {
+        self.wave = None;
         self.unpresent();
         self.hiding = hiding;
         self.opening = false;
@@ -846,6 +905,7 @@ impl Bar {
 
     /// Off to where `hiding` says, coming from `was`.
     pub fn put_away(&mut self, was: Place, motion: bool, deadline: u64, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<()> {
+        self.wave = None;
         self.opening = false;
         self.reveal = Reveal::Idle;
         self.lens = Lens::default();
@@ -975,6 +1035,7 @@ impl Bar {
         let span = if vertical { area.height() } else { area.width() } as f32 / s - 2.0 * self.shoulder();
         let contents = Contents {
             notes: scene.notes.is_some(),
+            todo: scene.todo.is_some(),
             tasks: task_count,
             tray: scene.tray.len(),
             chevron: scene.chevron.is_some(),
@@ -987,7 +1048,7 @@ impl Bar {
         };
         let swell = rest_swell() + bump(&self.lens);
         let parts = layout_dock(self.thick + swell, span, vertical, contents, BUTTON_W);
-        (if self.full { parts.stretched(span, vertical) } else { parts }, swell)
+        (if self.full { parts.stretched(span, vertical, self.align_top) } else { parts }, swell)
     }
 
     /// Puts the dock and its parts where the scene and the lens want them.
@@ -1063,7 +1124,7 @@ impl Bar {
         let (dx, dy) = self.body_start();
         let body = RectF { x: at.x / s + dx, y: at.y / s + dy, w: dock.width() as f32 / s - 2.0 * dx, h: dock.height() as f32 / s - 2.0 * dy };
         let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
-        let poses = self
+        let mut poses: Vec<_> = self
             .motions
             .iter()
             .filter_map(|(who, kind, at)| {
@@ -1074,6 +1135,10 @@ impl Bar {
                 Some((cell, motion::pose(*kind, now.saturating_sub(*at))?))
             })
             .collect();
+        if lifted.is_some() && let Some(wave) = &self.wave && let Some(t) = wave.time(now)
+            && let Some(index) = self.wave_slot(wave) {
+            wave_poses(&self.parts, index, t, &mut poses);
+        }
         let mut look = Look { theme, side: self.side, lens: self.lens, hair: 1.0 / s, poses, lifted: lifted.is_some(), style: self.style };
         if !look.lifted {
             look.contain_icons();
@@ -1119,8 +1184,9 @@ impl Bar {
             return false;
         }
         if look.lifted {
+            let upper = self.wave_overlay();
             if let Some(pop) = &mut self.pop
-                && let Err(e) = pop.publish()
+                && let Err(e) = pop.publish(upper)
             {
                 log::debug(&format!("taskbar icons show failed: {e}"));
                 self.hide_pop();
@@ -1134,6 +1200,9 @@ impl Bar {
             self.unpresent();
             return false;
         }
+        // The source of truth is the frame actually published, not whether a
+        // pending replacement has already evicted the previous animation.
+        self.last_motion_frame = look.lifted && (!self.motions.is_empty() || !self.ghosts.is_empty() || self.wave_active());
         true
     }
 
@@ -1150,7 +1219,7 @@ impl Bar {
     /// are drawn in above the dock, with room for as far as they go; where
     /// the dock's window is in it (px). `None`: they are drawn in the dock.
     fn lift(&mut self, dev: &RenderDevice) -> Option<Vector2> {
-        let busy = !self.lens.at_rest() || !self.motions.is_empty() || !self.ghosts.is_empty();
+        let busy = !self.lens.at_rest() || !self.motions.is_empty() || !self.ghosts.is_empty() || self.wave_active();
         if !lift_ready(self.presented, self.reveal, self.resizing || self.tucking, self.hiding.place(), busy) {
             return None;
         }
@@ -1194,6 +1263,7 @@ impl Bar {
     pub fn stop_motions(&mut self) {
         self.motions.clear();
         self.ghosts.clear();
+        self.wave = None;
     }
 
     /// App `key`'s card leaves its button, which is about to go; whether it
@@ -1215,6 +1285,69 @@ impl Bar {
     pub(super) fn identity_of(&self, g: usize) -> Option<(&str, Option<&str>)> {
         let cell = self.scene.as_ref()?.tasks.get(g)?;
         Some((cell.key.as_str(), cell.pin_entry.as_deref()))
+    }
+
+    /// Validate the original physical landing point against the real visible
+    /// cell. Never substitute the More button or the first matching twin pin.
+    pub(super) fn slot_for(&self, key: &str, anchor: RectI) -> Option<usize> {
+        let (x,y)=(anchor.left + anchor.width()/2, anchor.top + anchor.height()/2);
+        (0..self.shown_tasks()).find(|&n| self.identity_of(n).is_some_and(|(k,_)| k == key)
+            && self.part_on_screen(BarHit::Task(n)).is_some_and(|rect| rect.contains(x,y)))
+    }
+
+    pub(super) fn wave_target_for_task(&self, key: &str, anchor: RectI) -> Option<super::ripple::Target> {
+        let n = self.slot_for(key, anchor)?;
+        let (key, pin) = self.identity_of(n)?;
+        Some(super::ripple::Target::Task { key: key.to_owned(), pin: pin.map(str::to_owned) })
+    }
+
+    pub(super) fn wave_target_for_notes(&self, window: isize, anchor: RectI) -> Option<super::ripple::Target> {
+        let generation = crate::window::notes::open_generation(HWND(window as *mut _))?;
+        self.notes_slot_at(anchor).then_some(super::ripple::Target::Notes { generation })
+    }
+
+    fn notes_slot_at(&self, anchor: RectI) -> bool {
+        self.parts.notes.is_some() && self.part_on_screen(BarHit::Notes).is_some_and(|slot|
+            slot.contains(anchor.left + anchor.width()/2, anchor.top + anchor.height()/2))
+    }
+
+    fn wave_slot(&self, w: &super::ripple::Wave) -> Option<usize> {
+        match &w.target {
+            super::ripple::Target::Task { key, pin } => {
+                let n = self.slot_for(key, w.anchor)?;
+                (self.identity_of(n)?.1 == pin.as_deref()).then_some(n + usize::from(self.parts.notes.is_some()) + usize::from(self.parts.todo.is_some()))
+            }
+            super::ripple::Target::Notes { generation } => super::ripple::notes_index(*generation,
+                crate::window::notes::open_generation(HWND(w.window as *mut _)), self.notes_slot_at(w.anchor)),
+        }
+    }
+
+    pub(super) fn arm_wave(&mut self, wave: super::ripple::Wave) {
+        self.wave = Some(wave);
+    }
+
+    pub(super) fn last_motion_frame(&self) -> bool { self.last_motion_frame }
+
+    fn wave_overlay(&self) -> Option<HWND> {
+        self.wave.as_ref().filter(|w| w.signal.strong_count() > 0 &&
+            unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(w.overlay) }.as_bool()).map(|w| w.overlay)
+    }
+
+    pub(super) fn wave_active(&self) -> bool {
+        self.wave.as_ref().is_some_and(|w| w.landed.is_some())
+    }
+
+    pub(super) fn tick_wave(&mut self, now: u64) -> bool {
+        let Some(mut w) = self.wave.take() else { return false };
+        if !self.can_zoom() || self.resizing || self.wave_slot(&w).is_none() || !crate::window::motion::enabled()
+            || !super::winwatch::is_minimized(w.window) || !super::window_motion::same_identity(w.window,w.identity) { return false }
+        if w.landed.is_none() {
+            if now > w.expires || w.signal.strong_count() == 0 { return false }
+            w.landed = w.receipt(now);
+        }
+        if w.time(now).is_some_and(|t| t >= super::ripple::TAIL) { return false }
+        self.wave = Some(w);
+        true
     }
 
     /// The app under a task button.
@@ -1319,10 +1452,21 @@ impl Drop for Bar {
     }
 }
 
+/// Stable visual rail: optional Notes, then visible tasks. Start, More, tray,
+/// keyboard focus and hit regions deliberately don't participate.
+fn wave_poses(parts: &DockParts, index: usize, t: f32, out: &mut Vec<(RectF, Pose)>) {
+    for (n, &cell) in parts.notes.iter().chain(parts.todo.iter()).chain(parts.tasks.iter()).enumerate()
+        .skip(index.saturating_sub(2)).take_while(|(n, _)| *n <= index + 2) {
+        let ripple = super::ripple::impulse(n.abs_diff(index), t);
+        if ripple != 0.0 { out.push((cell, Pose { ripple, ..Pose::REST })); }
+    }
+}
+
 /// Every clickable part, in DIPs.
 fn hits_of(p: &DockParts) -> Vec<(RectF, BarHit)> {
     let mut v = vec![(p.start, BarHit::Start)];
     v.extend(p.notes.map(|r| (r, BarHit::Notes)));
+    v.extend(p.todo.map(|r| (r, BarHit::Todo)));
     v.extend(p.tasks.iter().enumerate().map(|(i, r)| (*r, BarHit::Task(i))));
     v.extend(p.more.map(|r| (r, BarHit::More)));
     v.extend(p.chevron.map(|r| (r, BarHit::Chevron)));
@@ -1373,6 +1517,32 @@ fn clock(p: &mut Painter, cell: RectF, theme: &Theme, (time, date): &(String, St
     let mid = cell.y + cell.h / 2.0;
     p.text(time, RectF { y: mid - LINE_H, h: LINE_H, ..cell }, &st);
     p.text(date, RectF { y: mid, h: LINE_H, ..cell }, &sub);
+}
+
+/// Owned artwork for the developer-only, offscreen motion contact sheet.
+/// Use the production task painter/pose/marks; only the five glyphs are fixtures.
+#[cfg(test)]
+pub(super) fn paint_card_arrival_sample(p: &mut Painter, since: f32) {
+    let theme = Theme::default();
+    let style = Style { casino:true, chips:true, cards:true };
+    let inks = [(0xE8B7,Rgba(226,163,51,255)),(0xE715,Rgba(38,155,145,255)),(0xE774,Rgba(73,119,208,255)),
+                (0xE8D6,Rgba(217,104,83,255)),(0xE91B,Rgba(145,101,193,255))];
+    let mut apps=Vec::new();
+    let mut poses=Vec::new();
+    for (i,(glyph,c)) in inks.into_iter().enumerate() {
+        let cell=RectF{x:183.0+i as f32*48.0,y:301.0,w:42.0,h:48.0};
+        let art=crate::ui::painter::shot::app_icon(p,40,char::from_u32(glyph).unwrap(),c);
+        apps.push((cell,TaskCell{key:format!("sample-{i}"),pin_entry:None,icon:Some(art),badge:None,running:true,grouped:false,active:false,flashing:false}));
+        poses.push((cell,Pose{ripple:super::ripple::impulse(i.abs_diff(2),since),..Pose::REST}));
+    }
+    let look=Look{theme:&theme,side:Side::Bottom,lens:Lens::default(),hair:1.,poses,lifted:false,style};
+    p.round_rect(RectF{x:174.0,y:301.0,w:252.0,h:48.0},11.,Rgba(21,36,37,255));
+    for (cell,app) in &apps {paint::task(p,*cell,app,theme.accent,&look);}
+}
+
+#[cfg(test)]
+impl Bar {
+    pub(super) fn owned_pop_above(&self) -> Option<HWND> { self.pop.as_ref()?.owned_above() }
 }
 
 #[cfg(test)]
@@ -1737,7 +1907,7 @@ mod tests {
     fn compact_dock_draws_wifi_and_sound_at_height_32() {
         use crate::ui::painter::shot;
         let thick = 32.0 + rest_swell();
-        let contents = Contents { notes: false, tasks: 3, tray: 0, chevron: true, mic: true, wifi: true, sound: true, battery: true, clock: true, desktop: false };
+        let contents = Contents { notes: false, todo: false, tasks: 3, tray: 0, chevron: true, mic: true, wifi: true, sound: true, battery: true, clock: true, desktop: false };
         let parts = layout_dock(thick, 1200.0, false, contents, BUTTON_W);
         let hits = hits_of(&parts);
         assert!(hits.iter().any(|(_, h)| *h == BarHit::Wifi));
@@ -1746,7 +1916,7 @@ mod tests {
         let theme = Theme::default();
         let scene = BarScene {
             notes: None,
-            notes_icon: None,
+            notes_icon: None, todo: None, todo_icon: None,
             clock: Some(("00:23".into(), "11/12/2026".into())),
             accent: theme.accent,
             hover: Some(BarHit::Volume),
@@ -1788,6 +1958,82 @@ mod tests {
         };
         assert!((width(Lens::default()) - ICON).abs() <= 2.0);
         assert!((width(Lens::full(32.0)) - ICON * (1.0 + Lens::default().growth)).abs() <= 2.0);
+    }
+
+    #[test]
+    fn notes_landing_pixels_reach_only_nearby_apps_then_restore_exact_art() {
+        use crate::ui::painter::shot;
+        let dev = shot::device();
+        let theme = Theme::default();
+        let thick = 58.0;
+        let parts = layout_dock(thick, 620.0, false, Contents { notes: true, tasks: 3, sound: true, ..Contents::default() }, BUTTON_W);
+        let notes = parts.notes.unwrap();
+        let width = parts.len.ceil() as u32;
+        let paint_frame = |t, contained| shot::drawn(&dev, (width, thick as u32), 1.0, (0, 0), Rgba(0,0,0,0), |p| {
+            let icon = shot::synthetic_pbgra(p, 16, 16, &[22, 129, 242, 255].repeat(256));
+            let scene = BarScene {
+                notes: Some(NotesMark::Background), notes_icon: Some(icon.clone()), todo: None, todo_icon: None, start_open: false, accent: theme.accent,
+                tasks: (0..3).map(|i| TaskCell { key: format!("QA{i}"), pin_entry: None, icon: Some(icon.clone()),
+                    badge: None, running: true, grouped: false, active: false, flashing: false }).collect(),
+                clock: None, hover: None, mic: None, wifi: None, volume: Some((0.5, false)), battery: None, tray: vec![], chevron: None, desktop: false, desktop_line: false,
+            };
+            let mut poses = Vec::new();
+            wave_poses(&parts, 0, t, &mut poses);
+            let mut look = Look { theme: &theme, side: Side::Bottom, lens: Lens::default(), hair: 1.0, poses, lifted: true, style: Style::default() };
+            if contained { look.contain_icons(); }
+            paint(p, &parts, RectF { x: 0.0, y: 0.0, w: parts.len, h: thick }, &scene, &look);
+            if look.lifted { paint_lifted(p, &parts, &scene, &look); }
+        });
+        let rest = paint_frame(0.0, false);
+        let changes = |frame: &[u8], rect: RectF| rest.chunks_exact(4).zip(frame.chunks_exact(4)).enumerate()
+            .filter(|(i, (a,b))| a != b && rect.contains((i % width as usize) as f32 + 0.5, (i / width as usize) as f32 + 0.5)).count();
+        for (t, target) in [(96.0, notes), (148.0, parts.tasks[0]), (200.0, parts.tasks[1])] {
+            let f = paint_frame(t, false);
+            assert!(changes(&f, target) > 15);
+            for fixed in [parts.start, parts.tasks[2], parts.sound.unwrap()] { assert_eq!(changes(&f, fixed), 0); }
+        }
+        assert_eq!(rest, paint_frame(super::super::ripple::TAIL, false));
+        assert_eq!(paint_frame(0.0, true), paint_frame(96.0, true));
+    }
+
+    #[test]
+    fn landing_pixels_spread_then_return_exactly_to_rest_on_each_edge() {
+        use crate::ui::painter::shot;
+        let dev=shot::device(); let theme=Theme::default();
+        for (side,dpi) in [(Side::Bottom,1.),(Side::Top,1.25),(Side::Right,1.5),(Side::Left,1.25)] {
+            let v=side.is_vertical();let (w,h)=if v{(96.,330.)}else{(330.,96.)};
+            let (pw,ph)=((w*dpi) as u32,(h*dpi) as u32);
+            let render=|t:f32,contained:bool| shot::drawn(&dev,(pw,ph),dpi,(3,5),Rgba(0,0,0,0),|p|{
+                let bmp=shot::synthetic_pbgra(p,16,16,&[22,129,242,255].repeat(256));
+                let cell=|i:usize| {let along=12.+i as f32*44.;RectF{x:if v{26.}else{along},y:if v{along}else{26.},w:44.,h:44.}};
+                let poses=(0usize..7).map(|i|(cell(i),Pose{ripple:super::super::ripple::impulse(i.abs_diff(3),t),..Pose::REST})).collect();
+                let mut look=Look{theme:&theme,side,lens:Lens::default(),hair:1./dpi,poses,lifted:false,style:Style::default()};
+                if contained{look.contain_icons();}
+                let app=TaskCell{key:"paint".into(),pin_entry:None,icon:Some(bmp),badge:None,running:false,grouped:false,active:false,flashing:false};
+                for i in 0..7{task(p,cell(i),&app,theme.text,&look);}
+            });
+            let areas=|pixels:&[u8]| {
+                let mut counts=[0usize;7];
+                for (i,p) in pixels.chunks_exact(4).enumerate() {
+                    if p[3]<200 || p[2]<210{continue}
+                    let x=(i%pw as usize) as f32;let y=(i/pw as usize) as f32;
+                    let n=(((if v {y}else{x})/dpi)-12.)/44.;
+                    if (0.0..7.0).contains(&n){counts[n as usize]+=1;}
+                }
+                counts
+            };
+            let rest=render(0.,false);let base=areas(&rest);assert!(base.iter().all(|n|*n>350));
+            let mut peaks=[(0,0usize);7];
+            for frame in 0..=26 {
+                let t=frame as f32*(1000./60.);let pixels=render(t,false);let a=areas(&pixels);
+                for i in 0..7 {if a[i]>peaks[i].1 {peaks[i]=(frame,a[i]);}}
+                if frame==26 {assert_eq!(pixels,rest);}
+                assert_eq!((a[0],a[6]),(base[0],base[6]));
+            }
+            assert!(peaks[3].1>base[3]*14/10 && peaks[2].1>base[2]*12/10 && peaks[1].1>base[1]*11/10);
+            assert!(peaks[3].0<peaks[2].0 && peaks[2].0<peaks[1].0 && peaks[3].0<peaks[4].0 && peaks[4].0<peaks[5].0);
+            assert_eq!(render(96.,true),rest,"failed lift/reveal must never paint clipped wave art");
+        }
     }
 
     #[test]
@@ -1861,7 +2107,7 @@ mod tests {
         let _queue = crate::ui_thread().unwrap();
         let dev=RenderDevice::new().unwrap(); let text=TextCache::default();
         let theme=Theme::default();
-        let scene=|| BarScene { clock: None, accent: theme.accent, hover: Some(BarHit::Task(0)), start_open:false, notes:Some(false), notes_icon:None,
+        let scene=|| BarScene { clock: None, accent: theme.accent, hover: Some(BarHit::Task(0)), start_open:false, notes:Some(NotesMark::Closed), notes_icon:None,todo:None,todo_icon:None,
             mic:None,wifi:None,volume:None,battery:None,tasks:vec![TaskCell{key:"synthetic".into(),pin_entry:None,icon:None,badge:None,running:true,grouped:false,active:false,flashing:false}],tray:vec![],chevron:None,desktop:false,desktop_line:false };
         let monitor=|scale| MonitorInfo{id:"qa-fixture".into(), rect:RectI{left:31,top:23,right:751,bottom:491},scale,primary:true};
         for (side,scale,speed) in [(Side::Bottom,1.0,crate::config::BarSpeed::Normal),(Side::Bottom,1.25,crate::config::BarSpeed::Calm),(Side::Left,1.5,crate::config::BarSpeed::Calm)] {
@@ -1922,12 +2168,12 @@ mod tests {
         use crate::ui::painter::shot;
         let dev = shot::device();
         let theme = Theme { tint: Rgba(68, 42, 24, 0), ..Theme::default() };
-        let parts = layout_dock(48.0, 240.0, false, Contents::default(), BUTTON_W).stretched(240.0, false);
+        let parts = layout_dock(48.0, 240.0, false, Contents::default(), BUTTON_W).stretched(240.0, false, false);
         let surface = |lifted| {
             shot::drawn(&dev, (240, 48), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
                 let scene = BarScene {
                     notes: None,
-                    notes_icon: None,
+                    notes_icon: None, todo: None, todo_icon: None,
                     clock: None,
                     accent: theme.accent,
                     hover: None,
@@ -1967,7 +2213,7 @@ mod tests {
         let hits = hits_of(&parts);
         assert_eq!(hit_at(&hits, cell.x + cell.w / 2.0, cell.y + cell.h / 2.0), Some(BarHit::Notes));
         let scene = BarScene {
-            notes: Some(false), notes_icon: None, clock: None, accent: theme.accent, hover: None, start_open: false, mic: None, wifi: None, volume: None, battery: None,
+            notes: Some(NotesMark::Closed), notes_icon: None, todo: None, todo_icon: None, clock: None, accent: theme.accent, hover: None, start_open: false, mic: None, wifi: None, volume: None, battery: None,
             tasks: vec![TaskCell { key: "synthetic.pending".into(), pin_entry: None, icon: None, badge: None, running: false, grouped: false, active: false, flashing: false }],
             tray: vec![], chevron: None, desktop: false, desktop_line: false,
         };
@@ -2004,11 +2250,11 @@ mod tests {
             active,
             flashing: false,
         };
-        let contents = Contents { notes: false, tasks: 8, tray: 0, chevron: true, mic: true, wifi: true, sound: true, battery: true, clock: true, desktop: true };
+        let contents = Contents { notes: false, todo: false, tasks: 8, tray: 0, chevron: true, mic: true, wifi: true, sound: true, battery: true, clock: true, desktop: true };
         let w = layout_dock(THICK, 1200.0, false, contents, BUTTON_W).len.max(full).ceil();
         let lens = lens(w);
         let thick = THICK + lens.swell();
-        let parts = layout_dock(thick, 1200.0, false, contents, BUTTON_W).stretched(w, false).moved(0.0, h - thick);
+        let parts = layout_dock(thick, 1200.0, false, contents, BUTTON_W).stretched(w, false, false).moved(0.0, h - thick);
         shot::clear(name, w as u32, h as u32, |p| {
             let tasks = vec![
                 TaskCell { flashing: style.casino, ..app(p, '\u{E8B7}', Rgba(0xEA, 0xB3, 0x08, 0xFF), (true, false), None) },
@@ -2023,7 +2269,7 @@ mod tests {
             let theme = Theme::default();
             let scene = BarScene {
                 notes: None,
-                notes_icon: None,
+                notes_icon: None, todo: None, todo_icon: None,
                 clock: Some(super::super::clock::clock_text()),
                 accent: theme.accent,
                 hover: None,

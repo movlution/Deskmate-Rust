@@ -42,6 +42,7 @@ const ICON_INFLIGHT: usize = 6;
 const RATE_FLOOR: f32 = 256.0 * 1024.0;
 
 const C_MEM: Rgba = Rgba(0xB3, 0x8C, 0xFF, 0xFF);
+const C_NPU: Rgba = Rgba(0x4D, 0xD0, 0xC3, 0xFF);
 const C_GPU: Rgba = Rgba(0x5C, 0xE0, 0x8A, 0xFF);
 const C_DISK: Rgba = Rgba(0xFF, 0xB8, 0x4D, 0xFF);
 const C_NET: Rgba = Rgba(0x4D, 0xA6, 0xFF, 0xFF);
@@ -103,6 +104,7 @@ struct Histories {
     cpu: History,
     mem: History,
     gpu: History,
+    npu: History,
     disk: History,
     net: History,
 }
@@ -139,6 +141,7 @@ impl TaskPanel {
         let mem = if s.mem_total > 0 { s.mem_used as f32 * 100.0 / s.mem_total as f32 } else { 0.0 };
         self.hist.mem.push(mem);
         self.hist.gpu.push(s.gpu.unwrap_or(0.0));
+        if let Some(v) = s.npu { self.hist.npu.push(v); }
         self.hist.disk.push(s.disk_bps as f32);
         self.hist.net.push(s.net_bps as f32);
         if self.icons.len() >= ICON_CACHE {
@@ -223,22 +226,43 @@ fn value_size(w: f32, room: f32) -> f32 {
     if w <= room { TILE_VALUE } else { TILE_VALUE * room / w }
 }
 
-fn draw_tile(p: &mut Painter, r: RectF, t: &Tile) {
+/// Keep one aligned header row if its longest reading really fits. The
+/// six-tile NPU layout can leave < 25 DIP for "100% 88°" otherwise.
+fn stacked_titles(p: &Painter, tw: f32, tiles: &[Tile<'_>]) -> bool {
+    let label = TextStyle { size: 10.0, weight: 600, ..Default::default() };
+    let value = TextStyle { size: 10.0, weight: 600, ..Default::default() };
+    tiles.iter().any(|t| p.text_width(t.label, &label) + p.text_width(&t.value, &value) + 5.0 > tw - 18.0)
+}
+
+/// Same geometry for production and pixel tests. Label and number get
+/// independent boxes when stacked, not overlapping full-width text runs.
+fn tile_lines(p: &Painter, r: RectF, t: &Tile, stacked: bool) -> (RectF, RectF, f32, RectF) {
+    let label = TextStyle { size: 10.0, weight: 600, ..Default::default() };
+    let value = TextStyle { size: TILE_VALUE, weight: 600, ..Default::default() };
+    let line = RectF { x: r.x + 8.0, y: r.y + 3.0, w: r.w - 16.0, h: 16.0 };
+    let (label_box, value_box, plot_y) = if stacked {
+        (line, RectF { y: line.y + 16.0, ..line }, 37.0)
+    } else {
+        let lw = p.text_width(t.label, &label).ceil();
+        (RectF { w: lw + 1.0, ..line }, RectF { x: line.x + lw + 5.0, w: line.w - lw - 5.0, ..line }, 24.0)
+    };
+    let size = value_size(p.text_width(&t.value, &value), (value_box.w - 1.0).max(1.0));
+    let plot = RectF { x: r.x + 7.0, y: r.y + plot_y, w: r.w - 14.0, h: r.h - plot_y - 5.0 };
+    (label_box, value_box, size, plot)
+}
+
+fn draw_tile(p: &mut Painter, r: RectF, t: &Tile, stacked: bool) {
     let theme = p.theme.clone();
     p.round_rect(r, 10.0, faint(theme.text, 0x12));
-    let line = RectF { x: r.x + 9.0, y: r.y + 4.0, w: r.w - 18.0, h: 16.0 };
-    let label = TextStyle { size: 10.0, weight: 600, color: theme.subtext, ..TextStyle::default() };
-    p.text(t.label, line, &label);
-    let value = TextStyle { size: TILE_VALUE, weight: 600, color: theme.text, align: Align::Right, ..TextStyle::default() };
-    let room = line.w - p.text_width(t.label, &label) - 5.0;
-    let size = value_size(p.text_width(&t.value, &value), room);
-    p.text(&t.value, line, &TextStyle { size, ..value });
-    let spark = RectF { x: r.x + 7.0, y: r.y + 24.0, w: r.w - 14.0, h: r.h - 29.0 };
-    p.area_chart(&t.points, HISTORY, spark, t.color);
+    let (label, value, size, plot) = tile_lines(p, r, t, stacked);
+    p.text(t.label, label, &TextStyle { size: 10.0, weight: 600, color: theme.subtext, ..Default::default() });
+    let align = if stacked { Align::Left } else { Align::Right };
+    p.text(&t.value, value, &TextStyle { size, weight: 600, color: theme.text, align, ..Default::default() });
+    p.area_chart(&t.points, HISTORY, plot, t.color);
 }
 
 impl TaskPanel {
-    fn tiles(&self, s: &SystemSample, accent: Rgba) -> [Tile<'static>; 5] {
+    fn tiles(&self, s: &SystemSample, accent: Rgba) -> Vec<Tile<'static>> {
         let h = &self.hist;
         let gpu = match (s.gpu, s.gpu_temp_c) {
             (Some(g), Some(t)) => format!("{g:.0}% {t}°"),
@@ -246,13 +270,19 @@ impl TaskPanel {
             (None, _) => "—".into(),
         };
         let mem_pct = if s.mem_total > 0 { s.mem_used * 100 / s.mem_total } else { 0 };
-        [
+        let mut tiles = vec![
             Tile { label: tr("CPU"), value: format!("{:.0}%", s.cpu), points: h.cpu.points(100.0), color: accent },
             Tile { label: tr("RAM"), value: format!("{mem_pct}%"), points: h.mem.points(100.0), color: C_MEM },
             Tile { label: tr("GPU"), value: gpu, points: h.gpu.points(100.0), color: C_GPU },
+        ];
+        if s.has_npu {
+            tiles.push(Tile { label: tr("NPU"), value: s.npu.map_or_else(|| "—".into(), |v| format!("{v:.0}%")), points: h.npu.points(100.0), color: C_NPU });
+        }
+        tiles.extend([
             Tile { label: tr("DISK"), value: fmt_rate(s.disk_bps), points: h.disk.points(RATE_FLOOR), color: C_DISK },
             Tile { label: tr("NET"), value: fmt_rate(s.net_bps), points: h.net.points(RATE_FLOOR), color: C_NET },
-        ]
+        ]);
+        tiles
     }
 
     fn draw_list_head(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
@@ -382,10 +412,11 @@ impl Panel for TaskPanel {
             return;
         };
         let tiles = self.tiles(s, theme.accent);
-        let tw = (area.w - GAP * 4.0) / 5.0;
+        let tw = (area.w - GAP * (tiles.len() - 1) as f32) / tiles.len() as f32;
+        let stacked = stacked_titles(p, tw, &tiles);
         for (i, t) in tiles.iter().enumerate() {
             let r = RectF { x: area.x + i as f32 * (tw + GAP), y: area.y, w: tw, h: TILE_H };
-            draw_tile(p, r, t);
+            draw_tile(p, r, t, stacked);
         }
         let head = RectF { x: area.x, y: area.y + TILE_H + GAP, w: area.w, h: LIST_HEAD_H };
         self.draw_list_head(p, head, hits);
@@ -433,6 +464,72 @@ impl Panel for TaskPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn npu_tile_is_stable_across_missing_and_idle_samples_without_moving_non_npu_layout() {
+        let panel = TaskPanel::new();
+        let mut sample = SystemSample::default();
+        assert_eq!(panel.tiles(&sample, C_GPU).len(), 5);
+        sample.has_npu = true;
+        let missing = panel.tiles(&sample, C_GPU);
+        assert_eq!(missing.len(), 6);
+        assert_eq!(missing[3].value, "—");
+        sample.npu = Some(0.0);
+        assert_eq!(panel.tiles(&sample, C_GPU)[3].value, "0%");
+        sample.npu = Some(23.7);
+        assert_eq!(panel.tiles(&sample, C_GPU)[3].value, "24%");
+    }
+
+    #[test]
+    #[ignore = "offscreen Windows WARP/DirectWrite layout, no live resources"]
+    fn picture_metric_width_matrix() {
+        use crate::{config::Config, layout::{SizeClass, island_size_dip, shoulder_snapped_dip, OPEN_WIDTH_MIN}, panels::panel_order};
+        use crate::ui::{painter::shot, tabs::draw_tabs_with_update};
+        for w in [OPEN_WIDTH_MIN as u32, 560] {
+            let mut cfg = Config::default();
+            cfg.island.expanded_w = w as f32;
+            cfg.island.expanded_h = 200.0;
+            let (dw, dh) = island_size_dip(&cfg.island, SizeClass::Expanded);
+            let order = panel_order(&cfg.panels);
+            for (theme_name, scale) in [("glass",1.0_f32), ("light",1.25_f32)] {
+                let theme = &cfg.themes[theme_name];
+                let sh = shoulder_snapped_dip(&cfg.island, SizeClass::Expanded, scale);
+                let full = RectF { x: sh, y: 0.0, w: dw - 2.0*sh, h: dh };
+                for npu in [false,true] {
+                    let mut t = TaskPanel::new();
+                    t.sample = Some(SystemSample { cpu: 99.0, mem_used: 998, mem_total: 1000,
+                        gpu: Some(100.0), gpu_temp_c: Some(88), has_npu: npu, npu: npu.then_some(96.0),
+                        disk_bps: 980 * MIB, net_bps: 123*MIB, ..Default::default() });
+                    for i in 0..60 {
+                        let v = ((i as f32 * 0.3).sin()+1.0)*35.0;
+                        t.hist.cpu.push(v); t.hist.gpu.push(v); t.hist.mem.push(v);
+                        t.hist.npu.push(v); t.hist.disk.push(v*1e6); t.hist.net.push(v*1e6);
+                    }
+                    let name=format!("metrics-{theme_name}-{w}-{}",if npu {6} else {5});
+                    let px=shot::themed_at(&name,w,dh as u32,scale,theme,|p| {
+                        let mut hits=Vec::new();
+                        let area=draw_tabs_with_update(p,full,&order,PanelId::TaskMgr,false,&mut hits);
+                        let tiles=t.tiles(t.sample.as_ref().unwrap(),theme.accent);
+                        assert_eq!(tiles.len(),if npu {6} else {5});
+                        let tw=(area.w-GAP*(tiles.len()-1) as f32)/tiles.len() as f32;
+                        let stacked=stacked_titles(p,tw,&tiles);
+                        for (i,tile) in tiles.iter().enumerate() {
+                            let r=RectF { x: area.x+i as f32*(tw+GAP),y:area.y,w:tw,h:TILE_H };
+                            let (label,value,size,plot)=tile_lines(p,r,tile,stacked);
+                            let metric=|s:&str,fs|p.text_width(s,&TextStyle{size:fs,weight:600,..Default::default()});
+                            assert!(r.x>=area.x && r.x+r.w<=area.x+area.w+0.01);
+                            assert!(size>=9.95,"{name} {}: {size} DIP is illegible",tile.label);
+                            assert!(metric(tile.label,10.0)<=label.w+0.5 && metric(&tile.value,size)<=value.w+0.5,"{name} {} clipped",tile.label);
+                            assert!(label.x+label.w<=value.x || label.y+label.h<=value.y);
+                            assert!(plot.y>=value.y+value.h && plot.h>=15.0 && plot.y+plot.h<r.y+r.h);
+                        }
+                        t.draw(p,area,&mut hits);
+                    });
+                    assert!(px.chunks_exact(4).any(|c| c!=&px[..4]),"empty panel {name}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn memory_reads_like_task_manager() {
@@ -517,7 +614,7 @@ mod tests {
             t.hist.disk.push(w(0.9, 3.0e6, 1.4e6));
             t.hist.net.push(w(0.6, 2.0e6, 0.9e6));
         }
-        t.sample = Some(SystemSample { cpu: 23.0, mem_used: 7500 * MIB, mem_total: 16384 * MIB, gpu: Some(17.0), gpu_temp_c: Some(51), disk_bps: 3 * MIB, net_bps: 2 * MIB, apps });
+        t.sample = Some(SystemSample { cpu: 23.0, mem_used: 7500 * MIB, mem_total: 16384 * MIB, gpu: Some(17.0), gpu_temp_c: Some(51), has_npu: false, npu: None, disk_bps: 3 * MIB, net_bps: 2 * MIB, apps });
         shot::tab(PanelId::TaskMgr, |p, area, hits| {
             for (name, glyph, c) in [
                 ("Browser", '\u{E774}', Rgba(0x3B, 0x82, 0xF6, 0xFF)),

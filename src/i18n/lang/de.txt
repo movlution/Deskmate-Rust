@@ -794,3 +794,63 @@ Retry	Erneut versuchen
 Unmute	Stummschaltung aufheben
 Thin line length	Länge der Linie
 How long the line is over maximised windows	Länge der Linie über maximierten Fenstern
+Device Manager	Geräte-Manager
+Disk Management	Datenträgerverwaltung
+Environment variables	Umgebungsvariablen
+Group Policy	Gruppenrichtlinie
+Local Security Policy	Lokale Sicherheitsrichtlinie
+Lower shows more of what is behind the island and the dock	Niedriger zeigt mehr von dem, was hinter Insel und Dock liegt
+NPU	NPU
+Network connections	Netzwerkverbindungen
+Opacity	Deckkraft
+Power plans	Energiesparpläne
+Programs and Features	Programme und Features
+Sound devices	Audiogeräte
+System properties	Systemeigenschaften
+Themes without an accent of their own use it, and follow when it changes	Designs ohne eigene Akzentfarbe nutzen sie und folgen ihr bei Änderungen
+Windows accent colour	Windows-Akzentfarbe
+Windows features	Windows-Features
+Windows tool	Windows-Tool
+Add a custom HTTPS website	Eigene HTTPS-Website hinzufügen
+Add a task, e.g. Pay rent friday	Aufgabe hinzufügen, z. B. Miete zahlen 18:00
+Add website	Website hinzufügen
+Built-in screen	Integrierter Bildschirm
+Centred	Zentriert
+Couldn't read settings	Einstellungen konnten nicht gelesen werden
+Couldn't save settings	Einstellungen konnten nicht gespeichert werden
+Frequent	Häufig
+From the top	Oben
+HTTPS address	HTTPS-Adresse
+Hide	Ausblenden
+Icons on a side dock	Symbole an der Seite des Docks
+Loading frequent items...	Häufig verwendete Elemente werden geladen...
+Manage	Verwalten
+Manage assistants	Assistenten verwalten
+Name	Name
+No assistants selected	Keine Assistenten ausgewählt
+No frequent items	Keine häufig verwendeten Elemente
+Nothing to do	Nichts zu tun
+Page	Seite
+Save	Speichern
+Screen {}	Bildschirm {}
+Select	Auswählen
+Select an assistant to change its order	Assistenten auswählen, um die Reihenfolge zu ändern
+Settings changed. Try again.	Einstellungen geändert. Erneut versuchen.
+Show	Einblenden
+Start at the top and add below, or centred along the side	Oben beginnen und unten anfügen, oder an der Seite zentrieren
+Todo	Aufgaben
+Use a unique HTTPS address and a name of 1–24 characters	Eine eindeutige HTTPS-Adresse und einen Namen mit 1–24 Zeichen eingeben
+Website name	Name der Website
+{} done	{} erledigt
+
+Add	Hinzufügen
+Completed	Abgeschlossen
+Couldn't open the Todo window.	Das Aufgabenfenster konnte nicht geöffnet werden.
+Couldn't update the task.	Die Aufgabe konnte nicht aktualisiert werden.
+Filter	Filter
+No date	Ohne Datum
+Open full Todo window	Vollständiges Aufgabenfenster öffnen
+Overdue	Überfällig
+Upcoming	Demnächst
+Todo has an unsaved draft. Save or cancel it first.	Todo hat einen ungespeicherten Entwurf. Bitte zuerst speichern oder verwerfen.
+Discard the unsaved Todo draft and continue?	Ungespeicherten Aufgabenentwurf verwerfen und fortfahren?

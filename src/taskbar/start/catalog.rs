@@ -82,7 +82,7 @@ impl Catalog {
                 }
             },
             // For the open menu.
-            News::Files { .. } => false,
+            News::Files { .. } | News::Paste { .. } | News::PathChecked { .. } => false,
         }
     }
 

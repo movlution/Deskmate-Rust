@@ -1,6 +1,6 @@
 //! Single-model handoff between the compact Notch and the native Notes window.
 use super::*;
-use crate::window::notes::{Event, Input, Window};
+use crate::window::notes::{Event, Input, Window, open_generation};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, IsWindow, IsWindowVisible, SW_MINIMIZE, ShowWindow};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,15 +37,25 @@ impl App {
             None
         };
         match dock_action(state) {
-            DockAction::Open => self.open_notes_window(Some(display)),
-            DockAction::Restore | DockAction::Focus => {
-                self.focus_notes_window();
+            DockAction::Open => self.open_notes_from(Some(display), Some(source)),
+            DockAction::Restore => {
+                let accepted = self.notes_window.as_ref().is_some_and(|w| open_generation(w.hwnd).is_some_and(|g|
+                    taskbar::notes_dock_motion(w.hwnd, g, source, taskbar::NotesDockMotion::Restore)
+                ));
+                if !accepted { self.focus_notes_window(); }
             }
+            // Focusing an already visible editor is not a launch or a restore.
+            DockAction::Focus => { self.focus_notes_window(); }
             DockAction::Minimize => {
                 if let Some(window) = self.notes_window.as_ref() {
                     // Native state only: do not hide/close the editor,
                     // replace the panel, or start another saver.
-                    let _ = unsafe { ShowWindow(window.hwnd, SW_MINIMIZE) };
+                    let hwnd = window.hwnd;
+                    if let Some(g) = open_generation(hwnd) {
+                        taskbar::notes_dock_motion(hwnd, g, source, taskbar::NotesDockMotion::Minimize);
+                    }
+                    let _ = unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
+                    if let Some(g) = open_generation(hwnd) { taskbar::notes_sample(hwnd, g); }
                 }
             }
         }
@@ -58,10 +68,15 @@ impl App {
     pub(super) fn focus_notes_window(&self) -> bool {
         let Some(window) = self.notes_window.as_ref().filter(|w| w.is_open()) else { return false };
         window.show();
+        if let Some(g) = open_generation(window.hwnd) { taskbar::notes_sample(window.hwnd, g); }
         true
     }
 
     pub(super) fn open_notes_window(&mut self, requested: Option<&str>) {
+        self.open_notes_from(requested, None);
+    }
+
+    fn open_notes_from(&mut self, requested: Option<&str>, source: Option<isize>) {
         let Some(index) = self.panels.iter().position(|panel| panel.id() == PanelId::Notes) else { return };
         if self.focus_notes_window() {
             return;
@@ -100,7 +115,16 @@ impl App {
             self.close_notes_window();
             self.show_action_error(tr("Couldn't open the Notes window.").into());
         } else {
-            self.notes_window.as_ref().unwrap().show();
+            let window = self.notes_window.as_ref().unwrap();
+            // Apply the per-window policy before the first visible frame.
+            taskbar::notes_prepare_motion();
+            window.show();
+            if let Some(g) = open_generation(window.hwnd) {
+                taskbar::notes_sample(window.hwnd, g);
+                if let Some(bar) = source {
+                    taskbar::notes_dock_motion(window.hwnd, g, bar, taskbar::NotesDockMotion::Launched);
+                }
+            }
             taskbar::redraw_notes();
         }
     }
@@ -133,9 +157,21 @@ impl App {
         if !self.notes_window.as_ref().is_some_and(|w| w.accepts(event)) {
             return;
         }
+        let hwnd = self.notes_window.as_ref().unwrap().hwnd;
         if event.input == Input::Close {
+            // Only an explicit user close may get a close card. Configuration
+            // retirement, failed first paint, or an already-iconic editor must not.
+            let g = open_generation(hwnd);
+            if let Some(g) = g { taskbar::notes_sample(hwnd, g); }
             self.close_notes_window();
+            if let Some(g) = g.filter(|_| !unsafe { IsWindowVisible(hwnd) }.as_bool()) {
+                taskbar::notes_closed(hwnd, g);
+            }
             return;
+        }
+        if matches!(event.input, Input::Observe | Input::Layout) {
+            if let Some(g) = open_generation(hwnd) { taskbar::notes_sample(hwnd, g); }
+            if event.input == Input::Observe { return; }
         }
         let window = self.notes_window.as_mut().unwrap();
         let Some(panel) = self.panels.iter_mut().find(|p| p.id() == PanelId::Notes) else { return };

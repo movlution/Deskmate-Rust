@@ -2,6 +2,7 @@
 //! user's browser; the app itself sends them nothing.
 
 pub mod panel;
+pub mod model;
 
 use crate::ui::brand::Brand;
 

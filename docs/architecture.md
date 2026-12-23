@@ -27,12 +27,21 @@ When extending a feature, use the narrowest existing seam:
   coalesce/deduplicate work by request key. Stop work when its owner closes
   when feasible; otherwise drop late results before applying them. Send plain
   data back via typed events and create graphics resources on the UI thread.
-- **Notch startup:** its HWND remains hidden until its guarded message handler is installed. In click mode only the settled visible button gets a native input region, so even the first click does not depend on the cursor-poll timer. Clear the region before geometry transitions; hover, drag and popup behavior remain separate.
+- **Notch input:** the HWND stays hidden until its guarded handler is installed. In click mode the closed shell snaps to its final physical rectangle with its native hit region; the new content fades in without delaying input. Opening and hover-mode geometry still animate. Late compositor callbacks are generation-checked, and a lost callback can be recovered by the existing pointer poll. Hover dismissal requires a fresh leave only when the pointer is still over the closed target. No second hit window, global hook or mouse replay.
+- **Detached Todo:** one `TodoPanel` owns the protected snapshot, tasks and drafts. The full native window reuses the detached compositor/input host with a distinct HWND, event route and icon; the Notch hands off instead of attaching a second model. Todo uses Windows' own window transitions, never overlapping a Casino overlay.
 - **Dock cold start:** first-frame app artwork is a nonblocking request for the
   visible slots only. The bounded Shell worker returns pixels; the UI uploads
   those and repaints the same slots. Built-in Notes does not depend on that
   worker: its icon or vector fallback and its hit target share the first frame.
   Private Notes documents are still read only on demand.
+- **Notes window motion:** the Dock enables DWM opt-out on the owned Notes
+  HWND before its first show and updates it when the effect or accessibility
+  setting changes; Off and Dock retirement give native motion back. Deskmate
+  plays custom effects only when the per-window opt-out succeeded. Cold open
+  and confirmed Glide reopens use launcher-local feedback, not a second
+  window-sized visual. Casino warm restores retain the guarded native
+  handoff, with cancellation and a single native fallback. Reduced motion
+  snaps the real window and preserves its running/active marker.
 - **Sharing:** share the capability, not the feature. For example, Shell
   returns BGRA pixels, `render::image` uploads them, and the dock keeps its own
   icon cache. A new consumer of Shell pixels does not import `taskbar::icons`.

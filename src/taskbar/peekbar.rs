@@ -22,6 +22,11 @@ const AIM_MS: u32 = 300;
 /// between the dock and the previews.
 const AWAY_LOOKS: u32 = 3;
 
+/// An old monitor timer must neither shorten the new owner's grace nor run hit testing.
+fn next_peek_age(owner: usize, fired: usize, away: u32, occupied: impl FnOnce() -> bool) -> Option<u32> {
+    (owner == fired).then(|| if occupied() { 0 } else { away.saturating_add(1) })
+}
+
 /// Whether the pointer, moving `from` → `to` (screen px), is heading for
 /// previews at `target` beside a dock on `side`: it is inside the triangle
 /// from where it was to their near edge. Crossing another button on the
@@ -80,6 +85,9 @@ impl Host {
             Ok(p) => {
                 self.draw_peek(&p);
                 p.show();
+                if let Some(old) = self.peek.as_ref().map(|p| p.bar).filter(|old| *old != i) {
+                    self.stop_peek_timer(old);
+                }
                 self.peek = Some(p);
                 unsafe {
                     SetTimer(Some(self.bars[i].hwnd), TIMER_PEEK, PEEK_MS, None);
@@ -99,8 +107,17 @@ impl Host {
         p.draw(&self.dev, &self.text, &self.theme, &titles);
     }
 
+    fn stop_peek_timer(&self, owner: usize) {
+        if let Some(b) = self.bars.get(owner) {
+            let _ = unsafe { KillTimer(Some(b.hwnd), TIMER_PEEK) };
+        }
+    }
+
     pub(super) fn close_peek(&mut self) {
         let Some(p) = self.peek.take() else { return };
+        self.stop_peek_timer(p.bar);
+        self.armed.cancel(p.hwnd);
+        self.middle.cancel(p.hwnd);
         // The dock stayed as it was for them (see `on_bar_left`).
         let left = self.bars.get(p.bar).is_some_and(|b| !pointer_in(b.rect));
         if left && self.hover.is_none() {
@@ -166,24 +183,25 @@ impl Host {
         unsafe {
             let _ = KillTimer(Some(self.bars[i].hwnd), TIMER_AIM);
         }
-        let Some((b, g)) = self.aim_wait.take() else { return };
-        let still = self.hover == Some((self.bars[b].hwnd.0 as isize, BarHit::Task(g)));
+        // A delayed timer on a different monitor cannot consume the new aim.
+        let Some((b, g)) = self.aim_wait.filter(|(bar, _)| *bar == i) else { return };
+        self.aim_wait = None;
+        let Some(owner) = self.bars.get(b) else { return };
+        let still = self.hover == Some((owner.hwnd.0 as isize, BarHit::Task(g)));
         if still && self.peek.as_ref().is_some_and(|p| !pointer_in(p.rect)) && !self.show_peek(b, g) {
             self.close_peek();
         }
     }
 
     pub(super) fn on_peek_timer(&mut self, i: usize) {
-        if let Some(p) = &mut self.peek {
-            p.away = if pointer_in(p.rect) || pointer_in(p.anchor) { 0 } else { p.away + 1 };
-            if p.away < AWAY_LOOKS {
-                return;
-            }
-        }
-        unsafe {
-            let _ = KillTimer(Some(self.bars[i].hwnd), TIMER_PEEK);
-        }
-        self.close_peek();
+        let Some(p) = &mut self.peek else { self.stop_peek_timer(i); return };
+        let Some(age) = next_peek_age(p.bar, i, p.away, || pointer_in(p.rect) || pointer_in(p.anchor)) else {
+            // This timer belongs only to i; never stop the current preview owner's timer.
+            self.stop_peek_timer(i);
+            return;
+        };
+        p.away = age;
+        if age >= AWAY_LOOKS { self.close_peek(); }
     }
 
     /// Messages for the previews' window.
@@ -212,8 +230,10 @@ impl Host {
             WM_LBUTTONUP | WM_MBUTTONUP => match p.hit(x, y) {
                 Some(PeekHit::Open(k)) if msg == WM_LBUTTONUP => {
                     let (h, bar) = (p.windows[k], p.bar);
-                    self.close_peek();
+                    // Use the ordinary Casino/Glide restore while the source
+                    // still owns this click, just as for the group flyout.
                     self.focus_with_card(h, bar, None);
+                    self.close_peek();
                 }
                 // The middle button closes a window, as in Windows.
                 Some(PeekHit::Open(k) | PeekHit::Close(k)) => close = Some(p.windows[k]),
@@ -245,6 +265,17 @@ mod tests {
         assert!(!aims_at((450, 1000), (460, 1010), ABOVE, Side::Bottom));
         // Not moving at all is not.
         assert!(!aims_at((450, 1000), (450, 1000), ABOVE, Side::Bottom));
+    }
+
+    #[test]
+    fn replacing_a_monitor_preview_ignores_old_ticks_without_resetting_grace() {
+        let mut age = 0;
+        for fired in [0, 1, 0, 1, 0, 1] {
+            let tick = next_peek_age(1, fired, age, || { assert_eq!(fired, 1); false });
+            if let Some(next) = tick { age = next } else { assert_eq!(fired, 0); }
+        }
+        assert_eq!(age, AWAY_LOOKS);
+        assert_eq!(next_peek_age(1, 1, age, || true), Some(0));
     }
 
     #[test]

@@ -794,3 +794,63 @@ Retry	Réessayer
 Unmute	Rétablir le son
 Thin line length	Longueur de la ligne fine
 How long the line is over maximised windows	Longueur de la ligne sur les fenêtres agrandies
+Device Manager	Gestionnaire de périphériques
+Disk Management	Gestion des disques
+Environment variables	Variables d’environnement
+Group Policy	Stratégie de groupe
+Local Security Policy	Stratégie de sécurité locale
+Lower shows more of what is behind the island and the dock	Plus bas, on voit mieux ce qui est derrière l'îlot et le dock
+NPU	NPU
+Network connections	Connexions réseau
+Opacity	Opacité
+Power plans	Modes de gestion de l’alimentation
+Programs and Features	Programmes et fonctionnalités
+Sound devices	Périphériques audio
+System properties	Propriétés système
+Themes without an accent of their own use it, and follow when it changes	Les thèmes sans accent propre l'utilisent et la suivent quand elle change
+Windows accent colour	Couleur d'accentuation de Windows
+Windows features	Fonctionnalités de Windows
+Windows tool	Outil Windows
+Add a custom HTTPS website	Ajouter un site HTTPS personnalisé
+Add a task, e.g. Pay rent friday	Ajouter une tâche, ex. Payer le loyer 18:00
+Add website	Ajouter un site
+Built-in screen	Écran intégré
+Centred	Centré
+Couldn't read settings	Impossible de lire les réglages
+Couldn't save settings	Impossible d’enregistrer les réglages
+Frequent	Fréquents
+From the top	En haut
+HTTPS address	Adresse HTTPS
+Hide	Masquer
+Icons on a side dock	Icônes sur un dock latéral
+Loading frequent items...	Chargement des éléments fréquents...
+Manage	Gérer
+Manage assistants	Gérer les assistants
+Name	Nom
+No assistants selected	Aucun assistant sélectionné
+No frequent items	Aucun élément fréquent
+Nothing to do	Rien à faire
+Page	Page
+Save	Enregistrer
+Screen {}	Écran {}
+Select	Sélectionner
+Select an assistant to change its order	Sélectionnez un assistant pour le déplacer
+Settings changed. Try again.	Les réglages ont changé. Réessayez.
+Show	Afficher
+Start at the top and add below, or centred along the side	Commencer en haut et ajouter en dessous, ou centrer le long du côté
+Todo	Tâches
+Use a unique HTTPS address and a name of 1–24 characters	Utilisez une adresse HTTPS unique et un nom de 1 à 24 caractères
+Website name	Nom du site
+{} done	{} terminées
+
+Add	Ajouter
+Completed	Terminées
+Couldn't open the Todo window.	Impossible d’ouvrir la fenêtre des tâches.
+Couldn't update the task.	Impossible de mettre à jour la tâche.
+Filter	Filtre
+No date	Sans date
+Open full Todo window	Ouvrir la fenêtre complète des tâches
+Overdue	En retard
+Upcoming	À venir
+Todo has an unsaved draft. Save or cancel it first.	Une tâche contient un brouillon non enregistré. Enregistrez-le ou annulez-le d’abord.
+Discard the unsaved Todo draft and continue?	Abandonner le brouillon de tâche non enregistré et continuer ?

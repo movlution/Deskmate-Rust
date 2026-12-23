@@ -45,6 +45,27 @@ mod peekbar;
 pub mod pins;
 pub mod power;
 pub mod quick;
+mod ripple;
+mod reflow;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotesDockMotion { Launched, Restore, Minimize }
+
+/// Only the dedicated Notes window opts in; the global observer deliberately ignores our process.
+pub(crate) fn notes_prepare_motion() {
+    let custom = enter(|slot| slot.as_ref().is_some_and(Host::notes_custom_motion_enabled)).unwrap_or(false);
+    crate::window::notes::sync_custom_motion(custom);
+}
+
+pub(crate) fn notes_sample(hwnd: HWND, generation: u64) {
+    run(Deferred::OwnedNotesSample(hwnd.0 as isize, generation));
+}
+pub(crate) fn notes_closed(hwnd: HWND, generation: u64) {
+    run(Deferred::OwnedNotesClosed(hwnd.0 as isize, generation));
+}
+pub(crate) fn notes_dock_motion(hwnd: HWND, generation: u64, source: isize, kind: NotesDockMotion) -> bool {
+    enter(|slot| slot.as_mut().is_some_and(|host| host.owned_notes_dock(hwnd, generation, source, kind))).unwrap_or(false)
+}
 pub mod start;
 mod start_context;
 pub mod tasks;
@@ -56,6 +77,10 @@ mod tuck;
 pub mod watchdog;
 pub mod winwatch;
 mod window_motion;
+#[cfg(test)]
+mod dock_settings_fixture;
+#[cfg(test)]
+pub(crate) mod notes_dock_fixture;
 pub mod workarea;
 
 use std::cell::{Cell, RefCell};
@@ -130,6 +155,7 @@ const TIMER_LOOK: usize = 8;
 const TIMER_START_KEY: usize = 12;
 /// A work area change the guard held back, tried again (issue #9).
 const TIMER_SPACE: usize = 9;
+const TIMER_REFLOW: usize = 32;
 const TIMER_DEAD: usize = 13;
 /// Frames of the icons' motions (`motion`).
 const TIMER_MOTION: usize = 18;
@@ -169,14 +195,24 @@ fn enough_bars(mode: Mode, wanted: usize, ready: usize) -> bool {
 
 /// Whether a config change needs the bars re-created (rather than redrawn).
 fn same_bars(a: &TaskbarCfg, b: &TaskbarCfg) -> bool {
-    a.monitors == b.monitors && a.shape == b.shape && a.edge == b.edge && a.height_dip() == b.height_dip() && a.dock_zoom() == b.dock_zoom() && a.gap_dip() == b.gap_dip()
+    a.monitors == b.monitors && a.edge == b.edge
+}
+
+/// HWNDs, the Explorer takeover and the tray survive metric/shape edits.
+fn same_layout(a: &TaskbarCfg, b: &TaskbarCfg) -> bool {
+    a.shape == b.shape
+        && (matches!(a.edge, crate::config::BarEdge::Top | crate::config::BarEdge::Bottom) || a.vertical_align == b.vertical_align)
+        && a.height_dip() == b.height_dip() && a.dock_zoom() == b.dock_zoom() && a.gap_dip() == b.gap_dip()
 }
 
 /// Work queued while the host was busy.
 enum Deferred {
+    Palette(Theme),
     Sync(Box<Config>, RenderDevice, EventSender),
     Foreground,
     NotesIcon,
+    OwnedNotesSample(isize, u64),
+    OwnedNotesClosed(isize, u64),
     DockArtReady,
     Displays,
     Shutdown,
@@ -288,6 +324,8 @@ struct Host {
     side: Side,
     cfg: TaskbarCfg,
     notes_entry: bool,
+    todo_entry: bool,
+    todo_icon: Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>,
     notes_icon: Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>,
     theme: Theme,
     dev: RenderDevice,
@@ -364,6 +402,8 @@ struct Host {
     screens: HashMap<isize, String>,
     /// A button held down, or dragged.
     press: Option<drag::Press>,
+    armed: messages::Armed,
+    middle: messages::Armed,
     /// Something dragged over the dock from elsewhere.
     over: drop::DragOver,
     /// Win+1 to 9 and Win alone, while ours replaces Windows' taskbar.
@@ -398,7 +438,15 @@ fn run(job: Deferred) {
     enter(|slot| match job {
         Deferred::Sync(cfg, dev, tx) => sync_slot(slot, &cfg, &dev, &tx),
         Deferred::Foreground => slot.iter_mut().for_each(Host::on_foreground),
+        Deferred::Palette(t) => {
+            if let Some(h) = slot.as_mut() {
+                h.set_theme(&t);
+                h.redraw_all();
+            }
+        }
         Deferred::NotesIcon => slot.iter_mut().for_each(Host::redraw_all),
+        Deferred::OwnedNotesSample(w, generation) => slot.iter_mut().for_each(|h| h.sample_owned_notes(w, generation)),
+        Deferred::OwnedNotesClosed(w, generation) => slot.iter_mut().for_each(|h| h.close_owned_notes(w, generation)),
         Deferred::DockArtReady => slot.iter_mut().for_each(Host::pump_dock_art),
         Deferred::Displays => slot.iter_mut().for_each(Host::on_displays_changed),
         Deferred::Shutdown => drop(slot.take()),
@@ -469,6 +517,16 @@ pub(crate) fn notes_dock_keyboard_origin(source: isize, window: HWND) -> bool {
     })
 }
 
+pub(crate) fn todo_dock_keyboard_origin(source: isize, window: HWND) -> bool {
+    let hwnd = HWND(source as *mut _);
+    if !access::focused(hwnd) || BUSY.get() { return false; }
+    HOST.with_borrow(|slot| slot.as_ref().filter(|h| h.todo_entry).is_some_and(|h| h.bars.iter().any(|b|
+        b.hwnd == hwnd && b.hiding.place() == Place::Out && b.part_on_screen(BarHit::Todo).is_some()
+            && b.keyboard.as_ref().and_then(|nav| nav.return_to).is_some_and(|previous| previous.matches(window)))))
+}
+
+pub(crate) fn update_palette(theme: Theme) { run(Deferred::Palette(theme)); }
+
 pub fn sync(cfg: &Config, dev: &RenderDevice, tx: &EventSender) {
     run(Deferred::Sync(Box::new(cfg.clone()), dev.clone(), tx.clone()));
 }
@@ -482,15 +540,32 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
         && Some(h.mode) == want
         && same_bars(&h.cfg, &cfg.taskbar)
     {
+        let geometry_changed = !same_layout(&h.cfg, &cfg.taskbar);
+        let reserve_changed = h.cfg.keeps_room() != cfg.taskbar.keeps_room()
+            || (geometry_changed && cfg.taskbar.keeps_room());
+        if reserve_changed && h.takeover.is_some() {
+            h.work_guard.begin_transition(&h.bars.iter().map(|b| b.monitor.rect).collect::<Vec<_>>());
+        }
         let pins_changed = h.cfg.pinned != cfg.taskbar.pinned;
         let (was_sound, was_mic) = (h.cfg.sound, h.cfg.mic);
         h.cfg = cfg.taskbar.clone();
         h.notes_entry = crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Notes);
+        h.todo_entry = crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Todo);
         numkeys::set_start_key(h.takeover.is_some() && h.cfg.start_menu);
         if !h.cfg.start_menu {
             h.cancel_pending_start();
         }
         PACE.with(|p| p.set(h.cfg.speed.pace()));
+        if geometry_changed {
+            h.cancel_layout_interaction();
+            for b in &mut h.bars {
+                if let Err(e) = b.reconfigure(&h.dev, &h.cfg) {
+                    log::debug(&format!("taskbar layout change failed; restoring Explorer: {e}"));
+                    shutdown();
+                    return;
+                }
+            }
+        }
         h.bars.iter_mut().for_each(|b| {
             b.visual.set_pace(h.cfg.speed.pace());
             b.style = bar::Style::of(&h.cfg);
@@ -519,11 +594,16 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
             }
         }
         h.sync_native_motion();
-        h.set_theme(cfg.active_theme());
+        h.set_theme(&cfg.island_dock_theme());
         h.refresh_tray();
-        h.redraw_all();
-        h.keep_space();
+        // No foreground transition is required for a config edit. Classify
+        // fullscreen before publishing a new frame; negotiate the actual
+        // reservation before laying out the final surface and hit regions.
         h.refresh_hiding();
+        h.keep_space();
+        h.redraw_all();
+        h.refresh_hiding();
+        h.place_tray();
         return;
     }
     // Dropping the old host takes its bars down and gives Windows' bar back.
@@ -672,8 +752,10 @@ impl Host {
             side: geometry::resolve_side(cfg.taskbar.edge, explorer::windows_side()),
             cfg: cfg.taskbar.clone(),
             notes_entry: crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Notes),
+            todo_entry: crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Todo),
+            todo_icon: crate::window::notes::todo_icon(dev).ok(),
             notes_icon: crate::window::notes::dock_icon(dev).ok(),
-            theme: cfg.active_theme().clone(),
+            theme: cfg.island_dock_theme(),
             dev: dev.clone(),
             tx: tx.clone(),
             text: TextCache::default(),
@@ -719,6 +801,8 @@ impl Host {
             badges: badges::Badges::default(),
             screens: HashMap::new(),
             press: None,
+            armed: messages::Armed::default(),
+            middle: messages::Armed::default(),
             over: drop::DragOver::default(),
             number_keys: None,
             pending_start: None,
@@ -904,8 +988,10 @@ impl Host {
         let hwnd = self.bars[i].hwnd;
         let (tray, chevron) = self.tray_scene(i);
         let mut scene = BarScene {
-            notes: self.notes_entry.then(crate::window::notes::running),
+            notes: self.notes_entry.then(bar::NotesMark::sample),
             notes_icon: self.notes_icon.clone(),
+            todo: self.todo_entry.then(bar::NotesMark::sample_todo),
+            todo_icon: self.todo_icon.clone(),
             clock: self.cfg.clock.then(|| if self.side.is_vertical() { clock::clock_text_short() } else { clock::clock_text() }),
             accent: self.theme.accent,
             hover: self.hover.filter(|(h, _)| *h == hwnd.0 as isize).map(|(_, p)| p),
@@ -1013,7 +1099,41 @@ impl Host {
         }
     }
 
+    fn cancel_layout_interaction(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
+        self.press = None;
+        self.over = Default::default();
+        self.hover = None;
+        self.aim = None;
+        self.aim_wait = None;
+        self.tip.hide();
+        self.close_peek();
+        self.close_flyout();
+        self.fading.clear();
+        self.cancel_card();
+        self.cancel_pending_start();
+        let capture = unsafe { GetCapture() };
+        for b in &self.bars {
+            self.armed.cancel(b.hwnd);
+            self.middle.cancel(b.hwnd);
+            if capture == b.hwnd { let _ = unsafe { ReleaseCapture() }; }
+            for id in [peekbar::TIMER_AIM, peekbar::TIMER_PEEK, tuck::TIMER_EDGE, tuck::TIMER_REVEAL, tuck::TIMER_TUCK] {
+                let _ = unsafe { KillTimer(Some(b.hwnd), id) };
+            }
+        }
+    }
+
     fn on_displays_changed(&mut self) {
+        // Previews and deferred aiming refer to the old bar indices. Cancel
+        // while their HWNDs still exist, before reconciling the monitor set.
+        self.aim_wait = None;
+        self.aim = None;
+        self.close_peek();
+        for b in &self.bars {
+            let _ = unsafe { KillTimer(Some(b.hwnd), peekbar::TIMER_AIM) };
+            let _ = unsafe { KillTimer(Some(b.hwnd), peekbar::TIMER_PEEK) };
+        }
+        self.tip.hide();
         if let Some(hwnd) = self.appbar_timer.take() {
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_APPBAR_POSITION) };
         }
@@ -1155,11 +1275,18 @@ impl Host {
 
     fn on_motion_timer(&mut self, i: usize) {
         let b = &mut self.bars[i];
-        if !self.motion || !b.moving(unsafe { windows::Win32::System::SystemInformation::GetTickCount64() }) || b.hiding.place() != Place::Out {
+        let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        let ordinary = b.moving(now);
+        let previously_active = b.last_motion_frame();
+        let waiting = self.motion && b.tick_wave(now);
+        if !self.motion || (!ordinary && !waiting) || b.hiding.place() != Place::Out {
             b.stop_motions();
             unsafe {
                 let _ = KillTimer(Some(b.hwnd), TIMER_MOTION);
             }
+        } else if !ordinary && !previously_active && !b.wave_active() {
+            // Only waiting for the compositor receipt; no new image to paint.
+            return;
         }
         b.repaint(&self.dev, &self.text, &self.theme);
     }
@@ -1179,7 +1306,7 @@ impl Host {
             return;
         }
         let hit = b.hit(point.x, point.y);
-        let launcher = matches!(hit, Some(BarHit::Start | BarHit::Notes | BarHit::Task(_)));
+        let launcher = matches!(hit, Some(BarHit::Start | BarHit::Notes | BarHit::Todo | BarHit::Task(_)));
         self.move_lens(i, launcher.then_some(if b.side.is_vertical() { point.y } else { point.x }));
         self.set_hover(i, hit);
     }
@@ -1277,7 +1404,7 @@ fn click(h: BarHit) {
         BarHit::Start => send_keys(&[win]),
         BarHit::Desktop => send_keys(&[win, u16::from(b'D')]),
         BarHit::Mic => crate::controls::system::open(tray::MIC_SETTINGS),
-        BarHit::Notes | BarHit::Task(_) | BarHit::More | BarHit::Tray(_) | BarHit::Chevron | BarHit::Wifi | BarHit::Volume | BarHit::Battery | BarHit::Clock => {}
+        BarHit::Notes | BarHit::Todo | BarHit::Task(_) | BarHit::More | BarHit::Tray(_) | BarHit::Chevron | BarHit::Wifi | BarHit::Volume | BarHit::Battery | BarHit::Clock => {}
     }
 }
 
@@ -1288,6 +1415,7 @@ impl Drop for Host {
         self.net_watch = None;
         self.pending_takeover = None;
         self.release_open_motion();
+        crate::window::notes::sync_custom_motion(false);
         self.reset_native_motion();
         numkeys::set_start_key(false);
         self.number_keys = None;
@@ -1353,18 +1481,24 @@ mod tests {
     }
 
     #[test]
-    fn pins_redraw_but_size_shape_gap_and_edge_rebuild() {
+    fn only_topology_rebuilds_while_effective_metrics_relayout() {
         use crate::config::BarShape;
         let base = TaskbarCfg::default();
         assert!(same_bars(&base, &TaskbarCfg { pinned: Some(vec![]), ..base.clone() }));
-        assert!(!same_bars(&base, &TaskbarCfg { height: 40.0, ..base.clone() }));
-        assert!(!same_bars(&base, &TaskbarCfg { shape: BarShape::Island, gap: 0.0, ..base.clone() }));
+        assert!(same_bars(&base, &TaskbarCfg { height: 40.0, ..base.clone() }));
+        assert!(!same_layout(&base, &TaskbarCfg { height: 40.0, ..base.clone() }));
+        assert!(!same_layout(&base, &TaskbarCfg { shape: BarShape::Island, gap: 0.0, ..base.clone() }));
         // A notch ignores the gap; an island moves with it.
-        assert!(same_bars(&base, &TaskbarCfg { gap: 0.0, ..base.clone() }));
+        assert!(same_layout(&base, &TaskbarCfg { gap: 0.0, ..base.clone() }));
         let island = TaskbarCfg { shape: BarShape::Island, ..base.clone() };
-        assert!(!same_bars(&island, &TaskbarCfg { gap: 0.0, ..island.clone() }));
+        assert!(!same_layout(&island, &TaskbarCfg { gap: 0.0, ..island.clone() }));
         assert!(!same_bars(&base, &TaskbarCfg { edge: crate::config::BarEdge::Left, ..base.clone() }));
         // Turning auto-hide on or off moves windows, not the docks.
         assert!(same_bars(&base, &TaskbarCfg { autohide: false, ..base.clone() }));
+        // Auto may resolve to either side. Explicit horizontal edges ignore alignment.
+        for edge in [crate::config::BarEdge::Auto, crate::config::BarEdge::Left, crate::config::BarEdge::Right, crate::config::BarEdge::Top, crate::config::BarEdge::Bottom] {
+            let a = TaskbarCfg { edge, ..base.clone() };
+            assert_eq!(same_layout(&a, &TaskbarCfg { vertical_align: crate::config::VerticalAlign::Top, ..a.clone() }), matches!(edge, crate::config::BarEdge::Top | crate::config::BarEdge::Bottom));
+        }
     }
 }

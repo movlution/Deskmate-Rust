@@ -67,6 +67,7 @@ fn description_style() -> TextStyle {
 
 /// What the window shows, and everything needed to draw it.
 pub(super) struct View {
+    pub(super) notice: Option<Notice>,
     pub(super) pages: Vec<Page>,
     pub(super) page: usize,
     pub(super) cfg: Config,
@@ -88,6 +89,11 @@ const ARROW: f32 = 26.0;
 const ARROWS_W: f32 = 2.0 * ARROW + 4.0;
 
 impl View {
+    pub(super) fn window_name(&self) -> String {
+        let name = tr("Deskmate Settings");
+        self.notice.map_or_else(|| name.to_owned(), |n| format!("{name}: {}", n.words()))
+    }
+
     /// Takes the settings as they are now; the tab rows follow their order.
     pub(super) fn set_cfg(&mut self, cfg: Config) {
         self.cfg = cfg;
@@ -246,7 +252,7 @@ impl View {
         let page = &self.pages[self.page];
         let (x, w) = (area.x + self.page_pad(), self.content_w());
         let scroll = self.scroll.clamp(0.0, self.scroll_limit());
-        draw_head(p, page, x, w);
+        draw_head(p, page, self.notice, x, w);
         let view = RectF { x: area.x, y: TOP, w: area.w, h: area.h - TOP };
         if scroll > 0.0 {
             // A fine line where the cards slide under the title.
@@ -551,11 +557,15 @@ fn draw_brand(p: &mut Painter) {
 }
 
 /// The page's title, large, with its one line under it.
-fn draw_head(p: &mut Painter, page: &Page, x: f32, w: f32) {
+fn draw_head(p: &mut Painter, page: &Page, notice: Option<Notice>, x: f32, w: f32) {
     let title = TextStyle { size: 28.0, weight: 700, color: WHITE, ..TextStyle::default() };
     p.text(tr(page.title), RectF { x, y: TITLE_Y, w, h: 38.0 }, &title);
-    let sub = TextStyle { size: 13.0, color: faint(0x9A), ..TextStyle::default() };
-    p.text(tr(page.subtitle), RectF { x, y: SUBTITLE_Y, w, h: 20.0 }, &sub);
+    let line = RectF { x, y: SUBTITLE_Y, w, h: 20.0 };
+    if let Some(n) = notice {
+        p.text(&n.words(), line, &TextStyle { size: 13.0, weight: 600, color: WHITE, ..TextStyle::default() });
+    } else {
+        p.text(tr(page.subtitle), line, &TextStyle { size: 13.0, color: faint(0x9A), ..TextStyle::default() });
+    }
 }
 
 /// A row: without a description, and with one.
@@ -751,7 +761,7 @@ mod tests {
     fn view(title: &str, ptr: Pointer) -> View {
         let pages = pages();
         let page = pages.iter().position(|p| p.title == title).expect("page");
-        let mut v = View { pages, page, cfg: Config::default(), scroll: 0.0, nav_scroll: 0.0, measured: Default::default(), drag: None, provider: 0, ptr, size: (W, H) };
+        let mut v = View { notice: None, pages, page, cfg: Config::default(), scroll: 0.0, nav_scroll: 0.0, measured: Default::default(), drag: None, provider: 0, ptr, size: (W, H) };
         v.clamp_scroll();
         v
     }

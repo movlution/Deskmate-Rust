@@ -94,6 +94,12 @@ impl Host {
         }
     }
 
+    pub(super) fn finish_work_transition(&mut self) {
+        if self.work_guard.finish_transition() && let Some(b) = self.bars.first() {
+            unsafe { SetTimer(Some(b.hwnd), TIMER_REFLOW, 75, None); }
+        }
+    }
+
     pub(super) fn negotiate_space(&mut self, shell_changed: bool) {
         if self.takeover.is_none() {
             return;
@@ -116,15 +122,15 @@ impl Host {
         let ours: Vec<RectI> = self.bars.iter().filter_map(|b| b.appbar.held().map(|r| appbar::protected_area(r, b.monitor.rect, b.side))).collect();
         let here: Vec<RectI> = self.bars.iter().filter(|b| stays && b.appbar.held().is_none()).map(|b| b.area).collect();
         let mut gone = explorer::hidden_tray_rects();
-        gone.append(&mut self.held);
+        gone.extend_from_slice(&self.held);
         let now = buttons::now_ms();
-        let held_back = workarea::keep(&gone, &here, &ours, &mut self.work_guard, now);
-        self.held = here;
+        let result = workarea::keep(&gone, &here, &ours, &mut self.held, &mut self.work_guard, now);
+        self.finish_work_transition();
         for i in moved {
             self.redraw(i);
         }
-        if held_back && let Some(b) = self.bars.first() {
-            let wait = self.work_guard.opens_in(now).max(1).min(u32::MAX as u64) as u32;
+        if let workarea::Keep::Deferred(delay) = result && let Some(b) = self.bars.first() {
+            let wait = delay.clamp(1, u32::MAX as u64) as u32;
             unsafe {
                 SetTimer(Some(b.hwnd), TIMER_SPACE, wait, None);
             }

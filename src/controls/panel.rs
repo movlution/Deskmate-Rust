@@ -65,6 +65,8 @@ pub struct ControlsPanel {
     mixer_drag: Option<mixer_ui::Drag>,
     /// A network or device being connected (cleared by the next state).
     pending: Option<String>,
+    // Public tile ids only; stale service replies cannot resolve the pending request.
+    pending_tiles: Vec<(TileId, u64)>,
 }
 
 impl ControlsPanel {
@@ -83,6 +85,7 @@ impl ControlsPanel {
             mixer_page_rows: 1,
             mixer_drag: None,
             pending: None,
+            pending_tiles: Vec::new(),
         }
     }
 
@@ -113,6 +116,27 @@ impl ControlsPanel {
         }
     }
 
+    // Existing open-panel redraw timer only, scheduled at the next visible
+    // expiry. A missing worker reply cannot leave a permanent pending mark.
+    fn pending_redraw_in(&self,now:u64)->Option<u32> {
+        self.pending_tiles.iter().filter_map(|(_,start)| {
+            let left=5000_u64.saturating_sub(now.saturating_sub(*start));
+            (left>0).then_some(left as u32)
+        }).min()
+    }
+    fn tile_pending(&self,id:TileId,now:u64)->bool{
+        self.pending_tiles.iter().any(|(tile,start)| *tile==id && now.saturating_sub(*start)<5000)
+    }
+
+    fn request_tile(&mut self,id:TileId,now:u64)->bool{
+        if self.tile_pending(id,now) || self.service.is_none(){return false;}
+        let Some(cmd)=self.state.as_ref().and_then(|st| requested_toggle(st,id)) else {return false};
+        self.pending_tiles.retain(|(tile,start)| *tile!=id && now.saturating_sub(*start)<5000);
+        self.pending_tiles.push((id,now));
+        self.act(cmd);
+        true
+    }
+
     fn slide(&mut self, s: Slider, f: f32, done: bool) -> bool {
         let Some(st) = &mut self.state else { return false };
         match s {
@@ -123,12 +147,13 @@ impl ControlsPanel {
             Slider::Brightness if st.brightness.is_none() => return false,
             Slider::Brightness => st.brightness = Some(f),
         }
+        let epoch = st.monitor.epoch;
         self.dragging = (!done).then_some((s, f));
         let now = tick_ms();
         if should_send(self.last_send, now, done) {
             self.act(match s {
                 Slider::Volume => ControlAction::Volume(f),
-                Slider::Brightness => ControlAction::Brightness(f),
+                Slider::Brightness => ControlAction::Brightness(epoch, f),
             });
             self.last_send = if done { None } else { Some(now) };
         }
@@ -185,13 +210,19 @@ impl ControlsPanel {
         let ico = RectF { x: r.x + 10.0, y: r.y + if compact { 6.0 } else { 10.0 }, w: 28.0, h: 28.0 };
         p.round_rect(ico, 14.0, fade(theme.text, 0x18));
         p.icon(GLYPH_SUN, ico, 13.0, if has { theme.text } else { theme.subtext });
+        let screen = st.monitor.label();
+        if screen.is_some() {
+            hits.push(HitRegion { rect: ico, action: Action::Ctl(CtlAction::CycleScreen(st.monitor.epoch)), drag: false });
+            p.icon('\u{E76C}', RectF { x:ico.x+18.0, y:ico.y+16.0, w:12.0, h:12.0 }, 8.0, theme.accent_ink());
+        }
+        let label = screen.as_deref().unwrap_or_else(|| tr("Brightness"));
         let value = has.then(|| percent(level));
         let bar = if compact {
             let row = RectF { x: r.x + 44.0, y: r.y + 1.0, w: r.w - 56.0, h: 18.0 };
-            heading_row(p, row, tr("Brightness"), value.as_deref());
+            heading_row(p, row, label, value.as_deref());
             RectF { y: r.y + 18.0, h: 16.0, ..row }
         } else {
-            heading(p, r, ico, tr("Brightness"), value.as_deref());
+            heading(p, r, ico, label, value.as_deref());
             RectF { x: r.x + 14.0, y: ico.y + ico.h + 6.0, w: r.w - 28.0, h: 16.0 }
         };
         if has {
@@ -370,6 +401,7 @@ impl ControlsPanel {
         if let Some((id, Some(on))) = radio {
             let sw = RectF { x: head.x + head.w - 44.0, y: head.y + 5.0, w: 40.0, h: 20.0 };
             notch_switch(p, sw, on);
+            if self.tile_pending(id,tick_ms()) {pending_tile_mark(p,sw.x-13.0,sw.y+sw.h*0.5);}
             let click = RectF { x: sw.x - 4.0, y: head.y, w: sw.w + 8.0, h: head.h };
             hits.push(HitRegion { rect: click, action: Action::Ctl(CtlAction::Toggle(id)), drag: false });
         }
@@ -437,6 +469,9 @@ impl ControlsPanel {
         for (i, t) in all.iter().skip(page * TILES_PER_PAGE).take(TILES_PER_PAGE).enumerate() {
             let cell = RectF { x: grid.x + (i % 3) as f32 * (w + gap), y: grid.y + (i / 3) as f32 * (h + gap), w, h };
             draw_tile(p, cell, t, hits);
+            if self.tile_pending(t.id,tick_ms()) {
+                pending_tile_mark(p, cell.x+8.0, cell.y+6.0);
+            }
         }
         if n_pages > 1 {
             let theme = p.theme.clone();
@@ -600,6 +635,11 @@ fn draw_slider(p: &mut Painter, bar: RectF, value: f32, live: bool, which: Slide
 
 /// A compact action face with its label underneath, retaining separate
 /// switch and detail targets for Wi-Fi and Bluetooth.
+fn pending_tile_mark(p:&mut Painter,x:f32,y:f32) {
+    let ink=p.theme.subtext;
+    for i in 0..3 {p.round_rect(RectF{x:x+i as f32*3.1,y,w:1.8,h:1.8},0.9,ink);}
+}
+
 pub(crate) fn draw_tile(p: &mut Painter, cell: RectF, t: &TileSpec, hits: &mut Vec<HitRegion>) {
     let theme = p.theme.clone();
     let btn = RectF { h: cell.h - LABEL_H, ..cell };
@@ -662,6 +702,7 @@ impl Panel for ControlsPanel {
     fn on_close(&mut self, _ctx: &mut Ctx) {
         // Dropping the service ends its thread.
         self.service = None;
+        self.pending_tiles.clear();
         self.dragging = None;
         self.last_send = None;
         self.outputs_open = false;
@@ -703,6 +744,8 @@ impl Panel for ControlsPanel {
         self.draw_footer(p, RectF { y: area.y + area.h - foot_h, h: foot_h, w: left_w, ..area }, &st, hits);
         self.draw_tiles(p, right, gap, &st, hits);
     }
+
+    fn tick_ms(&self) -> Option<u32> { self.pending_redraw_in(tick_ms()) }
 
     fn slider_value(&self, action: &Action) -> Option<f32> {
         let state = self.state.as_ref()?;
@@ -770,6 +813,11 @@ impl ControlsPanel {
             CtlAction::MixerSlide(id, level, done) => self.slide_mixer(id, *level, *done),
             CtlAction::MixerMute(id) => self.mute_mixer(id),
             CtlAction::ScrollMixer(by) => self.page_mixer(*by),
+            CtlAction::CycleScreen(epoch) => {
+                if self.state.as_ref().is_none_or(|s| s.monitor.epoch != *epoch || s.monitor.count < 2) { return false; }
+                self.act(ControlAction::CycleScreen(*epoch));
+                true
+            }
             CtlAction::ShowOutputs => {
                 self.outputs_open = !self.outputs_open;
                 self.outputs_scroll = 0.0;
@@ -788,12 +836,7 @@ impl ControlsPanel {
                 self.act(a);
                 true
             }
-            CtlAction::Toggle(id) => {
-                let Some(st) = &mut self.state else { return false };
-                let Some(a) = flip(st, *id) else { return false };
-                self.act(a);
-                true
-            }
+            CtlAction::Toggle(id) => self.request_tile(*id,tick_ms()),
             CtlAction::More(id) => match detail_kind_of(*id) {
                 Some(kind) => self.open_detail(kind),
                 None => false,
@@ -835,7 +878,11 @@ impl ControlsPanel {
                     return false;
                 }
                 self.pending = None;
+                self.pending_tiles.clear();
                 let mut next = merged(s.clone(), self.dragging);
+                if matches!(self.dragging, Some((Slider::Brightness,_))) && let Some(old)=self.state.as_ref() {
+                    next.monitor=old.monitor; // held gestures remain tied to their original target until up
+                }
                 self.merge_mixer_preview(&mut next);
                 self.state = Some(next);
                 true
@@ -854,6 +901,7 @@ impl ControlsPanel {
             }
             AppEvent::Brightness(b) => {
                 let Some(st) = &mut self.state else { return false };
+                if st.monitor.is_external() { return false; }
                 if !matches!(self.dragging, Some((Slider::Brightness, _))) {
                     st.brightness = Some(f32::from(*b) / 100.0);
                 }
@@ -896,6 +944,31 @@ mod tests {
         }
     }
 
+    #[test]
+    fn radio_waits_for_confirmed_snapshot_and_rejects_duplicate_or_stale_updates() {
+        let mut panel=ControlsPanel::new();
+        let (service,rx)=Service::mock();
+        let mut st=ControlsState{wifi:Some(false),..Default::default()};
+        panel.state=Some(st.clone());panel.service=Some(service);
+        assert!(panel.request_tile(TileId::Wifi,10));
+        assert_eq!(rx.try_recv().unwrap(), ControlAction::Wifi(true));
+        assert_eq!(panel.state.as_ref().unwrap().wifi,Some(false));
+        assert!(!panel.request_tile(TileId::Wifi,11));
+        assert!(panel.tile_pending(TileId::Wifi,11));
+        assert_eq!(panel.pending_redraw_in(11),Some(4999));
+        assert_eq!(panel.pending_redraw_in(5009),Some(1));
+        assert_eq!(panel.pending_redraw_in(5010),None);
+        let stale=panel.service.as_ref().unwrap().stamp(st.clone());
+        assert!(!panel.control_event(&AppEvent::Controls(stale)));
+        assert!(panel.tile_pending(TileId::Wifi,12));
+        st.answered=1;st.wifi=Some(true);
+        let done=panel.service.as_ref().unwrap().stamp(st);
+        assert!(panel.control_event(&AppEvent::Controls(done)));
+        assert!(!panel.tile_pending(TileId::Wifi,13));
+        assert_eq!(panel.pending_redraw_in(13),None);
+        assert_eq!(panel.state.as_ref().unwrap().wifi,Some(true));
+        assert!(rx.try_recv().is_err());
+    }
     #[test]
     fn slider_values_go_out_at_most_every_33ms_but_always_on_release() {
         assert!(should_send(None, 1000, false));
@@ -1176,7 +1249,7 @@ mod tests {
         c.detail_scroll = 25.0;
         c.state = Some(ControlsState {
             list_ready: true,
-            bt_devices: (0..7).map(|i| BtDevice { name: format!("Headphones {}", i + 1), address: format!("AA:00:00:00:00:{i:02X}"), connected: i == 1, audio: true }).collect(),
+            bt_devices: (0..7).map(|i| BtDevice { name: format!("Headphones {}", i + 1), address: format!("AA:00:00:00:00:{i:02X}"), connected: i == 1, audio: true, battery: None }).collect(),
             ..state()
         });
         let p = RectF { x: 16.0, y: 0.0, w: 464.0, h: 142.0 };

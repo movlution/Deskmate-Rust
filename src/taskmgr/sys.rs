@@ -208,7 +208,7 @@ impl Pdh {
         }
         unsafe { std::slice::from_raw_parts(items, count as usize) }
             .iter()
-            .filter(|i| i.FmtValue.CStatus == 0)
+            .filter(|i| matches!(i.FmtValue.CStatus, 0 | 1)) // PDH_CSTATUS_VALID_DATA or NEW_DATA
             .map(|i| {
                 let name = unsafe { i.szName.to_string() }.unwrap_or_default();
                 (name, unsafe { i.FmtValue.Anonymous.doubleValue })
@@ -223,14 +223,49 @@ impl Drop for Pdh {
     }
 }
 
-/// Low part of the LUID of the first NVIDIA adapter, if there is one.
-pub fn nvidia_luid() -> Option<u32> {
+/// Both halves of the first NVIDIA adapter LUID (if present).
+pub fn nvidia_luid() -> Option<(u32, u32)> {
     const NVIDIA: u32 = 0x10DE;
     let f: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.ok()?;
     (0..8).find_map(|i| {
         let d = unsafe { f.EnumAdapters1(i).ok()?.GetDesc1().ok()? };
-        (d.VendorId == NVIDIA).then_some(d.AdapterLuid.LowPart)
+        (d.VendorId == NVIDIA).then_some((d.AdapterLuid.HighPart as u32, d.AdapterLuid.LowPart))
     })
+}
+
+
+/// Read accelerator identities when the Task Manager sampler starts. Delay-load
+/// from System32 so older Windows without DXCore retain the usual five tiles.
+pub fn npu_luids() -> Vec<(u32, u32)> {
+    use windows::core::{GUID, HRESULT, Interface};
+    use windows::Win32::Foundation::LUID;
+    use windows::Win32::Graphics::DXCore::{IDXCoreAdapter, IDXCoreAdapterFactory, IDXCoreAdapterList, InstanceLuid};
+    use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
+
+    const NPU: GUID = GUID::from_values(0xd46140c4, 0xadd7, 0x451b, [0x9e, 0x56, 0x06, 0xfe, 0x8c, 0x3b, 0x58, 0xed]);
+    type Create = unsafe extern "system" fn(*const GUID, *mut *mut c_void) -> HRESULT;
+    struct Module(HMODULE);
+    impl Drop for Module {
+        fn drop(&mut self) { unsafe { let _ = FreeLibrary(self.0); } }
+    }
+    unsafe {
+        let Ok(h) = LoadLibraryExW(w!("dxcore.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return Vec::new() };
+        let module = Module(h);
+        let Some(symbol) = GetProcAddress(module.0, s!("DXCoreCreateAdapterFactory")) else { return Vec::new() };
+        let create: Create = std::mem::transmute(symbol);
+        let mut raw = std::ptr::null_mut();
+        if create(&IDXCoreAdapterFactory::IID, &mut raw).is_err() || raw.is_null() { return Vec::new() }
+        // Owned COM objects drop before the module (reverse declaration order).
+        let factory = IDXCoreAdapterFactory::from_raw(raw);
+        let Ok(list) = factory.CreateAdapterList::<IDXCoreAdapterList>(&[NPU]) else { return Vec::new() };
+        (0..list.GetAdapterCount()).filter_map(|i| {
+            let a = list.GetAdapter::<IDXCoreAdapter>(i).ok()?;
+            if !a.IsPropertySupported(InstanceLuid) {return None}
+            let mut luid = LUID::default();
+            a.GetProperty(InstanceLuid, size_of_val(&luid), (&raw mut luid).cast()).ok()?;
+            Some((luid.HighPart as u32, luid.LowPart))
+        }).collect()
+    }
 }
 
 type NvmlFn0 = unsafe extern "C" fn() -> i32;

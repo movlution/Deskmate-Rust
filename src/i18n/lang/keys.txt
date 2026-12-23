@@ -10,7 +10,11 @@ AI
 About this PC
 Accessibility
 Activation
+Add
+Add a custom HTTPS website
+Add a task, e.g. Pay rent friday
 Add a time, like 6pm or tomorrow
+Add website
 Airplane mode
 All
 All apps
@@ -46,6 +50,7 @@ Bold
 Bottom
 Brightness
 Brightness can't be changed on this screen
+Built-in screen
 Bulleted list
 Busy
 CPU
@@ -60,6 +65,7 @@ Cards lift and fan out, or icons only grow
 Cards, coins and gold, or the plain look
 Casino
 Cast
+Centred
 Change
 Change temperature unit
 Changing…
@@ -97,6 +103,7 @@ Cloudy
 Color filters
 Colors
 Colours of the island
+Completed
 Connect
 Connected
 Connected, secured
@@ -119,11 +126,15 @@ Couldn't be opened
 Couldn't copy
 Couldn't keep a copy of your own wallpaper, so nothing was changed
 Couldn't open the Notes window.
+Couldn't open the Todo window.
 Couldn't paste image
+Couldn't read settings
 Couldn't read the settings file.
 Couldn't restart Deskmate. It is still running.
+Couldn't save settings
 Couldn't save the picture
 Couldn't save the picture: {}
+Couldn't update the task.
 Counts an app's new notifications on its icon
 Ctrl+Print Screen
 Ctrl+Shift+S
@@ -150,7 +161,10 @@ Deskmate isn't in that folder any more
 Deskmate needs Windows 10 version 2004 or later.
 Deskmate stopped replacing the taskbar, but couldn't save the setting.
 Deskmate's own dock
+Device Manager
+Discard the unsaved Todo draft and continue?
 Disconnect
+Disk Management
 Display
 Dock
 Documents
@@ -172,6 +186,7 @@ Energy saver
 Enter
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes
 Enter to open
+Environment variables
 Esc
 Events from the calendars you use
 Every screen
@@ -180,6 +195,7 @@ Fetched from LRCLIB using only the song title and artist
 File Explorer
 File shelf
 Files
+Filter
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).
 Floating
 Floating shape only
@@ -196,8 +212,10 @@ Forest
 Formatting commands
 Found 1 event in {} ✓
 Found {} events in {} ✓
+Frequent
 From the Start button and the Windows key unless another app takes it; off opens Windows' own
 From the section you switch "Daily" on for in the Wallpapers tab
+From the top
 Full width
 GPU
 Game Mode
@@ -213,6 +231,8 @@ Glass
 Glide
 Google Calendar, Outlook or Todoist, by their secret link
 Graphite
+Group Policy
+HTTPS address
 Hang from the edge like the notch, float above it, or fill the whole edge
 Hanging
 Hanging joins the top edge like a laptop notch
@@ -223,6 +243,7 @@ Heading 3
 Heavy rain
 Hidden (password). Click to copy it again.
 Hidden on screen and encrypted for your Windows account
+Hide
 Hide in fullscreen
 Hide the dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.
@@ -242,6 +263,7 @@ How thick the line is over maximised windows
 Icon style
 Icon zoom
 Icons grow under the pointer
+Icons on a side dock
 Image unavailable
 Images
 Import
@@ -285,9 +307,11 @@ Lines
 Links
 Live captions
 Loading controls…
+Loading frequent items...
 Loading image
 Loading notes…
 Loading recent items...
+Local Security Policy
 Location
 Lock screen
 Look for updates
@@ -296,11 +320,14 @@ Looking for lyrics…
 Looking outside…
 Looking…
 Looking… Windows may ask for your location first
+Lower shows more of what is behind the island and the dock
 Lyrics and colours while something plays
 Magnifier
 Main screen
 Make it…
 Make them… (one PDF for all)
+Manage
+Manage assistants
 Mark task complete
 Mark task incomplete
 Master volume
@@ -336,12 +363,15 @@ Mute {}
 Muted
 Muted apps
 NET
+NPU
+Name
 Narrator
 Nature
 Nearby sharing
 Needs Office or LibreOffice (free)
 Needs a password: opening Windows' Wi-Fi list
 Network and internet
+Network connections
 New InPrivate window
 New incognito window
 New note
@@ -359,7 +389,10 @@ Night light
 Night light can't be changed on this Windows build
 No Wi-Fi adapter
 No apps have audio sessions yet.
+No assistants selected
 No cards to deal
+No date
+No frequent items
 No lyrics for this track
 No matches
 No more fit
@@ -396,6 +429,7 @@ Nothing copied yet
 Nothing counted here yet
 Nothing on this day
 Nothing playing
+Nothing to do
 Notification access is off
 Notifications
 Notifications aren't set up: {}. You can do it later in the Notifications tab.
@@ -419,6 +453,7 @@ On the left, under “Settings for my calendars”, pick a calendar.
 One moment
 Only read: Deskmate never changes your calendar.
 Only that screen's
+Opacity
 Open
 Open Deskmate when you sign in
 Open Google Calendar's settings with the button below.
@@ -429,6 +464,7 @@ Open config file
 Open corners
 Open data folder
 Open full Notes window
+Open full Todo window
 Open height
 Open link
 Open network
@@ -438,8 +474,10 @@ Open with
 Open {}
 Opens the Search tab from any app
 Over maximised windows
+Overdue
 Own Start menu
 PC screen only
+Page
 Page {}
 Paired
 Partly cloudy
@@ -465,6 +503,7 @@ Playback position
 Popup time
 Popups
 Power and battery
+Power plans
 Press Enter to save
 Preview
 Preview files with Space
@@ -473,6 +512,7 @@ Previous page
 Previous track
 Printers and scanners
 Privacy and security
+Programs and Features
 Project
 Project page
 Push the pointer against the edge to bring the dock back
@@ -509,12 +549,14 @@ Right
 Rose
 Running marks
 Same as Windows
+Save
 Saved as {}
 Saved just now
 Saved {} ago
 Say Yes when Windows asks
 Screen
 Screen time
+Screen {}
 Screens
 Screenshot
 Screenshot key
@@ -526,14 +568,18 @@ Search key
 Search the web for “{}”
 Second screen only
 Secured
+Select
+Select an assistant to change its order
 Selected
 Set up
 Setting up
 Settings
 Settings and clipboard history live here
+Settings changed. Try again.
 Settings error
 Settings, pause and quit; without it, open Settings from the Start menu
 Shape
+Show
 Show Windows taskbar
 Show Windows' taskbar
 Show desktop
@@ -555,12 +601,14 @@ Snow
 Solid when closed
 Some files are still in use: {}
 Sound
+Sound devices
 Sound on the dock
 Sound output
 Space
 Space between an island dock and the screen edge
 Speakers
 Start
+Start at the top and add below, or centred along the side
 Start settings
 Start with Windows
 Startup apps
@@ -573,6 +621,7 @@ Storage
 Sunset
 Synced lyrics
 System Sounds
+System properties
 Table
 Table shown as rows
 Tabs
@@ -612,6 +661,7 @@ The window couldn't be opened.
 Theme
 Theme, shape and size of the island
 Themes
+Themes without an accent of their own use it, and follow when it changes
 Then go to another folder or app and drag them out again
 There is no room for the pictures
 There is no room to work in
@@ -638,6 +688,8 @@ To {}  ·  {}%
 Today
 Today {} to {}
 Today's
+Todo
+Todo has an unsaved draft. Save or cancel it first.
 Toggle {}
 Tomorrow
 Tools
@@ -667,12 +719,14 @@ Unread badges
 Until {}
 Untitled window
 Up to 8 calendars can be followed.
+Upcoming
 Update
 Update ready
 Updated
 Updates
 Updates come from the Microsoft Store
 Use Deskmate's taskbar
+Use a unique HTTPS address and a name of 1–24 characters
 VPN
 Version {}
 Violet
@@ -684,6 +738,7 @@ Wait for this one first
 Wallpaper
 Wallpapers
 Weather
+Website name
 What drops down from the island
 What plays when an app's window opens or closes
 What shows under an app that runs
@@ -705,6 +760,7 @@ Window effect
 Windows
 Windows Security
 Windows Update
+Windows accent colour
 Windows asks for your permission once
 Windows asks once; Deskmate then restarts
 Windows behind don't show through; music colours still do
@@ -719,6 +775,7 @@ Windows didn't change the mobile hotspot
 Windows didn't take the certificate
 Windows didn't take the picture
 Windows didn't turn {} on
+Windows features
 Windows go under the dock
 Windows has no support for this file's format
 Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.
@@ -727,6 +784,7 @@ Windows notifications in the island
 Windows quick links (Win+X)
 Windows refused the change
 Windows refused the change ({})
+Windows tool
 Windows' folder wasn't found
 Windows' picture support is missing
 Windows' search isn't running, so files are left out
@@ -761,6 +819,7 @@ under 1 min
 {} cleared; others remain
 {} days ago
 {} documents
+{} done
 {} events
 {} files saved
 {} free

@@ -31,6 +31,7 @@ pub struct News {
     session: u64,
     /// The file to show; `None`: still the same one, or none is selected.
     file: Option<Box<Loaded>>,
+    went: bool,
 }
 
 struct Ask {
@@ -38,6 +39,7 @@ struct Ask {
     explorer: isize,
     /// The file on view, not worth loading again.
     shown: Option<String>,
+    go: Option<String>,
 }
 
 /// Switched off: nothing of it stays.
@@ -55,11 +57,25 @@ pub enum Signal {
     Open = 3,
     /// The wheel, with its turn.
     Wheel = 4,
+    /// A header control's visible state changed on the window in LPARAM.
+    RedrawHeader = 5,
+    /// Immutable displayed folder row or Back, bound to its presentation.
+    Browse = 6,
 }
 
 impl Signal {
+    fn current(self, argument: isize, target: Option<(isize, isize)>) -> bool {
+        match self {
+            Signal::RedrawHeader => target.is_some_and(|(handle, _)| handle == argument),
+            Signal::Close if argument == 0 => true, // Explorer keyboard.
+            Signal::Open | Signal::Close => argument != 0 && target.is_some_and(|(_, view)| view == argument),
+            Signal::Browse => target.is_some_and(|(_,view)| window::browse_offset(view,argument).is_some()),
+            Signal::Toggle | Signal::Wheel => true,
+        }
+    }
+
     pub fn from_id(id: usize) -> Option<Signal> {
-        [Signal::Toggle, Signal::Close, Signal::Open, Signal::Wheel].into_iter().find(|s| *s as usize == id)
+        [Signal::Toggle, Signal::Close, Signal::Open, Signal::Wheel, Signal::RedrawHeader, Signal::Browse].into_iter().find(|s| *s as usize == id)
     }
 }
 
@@ -74,6 +90,8 @@ pub struct Preview {
     waiting: bool,
     window: Option<PreviewWindow>,
     text: TextCache,
+    trail: Vec<String>,
+    navigating: bool,
 }
 
 impl Preview {
@@ -88,20 +106,35 @@ impl Preview {
                 while let Ok(newer) = asked.try_recv() {
                     a = newer;
                 }
-                let path = selection::selected(HWND(a.explorer as *mut _));
-                let file = path.filter(|p| a.shown.as_ref() != Some(p)).map(|p| Box::new(content::load(&p)));
-                answer.send(AppEvent::Preview(News { session: a.session, file }));
+                let went = a.go.is_some();
+                let file = match a.go {
+                    Some(p) => Some(Box::new(content::load(&p))),
+                    None => {
+                        let path = selection::selected(HWND(a.explorer as *mut _));
+                        path.filter(|p| a.shown.as_ref() != Some(p)).map(|p| Box::new(content::load(&p)))
+                    }
+                };
+                answer.send(AppEvent::Preview(News { session: a.session, file, went }));
             }
         });
         if let Err(e) = spawned {
             log::debug(&format!("preview thread failed: {e}"));
         }
         let keys = Keys::start(tx.hwnd()).inspect_err(|e| log::debug(e)).ok();
-        Preview { tx, timer, ask, _keys: keys, explorer: None, session: 0, waiting: false, window: None, text: TextCache::default() }
+        Preview { tx, timer, ask, _keys: keys, explorer: None, session: 0, waiting: false, window: None, text: TextCache::default(), trail: Vec::new(), navigating: false }
     }
 
     pub fn on_signal(&mut self, s: Signal, lp: LPARAM, dev: &RenderDevice, theme: &Theme) {
+        // Header taps are addressed to a unique file presentation. A queued
+        // Open/Close cannot act on a newer file even when its HWND is reused.
+        if !s.current(lp.0, self.window.as_ref().map(PreviewWindow::target_ids)) {
+            return;
+        }
         match s {
+            Signal::Browse => self.browse(lp.0),
+            Signal::RedrawHeader => {
+                if let Some(w) = &mut self.window { w.redraw_header(dev, &self.text, theme); }
+            }
             Signal::Toggle if self.explorer.is_some() => self.close(),
             Signal::Toggle => self.open(),
             Signal::Close => self.close(),
@@ -120,6 +153,22 @@ impl Preview {
         }
     }
 
+    fn browse(&mut self, ticket: isize) {
+        if self.navigating { return; }
+        let (Some(w),Some(explorer))=(&self.window,self.explorer) else {return};
+        let Some(offset)=window::browse_offset(w.target_ids().1,ticket) else {return};
+        let target=if offset==0 {self.trail.pop()} else {
+            if self.trail.len()>=32 {return;}
+            let p=w.folder_path(offset-1);
+            if p.is_some() {self.trail.push(w.file().path.clone());}
+            p
+        };
+        let Some(go)=target else {return};
+        self.session=self.session.wrapping_add(1);
+        self.navigating=true; self.waiting=true;
+        if self.ask.send(Ask {session:self.session,explorer,shown:None,go:Some(go)}).is_err(){self.close();}
+    }
+
     fn open(&mut self) {
         let explorer = unsafe { GetForegroundWindow() };
         if !keys::shows_files(explorer) {
@@ -136,8 +185,8 @@ impl Preview {
     fn look(&mut self) {
         let Some(explorer) = self.explorer else { return };
         self.waiting = true;
-        let shown = self.window.as_ref().map(|w| w.file().path.clone());
-        if self.ask.send(Ask { session: self.session, explorer, shown }).is_err() {
+        let shown = self.trail.first().cloned().or_else(|| self.window.as_ref().map(|w| w.file().path.clone()));
+        if self.ask.send(Ask { session: self.session, explorer, shown, go:None }).is_err() {
             self.close();
         }
     }
@@ -145,6 +194,8 @@ impl Preview {
     fn close(&mut self) {
         keys::set_open(false);
         self.window = None;
+        self.trail.clear();
+        self.navigating=false;
         self.explorer = None;
         self.waiting = false;
         self.session += 1;
@@ -167,6 +218,8 @@ impl Preview {
             return;
         }
         self.waiting = false;
+        self.navigating=false;
+        if !n.went && n.file.is_some() { self.trail.clear(); }
         let Some(file) = n.file else {
             // Space with nothing selected.
             if self.window.is_none() {
@@ -176,7 +229,7 @@ impl Preview {
         };
         let explorer = HWND(self.explorer.unwrap_or_default() as *mut _);
         let shown = match &mut self.window {
-            Some(w) => w.show(*file, explorer, dev, &self.text, theme),
+            Some(w) => w.show(*file, !self.trail.is_empty(), explorer, dev, &self.text, theme),
             None => PreviewWindow::open(*file, explorer, self.tx.hwnd(), dev, &self.text, theme).map(|w| self.window = Some(w)),
         };
         match shown {
@@ -194,8 +247,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn queued_header_click_cannot_act_on_replacement_content_or_a_new_window() {
+        let a = (41, 77);
+        let b = (41, 78); // same HWND, new file
+        let reopened = (42, 79);
+        for s in [Signal::Open, Signal::Close] {
+            assert!(s.current(a.1, Some(a)));
+            assert!(!s.current(a.1, Some(b)));
+            assert!(!s.current(a.1, Some(reopened)));
+            assert!(!s.current(a.1, None));
+        }
+        assert!(Signal::Close.current(0, Some(b)));
+        assert!(!Signal::Open.current(0, Some(b)));
+        assert!(Signal::RedrawHeader.current(a.0, Some(b))); // draw the current header
+        assert!(!Signal::RedrawHeader.current(a.0, Some(reopened)));
+    }
+
+    #[test]
     fn signals_come_back_from_their_numbers() {
-        for s in [Signal::Toggle, Signal::Close, Signal::Open, Signal::Wheel] {
+        for s in [Signal::Toggle, Signal::Close, Signal::Open, Signal::Wheel, Signal::RedrawHeader, Signal::Browse] {
             assert_eq!(Signal::from_id(s as usize), Some(s));
         }
         assert_eq!(Signal::from_id(0), None);

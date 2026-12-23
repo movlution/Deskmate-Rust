@@ -6,6 +6,7 @@
 
 use std::cell::Cell;
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use windows::Foundation::Numerics::Vector2;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
@@ -19,7 +20,7 @@ use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Accessibility::{UiaReturnRawElementProvider, UiaRootObjectId};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_DOWN, VK_END, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN,
+    GetCapture, GetFocus, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN,
     VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -27,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CS_HREDRAW, CS_VREDRAW, KillTimer, SetTimer, WM_TIMER, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
     GWLP_USERDATA, GetClientRect, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HICON, IDC_ARROW, IMAGE_ICON, IsIconic, LR_DEFAULTCOLOR, LoadCursorW, LoadIconW, LoadImageW,
     MINMAXINFO, SM_CXSMICON, SM_CYSMICON, RegisterClassExW, SW_RESTORE, SW_SHOWNORMAL, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-    SetWindowTextW, ShowWindow, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    SetWindowTextW, ShowWindow, WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
@@ -86,6 +87,8 @@ const MK_LBUTTON: usize = 0x0001;
 thread_local! {
     /// The open window, so the tray brings it forward instead of opening a second.
     static OPEN: Cell<isize> = const { Cell::new(0) };
+    // ReleaseCapture synchronously sends WM_CAPTURECHANGED back to this HWND.
+    static RELEASING: Cell<isize> = const { Cell::new(0) };
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -167,6 +170,59 @@ mod keyboard_tests {
 /// Looks again while a calendar link is being checked.
 const TIMER_CHECK: usize = 1;
 const CHECK_MS: u32 = 250;
+const TIMER_CONTACT: usize = 2;
+const SETTLE_MS: u64 = 176;
+
+fn released_action(start: Option<Hit>, end: Option<Hit>) -> Option<Hit> {
+    // Exact action, not only its visual identity: discard stale toggles.
+    start.filter(|h| Some(h) == end.as_ref())
+}
+
+fn settle_alpha(elapsed: Duration) -> u8 {
+    let remaining = (1.0 - elapsed.as_secs_f32() * 1000.0 / SETTLE_MS as f32).clamp(0.0, 1.0);
+    (164.0 * remaining * remaining).round() as u8
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Notice { WriteError, LastTab }
+impl Notice {
+    fn words(self) -> String {
+        match self {
+            Self::WriteError => format!("config.toml: {}. {}.", tr("That didn't work"), tr("Try again")),
+            Self::LastTab => format!("{} ≥ 1", tr("Tabs")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod impact_tests {
+    use super::*;
+    #[test]
+    fn settings_release_requires_same_action_and_current_value() {
+        let toggle = Hit::Toggle("general", "auto", true);
+        assert_eq!(released_action(Some(toggle.clone()), Some(toggle.clone())), Some(toggle.clone()));
+        for end in [None, Some(Hit::Toggle("general", "auto", false)), Some(Hit::Nav(0))] {
+            assert!(released_action(Some(toggle.clone()), end).is_none());
+        }
+        assert!(released_action(None, Some(toggle)).is_none());
+    }
+
+    #[test]
+    fn own_capture_notice_skips_only_the_reentrant_self_release() {
+        assert!(own_capture_notice(12, 12, WM_CAPTURECHANGED));
+        assert!(!own_capture_notice(0, 12, WM_CAPTURECHANGED));
+        assert!(!own_capture_notice(12, 20, WM_CAPTURECHANGED));
+        assert!(!own_capture_notice(12, 12, WM_CANCELMODE));
+    }
+
+    #[test]
+    fn settings_confirmation_settles_once_without_overshooting() {
+        assert_eq!(settle_alpha(Duration::ZERO), 164);
+        assert!(settle_alpha(Duration::from_millis(80)) > settle_alpha(Duration::from_millis(128)));
+        assert_eq!(settle_alpha(Duration::from_millis(SETTLE_MS)), 0);
+        assert_eq!(settle_alpha(Duration::from_secs(5)), 0);
+    }
+}
 
 struct Win {
     hwnd: HWND,
@@ -180,6 +236,8 @@ struct Win {
     controls: Vec<(RectF, Hit)>,
     focus: Option<Hit>,
     access: access::Access,
+    pressed: Option<Hit>,
+    settle: Option<(Hit, Instant)>,
     /// A finger down: where, its last height, and whether it has dragged.
     finger: Option<((f32, f32), f32, bool)>,
     /// Windows will say when the mouse leaves.
@@ -321,7 +379,25 @@ fn state(hwnd: HWND) -> Option<&'static mut Win> {
     unsafe { p.as_mut() }
 }
 
+fn own_capture_notice(releasing: isize, hwnd: isize, msg: u32) -> bool {
+    releasing != 0 && releasing == hwnd && msg == WM_CAPTURECHANGED
+}
+
+fn release_owned_capture(hwnd: HWND) {
+    if unsafe { GetCapture() } != hwnd { return; }
+    let old = RELEASING.replace(hwnd.0 as isize);
+    unsafe { let _ = ReleaseCapture(); }
+    RELEASING.set(old);
+}
+
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // A self-release already removed the gesture. Do not take a second &mut Win.
+    if own_capture_notice(RELEASING.get(), hwnd.0 as isize, msg) { return LRESULT(0); }
+    // Capture can synchronously notify the previous HWND; acquire before the
+    // handler borrows Win. Its final owner is checked again on down and on up.
+    if msg == WM_LBUTTONDOWN && state(hwnd).is_some_and(|w| touch::from_finger() || w.hit_at(w.dip(lparam)).is_some()) {
+        unsafe { SetCapture(hwnd); }
+    }
     if msg == WM_NCDESTROY {
         let p = unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) } as *mut Win;
         if !p.is_null() {
@@ -413,6 +489,7 @@ impl Win {
             text: TextCache::default(),
             view: {
                 let mut v = View {
+                    notice: None,
                     pages: pages(),
                     page: 0,
                     cfg: Default::default(),
@@ -431,6 +508,8 @@ impl Win {
             controls: Vec::new(),
             focus: None,
             access: access::Access::new(hwnd),
+            pressed: None,
+            settle: None,
             finger: None,
             tracking: false,
             scale,
@@ -447,22 +526,26 @@ impl Win {
                 return None;
             }
             WM_KEYDOWN if self.on_key(VIRTUAL_KEY(wparam.0 as u16), lparam) => {}
-            WM_SETFOCUS | WM_KILLFOCUS => self.redraw(),
+            WM_SETFOCUS => self.redraw(),
+            WM_KILLFOCUS | WM_CANCELMODE => {
+                self.cancel_press(true);
+                self.redraw();
+            }
             WM_LBUTTONDOWN => {
                 let at = self.dip(lparam);
                 self.focus = None;
-                // A finger lost on the way never lifted: start afresh.
-                self.finger = None;
-                self.view.ptr = Pointer { at: Some(at), down: true };
-                // A finger may be scrolling: its tap counts when it lifts.
-                if touch::from_finger() && !matches!(self.hit_at(at), Some(Hit::Slider(..))) {
-                    self.finger = Some((at, at.1, false));
-                    unsafe {
-                        SetCapture(self.hwnd);
-                    }
-                    self.redraw();
+                self.cancel_press(false);
+                self.settle = None;
+                let hit = self.hit_at(at);
+                let captured = unsafe { GetCapture() } == self.hwnd;
+                let hit = hit.filter(|_| captured);
+                self.view.ptr = Pointer { at: Some(at), down: hit.is_some() };
+                if let Some(slider @ Hit::Slider(..)) = hit {
+                    self.activate(slider, Some(at.0));
                 } else {
-                    self.on_down(at);
+                    if captured && touch::from_finger() { self.finger = Some((at, at.1, false)); }
+                    self.pressed = hit;
+                    self.redraw();
                 }
             }
             WM_MOUSEMOVE if self.finger.is_some() => {
@@ -471,6 +554,7 @@ impl Win {
                     *moved = *moved || touch::is_drag(x - *sx, y - *sy);
                     if *moved {
                         // The page follows the finger, and nothing stays pressed.
+                        self.pressed = None;
                         self.view.scroll -= y - *last;
                         *last = y;
                         self.view.ptr = Pointer::default();
@@ -478,39 +562,33 @@ impl Win {
                     }
                 }
             }
-            WM_LBUTTONUP if self.finger.is_some() => {
-                // Taken first: letting go of the mouse sends WM_CAPTURECHANGED
-                // straight away, and that clears it.
-                let finger = self.finger.take();
-                unsafe {
-                    let _ = ReleaseCapture();
-                }
-                self.view.ptr = Pointer::default();
-                match finger {
-                    Some((at, _, false)) => self.on_down(at),
-                    _ => self.redraw(),
-                }
-            }
-            // Taken away (Alt+Tab, a dialog): no button-up follows.
             WM_CAPTURECHANGED => {
-                self.finger = None;
-                if self.view.drag.is_some() {
-                    self.on_drag_end();
-                }
+                if self.cancel_press(false) { self.redraw(); }
             }
             WM_MOUSEMOVE if self.view.drag.is_some() => self.on_drag(self.dip(lparam).0),
             WM_LBUTTONUP if self.view.drag.is_some() => self.on_drag_end(),
             WM_MOUSEMOVE => self.on_hover(self.dip(lparam), wparam.0 & MK_LBUTTON != 0),
             WM_LBUTTONUP => {
-                if self.view.ptr.down {
-                    self.view.ptr.down = false;
-                    self.redraw();
-                }
+                let at = self.dip(lparam);
+                let target = released_action(self.pressed.take(), self.hit_at(at)).filter(|_| unsafe { GetCapture() } == self.hwnd);
+                let finger = self.finger.take().is_some();
+                self.view.ptr.down = false;
+                release_owned_capture(self.hwnd);
+                self.view.ptr = if finger { Pointer::default() } else { Pointer { at: Some(at), down: false } };
+                if let Some(hit) = target { self.activate(hit, None); } else { self.redraw(); }
             }
             WM_MOUSELEAVE => self.on_leave(),
             WM_MOUSEWHEEL => {
+                self.cancel_press(true);
                 let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
                 self.view.scroll_wheel(delta / 120.0 * WHEEL_STEP);
+                self.redraw();
+            }
+            WM_TIMER if wparam.0 == TIMER_CONTACT => {
+                if self.settle.as_ref().is_none_or(|(_, t)| settle_alpha(t.elapsed()) == 0) || !crate::window::motion::enabled() {
+                    self.settle = None;
+                    unsafe { let _ = KillTimer(Some(self.hwnd), TIMER_CONTACT); }
+                }
                 self.redraw();
             }
             WM_TIMER if wparam.0 == TIMER_CHECK => {
@@ -539,6 +617,7 @@ impl Win {
         }
         self.track_leave();
         let was = (under(&self.hits, self.view.ptr.at), self.view.ptr.down);
+        let down = down && self.pressed.is_some() && self.pressed == self.hit_at(at);
         self.view.ptr = Pointer { at: Some(at), down };
         if (under(&self.hits, self.view.ptr.at), down) != was {
             self.redraw();
@@ -603,6 +682,17 @@ impl Win {
         let focus = self.focus.as_ref().filter(|_| unsafe { GetFocus() } == self.hwnd);
         let res = draw_on(&surface, &dwrite, &self.text, &theme, self.scale, |p| {
             view.draw_controls(p, !blur, &mut hits);
+            // Inset static contact and a short edge-settle after a confirmed action.
+            let local = self.pressed.as_ref().filter(|_| view.ptr.down).map(|h| (h, 188u8))
+                .or_else(|| self.settle.as_ref().map(|(h, t)| (h, settle_alpha(t.elapsed()))));
+            if let Some((h, alpha)) = local.filter(|(_, alpha)| *alpha > 0)
+                && let Some((r, actual)) = hits.iter().rev().find(|(_, a)| h.same_control(a))
+                && let Some(r) = view.clip_hit(*r, actual).filter(|r| r.w >= 12.0 && r.h >= 8.0)
+            {
+                let w = (r.w * 0.36).clamp(8.0, 24.0);
+                let c = theme.accent;
+                p.round_rect(RectF { x: r.x + (r.w - w) * 0.5, y: r.y + r.h - 3.5, w, h: 2.0 }, 1.0, Rgba(c.0, c.1, c.2, alpha));
+            }
             if let Some((r, hit)) = focus.and_then(|f| hits.iter().find(|(_, h)| f.same_control(h)))
                 && let Some(r) = view.clip_hit(*r, hit)
             {
@@ -645,6 +735,7 @@ impl Win {
     fn on_key(&mut self, key: VIRTUAL_KEY, lparam: LPARAM) -> bool {
         let current = self.focus.as_ref().and_then(|focus| self.controls.iter().position(|(_, h)| h.same_control(focus)));
         match key {
+            VK_ESCAPE if self.cancel_press(true) => self.redraw(),
             VK_TAB => {
                 let back = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
                 if let Some(i) = next_control(current, self.controls.len(), back) {
@@ -705,17 +796,23 @@ impl Win {
         self.hits.iter().rev().find(|(r, _)| r.contains(x, y)).map(|(_, h)| h.clone())
     }
 
-    fn on_down(&mut self, (x, y): (f32, f32)) {
-        let Some(hit) = self.hit_at((x, y)) else {
-            self.redraw();
-            return;
-        };
-        self.activate(hit, Some(x));
+    fn cancel_press(&mut self, release: bool) -> bool {
+        // No commit on capture loss. Restore the last confirmed slider value.
+        let had = self.pressed.take().is_some() | self.finger.take().is_some() | self.view.drag.take().is_some() | self.view.ptr.down;
+        self.view.ptr.down = false;
+        if release { release_owned_capture(self.hwnd); }
+        had
     }
 
     fn activate(&mut self, hit: Hit, pointer_x: Option<f32>) {
+        let cue = match &hit {
+            Hit::Nav(i) if *i != self.view.page => Some(hit.clone()),
+            Hit::Toggle(..) | Hit::Panel(..) | Hit::MoveTab(..) => Some(hit.clone()),
+            _ => None,
+        };
         match hit {
             Hit::Nav(i) => {
+                if self.view.notice.take().is_some() { self.retitle(); }
                 self.view.page = i;
                 self.view.scroll = 0.0;
             }
@@ -724,7 +821,8 @@ impl Win {
             Hit::Panel(name, on) => {
                 let list = toggle_panel(&self.view.cfg.panels, name, on);
                 if list.is_empty() {
-                    // At least one tab stays.
+                    self.view.notice = Some(Notice::LastTab);
+                    self.retitle();
                     self.redraw();
                     return;
                 }
@@ -748,14 +846,15 @@ impl Win {
             Hit::Uninstall => uninstall(),
             Hit::Slider(i, track) => {
                 let Some(x) = pointer_x else { return };
-                unsafe {
-                    SetCapture(self.hwnd);
-                }
+                if unsafe { GetCapture() } != self.hwnd { return; }
                 self.view.drag = Some((i, track, 0.0));
                 self.on_drag(x);
                 return;
             }
             Hit::Cal(h) => self.on_calendar(h),
+        }
+        if let Some(h) = cue.filter(|_| self.view.notice.is_none() && crate::window::motion::enabled()) {
+            if unsafe { SetTimer(Some(self.hwnd), TIMER_CONTACT, 24, None) } != 0 { self.settle = Some((h, Instant::now())); }
         }
         self.redraw();
     }
@@ -789,13 +888,11 @@ impl Win {
 
     fn on_drag_end(&mut self) {
         // Taken before letting go, which runs WM_CAPTURECHANGED at once.
-        let drag = self.view.drag.take();
-        unsafe {
-            let _ = ReleaseCapture();
-        }
+        let drag = self.view.drag.take().filter(|_| unsafe { GetCapture() } == self.hwnd);
+        release_owned_capture(self.hwnd);
         // A finger leaves nothing under it to light up.
         self.view.ptr = if touch::from_finger() { Pointer::default() } else { Pointer { down: false, ..self.view.ptr } };
-        let Some((i, _, v)) = drag else { return };
+        let Some((i, _, v)) = drag else { self.redraw(); return };
         if let Some((t, k, _, _, step)) = self.view.slider_of(i) {
             self.write(t, k, &slider_toml(v, step));
         }
@@ -810,7 +907,7 @@ impl Win {
     /// The title bar, in the current language.
     fn retitle(&self) {
         unsafe {
-            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(tr("Deskmate Settings")));
+            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(self.view.window_name()));
         }
     }
 
@@ -818,12 +915,17 @@ impl Win {
         match super::edit::save_keys(table, keys) {
             Ok(c) => {
                 // The words change at once; the island follows when it reads the file.
-                if crate::i18n::apply(&c.general.language) {
-                    self.retitle();
-                }
+                let lang = crate::i18n::apply(&c.general.language);
+                let recovered = self.view.notice.take().is_some();
                 self.view.set_cfg(c);
+                if lang || recovered { self.retitle(); }
             }
-            Err(e) => log::debug(&format!("settings: {e}")),
+            Err(e) => {
+                self.settle = None;
+                self.view.notice = Some(Notice::WriteError);
+                self.retitle();
+                log::debug(&format!("settings: {e}"));
+            }
         }
     }
 }

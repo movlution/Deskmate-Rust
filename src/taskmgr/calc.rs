@@ -112,29 +112,52 @@ pub fn is_protected(image: &str) -> bool {
 
 /// Engine instance name -> its engine type (`..._engtype_3D` -> `3D`).
 fn engine_type(instance: &str) -> Option<&str> {
-    instance.rsplit_once("_engtype_").map(|(_, t)| t)
+    instance.rsplit_once("_engtype_").map(|(_, t)| t).filter(|t| !t.trim().is_empty())
 }
 
-/// GPU % as Task Manager shows it: utilisation summed per engine type,
-/// then the busiest type. None when there are no engine counters.
+/// Sum processes sharing an engine, then take the busiest engine.
+/// An idle engine gives zero. No usable counters gives None.
 pub fn gpu_percent(instances: &[(String, f64)]) -> Option<f32> {
-    if instances.is_empty() {
-        return None;
-    }
-    let mut per_type: HashMap<&str, f64> = HashMap::new();
+    engines_percent(instances, |_| true)
+}
+
+/// Engine percentage over only the instances whose full adapter LUID
+/// `keep` accepts (None: the name names no adapter). An NPU's engines say
+/// `engtype_Compute`, like a GPU's compute engines — only the LUID tells
+/// them apart.
+pub fn engines_percent(instances: &[(String, f64)], keep: impl Fn(Option<(u32, u32)>) -> bool) -> Option<f32> {
+    let mut engines = HashMap::new();
     for (name, v) in instances {
+        if !v.is_finite() || *v < 0.0 {
+            continue;
+        }
         if let Some(t) = engine_type(name) {
-            *per_type.entry(t).or_default() += v;
+            if !keep(adapter(name)) {
+                continue;
+            }
+            let engine = name.split_once("_phys_").map(|(_, tail)| tail);
+            *engines.entry((adapter(name), engine.unwrap_or(t))).or_insert(0.0) += v;
         }
     }
-    let busiest = per_type.values().copied().fold(0.0, f64::max);
+    let busiest = engines.values().copied().reduce(f64::max)?;
     Some(busiest.min(100.0) as f32)
 }
 
-/// Whether any engine on the adapter with this LUID low part is doing work.
-pub fn luid_busy(instances: &[(String, f64)], luid_low: u32) -> bool {
-    let tag = format!("_0x{luid_low:08x}_");
-    instances.iter().any(|(name, v)| *v > 0.0 && name.to_ascii_lowercase().contains(&tag))
+/// Only genuine work on this exact adapter may wake its temperature query.
+pub fn luid_busy(instances: &[(String, f64)], luid: (u32, u32)) -> bool {
+    instances.iter().any(|(name, v)| {
+        v.is_finite() && *v > 0.0 && engine_type(name).is_some()
+            && adapter(name) == Some(luid)
+    })
+}
+
+fn adapter(name: &str) -> Option<(u32, u32)> {
+    let hex = |s: &str| {
+        let digits = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X"))?;
+        u32::from_str_radix(digits, 16).ok()
+    };
+    let mut fields = name.split_once("_luid_")?.1.split('_');
+    Some((hex(fields.next()?)?, hex(fields.next()?)?))
 }
 
 #[cfg(test)]
@@ -219,8 +242,98 @@ mod tests {
 
     #[test]
     fn luid_busy_reads_engine_instances_for_that_adapter() {
-        let inst = [("pid_1_luid_0x00000000_0x0000D5A1_phys_0_eng_0_engtype_3D".to_string(), 0.0), ("pid_2_luid_0x00000000_0x00011ABC_phys_0_eng_0_engtype_3D".to_string(), 4.0)];
-        assert!(!luid_busy(&inst, 0xD5A1));
-        assert!(luid_busy(&inst, 0x11ABC));
+        let inst = [
+            ("pid_1_luid_0x00000000_0x0000D5A1_phys_0_eng_0_engtype_3D".to_string(), 0.0),
+            ("pid_2_luid_0x00000000_0x00011ABC_phys_0_eng_0_engtype_3D".to_string(), 4.0),
+        ];
+        assert!(!luid_busy(&inst, (0, 0xD5A1)));
+        assert!(luid_busy(&inst, (0, 0x11ABC)));
+    }
+
+    #[test]
+    fn missing_engine_names_do_not_report_zero_usage() {
+        assert_eq!(gpu_percent(&[("_Total".into(), 18.0), ("x_engtype_".into(), 5.0)]), None);
+        assert_eq!(gpu_percent(&[("x_engtype_3D".into(), 0.0)]), Some(0.0));
+    }
+
+    #[test]
+    fn one_bad_reading_does_not_hide_the_other_processes() {
+        let name = "x_engtype_3D".to_string();
+        for bad in [-10.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(gpu_percent(&[(name.clone(), bad)]), None);
+            assert_eq!(gpu_percent(&[(name.clone(), bad), (name.clone(), 24.0)]), Some(24.0));
+        }
+    }
+
+    #[test]
+    fn the_high_half_of_an_adapter_id_is_not_its_low_half() {
+        let inst = [("pid_1_luid_0x000000AB_0x00000012_phys_0_eng_0_engtype_3D".into(), 5.0)];
+        assert!(!luid_busy(&inst, (0, 0xab)));
+        assert!(!luid_busy(&inst, (0, 0x12)));
+        assert!(luid_busy(&inst, (0xab, 0x12)));
+        assert!(luid_busy(&[("pid_1_luid_0x0_0Xab_phys_0_eng_0_engtype_3D".into(), 1.0)], (0, 0xab)));
+    }
+
+    #[test]
+    fn full_luid_prevents_a_wake_on_a_different_adapter_with_the_same_low_half() {
+        let inst = [("pid_1_luid_0x1_0x9_phys_0_eng_0_engtype_Compute".to_owned(), 40.0)];
+        assert!(!luid_busy(&inst, (0, 9)));
+        assert!(luid_busy(&inst, (1, 9)));
+    }
+
+    #[test]
+    fn only_a_live_engine_can_mark_an_adapter_busy() {
+        let name = "pid_2_luid_0x0_0x1_phys_0_eng_0_engtype_3D";
+        for value in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(!luid_busy(&[(name.into(), value)], (0, 1)));
+        }
+        assert!(!luid_busy(&[("pid_2_luid_0x0_0x1_phys_0".into(), 12.0)], (0, 1)));
+    }
+
+    #[test]
+    fn two_graphics_cards_do_not_share_a_three_d_counter() {
+        let samples = [
+            ("pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3D".into(), 40.0),
+            ("pid_2_luid_0x0_0x2_phys_0_eng_0_engtype_3D".into(), 35.0),
+            ("pid_3_luid_0x0_0x1_phys_0_eng_0_engtype_3D".into(), 10.0),
+        ];
+        assert_eq!(gpu_percent(&samples), Some(50.0));
+    }
+
+    #[test]
+    fn separate_engines_of_the_same_kind_can_work_in_parallel() {
+        let samples = [
+            ("pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_Copy".into(), 30.0),
+            ("pid_2_luid_0x0_0x1_phys_0_eng_1_engtype_Copy".into(), 50.0),
+            ("pid_3_luid_0x0_0x1_phys_1_eng_1_engtype_Copy".into(), 40.0),
+        ];
+        assert_eq!(gpu_percent(&samples), Some(50.0));
+    }
+
+    #[test]
+    fn engines_of_other_adapters_can_be_left_out() {
+        let inst = [
+            ("pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3D".to_string(), 40.0),
+            ("pid_2_luid_0x0_0x9_phys_0_eng_0_engtype_Compute".to_string(), 70.0),
+        ];
+        let on_npu = |id: Option<(u32, u32)>| id == Some((0, 9));
+        let not_npu = |id: Option<(u32, u32)>| id != Some((0, 9));
+        assert_eq!(engines_percent(&inst, on_npu), Some(70.0));
+        assert_eq!(engines_percent(&inst, |id| id == Some((1, 9))), None);
+        assert_eq!(engines_percent(&inst, not_npu), Some(40.0));
+        // No adapter of that kind: no figure at all, and the GPU figure is untouched.
+        assert_eq!(engines_percent(&inst, |id| id == Some((0, 0x55))), None);
+        assert_eq!(engines_percent(&inst, |_| true), gpu_percent(&inst));
+        // A name that names no adapter is never an NPU engine, but stays in the GPU figure.
+        assert_eq!(engines_percent(&[("x_engtype_3D".into(), 30.0)], on_npu), None);
+        assert_eq!(engines_percent(&[("x_engtype_3D".into(), 30.0)], not_npu), Some(30.0));
+    }
+
+    #[test]
+    fn a_busy_sample_cannot_leak_into_the_next_reading() {
+        let name = |pid| format!("pid_{pid}_luid_0x0_0x1_phys_0_eng_2_engtype_3D");
+        assert_eq!(gpu_percent(&[(name(1), 70.0), (name(2), 45.0)]), Some(100.0));
+        assert_eq!(gpu_percent(&[(name(1), 0.0)]), Some(0.0));
+        assert_eq!(gpu_percent(&[]), None);
     }
 }

@@ -65,9 +65,51 @@ pub const PAGES: &[Page] = &[
     page(k!("Activation"), "product key,license", "ms-settings:activation"),
 ];
 
+/// Windows' own tools that its app list leaves out: the address is a file in
+/// its System32 folder. Services, Event Viewer and the like are in that list.
+pub const TOOLS: &[Page] = &[
+    page(k!("Device Manager"), "devmgmt.msc,drivers,hardware", "devmgmt.msc"),
+    page(k!("Disk Management"), "diskmgmt.msc,partitions,format a drive,drive letter", "diskmgmt.msc"),
+    page(k!("Environment variables"), "path variable,system variables,advanced system settings", "SystemPropertiesAdvanced.exe"),
+    page(k!("System properties"), "sysdm.cpl,computer name,domain", "sysdm.cpl"),
+    page(k!("Windows features"), "optionalfeatures,turn windows features on or off,hyper-v,wsl", "OptionalFeatures.exe"),
+    page(k!("Programs and Features"), "appwiz.cpl,add or remove programs,uninstall a program", "appwiz.cpl"),
+    page(k!("Network connections"), "ncpa.cpl,network adapters", "ncpa.cpl"),
+    page(k!("Sound devices"), "mmsys.cpl,playback devices,recording devices", "mmsys.cpl"),
+    page(k!("Power plans"), "powercfg.cpl,power options", "powercfg.cpl"),
+    // Not in Windows Home.
+    page(k!("Group Policy"), "gpedit.msc,local group policy editor", "gpedit.msc"),
+    page(k!("Local Security Policy"), "secpol.msc", "secpol.msc"),
+];
+
+/// The settings page or tool at `address`.
+pub fn at(address: &str) -> Option<&'static Page> {
+    PAGES.iter().chain(TOOLS).find(|p| p.address == address)
+}
+
+/// A tool's full path, when this Windows has it; `None` for a settings page.
+pub fn tool_path(address: &str) -> Option<String> {
+    TOOLS.iter().any(|t| t.address == address).then(|| crate::controls::system::system32(address)).flatten()
+        .filter(|p| std::path::Path::new(p).is_file())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_known_tool_names_resolve_and_no_query_can_supply_a_command() {
+        assert_eq!(tool_path("cmd.exe"), None);
+        assert_eq!(tool_path(r"..\devmgmt.msc"), None);
+        for p in TOOLS {
+            assert!(!p.address.contains(['\\', '/', ':', ' ']));
+            assert_eq!(at(p.address).unwrap().name, p.name);
+            if let Some(path) = tool_path(p.address) {
+                assert!(std::path::Path::new(&path).is_absolute());
+                assert!(std::path::Path::new(&path).ends_with(p.address));
+            }
+        }
+    }
 
     #[test]
     fn every_page_has_a_name_and_an_address_of_its_own() {

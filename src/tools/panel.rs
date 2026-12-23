@@ -191,8 +191,15 @@ impl ToolsPanel {
         let note = |glyph, title: &str, detail| PopupKind::Note { glyph, title: title.into(), detail };
         self.trouble = None;
         if !o.made.is_empty() {
-            let title = if o.failed.is_empty() { tr("Converted") } else { tr("Not all converted") };
-            self.popups.push(note(GLYPH_DONE, title, made_text(&o.made)));
+            // Only the entire batch succeeding deserves a success checkmark.
+            let (glyph, title) = if !o.failed.is_empty() {
+                (GLYPH_TROUBLE, tr("Not all converted"))
+            } else if o.stopped {
+                (GLYPH_FILES, tr("Not all converted"))
+            } else {
+                (GLYPH_DONE, tr("Converted"))
+            };
+            self.popups.push(note(glyph, title, made_text(&o.made)));
             self.work = Work::Done(o.clone());
             return true;
         }
@@ -465,6 +472,23 @@ mod tests {
         assert!(t.on_converted(4, &Outcome { made: s(&["D:\\a.mp3"]), ..Default::default() }));
         assert!(matches!(&t.work, Work::Done(o) if made_text(&o.made) == "Saved as a.mp3"));
         assert_eq!(t.popups.len(), 1);
+    }
+
+    #[test]
+    fn batch_feedback_celebrates_only_verified_complete_success() {
+        for (stopped, failed, expected, label) in [
+            (false, false, GLYPH_DONE, "Converted"),
+            (true, false, GLYPH_FILES, "Not all converted"),
+            (false, true, GLYPH_TROUBLE, "Not all converted"),
+            (true, true, GLYPH_TROUBLE, "Not all converted"),
+        ] {
+            let mut t = running();
+            let outcome = Outcome { made: s(&["saved.mp3"]), failed: if failed { s(&["unconverted.wav"]) } else { vec![] }, stopped, ..Default::default() };
+            assert!(t.on_converted(4, &outcome));
+            assert!(matches!(&t.popups[..], [PopupKind::Note { glyph, title, detail }]
+                if *glyph == expected && title == label && detail == "Saved as saved.mp3"));
+            assert_eq!(t.popups[0].celebrates(), !(stopped || failed));
+        }
     }
 
     #[test]

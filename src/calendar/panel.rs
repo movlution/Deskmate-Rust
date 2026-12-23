@@ -178,8 +178,8 @@ impl CalendarPanel {
         }
         let mut items: Vec<Item> = events.into_iter().map(|(c, e)| Item::Event(c, e)).chain(of_day.iter().map(|one| Item::Mine(one))).collect();
         items.sort_by_key(Item::order);
-        let rows: Vec<Option<Row>> = items.iter().map(|i| if let Item::Mine(one) = i { Some(Row::of(p, one, r.w)) } else { None }).collect();
-        let heights: Vec<f32> = rows.iter().map(|w| w.as_ref().map_or(ROW_H, |w| w.h)).collect();
+        let rows: Vec<Row> = items.iter().map(|i| i.row(p,r.w,self.picked)).collect();
+        let heights: Vec<f32> = rows.iter().map(|row| row.h).collect();
         let total = heights.iter().sum::<f32>();
         let (view, hint) = reminder_viewport(r, total);
         if let Some(i) = self.reveal.take() {
@@ -198,8 +198,8 @@ impl CalendarPanel {
             if at.y >= view.y && y <= view.y + view.h {
                 fully_visible += 1;
             }
-            match (item, row) {
-                (Item::Mine(one), Some(row)) => {
+            match item {
+                Item::Mine(one) => {
                     row.draw(p, at, one);
                     let x = RectF { x: r.x + r.w - 22.0, w: 22.0, h: ROW_H, ..at };
                     p.icon(GLYPH_REMOVE, x, 9.0, theme.subtext);
@@ -207,8 +207,7 @@ impl CalendarPanel {
                         hits.push(HitRegion { rect, action: Action::Cal(CalAction::Remove(one.at, one.what.clone())), drag: false });
                     }
                 }
-                (Item::Event(colour, e), _) => draw_event(p, at, *colour, e, self.picked),
-                (Item::Mine(_), None) => {}
+                Item::Event(colour, e) => draw_event(p, at, *colour, e, self.picked,row),
             }
         }
         p.pop_clip();
@@ -315,6 +314,14 @@ impl Item<'_> {
             Item::Mine(r) => (true, r.at),
         }
     }
+
+    /// How it is laid out in a list `w` wide.
+    fn row(&self, p: &Painter, w: f32, day: Day) -> Row {
+        match self {
+            Item::Event(_, e) => Row::fit(p, &event_time(e, day), &e.title, w, EVENT_SPARE, &event_style(p)),
+            Item::Mine(one) => Row::fit(p, &Row::time(one), &one.what, w, REMOVE_W, &Row::style(p, one)),
+        }
+    }
 }
 
 /// When an event is, as the day's list says it.
@@ -328,14 +335,20 @@ fn event_time(e: &Event, day: Day) -> String {
 }
 
 /// An event: its calendar's colour, when, and what.
-fn draw_event(p: &mut Painter, r: RectF, colour: Rgba, e: &Event, day: Day) {
-    let theme = p.theme.clone();
+fn event_style(p: &Painter) -> TextStyle {
+    TextStyle { size: 12.0, weight: 600, color: p.theme.text, ..TextStyle::default() }
+}
+
+fn draw_event(p: &mut Painter, r: RectF, colour: Rgba, e: &Event, day: Day, row: &Row) {
     let line = RectF { h: ROW_H, ..r };
-    p.round_rect(RectF { x: r.x + 5.0, y: line.y + 6.0, w: 3.0, h: ROW_H - 12.0 }, 1.5, colour);
+    p.round_rect(RectF { x: r.x + 5.0, y: line.y + 6.0, w: 3.0, h: r.h - 12.0 }, 1.5, colour);
     let when = event_time(e, day);
-    let bold = TextStyle { size: 12.0, weight: 600, color: theme.text, ..TextStyle::default() };
+    let bold = event_style(p);
     let tw = p.text_width(&when, &bold).ceil() + 1.0;
     p.text(&when, RectF { x: r.x + 20.0, w: tw, ..line }, &bold);
+    if row.draw_words(p, r, bold.color) {
+        return;
+    }
     let x = r.x + 20.0 + tw + 7.0;
     p.text(&e.title, RectF { x, w: r.x + r.w - x, ..line }, &TextStyle { weight: 400, ellipsis: true, ..bold });
 }
@@ -358,6 +371,9 @@ fn clip_reminder_hit(rect: RectF, view: RectF) -> Option<RectF> {
 }
 
 /// A reminder in the day's list: on one line, or its words below the time.
+const REMOVE_W: f32 = 24.0;
+const EVENT_SPARE: f32 = 2.0;
+
 struct Row {
     h: f32,
     lines: Option<IDWriteTextLayout>,
@@ -372,11 +388,11 @@ impl Row {
         TextStyle { size: 12.0, weight: 600, color: if one.said { p.theme.subtext } else { p.theme.text }, ..TextStyle::default() }
     }
 
-    fn of(p: &Painter, one: &Reminder, w: f32) -> Row {
-        let bold = Self::style(p, one);
-        let soft = TextStyle { weight: 400, ..bold };
-        let used = p.text_width(&Self::time(one), &bold) + p.text_width(&one.what, &soft);
-        let lines = (used + 52.0 > w).then(|| p.lines(&one.what, w - 24.0, &soft)).flatten();
+    /// `spare` is what is kept free at the end of the first line.
+    fn fit(p: &Painter, when: &str, words: &str, w: f32, spare: f32, bold: &TextStyle) -> Row {
+        let soft = TextStyle { weight: 400, ..*bold };
+        let used = p.text_width(when, bold) + p.text_width(words, &soft);
+        let lines = (used + 28.0 + spare > w).then(|| p.lines(words, w - 24.0, &soft)).flatten();
         let mut m = DWRITE_TEXT_METRICS::default();
         match lines {
             Some(l) if unsafe { l.GetMetrics(&mut m) }.is_ok() => Row { h: ROW_H + m.height.min(WORDS_MOST) + 1.0, lines: Some(l) },
@@ -392,14 +408,19 @@ impl Row {
         let (time, at) = (Self::style(p, one), Self::time(one));
         let tw = p.text_width(&at, &time).ceil() + 1.0;
         p.text(&at, RectF { x: r.x + 20.0, w: tw, ..line }, &time);
-        let Some(l) = &self.lines else {
+        if !self.draw_words(p, r, time.color) {
             let x = r.x + 20.0 + tw + 7.0;
-            p.text(&one.what, RectF { x, w: r.x + r.w - 24.0 - x, ..line }, &TextStyle { weight: 400, ..time });
-            return;
-        };
+            p.text(&one.what, RectF { x, w: r.x + r.w - REMOVE_W - x, ..line }, &TextStyle { weight: 400, ..time });
+        }
+    }
+
+    /// The words below the time; false when they go beside it.
+    fn draw_words(&self, p: &mut Painter, r: RectF, color: Rgba) -> bool {
+        let Some(l) = &self.lines else { return false };
         p.push_clip(RectF { y: r.y + ROW_H - 4.0, h: r.h - ROW_H + 3.0, ..r });
-        p.draw_lines(l, r.x + 20.0, r.y + ROW_H - 4.0, time.color);
+        p.draw_lines(l, r.x + 20.0, r.y + ROW_H - 4.0, color);
         p.pop_clip();
+        true
     }
 }
 
@@ -538,13 +559,24 @@ impl Panel for CalendarPanel {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_event_title_goes_on_below_its_time() {
+        let e = |title: &str| Item::Event(Rgba(0, 0, 0, 0xFF), Event { title: title.into(), start: 600, end: 660, all_day: false });
+        let mut heights = Vec::new();
+        crate::ui::painter::shot::take("event-rows", 196, 60, |p| {
+            heights = ["Stand-up", "Assignment 2: compare two sorting algorithms"].map(|t| e(t).row(p, DAY_W, Day::from_number(0)).h).to_vec();
+        });
+        assert_eq!(heights[0], ROW_H);
+        assert!(heights[1] > ROW_H + 20.0, "{heights:?}");
+    }
+
     use super::*;
 
     #[test]
     fn an_event_says_when_it_is_on_the_day_shown() {
         let d = Day { year: 2026, month: 12, day: 10 };
         let midnight = d.number() * DAY_MIN;
-        let ev = |start: i64, end: i64, all_day| Event { title: String::new(), start, end, all_day };
+        let ev = |start: i64, end: i64, all_day| Event { title: "".into(), start, end, all_day };
         assert_eq!(event_time(&ev(midnight, midnight + DAY_MIN, true), d), "All day");
         assert_eq!(event_time(&ev(midnight + 570, midnight + 600, false), d), time_of(570));
         assert_eq!(event_time(&ev(midnight - 60, midnight + 90, false), d), format!("Until {}", time_of(90)));

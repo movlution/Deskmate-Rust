@@ -5,8 +5,8 @@
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_RETURN, VK_UP};
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SHELLHOOKINFO, SetTimer, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER};
+use windows::Win32::UI::Input::KeyboardAndMouse::{TME_HOVER, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_DOWN, VK_RETURN, VK_UP};
+use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SHELLHOOKINFO, SetTimer, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WM_TIMER};
 
 use super::app_menu::Recent;
 use super::numkeys;
@@ -19,7 +19,7 @@ use super::start::StartMenu;
 use super::tasks::{self, Group, TaskClick, TaskWindow, click_action};
 use super::tray::host::Icon;
 use super::menus::{MenuCmd, MenuItem};
-use super::{Host, TIMER_FADE, WM_MOUSELEAVE, badges, point, winwatch};
+use super::{Host, TIMER_FADE, WM_MOUSEHOVER, WM_MOUSELEAVE, badges, point, winwatch};
 use crate::config::BarApps;
 use crate::layout::{RectF, RectI};
 use crate::log;
@@ -72,8 +72,11 @@ pub(super) struct OpenFlyout {
     pub rows: Vec<isize>,
     /// A menu's lines.
     pub items: Vec<MenuItem>,
-    pub(super) recent: Option<(std::sync::mpsc::Receiver<Vec<Recent>>, u64)>,
+    pub(super) recent: Option<(std::sync::mpsc::Receiver<Vec<Recent>>, u64, String)>,
     pub hover: Option<RowHit>,
+    /// Local keyboard focus, separate from pointer hover. Reset on replacement;
+    /// Enter checks this exact action is still present in the current frame.
+    pub(super) focus: Option<super::messages::Target>,
     /// Leave tracking is on.
     pub tracking: bool,
     /// The "^" flyout's icons, one per cell.
@@ -98,6 +101,7 @@ impl OpenFlyout {
             items: Vec::new(),
             recent: None,
             hover: None,
+            focus: None,
             tracking: false,
             tray: Vec::new(),
             quick: None,
@@ -112,11 +116,21 @@ impl OpenFlyout {
         OpenFlyout { tray, ..OpenFlyout::plain(flyout, bar, anchor) }
     }
 
+    pub(super) fn navigate(&mut self, choices: &[super::messages::Target], reverse: bool) {
+        let n = choices.len();
+        let old = self.focus.as_ref().and_then(|a| choices.iter().position(|v| v == a));
+        let next = if n == 0 { None } else { Some(match (old,reverse) {
+            (None,false) => 0, (None,true) => n-1,
+            (Some(i),false) => (i+1)%n, (Some(i),true) => (i+n-1)%n,
+        }) };
+        self.focus = next.map(|i| choices[i].clone());
+    }
+
     fn is_menu(&self) -> bool {
         matches!(self.flyout.kind, FlyoutKind::Menu(_))
     }
 
-    fn is_overflow(&self) -> bool {
+    pub(super) fn is_overflow(&self) -> bool {
         self.flyout.kind == FlyoutKind::TrayOverflow
     }
 
@@ -126,7 +140,7 @@ impl OpenFlyout {
     }
 
     /// What is under a point (DIP), and the part a hover lights up.
-    fn hit(&self, x: f32, y: f32) -> Option<(RowHit, RectF)> {
+    pub(super) fn hit(&self, x: f32, y: f32) -> Option<(RowHit, RectF)> {
         if self.is_overflow() {
             let cells = flyout::overflow_cells(self.tray.len());
             let i = flyout::menu_hit(&cells, x, y)?;
@@ -398,6 +412,11 @@ impl Host {
                 let close = RectF { x: r.x + r.w - flyout::CLOSE_W, w: flyout::CLOSE_W, ..*r };
                 p.icon(GLYPH_CLOSE, close, CLOSE_SIZE, theme.subtext);
             }
+            if let Some(super::messages::Target::Window(hwnd, close)) = &f.focus
+                && let Some(i) = f.rows.iter().position(|h| h == hwnd)
+                && let Some(r) = flyout::hit_rect(&rows, if *close { RowHit::Close(i) } else { RowHit::Open(i) }) {
+                super::access::outline(p,r);
+            }
         });
         if let Err(e) = res {
             log::debug(&format!("taskbar flyout draw failed: {e}"));
@@ -439,6 +458,8 @@ impl Host {
         }
         numkeys::set_start_open(open.start.is_some());
         if let Some(mut old) = self.flyout.replace(open) {
+            if old.is_overflow() { self.tip.hide(); }
+            self.armed.cancel(old.flyout.hwnd);
             if old.recent.take().is_some() {
                 unsafe {
                     let _ = KillTimer(Some(old.flyout.hwnd), TIMER_RECENT);
@@ -453,6 +474,7 @@ impl Host {
             if old.quick.take().is_some() {
                 unsafe {
                     let _ = KillTimer(Some(old.flyout.hwnd), TIMER_QUICK_REFRESH);
+                    let _ = KillTimer(Some(old.flyout.hwnd), super::panes::TIMER_QUICK_PENDING);
                 }
                 super::panes::release_quick_capture(old.flyout.hwnd);
             }
@@ -477,6 +499,8 @@ impl Host {
     pub(super) fn close_flyout(&mut self) {
         numkeys::set_start_open(false);
         if let Some(mut f) = self.flyout.take() {
+            if f.is_overflow() { self.tip.hide(); }
+            self.armed.cancel(f.flyout.hwnd);
             if f.recent.take().is_some() {
                 unsafe {
                     let _ = KillTimer(Some(f.flyout.hwnd), TIMER_RECENT);
@@ -490,6 +514,7 @@ impl Host {
             if f.quick.take().is_some() {
                 unsafe {
                     let _ = KillTimer(Some(f.flyout.hwnd), TIMER_QUICK_REFRESH);
+                    let _ = KillTimer(Some(f.flyout.hwnd), super::panes::TIMER_QUICK_PENDING);
                 }
                 super::panes::release_quick_capture(f.flyout.hwnd);
             }
@@ -553,24 +578,50 @@ impl Host {
                 let (x, y) = f.flyout.to_dip(px, py);
                 let found = f.hit(x, y);
                 let hit = found.map(|(h, _)| h);
-                if !f.tracking {
-                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: f.flyout.hwnd, dwHoverTime: 0 };
-                    unsafe {
-                        let _ = TrackMouseEvent(&mut t);
-                    }
-                    f.tracking = true;
+                let changed_tray = f.is_overflow() && hit != f.hover;
+                if changed_tray { self.tip.hide(); }
+                if !f.tracking || changed_tray {
+                    let flags = if f.is_overflow() && hit.is_some() { TME_LEAVE | TME_HOVER } else { TME_LEAVE };
+                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: flags, hwndTrack: f.flyout.hwnd, dwHoverTime: 0 };
+                    f.tracking = unsafe { TrackMouseEvent(&mut t) }.is_ok();
                 }
                 if hit != f.hover {
                     f.hover = hit;
                     f.flyout.show_hover(found.map(|(_, r)| r), &self.theme);
                 }
             }
+            WM_MOUSEHOVER if self.flyout.as_ref().is_some_and(OpenFlyout::is_overflow) => self.overflow_tip(lp),
             WM_MOUSELEAVE => {
                 let f = self.flyout.as_mut()?;
+                if f.is_overflow() { self.tip.hide(); }
                 f.tracking = false;
                 if f.hover.take().is_some() {
                     f.flyout.show_hover(None, &self.theme);
                 }
+            }
+            WM_LBUTTONDOWN if self.flyout.as_ref().is_some_and(|f| matches!(f.flyout.kind, FlyoutKind::Windows(_))) => {
+                if self.flyout.as_mut()?.focus.take().is_some() { self.draw_windows_flyout(self.flyout.as_ref()?); }
+            }
+            WM_KEYDOWN if self.flyout.as_ref().is_some_and(|f| matches!(f.flyout.kind,FlyoutKind::Windows(_))) => {
+                use super::messages::Target;
+                use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState,VK_SHIFT,VK_SPACE,VK_TAB};
+                let f = self.flyout.as_mut()?;
+                let key = wp.0 as u16;
+                if [VK_TAB.0,VK_UP.0,VK_DOWN.0].contains(&key) {
+                    let tab = key == VK_TAB.0;
+                    let choices: Vec<_> = f.rows.iter().flat_map(|&hwnd| {
+                        [Some(Target::Window(hwnd,false)),tab.then_some(Target::Window(hwnd,true))].into_iter().flatten()
+                    }).collect();
+                    f.navigate(&choices, key == VK_UP.0 || (tab && unsafe { GetKeyState(i32::from(VK_SHIFT.0)) < 0 }));
+                    self.draw_windows_flyout(self.flyout.as_ref()?);
+                } else if [VK_RETURN.0,VK_SPACE.0].contains(&key) {
+                    if lp.0 & (1 << 30) == 0 && let Some(Target::Window(hwnd,close)) = f.focus.as_ref()
+                        && f.rows.contains(hwnd) && self.tasks.window(*hwnd).is_some() {
+                        let (hwnd,close,bar) = (*hwnd,*close,f.bar);
+                        if close { self.close_task(hwnd); }
+                        else { self.focus_with_card(hwnd,bar,None); self.close_flyout(); }
+                    }
+                } else { return None; }
             }
             WM_KEYDOWN if self.flyout.as_ref().is_some_and(OpenFlyout::is_menu) => {
                 let f = self.flyout.as_mut()?;

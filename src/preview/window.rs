@@ -2,22 +2,24 @@
 //! the keyboard.
 
 use std::sync::Once;
+use std::sync::atomic::{AtomicIsize, Ordering};
 
 use windows::Foundation::Numerics::Vector2;
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, PostMessageW,
     RegisterClassExW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEWHEEL, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WINDOW_LONG_PTR_INDEX, WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_MOUSEMOVE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{BOOL, PCWSTR, Result, w};
 
 use super::Signal;
-use super::content::{Body, Loaded};
+use super::content::{Body, Loaded, Item, FOLDER_ROWS};
 use crate::config::{Rgba, Theme};
 use crate::events::WM_APP_PREVIEW;
 use crate::layout::RectF;
@@ -26,7 +28,7 @@ use crate::monitors::{self, MonitorInfo};
 use crate::render::device::RenderDevice;
 use crate::render::image::upload_pbgra;
 use crate::render::island::IslandVisual;
-use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
+use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on, draw_part};
 
 const CLASS: PCWSTR = w!("DeskmatePreview");
 
@@ -48,6 +50,10 @@ const WHEEL_LINES: i32 = 3;
 const DENSE: u8 = 0xF6;
 const TAB: &str = "    ";
 
+const ROW_H: f32 = 24.0;
+const GLYPH_FOLDER: char = '\u{E8B7}';
+const GLYPH_FILE: char = '\u{E7C3}';
+const GLYPH_BACK: char = '\u{E72B}';
 const GLYPH_OPEN: char = '\u{E8A7}';
 const GLYPH_CLOSE: char = '\u{E711}';
 
@@ -60,6 +66,7 @@ fn body_size(body: &Body, screen: (f32, f32), scale: f32) -> (f32, f32) {
             let k = (most.0 / own.0).min(most.1 / own.1).min(1.0);
             ((own.0 * k).round(), (own.1 * k).round())
         }
+        Body::Folder(_) => (480f32.min(most.0), 520f32.min(most.1)),
         Body::Text(_) => (TEXT_PAGE.0.min(most.0), TEXT_PAGE.1.min(most.1)),
         Body::Icon(_) => ICON_PAGE,
     }
@@ -94,6 +101,97 @@ fn buttons(w: f32) -> [RectF; 2] {
     [RectF { x: close.x - BUTTON, ..close }, close]
 }
 
+// Small per-HWND value in extra window bytes. The window never takes keyboard focus;
+// Explorer retains Space/Esc/Enter. No pointer to the owner or compositor in wndproc.
+const POINTER_STATE: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(0);
+const PRESENTATION: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(size_of::<isize>() as i32);
+
+// A window may be reused for another file, or the system may recycle its HWND.
+// A click belongs to the exact presentation it was released on, not just its window.
+fn next_presentation() -> isize {
+    static NEXT: AtomicIsize = AtomicIsize::new(1);
+    loop {
+        let id = NEXT.fetch_add(RANGE, Ordering::Relaxed);
+        if id != 0 { return id; } // 0 is reserved for keyboard signals.
+    }
+}
+// Each presentation owns a disjoint token range: 0 = header, +1 = Back, +2.. = item.
+const RANGE: isize=2048;
+const _: ()=assert!(FOLDER_ROWS+2 < RANGE as usize);
+const ROW_TOP: WINDOW_LONG_PTR_INDEX=WINDOW_LONG_PTR_INDEX((2*size_of::<isize>()) as i32);
+const ROW_COUNT: WINDOW_LONG_PTR_INDEX=WINDOW_LONG_PTR_INDEX((3*size_of::<isize>()) as i32);
+const ROW_HELD: WINDOW_LONG_PTR_INDEX=WINDOW_LONG_PTR_INDEX((4*size_of::<isize>()) as i32);
+const HAS_BACK: WINDOW_LONG_PTR_INDEX=WINDOW_LONG_PTR_INDEX((5*size_of::<isize>()) as i32);
+pub(super) fn browse_offset(view:isize,ticket:isize)->Option<usize>{
+    let offset=ticket.wrapping_sub(view) as usize;
+    if view!=0 && (1..=FOLDER_ROWS+1).contains(&offset) {Some(offset-1)}else{None}
+}
+fn back_button()->RectF{RectF{x:PAD-4.0,y:(HEAD-BUTTON)/2.0,w:BUTTON,h:BUTTON}}
+fn row_ticket(view:isize, client:(f32,f32), point:(f32,f32), top:usize, count:usize, back:bool)->isize {
+    let (x,y)=point;
+    if view==0{return 0}
+    if back && back_button().contains(x,y){return view.wrapping_add(1)}
+    let (w,h)=client;
+    let list=RectF{x:2.0*PAD,y:HEAD+PAD,w:(w-4.0*PAD).max(0.0),h:(h-HEAD-3.0*PAD).max(0.0)};
+    if !list.contains(x,y) || x>=list.x+list.w || y>=list.y+list.h {return 0}
+    let row=((y-list.y)/ROW_H) as usize;
+    let Some(index)=top.checked_add(row) else{return 0};
+    if row >= (list.h/ROW_H) as usize || index >= count.min(FOLDER_ROWS){return 0}
+    view.wrapping_add(2+index as isize)
+}
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Button {
+    #[default]
+    None,
+    Open,
+    Close,
+}
+
+impl Button {
+    fn decode(bits: isize) -> Self {
+        match bits & 3 { 1 => Self::Open, 2 => Self::Close, _ => Self::None }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Pointer {
+    hot: Button,
+    down: Button,
+    tracking: bool,
+}
+
+impl Pointer {
+    fn unpack(v: isize) -> Self {
+        Self { hot: Button::decode(v), down: Button::decode(v >> 2), tracking: v & 16 != 0 }
+    }
+
+    fn bits(self) -> isize {
+        self.hot as isize | ((self.down as isize) << 2) | ((self.tracking as isize) << 4)
+    }
+
+    fn spot(self) -> (Button, bool) {
+        if self.down != Button::None && self.hot != self.down {
+            (Button::None, false)
+        } else {
+            (self.hot, self.hot != Button::None && self.down == self.hot)
+        }
+    }
+
+    fn release(&mut self, over: Button) -> Button {
+        self.hot = over;
+        let accept = self.down == over;
+        self.down = Button::None;
+        if accept { over } else { Button::None }
+    }
+}
+
+fn button_at(w: f32, x: f32, y: f32) -> Button {
+    let [open, close] = buttons(w);
+    if open.contains(x, y) { Button::Open } else if close.contains(x, y) { Button::Close } else { Button::None }
+}
+
 fn register_class() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| unsafe {
@@ -101,6 +199,7 @@ fn register_class() {
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(wndproc),
+            cbWndExtra: (6 * size_of::<isize>()) as i32,
             hInstance: instance.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: CLASS,
@@ -119,16 +218,52 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         };
         match msg {
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-            WM_LBUTTONUP => {
-                let mut r = Default::default();
-                let _ = GetClientRect(hwnd, &mut r);
-                let scale = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
-                let (x, y) = ((lp.0 & 0xFFFF) as i16 as f32 / scale, ((lp.0 >> 16) & 0xFFFF) as i16 as f32 / scale);
-                let [open, close] = buttons(r.right as f32 / scale);
-                if close.contains(x, y) {
-                    say(Signal::Close, 0);
-                } else if open.contains(x, y) {
-                    say(Signal::Open, 0);
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSELEAVE | WM_CAPTURECHANGED | WM_CANCELMODE => {
+                let old = Pointer::unpack(GetWindowLongPtrW(hwnd, POINTER_STATE));
+                let mut state = old;
+                let mut fire = Button::None;
+                let mut browse=0isize;
+                let mut held=GetWindowLongPtrW(hwnd,ROW_HELD);
+                if matches!(msg, WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP) {
+                    let mut r = Default::default();
+                    let _ = GetClientRect(hwnd, &mut r);
+                    let scale = windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+                    let (x, y) = ((lp.0 & 0xFFFF) as i16 as f32 / scale, ((lp.0 >> 16) & 0xFFFF) as i16 as f32 / scale);
+                    state.hot = button_at(r.right as f32 / scale, x, y);
+                    if !state.tracking && x >= 0.0 && y >= 0.0 && x < r.right as f32 / scale && y < r.bottom as f32 / scale {
+                        let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                        state.tracking = TrackMouseEvent(&mut t).is_ok();
+                    }
+                    let row=row_ticket(GetWindowLongPtrW(hwnd,PRESENTATION),
+                        (r.right as f32/scale,r.bottom as f32/scale),(x,y),GetWindowLongPtrW(hwnd,ROW_TOP) as usize,
+                        GetWindowLongPtrW(hwnd,ROW_COUNT) as usize,GetWindowLongPtrW(hwnd,HAS_BACK)!=0);
+                    if msg==WM_LBUTTONDOWN {held=row;}
+                    if msg==WM_LBUTTONUP {if row!=0 && held==row {browse=row;} held=0;}
+                    if msg==WM_MOUSEMOVE && wp.0 & 1==0 {held=0;}
+                    match msg {
+                        WM_LBUTTONDOWN => state.down = state.hot,
+                        WM_LBUTTONUP => fire = state.release(state.hot),
+                        // A non-activating window may not retain capture outside its client.
+                        WM_MOUSEMOVE if wp.0 & 1 == 0 => state.down = Button::None,
+                        _ => {}
+                    }
+                } else if msg == WM_MOUSELEAVE {
+                    state.tracking = false;
+                    state.hot = Button::None;
+                    if GetCapture() != hwnd { state.down = Button::None; held=0; }
+                } else {
+                    state.down = Button::None; held=0;
+                }
+                SetWindowLongPtrW(hwnd,ROW_HELD,held);
+                if state != old { SetWindowLongPtrW(hwnd, POINTER_STATE, state.bits()); }
+                if state.spot() != old.spot() { say(Signal::RedrawHeader, hwnd.0 as isize); }
+                // Save state before changing capture: ReleaseCapture may synchronously re-enter.
+                if msg == WM_LBUTTONDOWN && (state.down != Button::None || held!=0) { SetCapture(hwnd); }
+                if matches!(msg, WM_LBUTTONUP | WM_CANCELMODE) && GetCapture() == hwnd { let _ = ReleaseCapture(); }
+                if browse!=0 { say(Signal::Browse,browse); }
+                if fire != Button::None {
+                    let view = GetWindowLongPtrW(hwnd, PRESENTATION);
+                    if view != 0 { say(if fire == Button::Open { Signal::Open } else { Signal::Close }, view); }
                 }
                 LRESULT(0)
             }
@@ -149,6 +284,7 @@ pub struct PreviewWindow {
     lines: Vec<String>,
     /// The first line on view.
     top: usize,
+    back: bool,
     size: (f32, f32),
     scale: f32,
 }
@@ -161,18 +297,41 @@ impl PreviewWindow {
         let on = BOOL(1);
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, island.0 as isize);
+            SetWindowLongPtrW(hwnd, PRESENTATION, next_presentation());
             let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
         }
         let visual = IslandVisual::new(dev, hwnd).inspect_err(|_| unsafe {
             let _ = DestroyWindow(hwnd);
         })?;
         // From here on dropping it destroys the window.
-        let mut w = PreviewWindow { hwnd, visual, file, picture: None, lines: Vec::new(), top: 0, size: LEAST, scale: 1.0 };
+        let mut w = PreviewWindow { hwnd, visual, file, picture: None, lines: Vec::new(), top: 0, back:false, size: LEAST, scale: 1.0 };
         w.visual.set_theme(&dense(theme))?;
         w.refresh(explorer, dev, text, theme)?;
         let middle = Vector2 { x: w.size.0 * w.scale / 2.0, y: w.size.1 * w.scale / 2.0 };
-        w.visual.pop(middle, true)?;
+        if crate::window::motion::enabled() { w.visual.pop(middle, true)?; }
+        else { w.visual.snap_pop(true)?; }
         Ok(w)
+    }
+
+    pub(super) fn target_ids(&self) -> (isize, isize) {
+        (self.hwnd.0 as isize, unsafe { GetWindowLongPtrW(self.hwnd, PRESENTATION) })
+    }
+
+    pub(super) fn redraw_header(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme) {
+        // Repaint only two buttons; an image or long text preview is retained untouched.
+        let w = self.size.0;
+        let s = self.scale;
+        let [open, close] = buttons(w);
+        let part = RECT {
+            left: (open.x * s).floor() as i32,
+            top: (open.y * s).floor() as i32,
+            right: ((close.x + close.w) * s).ceil() as i32,
+            bottom: ((close.y + close.h) * s).ceil() as i32,
+        };
+        let spot = Pointer::unpack(unsafe { GetWindowLongPtrW(self.hwnd, POINTER_STATE) }).spot();
+        if let Err(e) = draw_part(self.visual.content_surface(), part, &dev.dwrite, text, theme, s, |p| draw_buttons(p, open, close, theme, spot)) {
+            log::debug(&format!("preview header redraw failed: {e}"));
+        }
     }
 
     pub fn file(&self) -> &Loaded {
@@ -180,7 +339,17 @@ impl PreviewWindow {
     }
 
     /// Shows another file in the same window.
-    pub fn show(&mut self, file: Loaded, explorer: HWND, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<()> {
+    pub fn show(&mut self, file: Loaded, back:bool, explorer: HWND, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<()> {
+        // A gesture started on the previous file must not launch its replacement.
+        unsafe {
+            SetWindowLongPtrW(self.hwnd, PRESENTATION, next_presentation());
+            SetWindowLongPtrW(self.hwnd,ROW_HELD,0);
+            let mut pointer = Pointer::unpack(GetWindowLongPtrW(self.hwnd, POINTER_STATE));
+            pointer.down = Button::None;
+            SetWindowLongPtrW(self.hwnd, POINTER_STATE, pointer.bits());
+            if GetCapture() == self.hwnd { let _ = ReleaseCapture(); }
+        }
+        self.back=back;
         self.file = file;
         self.refresh(explorer, dev, text, theme)
     }
@@ -193,9 +362,14 @@ impl PreviewWindow {
         self.size = (bw.max(LEAST.0) + 2.0 * PAD, bh.max(LEAST.1) + HEAD + PAD);
         self.picture = match &self.file.body {
             Body::Picture(p) | Body::Icon(Some(p)) => Some(upload_pbgra(dev, p.size.0, p.size.1, &p.data)?),
-            Body::Text(_) | Body::Icon(None) => None,
+            Body::Text(_) | Body::Icon(None) | Body::Folder(_) => None,
         };
         self.top = 0;
+        unsafe {
+            SetWindowLongPtrW(self.hwnd,ROW_TOP,0);
+            SetWindowLongPtrW(self.hwnd,ROW_COUNT,match &self.file.body { Body::Folder(items)=>items.len() as isize,_=>0 });
+            SetWindowLongPtrW(self.hwnd,HAS_BACK,self.back as isize);
+        }
         self.lines = Vec::new();
         let (w, h) = ((self.size.0 * s).round(), (self.size.1 * s).round());
         self.visual.resize_content(dev, w, h)?;
@@ -205,38 +379,50 @@ impl PreviewWindow {
         unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w as i32, h as i32, SWP_NOACTIVATE | SWP_SHOWWINDOW) }
     }
 
+    pub(super) fn folder_path(&self,index:usize)->Option<String>{
+        let Body::Folder(items)=&self.file.body else{return None};
+        let name=&items.get(index)?.name;
+        let child=std::path::Path::new(name);
+        if !matches!((child.components().next(),child.components().count()),(Some(std::path::Component::Normal(_)),1)) {return None}
+        std::path::Path::new(&self.file.path).join(child).to_str().map(str::to_owned)
+    }
+
     fn body_rect(&self) -> RectF {
         RectF { x: PAD, y: HEAD, w: self.size.0 - 2.0 * PAD, h: self.size.1 - HEAD - PAD }
     }
 
     /// Lines of text that fit.
     fn page(&self) -> usize {
-        ((self.body_rect().h - 2.0 * PAD) / LINE_H).floor().max(1.0) as usize
+        ((self.body_rect().h - 2.0 * PAD) / if matches!(self.file.body,Body::Folder(_)){ROW_H}else{LINE_H}).floor().max(1.0) as usize
     }
 
     pub fn scroll(&mut self, delta: i32, dev: &RenderDevice, text: &TextCache, theme: &Theme) {
         let by = -(delta.signum() * WHEEL_LINES * (delta.abs() / 120).max(1));
-        let last = self.lines.len().saturating_sub(self.page());
+        let count=match &self.file.body {Body::Folder(items)=>items.len(), _=>self.lines.len()};
+        let last = count.saturating_sub(self.page());
         let top = self.top.saturating_add_signed(by as isize).min(last);
         if top == self.top {
             return;
         }
         self.top = top;
+        unsafe {SetWindowLongPtrW(self.hwnd,ROW_TOP,top as isize);SetWindowLongPtrW(self.hwnd,ROW_HELD,0);}
         if let Err(e) = self.draw(dev, text, theme) {
             log::debug(&format!("preview redraw failed: {e}"));
         }
     }
 
     fn draw(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<()> {
+        let spot = Pointer::unpack(unsafe { GetWindowLongPtrW(self.hwnd, POINTER_STATE) }).spot();
         let body = self.body_rect();
         let mono = TextStyle { size: TEXT, color: theme.text, mono: true, ..TextStyle::default() };
-        let (page, top) = (self.page(), self.top);
+        let (page, top, back) = (self.page(), self.top, self.back);
         let PreviewWindow { visual, file, picture, lines: shown, size, scale, .. } = self;
         draw_on(visual.content_surface(), &dev.dwrite, text, theme, *scale, |p| {
-            draw_head(p, size.0, file, theme);
+            draw_head(p, size.0, file, theme, spot,back);
             match (&file.body, &*picture) {
                 (Body::Picture(px), Some(bmp)) => p.image(bmp, fitted(px.size, body, *scale), 10.0),
                 (Body::Icon(_), Some(bmp)) => p.scaled_image(bmp, RectF { x: body.x + (body.w - ICON) / 2.0, y: body.y + (body.h - ICON) / 2.0, w: ICON, h: ICON }),
+                (Body::Folder(items),_)=> draw_folder(p,body,items.iter().skip(top).take(page),theme),
                 (Body::Text(t), _) => {
                     p.round_rect(body, 10.0, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x0E));
                     let inner = body.inset(PAD);
@@ -262,12 +448,37 @@ fn fitted(px: (u32, u32), r: RectF, scale: f32) -> RectF {
     RectF { x: r.x + (r.w - w) / 2.0, y: r.y + (r.h - h) / 2.0, w, h }
 }
 
-fn draw_head(p: &mut Painter, w: f32, file: &Loaded, theme: &Theme) {
+fn draw_folder<'a>(p: &mut Painter, body: RectF, on_view: impl Iterator<Item = &'a Item>, theme: &Theme) {
+    p.round_rect(body, 10.0, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x0E));
+    let list = body.inset(PAD);
+    let name = TextStyle { size: TEXT, color: theme.text, ..TextStyle::default() };
+    for (k, item) in on_view.enumerate() {
+        let row = RectF { y: list.y + k as f32 * ROW_H, h: ROW_H, ..list };
+        let (glyph, tint) = if item.folder { (GLYPH_FOLDER, theme.accent) } else { (GLYPH_FILE, theme.subtext) };
+        p.icon(glyph, RectF { w: 20.0, ..row }, 14.0, tint);
+        p.text(&item.name, RectF { x: row.x + 28.0, w: row.w - 28.0, ..row }, &name);
+    }
+}
+
+fn draw_head(p: &mut Painter, w: f32, file: &Loaded, theme: &Theme, spot: (Button, bool),back:bool) {
     let [open, close] = buttons(w);
-    let x = PAD + 6.0;
+    if back { p.icon(GLYPH_BACK,back_button(),14.0,theme.text); }
+    let x = PAD + 6.0 + if back { BUTTON } else { 0.0 };
     let room = open.x - x - 8.0;
     p.text(&file.name, RectF { x, y: 8.0, w: room, h: 20.0 }, &TextStyle { size: 14.0, weight: 600, color: theme.text, ..TextStyle::default() });
     p.text(&file.facts, RectF { x, y: 27.0, w: room, h: 16.0 }, &TextStyle { size: 11.5, color: theme.subtext, align: Align::Left, ..TextStyle::default() });
+    draw_buttons(p, open, close, theme, spot);
+}
+
+fn draw_buttons(p: &mut Painter, open: RectF, close: RectF, theme: &Theme, spot: (Button, bool)) {
+    let highlight = match spot.0 { Button::Open => Some(open), Button::Close => Some(close), Button::None => None };
+    if let Some(r) = highlight {
+        // Stationary ink, no layout shift, timer, or animation for a frequent utility action.
+        let ink = theme.text;
+        let face = r.inset(if spot.1 { 3.0 } else { 2.0 });
+        p.round_rect(face, 8.0, Rgba(ink.0, ink.1, ink.2, if spot.1 { 0x38 } else { 0x1E }));
+        if spot.1 { p.round_rect_stroke(face.inset(0.5), 7.5, 1.0, theme.accent); }
+    }
     p.icon(GLYPH_OPEN, open, 14.0, theme.text);
     p.icon(GLYPH_CLOSE, close, 13.0, theme.text);
 }
@@ -312,9 +523,46 @@ mod tests {
     }
 
     #[test]
+    fn releases_only_activate_the_button_that_was_pressed() {
+        for down in [Button::None, Button::Open, Button::Close] {
+            for over in [Button::None, Button::Open, Button::Close] {
+                let mut state = Pointer { down, hot: over, tracking: true };
+                assert_eq!(Pointer::unpack(state.bits()), state);
+                assert_eq!(state.spot().1, down != Button::None && down == over);
+                assert_eq!(state.release(over), if down == over { over } else { Button::None });
+                assert_eq!(state.release(over), Button::None, "release cannot activate twice");
+            }
+        }
+    }
+
+    #[test]
+    fn header_hotspots_retain_half_open_geometry_and_cancel_outside() {
+        let [open, close] = buttons(424.0);
+        assert_eq!(button_at(424.0, open.x, open.y), Button::Open);
+        assert_eq!(button_at(424.0, open.x + open.w, open.y), Button::Close);
+        assert_eq!(button_at(424.0, close.x + close.w, close.y), Button::None);
+        let mut state = Pointer { down: Button::Close, hot: Button::None, tracking: false };
+        assert_eq!(state.spot(), (Button::None, false));
+        assert_eq!(state.release(Button::None), Button::None);
+    }
+
+    #[test]
     fn the_buttons_are_inside_the_header() {
         let [open, close] = buttons(424.0);
         assert!(open.x + open.w <= close.x && close.x + close.w <= 424.0);
         assert!(open.y >= 0.0 && open.y + open.h <= HEAD);
+    }
+    #[test]
+    fn folder_targets_are_stable_across_scroll_file_replacements_and_back() {
+        let v=next_presentation(); let next=next_presentation();
+        let at=(2.0*PAD+5.0, HEAD+PAD+1.0); let size=(500.0,340.0);
+        let id=row_ticket(v,size,at,7,12,false);
+        assert_eq!(browse_offset(v,id),Some(8));
+        assert_eq!(browse_offset(next,id),None);
+        assert_ne!(id,row_ticket(v,size,at,8,12,false));
+        assert_eq!(row_ticket(v,size,at,12,12,false),0);
+        assert_eq!(row_ticket(v,size,(2.0,HEAD+4.0),0,9,true),0);
+        assert_eq!(browse_offset(v,row_ticket(v,size,(PAD+5.0, HEAD/2.0),0,0,true)),Some(0));
+        assert_eq!(browse_offset(v,v),None);
     }
 }

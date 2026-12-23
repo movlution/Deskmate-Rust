@@ -50,6 +50,8 @@ const GLYPH_DONE: char = '\u{E73E}';
 pub enum WidgetAction {
     /// Type (another) place for the weather.
     EditPlace,
+    ChoosePlace(u64, String),
+    NextPlaces(u64, usize, usize),
     SwitchUnit,
     /// Start a timer this many seconds long.
     Start(u64),
@@ -57,6 +59,7 @@ pub enum WidgetAction {
     SetTimer,
     PauseOrGoOn,
     Stop,
+    OpenDrive(char, drives::VolumeId),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -75,14 +78,53 @@ pub struct WidgetsPanel {
     typing: Option<Typing>,
     /// The typed timer length couldn't be read.
     bad: bool,
+    places: Places,
     report: Option<Report>,
     trouble: Option<Trouble>,
     /// When the weather was last asked for, and whether an answer is due.
     asked: Option<u64>,
     waiting: bool,
     drives: Vec<Drive>,
+    drive_error: Option<char>,
     timer: Timer,
     popups: Vec<PopupKind>,
+}
+
+#[derive(Default)]
+struct Places {
+    serial: u64,
+    pending: bool,
+    names: Vec<String>,
+    start: usize,
+    error: Option<Trouble>,
+}
+
+impl Places {
+    fn clear(&mut self) {
+        self.pending = false;
+        self.names.clear();
+        self.start = 0;
+        self.error = None;
+    }
+    fn begin(&mut self) -> Option<u64> {
+        self.clear();
+        self.serial = self.serial.checked_add(1)?;
+        self.pending = true;
+        Some(self.serial)
+    }
+    fn finish(&mut self, id: u64, answer: &Result<Vec<String>, Trouble>) -> bool {
+        if !self.pending || self.serial != id { return false; }
+        self.pending = false;
+        match answer {
+            Ok(names) if !names.is_empty() => self.names.clone_from(names),
+            Ok(_) => self.error = Some(Trouble::NoSuchPlace),
+            Err(err) => self.error = Some(*err),
+        }
+        true
+    }
+    fn is_choice(&self, id: u64, name: &str) -> bool {
+        id == self.serial && self.names.iter().any(|n| n == name)
+    }
 }
 
 fn faint(c: Rgba, a: u8) -> Rgba {
@@ -127,6 +169,7 @@ impl WidgetsPanel {
         let w = &ctx.cfg.widgets;
         self.units = w.units;
         if self.place != w.place.trim() {
+            self.places.clear();
             self.place = w.place.trim().to_string();
             self.report = None;
             self.trouble = None;
@@ -151,6 +194,7 @@ impl WidgetsPanel {
 
     /// Takes the keyboard for `what`, empty unless it was for it already.
     fn type_into(&mut self, what: Typing, ctx: &Ctx) {
+        if what == Typing::Place { self.places.clear(); }
         if self.typing != Some(what) {
             self.typing = Some(what);
             self.bad = false;
@@ -168,6 +212,12 @@ impl WidgetsPanel {
         let theme = p.theme.clone();
         p.round_rect(r, RADIUS, faint(theme.text, TILE_ALPHA));
         let inner = r.inset(PAD);
+        if !self.places.names.is_empty() {
+            return self.draw_places(p, inner, &theme, hits);
+        }
+        if self.places.pending || self.places.error.is_some() {
+            return self.draw_ask(p, inner, &theme, hits);
+        }
         match &self.report {
             Some(w) if self.typing != Some(Typing::Place) => self.draw_report(p, inner, w, &theme, hits),
             _ => self.draw_ask(p, inner, &theme, hits),
@@ -203,14 +253,40 @@ impl WidgetsPanel {
         }
     }
 
+    fn draw_places(&self, p: &mut Painter, r: RectF, theme: &Theme, hits: &mut Vec<HitRegion>) {
+        const HEAD: f32 = 26.0;
+        const ROW: f32 = 26.0;
+        let fit = ((r.h - HEAD).max(0.0) / ROW).floor() as usize;
+        let page = fit.max(1);
+        let count = self.places.names.len();
+        let start = (self.places.start.min(count.saturating_sub(1)) / page) * page;
+        let has_pages = count > fit && fit > 0;
+        let edit = RectF { x: r.x + r.w - 24.0, w: 24.0, h: 23.0, ..r };
+        let pager_w = if has_pages { (r.w*0.38).min(74.0) } else { 0.0 };
+        p.text(tr("Town or city"), RectF { w: (r.w-27.0-pager_w).max(0.0), h: 23.0, ..r }, &style(12.5,600,theme.text));
+        p.icon(GLYPH_EDIT, edit, 11.0, theme.subtext);
+        hits.push(HitRegion { rect: edit, action: Action::Widget(WidgetAction::EditPlace), drag:false });
+        if has_pages {
+            let next = if start + page >= count { 0 } else { start + page };
+            let b = RectF {x:edit.x-pager_w-2.0,w:pager_w,h:23.0,..r};
+            button(p,b,WidgetAction::NextPlaces(self.places.serial,self.places.start,next),hits);
+            p.text(&format!("{}/{}  ›",start/page+1,count.div_ceil(page)),b,&TextStyle{ align: Align::Center,..style(11.0,500,theme.text) });
+        }
+        for (i,name) in self.places.names.iter().skip(start).take(fit).enumerate() {
+            let row = RectF{y:r.y+HEAD+i as f32*ROW,h:ROW-3.0,..r};
+            button(p,row,WidgetAction::ChoosePlace(self.places.serial,name.clone()),hits);
+            p.text(name,RectF{x:row.x+8.0,w:(row.w-16.0).max(0.0),..row},&style(11.5,400,theme.text));
+        }
+    }
+
     /// No weather yet: ask for a place, or say what is going on.
     fn draw_ask(&self, p: &mut Painter, r: RectF, theme: &Theme, hits: &mut Vec<HitRegion>) {
         sky::draw(p, RectF { y: r.y + 4.0, h: 56.0, ..r }, Sky::Partly, true);
         let mid = |size, weight, color| TextStyle { align: Align::Center, ..style(size, weight, color) };
         p.text(tr("Weather"), RectF { y: r.y + 66.0, h: 20.0, ..r }, &mid(14.0, 600, theme.text));
         let editing = self.typing == Some(Typing::Place);
-        let loading = self.waiting && !editing;
-        let note = match self.trouble {
+        let loading = (self.places.pending || (self.waiting && self.places.error.is_none())) && !editing;
+        let note = match self.places.error.or(self.trouble) {
             _ if loading => tr("Looking outside…"),
             _ if editing => tr("Press Enter to save"),
             Some(Trouble::NoSuchPlace) => tr("No place by that name"),
@@ -218,7 +294,7 @@ impl WidgetsPanel {
             None => tr("Type your town to see it here"),
         };
         p.text(note, RectF { y: r.y + 86.0, h: 18.0, ..r }, &mid(11.5, 400, theme.subtext));
-        if loading {
+        if loading && !self.places.pending {
             return;
         }
         let f = RectF { y: r.y + 120.0, h: 30.0, ..r };
@@ -232,28 +308,41 @@ impl WidgetsPanel {
         hits.push(HitRegion { rect: f, action: Action::Widget(WidgetAction::EditPlace), drag: false });
     }
 
-    fn draw_drives(&self, p: &mut Painter, r: RectF) {
+    fn draw_drives(&self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         p.round_rect(r, RADIUS, faint(theme.text, TILE_ALPHA));
         let inner = r.inset(PAD);
         let head = RectF { h: 18.0, ..inner };
         let right = TextStyle { align: Align::Right, ..style(11.0, 400, theme.subtext) };
-        p.text(tr("Drives"), head, &style(12.5, 600, theme.text));
+        let heading = if self.drive_error.is_some() { tr("Couldn't be opened") } else { tr("Drives") };
+        p.text(heading, head, &style(12.5, 600, theme.text));
         let inner = RectF { y: inner.y + DRIVES_HEAD, h: inner.h - DRIVES_HEAD, ..inner };
         let cells = drives::cells(self.drives.len(), inner);
         let left_out = self.drives.len() - cells.len();
-        if left_out > 0 {
+        if left_out > 0 && self.drive_error.is_none() {
             p.text(&trf("+{} more", &[&left_out]), head, &right);
         }
         for (d, cell) in self.drives.iter().zip(&cells) {
-            let top = cell.y + (cell.h - LINE_H) / 2.0;
-            let line = RectF { y: top, h: 16.0, ..*cell };
+            let card = drives::card(*cell);
+            if let Some(volume) = &d.volume {
+                p.round_rect(card, 9.0, faint(theme.text, BUTTON_ALPHA));
+                hits.push(HitRegion { rect: card, action: Action::Widget(WidgetAction::OpenDrive(d.letter, volume.clone())), drag: false });
+            }
+            if self.drive_error == Some(d.letter) {
+                p.round_rect_stroke(card.inset(0.5), 9.0, 1.0, theme.text);
+            }
             let wide = cell.w == inner.w;
-            let name = if wide { trf("Drive {}", &[&d.letter]) } else { d.letter.to_string() };
-            let free = if wide { trf("{} free", &[&d.free]) } else { d.free.clone() };
-            p.text(&name, line, &style(11.5, 400, theme.text));
-            p.text(&free, line, &right);
-            p.progress(RectF { y: top + LINE_H - 5.0, h: 4.0, ..*cell }, d.value, theme.accent);
+            let inset = if wide { 8.0 } else { 4.0 };
+            let line = RectF { x: card.x + inset, y: card.y + (card.h - LINE_H).max(0.0) / 2.0, w: (card.w - inset * 2.0).max(0.0), h: card.h.min(16.0) };
+            let label = style(11.5, 400, theme.text);
+            let mut name = if wide { trf("Drive {}", &[&d.letter]) } else { d.letter.to_string() };
+            let mut free = if wide { trf("{} free", &[&d.free]) } else { d.free.clone() };
+            if p.text_width(&name, &label) + p.text_width(&free, &right) + 5.0 > line.w { free = d.free.clone(); }
+            if p.text_width(&name, &label) + p.text_width(&free, &right) + 5.0 > line.w { name = d.letter.to_string(); }
+            let name_w = (p.text_width(&name, &label).ceil() + 1.0).min(line.w);
+            p.text(&name, RectF { w: name_w, ..line }, &label);
+            p.text(&free, RectF { x: line.x + name_w + 3.0, w: (line.w - name_w - 3.0).max(0.0), ..line }, &right);
+            p.progress(RectF { y: (line.y + LINE_H - 6.0).min(card.y + card.h - 4.0), h: 4.0, ..line }, d.value, theme.accent);
         }
     }
 
@@ -339,6 +428,7 @@ impl WidgetsPanel {
     fn save_place(&mut self, place: String, ctx: &Ctx) {
         match save_key("widgets", "place", &toml_string(&place)) {
             Ok(_) => {
+                self.places.clear();
                 self.place = place;
                 self.report = None;
                 self.trouble = None;
@@ -359,9 +449,11 @@ impl Panel for WidgetsPanel {
         self.follow(ctx);
         self.ask(ctx);
         self.drives = drives::read();
+        self.drive_error = None;
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.places.clear();
         self.stop_editing();
     }
 
@@ -370,7 +462,7 @@ impl Panel for WidgetsPanel {
         let drives = RectF { x: weather.x + weather.w + GAP, w: DRIVES_W, ..area };
         let timer = RectF { x: drives.x + DRIVES_W + GAP, w: TIMER_W, ..area };
         self.draw_weather(p, weather, hits);
-        self.draw_drives(p, drives);
+        self.draw_drives(p, drives, hits);
         self.draw_timer(p, timer, hits);
     }
 
@@ -378,6 +470,12 @@ impl Panel for WidgetsPanel {
         let Action::Widget(a) = a else { return false };
         match a {
             WidgetAction::EditPlace => self.type_into(Typing::Place, ctx),
+            WidgetAction::ChoosePlace(id,name) => {
+                if self.places.is_choice(*id,name) { self.save_place(name.clone(),ctx); }
+            }
+            WidgetAction::NextPlaces(id,from,to) => {
+                if *id == self.places.serial && *from == self.places.start && *to < self.places.names.len() { self.places.start = *to; }
+            }
             WidgetAction::SetTimer => self.type_into(Typing::Timer, ctx),
             WidgetAction::SwitchUnit => {
                 let country = self.report.as_ref().map_or("", |r| r.country.as_str());
@@ -398,12 +496,22 @@ impl Panel for WidgetsPanel {
                 timer::wait(self.timer, ctx.tx.clone());
             }
             WidgetAction::Stop => self.timer = self.timer.stop(),
+            WidgetAction::OpenDrive(letter, seen) => {
+                if drives::open(&self.drives, *letter, seen) {
+                    self.drive_error = None;
+                    ctx.tx.send(AppEvent::CloseIsland);
+                } else {
+                    // Keep the panel open; a disconnected or replaced drive is not a success.
+                    self.drive_error = Some(*letter);
+                }
+            }
         }
         true
     }
 
     fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
         match e {
+            AppEvent::Places { request,names } => self.places.finish(*request,names),
             AppEvent::Weather { place, answer } if *place == self.place => {
                 self.waiting = false;
                 match answer {
@@ -439,7 +547,7 @@ impl Panel for WidgetsPanel {
                 let text = self.field.text.trim().to_string();
                 self.stop_editing();
                 if !text.is_empty() {
-                    self.save_place(text, ctx);
+                    if let Some(id) = self.places.begin() { weather::find(id,text,ctx.tx.clone()); }
                 }
             }
             ('\r', Typing::Timer) => self.set_timer(ctx),
@@ -470,6 +578,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn each_visible_drive_is_a_stable_non_drag_button_and_gaps_are_inert() {
+        use crate::ui::{hit::hit_test, painter::shot};
+        let dev = shot::device();
+        for n in [0usize, 1, 4, 8, drives::MOST + 1] {
+            let mut w = WidgetsPanel::new();
+            w.drives = (0..n).map(|i| Drive { letter: char::from(b'C' + i as u8), volume: Some(drives::VolumeId::fixture(i)), free: "812 GB".into(), value: 0.5 }).collect();
+            let mut hits = vec![];
+            let r = RectF { x: 0.0, y: 0.0, w: 200.0, h: 228.0 };
+            shot::drawn(&dev, (200, 228), 1.0, (0, 0), Rgba(0,0,0,0), |p| w.draw_drives(p, r, &mut hits));
+            assert_eq!(hits.len(), n.min(drives::MOST));
+            for (i, h) in hits.iter().enumerate() {
+                assert!(!h.drag);
+                assert_eq!(h.action, Action::Widget(WidgetAction::OpenDrive(w.drives[i].letter, drives::VolumeId::fixture(i))));
+                assert_eq!(hit_test(&hits, h.rect.x + h.rect.w / 2.0, h.rect.y + h.rect.h / 2.0), Some(h));
+            }
+            if let Some(first) = hits.first() {
+                assert!(hit_test(&hits, first.rect.x + 2.0, first.rect.y - 0.5).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn an_old_or_failed_place_lookup_cannot_select_or_replace_a_city() {
+        let mut q = Places::default();
+        let old = q.begin().unwrap();
+        q.clear();
+        let choices = Ok(vec!["London, Ontario".to_string()]);
+        assert!(!q.finish(old,&choices));
+        let retry = q.begin().unwrap();
+        assert!(!q.finish(old,&choices));
+        assert!(q.finish(retry,&Err(Trouble::Offline)) && q.names.is_empty());
+        let current = q.begin().unwrap();
+        assert!(q.finish(current,&choices));
+        assert!(!q.finish(current,&Err(Trouble::Offline)));
+        assert!(!q.is_choice(old,"London, Ontario"));
+        assert!(q.is_choice(current,"London, Ontario"));
+    }
+
+    #[test]
     fn weather_is_asked_again_after_half_an_hour_or_sooner_after_a_failure() {
         assert!(stale(None, false, 0));
         assert!(!stale(Some(0), false, FRESH_MS - 1));
@@ -494,7 +641,7 @@ mod tests {
         let day = |n: u8, sky, high, low| DayAhead { day: crate::calendar::dates::Day { year: 2026, month: 12, day: n }, sky, high, low };
         let days = vec![day(7, Sky::Partly, 9.0, 3.0), day(8, Sky::Clear, 11.0, 2.0), day(9, Sky::Rain, 8.0, 5.0), day(10, Sky::Cloudy, 7.0, 4.0), day(11, Sky::Snow, 1.0, -3.0)];
         let report = Report { place: "Lisbon".into(), country: "PT".into(), now: 8.0, feels: 6.0, sky: Sky::Partly, words: "Partly cloudy", is_day: true, days };
-        let drive = |letter, free: &str, value| Drive { letter, free: free.into(), value };
+        let drive = |letter, free: &str, value| Drive { letter, volume: Some(drives::VolumeId::fixture(letter as usize)), free: free.into(), value };
         let mut w = WidgetsPanel { report: Some(report), place: "Lisbon".into(), ..WidgetsPanel::new() };
         w.drives = vec![drive('C', "182 GB", 0.62), drive('D', "640 GB", 0.34)];
         crate::ui::painter::shot::tab(PanelId::Widgets, |p, area, hits| w.draw(p, area, hits));

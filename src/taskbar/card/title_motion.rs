@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::sync::{
     Arc,
-    atomic::{AtomicU8, Ordering},
+    atomic::{AtomicU8, AtomicU64, Ordering},
 };
 use windows::Foundation::{AsyncStatus, Numerics::Vector3, TypedEventHandler};
 use windows::UI::Composition::{
@@ -54,6 +54,11 @@ const COINS: usize = 6;
 const SPARKS: usize = 4;
 const MIN_MS: f32 = 900.0;
 const HOME_MS: f32 = 520.0;
+
+/// Deadline only discards a missing/late completion; never fires an impact.
+pub(super) fn landing_timeout(pace: f32) -> u64 {
+    (HOME_MS * pace).ceil() as u64 + 150
+}
 const RESIZE_MS: f32 = 450.0;
 const SETTLE_MS: f32 = 300.0;
 const PRELUDE_COMMIT_ALLOWANCE_MS: u64 = 82;
@@ -393,6 +398,20 @@ impl ReopenToken {
     }
 }
 
+/// Owned by a single presented minimize lane. Replacing/hiding that lane
+/// drops the marker; a late completion cannot wake a new landing.
+struct LandingBatch {
+    stamp: Arc<AtomicU64>,
+    batch: CompositionScopedBatch,
+    subscription: i64,
+}
+
+impl Drop for LandingBatch {
+    fn drop(&mut self) {
+        let _ = self.batch.RemoveCompleted(self.subscription);
+    }
+}
+
 struct PreparedPlate {
     signal: Arc<AtomicU8>,
     batch: CompositionScopedBatch,
@@ -449,6 +468,7 @@ pub(super) struct TitleMotion {
     back: SpriteVisual,
     textures: Option<Textures>,
     prepared: RefCell<Option<PreparedPlate>>,
+    landing: RefCell<Option<LandingBatch>>,
     timer: usize,
 }
 
@@ -611,6 +631,7 @@ impl TitleMotion {
                 back,
                 textures: None,
                 prepared: RefCell::new(None),
+                landing: RefCell::new(None),
                 timer: 0,
             })
         })();
@@ -622,7 +643,12 @@ impl TitleMotion {
         built
     }
 
+    pub(super) fn landing(&self) -> Option<std::sync::Weak<AtomicU64>> {
+        self.landing.borrow().as_ref().map(|l| Arc::downgrade(&l.stamp))
+    }
+
     pub(super) fn hide(&self) {
+        drop(self.landing.borrow_mut().take());
         drop(self.prepared.borrow_mut().take());
         let _ = self.turnover.hide();
         unsafe {
@@ -689,6 +715,7 @@ impl TitleMotion {
         self.dock_glint.SetIsVisible(into_dock)?;
         self.spark_flash.SetIsVisible(into_dock)?;
         self.coin_flash.SetIsVisible(into_dock)?;
+        let mut landing = None;
         match action {
             Motion::Resize { from, to } => {
                 let (from, to) = (Rect::of(from, view), Rect::of(to, view));
@@ -713,7 +740,29 @@ impl TitleMotion {
                 let tex = self.prepare_card(dev, text, theme, dpi)?;
                 self.silhouette.play(&k, Direction::Collapse, frame, card_scale(frame, dpi), dpi, theme)?;
                 let path = min_path(frame, cell, side, dpi);
-                self.card_along(&k, tex, &path)?;
+                // The ace is invisible after HOME. Measure the completion of
+                // its real flight tracks, not a guessed delay after the click.
+                let flight = Keys { c, linear: k.linear.clone(), total: HOME_MS, pace, part: (0.0, HOME_MS) };
+                let arriving = &path[..path.partition_point(|(ms, _)| *ms <= HOME_MS)];
+                if let Ok(batch) = c.CreateScopedBatch(CompositionBatchTypes::Animation) {
+                    let stamp = Arc::new(AtomicU64::new(0));
+                    let weak = Arc::downgrade(&stamp);
+                    let subscription = batch.Completed(&TypedEventHandler::new(move |_, _| {
+                        if let Some(stamp) = weak.upgrade() {
+                            let _ = stamp.compare_exchange(0, unsafe { GetTickCount64() }.max(1), Ordering::AcqRel, Ordering::Acquire);
+                        }
+                        Ok(())
+                    }));
+                    let tracks = self.card_along(&flight, tex, arriving);
+                    let ended = batch.End();
+                    tracks?;
+                    if let Ok(subscription) = subscription {
+                        let marker = LandingBatch { stamp, batch, subscription };
+                        if ended.is_ok() { landing = Some(marker); }
+                    }
+                } else {
+                    self.card_along(&k, tex, &path)?;
+                }
                 let limits = coin_view(dock, view);
                 self.dock_arrival(&k, cell, side, limits)?;
                 self.coin_arrival(&k, cell, side, limits)?;
@@ -747,6 +796,7 @@ impl TitleMotion {
                     self.hide();
                 }
                 shown?;
+                self.landing.replace(landing);
             }
         }
         Ok(())
@@ -983,7 +1033,7 @@ impl TitleMotion {
     }
 
     fn dock_arrival(&self, k: &Keys, cell: Rect, side: Side, limits: Rect) -> Result<()> {
-        // Only the cue moves. The icon and its native running chip stay put.
+        // The ring stays anchored. The dock animates only icon artwork; the native running chip stays put.
         let times = [0.0, HOME_MS, HOME_MS + 15.0, HOME_MS + 24.0, HOME_MS + 44.0, HOME_MS + 70.0, HOME_MS + 108.0, HOME_MS + 139.0, HOME_MS + 162.0, k.total];
         let rim = times.map(|t| (t, icon_pulse(cell, side, t)));
         k.vec2(&self.dock_rim, "Offset", &rim.map(|(t, (r, _))| (t, v2(r.x, r.y))))?;
@@ -1418,8 +1468,13 @@ mod tests {
         let frame = r(126.0, 57.0, 348.0, 207.0);
         let work = r(18.0, 14.0, 564.0, 280.0);
         let dock = r(280.0, 305.0, 40.0, 40.0);
-        let desktop = |p: &mut Painter, running: bool| {
+        let landing_frames=std::env::var_os("DESKMATE_LANDING_FRAMES");
+        let desktop_at = |p: &mut Painter, running: bool, since: f32| {
             p.round_rect(RectF { x: 0.0, y: 0.0, w: 600.0, h: 365.0 }, 0.0, Rgba(31, 54, 51, 255));
+            if landing_frames.is_some() {
+                crate::taskbar::bar::paint_card_arrival_sample(p,since);
+                return;
+            }
             p.round_rect(RectF { x: 228.0, y: 305.0, w: 144.0, h: 40.0 }, 11.0, Rgba(21, 36, 37, 255));
             for (cx, ink) in [(255.0, Rgba(129, 166, 170, 255)), (300.0, Rgba(230, 216, 180, 255)), (345.0, Rgba(127, 169, 142, 255))] {
                 p.round_rect(RectF { x: cx - 10.0, y: 314.0, w: 20.0, h: 20.0 }, 4.0, ink);
@@ -1429,6 +1484,7 @@ mod tests {
                 p.round_rect_stroke(chip, 3.0, 1.0, GOLD);
             }
         };
+        let desktop=|p:&mut Painter,running|desktop_at(p,running,-1.0);
         let sample_card = |p: &mut Painter, a: Pose| {
             let (x, y) = a.centre;
             let sx = a.scale * a.face_width().abs().max(0.025) * a.stretch.0;
@@ -1510,7 +1566,7 @@ mod tests {
             sample_card(p, min_pose(frame, dock, Side::Bottom, 1.0, HOME_MS - 13.0));
         });
         let impact = |p: &mut Painter, t: f32| {
-            desktop(p, true);
+            desktop_at(p, true,t-HOME_MS);
             let limits = r(0.0, 0.0, 600.0, 365.0);
             let alpha = |Rgba(r, g, b, _), a: f32| Rgba(r, g, b, (a * 255.0).round() as u8);
             let (ring, pulse) = icon_pulse(dock, Side::Bottom, t);
@@ -1552,6 +1608,18 @@ mod tests {
                 });
             }
         };
+        if let Some(ref dir) = landing_frames {
+            let dev=shot::device();
+            for n in 0..33 {
+                let t=(n as f32)*1000.0/30.0;
+                let bytes=shot::drawn(&dev,(600,365),1.,(0,0),Rgba(31,54,51,255),|p|if t<HOME_MS { collapse(p,t) } else { impact(p,t) });
+                std::fs::write(std::path::Path::new(dir).join(format!("frame-{n:02}.bgra")),bytes).unwrap();
+            }
+            for t in [0.0,24.,96.,148.,200.,414.] {
+                let bytes=shot::drawn(&dev,(600,365),1.,(0,0),Rgba(31,54,51,255),|p|impact(p,HOME_MS+t));
+                std::fs::write(std::path::Path::new(dir).join(format!("contact-{:03}.raw",t as i32)),bytes).unwrap();
+            }
+        }
         shot::take("casino-native-minimize-impact", 600, 365, |p| impact(p, HOME_MS + 27.0));
         shot::take("casino-native-minimize-landing", 600, 365, |p| impact(p, HOME_MS + 131.0));
         shot::take("casino-native-minimize-rebound", 600, 365, |p| impact(p, HOME_MS + 274.0));

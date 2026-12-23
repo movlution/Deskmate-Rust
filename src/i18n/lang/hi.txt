@@ -794,3 +794,63 @@ Retry	फिर से कोशिश करें
 Unmute	म्यूट हटाएँ
 Thin line length	पतली लाइन की लंबाई
 How long the line is over maximised windows	अधिकतम विंडो पर लाइन कितनी लंबी हो
+Device Manager	डिवाइस मैनेजर
+Disk Management	डिस्क प्रबंधन
+Environment variables	एनवायरनमेंट वैरिएबल
+Group Policy	समूह नीति
+Local Security Policy	स्थानीय सुरक्षा नीति
+Lower shows more of what is behind the island and the dock	कम करने पर आइलैंड और डॉक के पीछे का ज़्यादा दिखता है
+NPU	NPU
+Network connections	नेटवर्क कनेक्शन
+Opacity	अपारदर्शिता
+Power plans	पावर प्लान
+Programs and Features	प्रोग्राम और सुविधाएँ
+Sound devices	साउंड डिवाइस
+System properties	सिस्टम गुण
+Themes without an accent of their own use it, and follow when it changes	जिन थीम का अपना एक्सेंट नहीं है, वे इसे इस्तेमाल करती हैं और बदलने पर इसके साथ बदलती हैं
+Windows accent colour	Windows का एक्सेंट रंग
+Windows features	Windows सुविधाएँ
+Windows tool	Windows टूल
+Add a custom HTTPS website	कस्टम HTTPS वेबसाइट जोड़ें
+Add a task, e.g. Pay rent friday	कार्य जोड़ें, जैसे किराया भरना 18:00
+Add website	वेबसाइट जोड़ें
+Built-in screen	बिल्ट-इन स्क्रीन
+Centred	केंद्रित
+Couldn't read settings	सेटिंग्स पढ़ी नहीं जा सकीं
+Couldn't save settings	सेटिंग्स सहेजी नहीं जा सकीं
+Frequent	बार-बार
+From the top	ऊपर से
+HTTPS address	HTTPS पता
+Hide	छिपाएँ
+Icons on a side dock	किनारे के डॉक पर आइकन
+Loading frequent items...	अक्सर इस्तेमाल किए जाने वाले आइटम लोड हो रहे हैं...
+Manage	प्रबंधित करें
+Manage assistants	सहायक प्रबंधित करें
+Name	नाम
+No assistants selected	कोई सहायक नहीं चुना गया
+No frequent items	अक्सर इस्तेमाल किए जाने वाले आइटम नहीं हैं
+Nothing to do	कोई कार्य नहीं
+Page	पृष्ठ
+Save	सहेजें
+Screen {}	स्क्रीन {}
+Select	चुनें
+Select an assistant to change its order	क्रम बदलने के लिए कोई सहायक चुनें
+Settings changed. Try again.	सेटिंग्स बदल गई हैं। फिर कोशिश करें।
+Show	दिखाएँ
+Start at the top and add below, or centred along the side	ऊपर से शुरू करें और नीचे जोड़ें, या किनारे के साथ केंद्र में रखें
+Todo	कार्य सूची
+Use a unique HTTPS address and a name of 1–24 characters	एक अलग HTTPS पता और 1 से 24 वर्णों वाला नाम दें
+Website name	वेबसाइट का नाम
+{} done	{} पूरे
+
+Add	जोड़ें
+Completed	पूरे हुए
+Couldn't open the Todo window.	कार्य विंडो नहीं खुल सकी।
+Couldn't update the task.	कार्य अपडेट नहीं हो सका।
+Filter	फ़िल्टर
+No date	कोई तारीख नहीं
+Open full Todo window	पूरी कार्य विंडो खोलें
+Overdue	समय सीमा पार
+Upcoming	आगामी
+Todo has an unsaved draft. Save or cancel it first.	एक असहेजा ड्राफ़्ट है। पहले इसे सहेजें या रद्द करें।
+Discard the unsaved Todo draft and continue?	असहेजे कार्य ड्राफ़्ट को हटाकर आगे बढ़ें?

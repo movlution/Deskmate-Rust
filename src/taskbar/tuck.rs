@@ -44,7 +44,10 @@ fn in_front_order(wanted: &HashSet<isize>) -> Vec<HWND> {
     unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
         // SAFETY: lp is the &mut Walk passed below, alive for the call.
         let walk = unsafe { &mut *(lp.0 as *mut Walk) };
-        let on_screen = if walk.0.contains(&(hwnd.0 as isize)) { !unsafe { IsIconic(hwnd) }.as_bool() } else { is_shell_desktop(hwnd) };
+        // The standalone built-ins have dedicated Dock slots, not task-list
+        // buttons, but still count in the monitor's actual front-to-back order.
+        let app = walk.0.contains(&(hwnd.0 as isize)) || crate::window::notes::owns(hwnd) || crate::window::notes::todo_owns(hwnd);
+        let on_screen = if app { !unsafe { IsIconic(hwnd) }.as_bool() } else { is_shell_desktop(hwnd) };
         if on_screen {
             walk.1.push(hwnd);
         }
@@ -85,7 +88,8 @@ fn see(hwnd: HWND) -> Option<(String, Seen)> {
 impl Host {
     /// The windows changed: docks go or come back as `hide` says.
     pub(super) fn refresh_hiding(&mut self) {
-        let wanted: HashSet<isize> = self.tasks.handles().collect();
+        // A newly foreground fullscreen window can precede its shell task notification.
+        let wanted: HashSet<isize> = self.tasks.handles().chain(winwatch::foreground()).collect();
         let seen: Vec<(isize, String, Seen)> = in_front_order(&wanted).into_iter().filter_map(|h| see(h).map(|(id, s)| (h.0 as isize, id, s))).collect();
         self.note_screens(seen.iter().filter(|(_, _, s)| !monitors::is_desktop(&s.class)).map(|(h, id, _)| (*h, id.clone())).collect());
         let windows: Vec<(String, Seen)> = seen.into_iter().map(|(_, id, s)| (id, s)).collect();
@@ -167,6 +171,8 @@ impl Host {
             }
         } else {
             let _ = unsafe { KillTimer(Some(self.bars[i].hwnd), TIMER_REVEAL) };
+            self.armed.cancel(self.bars[i].hwnd);
+            self.middle.cancel(self.bars[i].hwnd);
             self.tip.hide();
             self.close_peek();
             self.set_hover(i, None);
@@ -284,6 +290,17 @@ impl Host {
     pub(super) fn call_out(&mut self, i: usize) {
         let next = self.bars[i].hiding.call();
         self.apply_hiding(i, next);
+    }
+
+    /// Only reveal a dock whose current visible app rail really contains this window.
+    pub(super) fn show_task_attention(&mut self, hwnd: isize) {
+        if self.tasks.active() == Some(hwnd) { return; }
+        for i in 0..self.bars.len() {
+            if self.bar_groups(i).iter().take(self.bars[i].shown_tasks()).any(|g| g.windows.contains(&hwnd)) {
+                let next = self.bars[i].hiding.flash();
+                self.apply_hiding(i, next);
+            }
+        }
     }
 
     pub(super) fn on_away_timer(&mut self, i: usize) {

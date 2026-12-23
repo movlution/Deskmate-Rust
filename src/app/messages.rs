@@ -75,19 +75,19 @@ impl App {
             let rect = RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s };
             (Some(rect), mark.radius * s, mark.ink(self.cfg.current.active_theme()))
         });
-        let _ = self.visual.set_highlight(px, radius, ink);
+        let _ = self.visual.set_notch_highlight(px, radius, ink, windows_animates());
     }
 
     /// Answers a press on the part under (`x`, `y`) at once: its light
     /// darkens and gives way until it is let go (`release_part`). Parts that
     /// are dragged or take text show their own state instead.
     fn press_part(&mut self, x: f32, y: f32) {
-        let Some(h) = hit_test(&self.hits, x, y).filter(|h| !h.drag) else { return };
-        if !matches!(h.action, Action::SelectTab(_) | Action::Update) {
-            let mark = notch_pressed_mark(&self.hits, h);
-            self.press_lit = Some(h.rect);
-            self.show_notch_mark(Some(mark));
-        }
+        self.clear_notch_ack();
+        let Some(h) = hit_test(&self.hits, x, y).filter(|h| feedback_button(h)) else { return };
+        // Touch and fast entry do not necessarily send WM_MOUSEMOVE first.
+        let mark = notch_pressed_mark(&self.hits, h);
+        self.press_lit = Some(h.rect);
+        self.show_notch_mark(Some(mark));
         if let Err(e) = self.visual.press(true, windows_animates()) {
             log::debug(&format!("island press failed: {e}"));
         }
@@ -99,8 +99,29 @@ impl App {
             log::debug(&format!("island release failed: {e}"));
         }
         if self.press_lit.take().is_some() {
-            let _ = self.visual.set_highlight(None, 0.0, Rgba(0, 0, 0, 0));
+            self.show_notch_mark(None);
         }
+    }
+
+    pub(super) fn clear_notch_ack(&mut self) {
+        if self.ack_hit.take().is_some() { let _ = self.visual.clear_notch_ack(); }
+    }
+
+    pub(super) fn replace_notch_hits(&mut self, next: Vec<HitRegion>) {
+        if self.ack_hit.is_some_and(|i| !ack_still_matches(&self.hits, &next, i)) { self.clear_notch_ack(); }
+        self.hits = next;
+    }
+
+    pub(super) fn acknowledge_notch_action(&mut self, a: &Action, at:Option<usize>) {
+        // Pointer provides the specific original hit (two buttons can have the same intent).
+        let i=match at {Some(i)=>i,None=>match self.hits.iter().position(|h| &h.action==a) {Some(i)=>i,None=>return}};
+        let Some(h)=self.hits.get(i).filter(|h| &h.action==a && feedback_button(h)) else {return};
+        let Some(r) = acknowledgement_mark(&self.hits, h) else {return};
+        let s = self.monitor.scale;
+        let r = RectF {x:r.x*s, y:r.y*s, w:r.w*s, h:r.h*s};
+        let c = self.cfg.current.active_theme().accent_ink();
+        let ink = Rgba(c.0,c.1,c.2,0xe8);
+        if self.visual.notch_ack(r, ink, windows_animates()).is_ok() { self.ack_hit = Some(i); }
     }
 
     fn update_hover_highlight(&mut self, lparam: LPARAM) {
@@ -172,7 +193,12 @@ impl App {
                 }
                 Some(LRESULT(0))
             }
+            windows::Win32::UI::WindowsAndMessaging::WM_DWMCOLORIZATIONCOLORCHANGED => {
+                self.refresh_windows_accent();
+                None
+            }
             WM_SETTINGCHANGE => {
+                self.refresh_windows_accent();
                 // Transparency effects switched on/off: glass or dense tint.
                 self.set_island_theme();
                 if wparam.0 == SPI_SETDESKWALLPAPER.0 as usize {
@@ -662,6 +688,7 @@ impl App {
                 if same_click(pressed.as_ref(), hit_test(&self.hits, dx, dy).map(|h| &h.action)) {
                     self.on_click(x, y);
                 }
+                if !touch::from_finger() { self.update_hover_highlight(lparam); }
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_TICK => {
@@ -728,12 +755,46 @@ fn quick_controls_mark(hits: &[HitRegion], hit: &HitRegion) -> Option<NotchMark>
     Some(NotchMark { rect: RectF { x: r.x + (r.w - w) / 2.0, y: r.y + r.h - 8.0, w, h: 2.0 }, radius: 1.0, tile: true })
 }
 
+pub(super) fn is_edit_target(a: &Action) -> bool {
+    matches!(a, Action::Assistant(crate::ai::panel::Command::Field(_)) | Action::Note(crate::notes::panel::NoteAction::FocusEdit)
+        | Action::Todo(crate::todo::panel::TodoAction::Write | crate::todo::panel::TodoAction::Search | crate::todo::panel::TodoAction::FocusEdit)
+        | Action::Clip(crate::clipboard::panel::ClipAction::FocusSearch)
+        | Action::Search(SearchAction::Focus) | Action::Cal(crate::calendar::panel::CalAction::Write)
+        | Action::Widget(crate::widgets::panel::WidgetAction::EditPlace | crate::widgets::panel::WidgetAction::SetTimer))
+}
+
+fn feedback_button(h: &HitRegion) -> bool {
+    !h.drag && !is_edit_target(&h.action)
+        && !matches!(&h.action, Action::Note(crate::notes::panel::NoteAction::SlashPopup))
+}
+
+fn ack_still_matches(old: &[HitRegion], new: &[HitRegion], i: usize) -> bool {
+    matches!((old.get(i),new.get(i)), (Some(a),Some(b)) if a == b)
+}
+
+fn acknowledgement_mark(hits: &[HitRegion], h: &HitRegion) -> Option<RectF> {
+    if !feedback_button(h) { return None; }
+    if let Some(mark)=quick_controls_mark(hits,h) { return Some(mark.rect); }
+    let r=h.rect;
+    if r.w < 8.0 || r.h < 6.0 { return None; }
+    let w=(r.w*0.50).clamp(6.0,32.0).min(r.w-4.0);
+    let height=if r.h>=24.0 {2.5} else {2.0};
+    Some(RectF{x:r.x+(r.w-w)*0.5,y:r.y+r.h-height-2.0,w,h:height})
+}
+
 pub(super) fn notch_hover_mark(hits: &[HitRegion], x: f32, y: f32) -> Option<NotchMark> {
     let h = hit_test(hits, x, y)?;
     match h.action {
         Action::SelectTab(_) => Some(NotchMark::fill(h.rect, TAB_HOVER_RADIUS)),
         Action::Update => Some(NotchMark::fill(h.rect, h.rect.h / 2.0)),
-        Action::Ctl(_) if !h.drag => quick_controls_mark(hits, h).or_else(|| Some(NotchMark::fill(h.rect, 7.0))),
+        Action::Ctl(_) if feedback_button(h) => quick_controls_mark(hits, h).or_else(|| Some(NotchMark::fill(h.rect, 7.0))),
+        _ if feedback_button(h) => {
+            // A whole preview card shouldn't flood with tint. Use its local
+            // underline instead; ordinary small buttons get a quiet surface.
+            if h.rect.h > 52.0 {
+                acknowledgement_mark(hits,h).map(|rect| NotchMark{rect,radius:1.0,tile:true})
+            } else { Some(NotchMark::fill(h.rect.inset(1.0),press_radius(h.rect))) }
+        }
         _ => None,
     }
 }
@@ -780,6 +841,32 @@ mod tests {
         assert!(!may_collapse(false, false, true));
         assert!(!may_collapse(false, true, false));
         assert!(!may_collapse(true, false, false));
+    }
+
+    #[test]
+    fn button_feedback_is_local_while_fields_drags_and_empty_space_stay_quiet() {
+        use crate::notes::panel::NoteAction;
+        let hit=|action,drag| HitRegion{action,drag,rect:RectF{x:10.0,y:20.0,w:90.0,h:28.0}};
+        let button=hit(Action::Ai(0),false);
+        let field=hit(Action::Note(NoteAction::FocusEdit),false);
+        let drag=hit(Action::VolumeBar,true);
+        let inert=hit(Action::Note(NoteAction::SlashPopup),false);
+        for h in [field,drag,inert] {
+            assert!(acknowledgement_mark(std::slice::from_ref(&h),&h).is_none());
+            assert!(notch_hover_mark(std::slice::from_ref(&h),20.0,25.0).is_none());
+        }
+        let before=vec![button.clone()];
+        let cue=acknowledgement_mark(&before,&button).unwrap();
+        assert!(cue.w <= 32.0 && cue.h <= 3.0);
+        assert!(button.rect.contains(cue.x,cue.y) && button.rect.contains(cue.x+cue.w-0.1,cue.y+cue.h-0.1));
+        assert!(notch_hover_mark(&before,20.0,25.0).is_some());
+        assert!(notch_hover_mark(&before,9.0,20.0).is_none());
+        assert!(ack_still_matches(&before,&before,0));
+        assert!(!ack_still_matches(&before,&[hit(Action::Ai(1),false)],0));
+        let mut moved=button.clone();moved.rect.x+=1.0;
+        assert!(!ack_still_matches(&before,&[moved],0));
+        assert!(is_open_full_note(&Action::Note(NoteAction::OpenFull)));
+        assert!(!is_open_full_note(&Action::Note(NoteAction::FocusEdit)));
     }
 
     #[test]

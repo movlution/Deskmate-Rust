@@ -794,3 +794,63 @@ Retry	Reintentar
 Unmute	Quitar silencio
 Thin line length	Longitud de la línea fina
 How long the line is over maximised windows	La longitud de la línea sobre ventanas maximizadas
+Device Manager	Administrador de dispositivos
+Disk Management	Administración de discos
+Environment variables	Variables de entorno
+Group Policy	Directiva de grupo
+Local Security Policy	Directiva de seguridad local
+Lower shows more of what is behind the island and the dock	Más baja deja ver más lo que hay detrás de la isla y el dock
+NPU	NPU
+Network connections	Conexiones de red
+Opacity	Opacidad
+Power plans	Planes de energía
+Programs and Features	Programas y características
+Sound devices	Dispositivos de sonido
+System properties	Propiedades del sistema
+Themes without an accent of their own use it, and follow when it changes	Los temas sin acento propio lo usan y lo siguen cuando cambia
+Windows accent colour	Color de énfasis de Windows
+Windows features	Características de Windows
+Windows tool	Herramienta de Windows
+Add a custom HTTPS website	Añadir un sitio HTTPS personalizado
+Add a task, e.g. Pay rent friday	Añade una tarea, p. ej. Pagar el alquiler 18:00
+Add website	Añadir sitio web
+Built-in screen	Pantalla integrada
+Centred	Centrado
+Couldn't read settings	No se pudo leer la configuración
+Couldn't save settings	No se pudo guardar la configuración
+Frequent	Frecuentes
+From the top	Arriba
+HTTPS address	Dirección HTTPS
+Hide	Ocultar
+Icons on a side dock	Iconos en un dock lateral
+Loading frequent items...	Cargando elementos frecuentes...
+Manage	Gestionar
+Manage assistants	Gestionar asistentes
+Name	Nombre
+No assistants selected	No hay asistentes seleccionados
+No frequent items	No hay elementos frecuentes
+Nothing to do	Nada pendiente
+Page	Página
+Save	Guardar
+Screen {}	Pantalla {}
+Select	Seleccionar
+Select an assistant to change its order	Selecciona un asistente para cambiar su posición
+Settings changed. Try again.	La configuración ha cambiado. Inténtalo de nuevo.
+Show	Mostrar
+Start at the top and add below, or centred along the side	Empezar arriba y añadir debajo, o centrar a lo largo del lateral
+Todo	Tareas
+Use a unique HTTPS address and a name of 1–24 characters	Usa una dirección HTTPS única y un nombre de entre 1 y 24 caracteres
+Website name	Nombre del sitio web
+{} done	{} hechas
+
+Add	Añadir
+Completed	Completadas
+Couldn't open the Todo window.	No se pudo abrir la ventana de tareas.
+Couldn't update the task.	No se pudo actualizar la tarea.
+Filter	Filtro
+No date	Sin fecha
+Open full Todo window	Abrir la ventana completa de tareas
+Overdue	Vencidas
+Upcoming	Próximas
+Todo has an unsaved draft. Save or cancel it first.	Hay un borrador sin guardar en Tareas. Guárdalo o cancélalo primero.
+Discard the unsaved Todo draft and continue?	¿Descartar el borrador de la tarea sin guardar y continuar?

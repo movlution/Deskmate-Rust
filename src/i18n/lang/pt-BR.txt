@@ -794,3 +794,63 @@ Retry	Tentar novamente
 Unmute	Reativar som
 Thin line length	Comprimento da linha fina
 How long the line is over maximised windows	O comprimento da linha sobre janelas maximizadas
+Device Manager	Gerenciador de Dispositivos
+Disk Management	Gerenciamento de Disco
+Environment variables	Variáveis de ambiente
+Group Policy	Política de Grupo
+Local Security Policy	Política de Segurança Local
+Lower shows more of what is behind the island and the dock	Mais baixa mostra mais do que está atrás da ilha e do dock
+NPU	NPU
+Network connections	Conexões de rede
+Opacity	Opacidade
+Power plans	Planos de energia
+Programs and Features	Programas e Recursos
+Sound devices	Dispositivos de som
+System properties	Propriedades do sistema
+Themes without an accent of their own use it, and follow when it changes	Temas sem destaque próprio usam essa cor e a acompanham quando muda
+Windows accent colour	Cor de destaque do Windows
+Windows features	Recursos do Windows
+Windows tool	Ferramenta do Windows
+Add a custom HTTPS website	Adicionar um site HTTPS personalizado
+Add a task, e.g. Pay rent friday	Adicione uma tarefa, ex.: Pagar o aluguel 18:00
+Add website	Adicionar site
+Built-in screen	Tela integrada
+Centred	Centralizado
+Couldn't read settings	Não foi possível ler as configurações
+Couldn't save settings	Não foi possível salvar as configurações
+Frequent	Frequentes
+From the top	No topo
+HTTPS address	Endereço HTTPS
+Hide	Ocultar
+Icons on a side dock	Ícones em um dock lateral
+Loading frequent items...	Carregando itens frequentes...
+Manage	Gerenciar
+Manage assistants	Gerenciar assistentes
+Name	Nome
+No assistants selected	Nenhum assistente selecionado
+No frequent items	Nenhum item frequente
+Nothing to do	Nada a fazer
+Page	Página
+Save	Salvar
+Screen {}	Tela {}
+Select	Selecionar
+Select an assistant to change its order	Selecione um assistente para mudar sua posição
+Settings changed. Try again.	As configurações mudaram. Tente novamente.
+Show	Mostrar
+Start at the top and add below, or centred along the side	Começar no topo e adicionar embaixo, ou centralizar ao longo da lateral
+Todo	Tarefas
+Use a unique HTTPS address and a name of 1–24 characters	Use um endereço HTTPS exclusivo e um nome de 1 a 24 caracteres
+Website name	Nome do site
+{} done	{} concluídas
+
+Add	Adicionar
+Completed	Concluídas
+Couldn't open the Todo window.	Não foi possível abrir a janela de tarefas.
+Couldn't update the task.	Não foi possível atualizar a tarefa.
+Filter	Filtro
+No date	Sem data
+Open full Todo window	Abrir a janela completa de tarefas
+Overdue	Atrasadas
+Upcoming	Próximas
+Todo has an unsaved draft. Save or cancel it first.	Há um rascunho não salvo. Salve-o ou cancele primeiro.
+Discard the unsaved Todo draft and continue?	Descartar o rascunho de tarefa não salvo e continuar?

@@ -30,7 +30,8 @@ impl Look<'_> {
     /// How much an icon in `cell` has grown: its size, and the pointer.
     fn zoom(&self, cell: RectF) -> f32 {
         let (centre, len) = if self.side.is_vertical() { (cell.y + cell.h / 2.0, cell.h) } else { (cell.x + cell.w / 2.0, cell.w) };
-        self.lens.scale(centre, len) * self.pose(cell).scale
+        let pose = self.pose(cell);
+        super::super::ripple::zoom(self.lens.scale(centre, len) * pose.scale, pose.ripple)
     }
 
     /// How the icon in `cell` moves just now.
@@ -130,10 +131,10 @@ fn card_back(p: &mut Painter, r: RectF, fade: f32) {
 
 /// An app's picture at `icon`, as a card when the casino lifts it: a white
 /// edge and a shadow, `k` of them; its back when `face_down`.
-fn card_face(p: &mut Painter, icon: RectF, bmp: Option<&ID2D1Bitmap1>, pose: &Pose, k: f32, look: &Look) {
+fn card_mount(p: &mut Painter, icon: RectF, pose: &Pose, k: f32, look: &Look) -> bool {
     if pose.face_down() {
         card_back(p, grown(icon, icon.w * 0.08), pose.fade);
-        return;
+        return false;
     }
     if k > 0.0 {
         let ((ix, iy), _) = ways(look.side);
@@ -144,6 +145,11 @@ fn card_face(p: &mut Painter, icon: RectF, bmp: Option<&ID2D1Bitmap1>, pose: &Po
         p.round_rect(shadow, radius, Rgba(0, 0, 0, (CARD_SHADOW.3 as f32 * k) as u8));
         p.round_rect(card, radius, Rgba(0xFB, 0xF7, 0xED, (0xF0 as f32 * k) as u8));
     }
+    true
+}
+
+fn card_face(p: &mut Painter, icon: RectF, bmp: Option<&ID2D1Bitmap1>, pose: &Pose, k: f32, look: &Look) {
+    if !card_mount(p, icon, pose, k, look) { return; }
     match bmp {
         Some(bmp) => p.scaled_image(bmp, icon),
         None => p.icon(GLYPH_APP, icon, icon.w * 0.8, look.theme.subtext),
@@ -226,13 +232,31 @@ pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &Bar
     }
     if !look.lifted {
         start_logo(p, parts.start, scene.accent, look);
-        if let Some(cell) = parts.notes {
-            notes_icon(p, cell, scene, look);
-        }
     }
-    if let Some(cell) = parts.notes.filter(|_| scene.notes == Some(true)) {
-        let mark = pill_rect(cell, side, true, look.zoom(cell));
-        p.round_rect(mark, PILL_THICK / 2.0, scene.accent);
+    if let (Some(cell), Some(mark @ (NotesMark::Active | NotesMark::Background))) = (parts.notes, scene.notes) {
+        let active = mark == NotesMark::Active;
+        // The real window owns the marker. Only artwork receives the landing wave.
+        let (centre, len) = look.along(cell);
+        let zoom = look.lens.scale(centre, len) * look.pose(cell).scale;
+        if active {
+            let back = Rgba(theme.text.0, theme.text.1, theme.text.2, ACTIVE_ALPHA);
+            p.round_rect(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, back);
+        }
+        running_mark(p, cell, "Deskmate.Notes", active, false, scene.accent, look, zoom);
+    }
+    if !look.lifted && let Some(cell) = parts.notes {
+        notes_icon(p, cell, scene, look);
+    }
+    if let (Some(cell), Some(mark @ (NotesMark::Active | NotesMark::Background))) = (parts.todo, scene.todo) {
+        let active = mark == NotesMark::Active;
+        let zoom = look.zoom(cell);
+        if active {
+            p.round_rect(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, Rgba(theme.text.0, theme.text.1, theme.text.2, ACTIVE_ALPHA));
+        }
+        running_mark(p, cell, "Deskmate.Todo", active, false, scene.accent, look, zoom);
+    }
+    if !look.lifted && let Some(cell) = parts.todo {
+        todo_icon(p, cell, scene, look);
     }
     for (cell, t) in parts.tasks.iter().zip(&scene.tasks) {
         task(p, *cell, t, scene.accent, look);
@@ -296,19 +320,48 @@ pub(super) fn paint_lifted(p: &mut Painter, parts: &DockParts, scene: &BarScene,
     if let Some(cell) = parts.notes {
         notes_icon(p, cell, scene, look);
     }
+    if let Some(cell) = parts.todo { todo_icon(p, cell, scene, look); }
     for (cell, t) in parts.tasks.iter().zip(&scene.tasks) {
         task_icon(p, *cell, t, look);
     }
 }
 
+/// A local checklist, painted through the same lift/card transform as other app artwork.
+fn todo_icon(p: &mut Painter, cell: RectF, scene: &BarScene, look: &Look) {
+    let pose = look.pose(cell);
+    let (r, tilt) = placed(cell, ICON, look, &pose);
+    let k = if look.style.cards { look.hovered(cell) } else { 0.0 };
+    posed(p, r, tilt, &pose, look.side, |p| {
+        if !card_mount(p, r, &pose, k, look) { return; }
+        if let Some(bitmap) = &scene.todo_icon { p.scaled_image(bitmap, r); }
+        else {
+            p.round_rect(r, r.w * 0.22, Rgba(29, 121, 109, 255));
+            let sheet = RectF { x: r.x + r.w * 0.20, y: r.y + r.h * 0.14, w: r.w * 0.60, h: r.h * 0.72 };
+            p.round_rect(sheet, r.w * 0.10, Rgba(250, 248, 239, 255));
+            for (dy, glyph) in [(0.22, '\u{E73A}'), (0.50, '\u{E739}')] {
+                let line = RectF { x: sheet.x + sheet.w * 0.07, y: sheet.y + sheet.h * dy, w: sheet.w * 0.42, h: sheet.h * 0.25 };
+                p.icon(glyph, line, sheet.w * 0.38, Rgba(29, 121, 109, 255));
+                p.round_rect(RectF { x: sheet.x + sheet.w * 0.53, y: line.y + line.h * 0.45, w: sheet.w * 0.37, h: sheet.h * 0.055 }, 1.0, Rgba(49, 82, 79, 220));
+            }
+        }
+        if let Some(at) = pose.sweep { glint(p, r, at); }
+    });
+}
+
 /// A paper note, distinct from ordinary packaged app icons.
 fn notes_icon(p: &mut Painter, cell: RectF, scene: &BarScene, look: &Look) {
-    let r = lifted(cell, look.side, 28.0, look.zoom(cell));
-    if let Some(bitmap) = &scene.notes_icon {
-        p.scaled_image(bitmap, r);
-        return;
-    }
-    let accent = scene.accent;
+    let pose = look.pose(cell);
+    let (r, tilt) = placed(cell, ICON, look, &pose);
+    let k = if look.style.cards { look.hovered(cell) } else { 0.0 };
+    posed(p, r, tilt, &pose, look.side, |p| {
+        if !card_mount(p, r, &pose, k, look) { return; }
+        if let Some(bitmap) = &scene.notes_icon { p.scaled_image(bitmap, r); }
+        else { notes_paper(p, r, scene.accent); }
+        if let Some(at) = pose.sweep { glint(p, r, at); }
+    });
+}
+
+fn notes_paper(p: &mut Painter, r: RectF, accent: Rgba) {
     let tin = |c: Rgba, alpha: u8| Rgba(c.0, c.1, c.2, alpha);
     p.round_rect(r, r.w * 0.23, tin(accent, 0xe8));
     let sheet = RectF { x: r.x + r.w * 0.20, y: r.y + r.h * 0.14, w: r.w * 0.60, h: r.h * 0.71 };
@@ -346,7 +399,9 @@ pub(super) fn task(p: &mut Painter, cell: RectF, t: &TaskCell, accent: Rgba, loo
     } else {
         None
     };
-    let zoom = look.zoom(cell);
+    // The wave moves artwork, not a selection background or running mark.
+    let (centre,len) = look.along(cell);
+    let zoom = look.lens.scale(centre,len) * look.pose(cell).scale;
     if let Some(c) = back {
         p.round_rect(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, c);
     }
@@ -356,14 +411,20 @@ pub(super) fn task(p: &mut Painter, cell: RectF, t: &TaskCell, accent: Rgba, loo
     if !look.lifted {
         task_icon(p, cell, t, look);
     }
-    if t.running && look.style.chips {
+    if t.running { running_mark(p, cell, &t.key, t.active, t.grouped, accent, look, zoom); }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn running_mark(p: &mut Painter, cell: RectF, key: &str, active: bool, grouped: bool, accent: Rgba, look: &Look, zoom: f32) {
+    let (theme, side) = (look.theme, look.side);
+    if look.style.chips {
         // The chips stay put while the icon above them grows.
-        for (x, y) in chip_spots(cell, side, t.grouped) {
-            chip(p, x, y, CHIP, if t.active { GOLD } else { chip_colour(&t.key) }, t.active);
+        for (x, y) in chip_spots(cell, side, grouped) {
+            chip(p, x, y, CHIP, if active { GOLD } else { chip_colour(key) }, active);
         }
-    } else if t.running {
-        let c = if t.active { accent } else { Rgba(theme.text.0, theme.text.1, theme.text.2, 0xAD) };
-        let (first, second) = indicators(cell, side, t.active, t.grouped, zoom);
+    } else {
+        let c = if active { accent } else { Rgba(theme.text.0, theme.text.1, theme.text.2, 0xAD) };
+        let (first, second) = indicators(cell, side, active, grouped, zoom);
         p.round_rect(first, PILL_THICK / 2.0, c);
         if let Some(second) = second {
             p.round_rect(second, PILL_THICK / 2.0, c);
@@ -479,7 +540,7 @@ pub(super) fn hover_for(parts: &DockParts, cell: RectF, hit: BarHit, side: Side,
 pub(super) fn hover_rect(cell: RectF, hit: BarHit, side: Side, lens: &Lens) -> RectF {
     let vertical = side.is_vertical();
     let zoom = 1.0 + lens.growth * lens.eased();
-    let app = matches!(hit, BarHit::Start | BarHit::Notes | BarHit::Task(_));
+    let app = matches!(hit, BarHit::Start | BarHit::Notes | BarHit::Todo | BarHit::Task(_));
     match hit {
         BarHit::Battery | BarHit::Desktop if !vertical => wide_highlight(cell, side, HIGHLIGHT),
         BarHit::Clock if !vertical => wide_highlight(cell, side, HIGHLIGHT.max(2.0 * LINE_H + 2.0).min(cell.h - 2.0 * WIDE_INSET)),

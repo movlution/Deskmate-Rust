@@ -33,6 +33,7 @@ pub struct DockParts {
     pub len: f32,
     pub start: RectF,
     pub notes: Option<RectF>,
+    pub todo: Option<RectF>,
     pub tasks: Vec<RectF>,
     /// Shown when not every app fits; lists the rest.
     pub more: Option<RectF>,
@@ -58,6 +59,7 @@ pub struct DockParts {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Contents {
     pub notes: bool,
+    pub todo: bool,
     pub tasks: usize,
     pub tray: usize,
     pub chevron: bool,
@@ -72,7 +74,7 @@ pub struct Contents {
 /// Lays out a dock `thick` DIPs thick that may be at most `max_len` long,
 /// with Start's and the apps' buttons `button` long.
 pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents, button: f32) -> DockParts {
-    let Contents { notes, tasks, tray, chevron, mic, wifi, sound, battery, clock, desktop } = contents;
+    let Contents { notes, todo, tasks, tray, chevron, mic, wifi, sound, battery, clock, desktop } = contents;
     let cell = |at: f32, size: f32| {
         if vertical { RectF { x: 0.0, y: at, w: thick, h: size } } else { RectF { x: at, y: 0.0, w: size, h: thick } }
     };
@@ -87,8 +89,11 @@ pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents,
     let sound_len = if sound { QUICK_W } else { 0.0 };
     let tail = divider_len + if chevron { CHEVRON_W } else { 0.0 } + TRAY_W * tray as f32 + mic_len + wifi_len + sound_len + battery_len + clock_len + desktop_len;
     let base = DOCK_PAD + button + tail + DOCK_PAD;
-    let notes = notes && base + button <= max_len;
+    let task_reserve = if tasks > 0 { button } else { 0.0 };
+    let notes = notes && base + button + task_reserve <= max_len;
     let fixed = base + if notes { button } else { 0.0 };
+    let todo = todo && fixed + button + task_reserve <= max_len;
+    let fixed = fixed + if todo { button } else { 0.0 };
 
     // When the apps don't fit, keep a slot for "more".
     let (shown, more) =
@@ -102,6 +107,7 @@ pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents,
     };
     let start = take(button);
     let notes = notes.then(|| take(button));
+    let todo = todo.then(|| take(button));
     let task_cells = (0..shown).map(|_| take(button)).collect();
     let more = more.then(|| take(button));
     let divider = take(divider_len);
@@ -113,28 +119,29 @@ pub fn layout_dock(thick: f32, max_len: f32, vertical: bool, contents: Contents,
     let battery = battery.then(|| take(battery_len));
     let clock = clock.then(|| take(clock_len));
     let desktop = desktop.then(|| take(desktop_len));
-    DockParts { len: at + DOCK_PAD, start, notes, tasks: task_cells, more, divider, chevron, tray: tray_cells, mic, wifi, sound, battery, clock, desktop }
+    DockParts { len: at + DOCK_PAD, start, notes, todo, tasks: task_cells, more, divider, chevron, tray: tray_cells, mic, wifi, sound, battery, clock, desktop }
 }
 
 impl DockParts {
     /// The same parts on a dock `full` long, like Windows' taskbar: Start and
     /// the apps in its middle (or as far towards it as the rest allows), and
     /// the rest at its far end.
-    pub fn stretched(&self, full: f32, vertical: bool) -> DockParts {
+    pub fn stretched(&self, full: f32, vertical: bool, align_top: bool) -> DockParts {
         if full <= self.len {
             return self.clone();
         }
         let at = |r: RectF| if vertical { r.y } else { r.x };
         let by = |d: f32| move |r: RectF| if vertical { RectF { y: r.y + d, ..r } } else { RectF { x: r.x + d, ..r } };
         let end = |r: RectF| at(r) + if vertical { r.h } else { r.w };
-        let head_end = self.more.or(self.tasks.last().copied()).or(self.notes).map_or(end(self.start), end);
+        let head_end = self.more.or(self.tasks.last().copied()).or(self.todo).or(self.notes).map_or(end(self.start), end);
         let (head, tail) = (head_end - at(self.start), full - self.len);
         let middle = ((full - head) / 2.0).min(at(self.divider) + tail - head).max(at(self.start));
-        let (h, t) = (by(middle - at(self.start)), by(tail));
+        let (h, t) = (by(if vertical && align_top { 0.0 } else { middle - at(self.start) }), by(tail));
         DockParts {
             len: full,
             start: h(self.start),
             notes: self.notes.map(h),
+            todo: self.todo.map(h),
             tasks: self.tasks.iter().copied().map(h).collect(),
             more: self.more.map(h),
             divider: t(self.divider),
@@ -157,6 +164,7 @@ impl DockParts {
             len: self.len,
             start: m(self.start),
             notes: self.notes.map(m),
+            todo: self.todo.map(m),
             tasks: self.tasks.iter().copied().map(m).collect(),
             more: self.more.map(m),
             divider: m(self.divider),
@@ -177,11 +185,30 @@ mod tests {
     use super::*;
 
     /// Just the battery and the clock.
-    const ENDS: Contents = Contents { notes: false, tasks: 0, tray: 0, chevron: false, mic: false, wifi: false, sound: false, battery: true, clock: true, desktop: false };
+    const ENDS: Contents = Contents { notes: false, todo: false, tasks: 0, tray: 0, chevron: false, mic: false, wifi: false, sound: false, battery: true, clock: true, desktop: false };
+
+    #[test]
+    fn todo_and_notes_reserve_an_external_app_or_overflow_cell() {
+        for vertical in [false,true] {
+            for tasks in [1,20] {
+                let c=Contents { notes:true,todo:true,tasks,..Contents::default() };
+                let tight=layout_dock(48.0,144.0,vertical,c,BUTTON_W);
+                assert!(tight.len<=144.0);
+                assert!(tight.notes.is_some() && tight.todo.is_none());
+                assert!(tight.more.is_some() || !tight.tasks.is_empty());
+                let wide=layout_dock(48.0,188.0,vertical,c,BUTTON_W);
+                assert!(wide.len<=188.0 && wide.todo.is_some() && wide.notes.is_some());
+                assert!(wide.more.is_some() || !wide.tasks.is_empty());
+                let moved=wide.stretched(260.0,vertical,true).moved(23.0,14.0);
+                assert_ne!(moved.todo,moved.notes);
+                assert_ne!(moved.todo,Some(moved.start));
+            }
+        }
+    }
 
     #[test]
     fn the_show_desktop_strip_ends_the_dock() {
-        let all = Contents { notes: false, tasks: 3, tray: 1, chevron: true, mic: true, wifi: false, sound: false, battery: true, clock: true, desktop: false };
+        let all = Contents { notes: false, todo: false, tasks: 3, tray: 1, chevron: true, mic: true, wifi: false, sound: false, battery: true, clock: true, desktop: false };
         let without = layout_dock(48.0, 1536.0, false, all, BUTTON_W);
         let with = layout_dock(48.0, 1536.0, false, Contents { desktop: true, ..all }, BUTTON_W);
         let d = with.desktop.expect("the strip");
@@ -198,7 +225,7 @@ mod tests {
 
     #[test]
     fn dock_is_as_long_as_its_contents() {
-        let all = Contents { notes: false, tasks: 3, tray: 1, chevron: true, mic: true, wifi: false, sound: false, battery: true, clock: true, desktop: false };
+        let all = Contents { notes: false, todo: false, tasks: 3, tray: 1, chevron: true, mic: true, wifi: false, sound: false, battery: true, clock: true, desktop: false };
         let p = layout_dock(48.0, 1536.0, false, all, BUTTON_W);
         assert_eq!(p.len, 461.0);
         assert_eq!((p.start.x, p.tasks[2].x, p.divider.x, p.clock.map(|c| c.x)), (6.0, 138.0, 182.0, Some(369.0)));
@@ -245,7 +272,7 @@ mod tests {
     fn a_full_width_dock_centres_the_apps_and_ends_with_the_rest() {
         let c = Contents { tasks: 3, tray: 2, clock: true, ..Contents::default() };
         let parts = layout_dock(48.0, 2000.0, false, c, BUTTON_W);
-        let full = parts.stretched(1600.0, false);
+        let full = parts.stretched(1600.0, false, false);
         assert_eq!(full.len, 1600.0);
         let head = full.tasks[2].x + BUTTON_W - full.start.x;
         assert!((full.start.x - (1600.0 - head) / 2.0).abs() < 0.01);
@@ -253,9 +280,25 @@ mod tests {
         assert!((clock.x + clock.w - (1600.0 - DOCK_PAD)).abs() < 0.01);
         assert_eq!(full.tray[1].w, parts.tray[1].w);
         // Too short to centre: the apps stay clear of the rest.
-        let tight = parts.stretched(parts.len + 20.0, false);
+        let tight = parts.stretched(parts.len + 20.0, false, false);
         assert!(tight.tasks[2].x + BUTTON_W <= tight.divider.x + 0.01);
-        assert_eq!(parts.stretched(parts.len - 5.0, false), parts);
+        assert_eq!(parts.stretched(parts.len - 5.0, false, false), parts);
+    }
+
+    #[test]
+    fn top_aligned_start_notes_apps_and_more_keep_their_hit_rects() {
+        for n in [0, 2, 40] {
+            let c = Contents { notes: true, tasks: n, tray: 1, clock: true, ..Contents::default() };
+            let p = layout_dock(48.0, 650.0, true, c, BUTTON_W);
+            let top = p.stretched(700.0, true, true);
+            let mid = p.stretched(700.0, true, false);
+            assert_eq!((top.start, top.notes, &top.tasks, top.more), (p.start, p.notes, &p.tasks, p.more));
+            assert_eq!((top.divider, &top.tray, top.clock), (mid.divider, &mid.tray, mid.clock));
+            assert!(top.notes.unwrap().y + top.notes.unwrap().h <= top.divider.y);
+            assert_eq!(p.stretched(p.len, true, true), p);
+            let horizontal = layout_dock(48.0, 650.0, false, c, BUTTON_W);
+            assert_eq!(horizontal.stretched(700.0, false, true), horizontal.stretched(700.0, false, false));
+        }
     }
 
     #[test]

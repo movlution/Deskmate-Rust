@@ -40,7 +40,8 @@ pub enum ControlAction {
     RefreshAudio,
     OutputDevice(String),
     MicMute(bool),
-    Brightness(f32),
+    Brightness(u64,f32),
+    CycleScreen(u64),
     Wifi(bool),
     Bluetooth(bool),
     Airplane(bool),
@@ -84,6 +85,7 @@ pub struct ControlsState {
     pub mixer: Option<MixerState>,
     pub mic_muted: Option<bool>,
     pub brightness: Option<f32>,
+    pub monitor: super::display::ScreenView,
     pub wifi: Option<bool>,
     pub wifi_name: Option<String>,
     pub bluetooth: Option<bool>,
@@ -146,7 +148,11 @@ fn coalesce_by<T>(actions: Vec<T>, action: impl Fn(&T) -> &ControlAction) -> Vec
             if let Some(at) = out[tail..].iter().rposition(|b| same_mixer_action(a, action(b))) {
                 out.remove(tail + at);
             }
-        } else if matches!(a, A::Volume(_) | A::Brightness(_)) {
+        } else if let A::Brightness(epoch,_) = a {
+            // Collapse drag samples only within a single target, never across a switch.
+            let from = out.iter().rposition(|b| matches!(action(b), A::CycleScreen(_))).map_or(0, |i| i+1);
+            if let Some(pos) = out[from..].iter().rposition(|b| matches!(action(b), A::Brightness(e,_) if e == epoch)) { out.remove(from+pos); }
+        } else if matches!(a, A::Volume(_)) {
             out.retain(|b| !same(b));
         } else if switch && out.last().is_some_and(same) {
             // Only neighbours: Wi-Fi before airplane mode isn't Wi-Fi after it.
@@ -565,7 +571,8 @@ fn run(id: u64, tx: &EventSender, rx: &Receiver<Queued>) {
                 continue;
             }
             Err(RecvTimeoutError::Timeout) => {
-                d.brightness = d.display.brightness().or(d.brightness);
+                d.display.follow_monitors();
+                d.brightness = d.display.brightness().or_else(|| d.display.look_again());
                 d.refresh_list(false);
                 let now = read(id, &mut d, answered, None);
                 if now != last {
@@ -626,8 +633,22 @@ fn apply(d: &mut Devices, a: &ControlAction, permit: Option<&MixerPermit>) -> Re
             Support::Available(()) => Ok(()),
             Support::Unsupported(m) => Err(m),
         },
-        ControlAction::Brightness(v) => {
-            if d.display.set_brightness(*v) {
+        ControlAction::CycleScreen(epoch) => {
+            d.display.follow_monitors();
+            if d.display.view().accepts(*epoch) && d.display.view().count > 1 {
+                d.display.switch_screen();
+                d.brightness = d.display.brightness();
+                Ok(())
+            } else {
+                d.brightness = d.display.brightness();
+                Err(k!("Brightness can't be changed on this screen").into())
+            }
+        }
+        ControlAction::Brightness(epoch,v) => {
+            // Check GDI identities before the write, not only on the periodic tick;
+            // same topology is cheap and never causes a new DDC probe.
+            d.display.follow_monitors();
+            if v.is_finite() && d.display.view().accepts(*epoch) && d.display.set_brightness(*v) {
                 d.brightness = Some(*v);
                 Ok(())
             } else {
@@ -750,6 +771,7 @@ fn read(source: u64, d: &mut Devices, answered: u64, error: Option<String>) -> C
         outputs: d.audio.as_ref().map(|a| a.list_outputs()).unwrap_or_default(),
         mic_muted: d.audio.as_ref().and_then(|a| a.mic_muted()),
         brightness: d.brightness,
+        monitor: d.display.view(),
         wifi,
         wifi_name: wifi.filter(|on| *on).and_then(|_| network::wifi_name()),
         bluetooth,
@@ -797,6 +819,13 @@ fn list_error_shown(err: Option<String>, wifi: Option<bool>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn brightness_drag_cannot_coalesce_across_a_screen_change() {
+        use ControlAction as A;
+        let result = coalesce(vec![A::Brightness(4, 0.1), A::Brightness(4, 0.2), A::CycleScreen(4), A::Brightness(4, 0.3), A::Brightness(5, 0.4), A::Brightness(5, 0.5)]);
+        assert_eq!(result, [A::Brightness(4, 0.2), A::CycleScreen(4), A::Brightness(4, 0.3), A::Brightness(5, 0.5)]);
+    }
 
     #[test]
     fn mixer_drags_only_coalesce_within_the_same_app_and_detail_epoch() {
@@ -954,8 +983,8 @@ mod tests {
     #[test]
     fn a_fast_drag_applies_only_the_last_value() {
         let got =
-            coalesce(vec![ControlAction::Volume(0.1), ControlAction::MicMute(true), ControlAction::Volume(0.4), ControlAction::Brightness(0.2), ControlAction::Brightness(0.9)]);
-        assert_eq!(got, [ControlAction::MicMute(true), ControlAction::Volume(0.4), ControlAction::Brightness(0.9)]);
+            coalesce(vec![ControlAction::Volume(0.1), ControlAction::MicMute(true), ControlAction::Volume(0.4), ControlAction::Brightness(1,0.2), ControlAction::Brightness(1,0.9)]);
+        assert_eq!(got, [ControlAction::MicMute(true), ControlAction::Volume(0.4), ControlAction::Brightness(1,0.9)]);
     }
 
     #[test]

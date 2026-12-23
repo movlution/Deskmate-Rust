@@ -1,7 +1,7 @@
 //! The built-in drives and how full they are. The processor and memory are
 //! in the Stats tab.
 
-use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives};
+use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeNameForVolumeMountPointW};
 use windows::core::HSTRING;
 
 use crate::layout::RectF;
@@ -13,13 +13,35 @@ const ONE_COLUMN: usize = 5;
 /// Fewer rows than this are spaced as if there were this many.
 const ROWS_SPREAD: usize = 4;
 const COLUMN_GAP: f32 = 12.0;
+const CARD_GAP: f32 = 5.0;
 /// What a drive's name and bar need.
 pub const LINE_H: f32 = 24.0;
+
+/// A mount-manager volume identity, kept out of UI/accessibility labels and debug logs.
+#[derive(Clone, PartialEq, Eq)]
+pub struct VolumeId(String);
+
+impl std::fmt::Debug for VolumeId {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { out.write_str("VolumeId(..)") }
+}
+
+impl VolumeId {
+    #[cfg(test)]
+    pub(super) fn fixture(n: usize) -> Self { Self(format!("test:{n}")) }
+}
+
+fn volume_id(root: &HSTRING) -> Option<VolumeId> {
+    let mut name = [0u16; 64];
+    unsafe { GetVolumeNameForVolumeMountPointW(root, &mut name) }.ok()?;
+    let end = name.iter().position(|&ch| ch == 0)?;
+    (end > 0).then(|| VolumeId(String::from_utf16_lossy(&name[..end]).to_ascii_lowercase()))
+}
 
 /// A line of the tile: how full, 0..=1, and how much is free in short.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drive {
     pub letter: char,
+    pub volume: Option<VolumeId>,
     pub free: String,
     pub value: f32,
 }
@@ -27,7 +49,7 @@ pub struct Drive {
 impl Drive {
     fn new(letter: char, free: u64, total: u64) -> Self {
         let used = total.saturating_sub(free);
-        Drive { letter, free: size_text(free), value: used as f32 / total.max(1) as f32 }
+        Drive { letter, volume: None, free: size_text(free), value: used as f32 / total.max(1) as f32 }
     }
 }
 
@@ -47,6 +69,36 @@ pub fn cells(n: usize, area: RectF) -> Vec<RectF> {
     (0..n).map(|i| RectF { x: area.x + (i % cols) as f32 * (w + COLUMN_GAP), y: area.y + (i / cols) as f32 * h, w, h }).collect()
 }
 
+/// The visible card is also its hit box; gaps do not activate either row.
+pub fn card(cell: RectF) -> RectF {
+    let gap = (cell.h - LINE_H).clamp(0.0, CARD_GAP);
+    RectF { y: cell.y + gap / 2.0, h: cell.h - gap, ..cell }
+}
+
+/// Accept only the fixed volume seen on press, still displayed and still mounted
+/// at this same root on release. No directory enumeration or continuous polling.
+fn open_checked(
+    shown: &[Drive], letter: char, seen: &VolumeId, current_fixed: impl FnOnce(&str) -> Option<VolumeId>, explore: impl FnOnce(&str) -> bool,
+) -> bool {
+    if !letter.is_ascii_uppercase() || !shown.iter().take(MOST).any(|d| d.letter == letter && d.volume.as_ref() == Some(seen)) {
+        return false;
+    }
+    let root = format!("{letter}:\\");
+    current_fixed(&root).as_ref() == Some(seen) && explore(&root)
+}
+
+pub fn open(shown: &[Drive], letter: char, seen: &VolumeId) -> bool {
+    open_checked(shown, letter, seen, |s| {
+        let root = HSTRING::from(s);
+        (unsafe { GetDriveTypeW(&root) } == DRIVE_FIXED).then(|| volume_id(&root)).flatten()
+    }, |s| {
+        // Ask for folder exploration only. ShellExecute returns a status encoded as HINSTANCE.
+        use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+        let h = unsafe { ShellExecuteW(None, windows::core::w!("explore"), &HSTRING::from(s), None, None, SW_SHOWNORMAL) };
+        (h.0 as isize) > 32
+    })
+}
+
 /// The built-in drives, and those plugged in that Windows counts as such.
 pub fn read() -> Vec<Drive> {
     let mask = unsafe { GetLogicalDrives() };
@@ -60,7 +112,9 @@ pub fn read() -> Vec<Drive> {
             }
             let (mut free, mut total) = (0u64, 0u64);
             unsafe { GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None) }.ok()?;
-            Some(Drive::new(letter, free, total))
+            let mut drive = Drive::new(letter, free, total);
+            drive.volume = volume_id(&root);
+            Some(drive)
         })
         .collect()
 }
@@ -68,6 +122,21 @@ pub fn read() -> Vec<Drive> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drive_activation_is_bound_to_the_same_visible_and_still_fixed_volume() {
+        let id = VolumeId::fixture(4);
+        let ds: Vec<_> = ('A'..='N').map(|letter| Drive { volume: Some(id.clone()), ..Drive::new(letter, 10, 20) }).collect();
+        let current = |s: &str| { assert_eq!(s, "D:\\"); Some(id.clone()) };
+        assert!(open_checked(&ds, 'D', &id, current, |s| s == "D:\\"));
+        assert!(!open_checked(&ds, 'D', &id, current, |_| false), "Shell refusal is not success");
+        let never = |_: &str| -> bool { panic!("must not open an invalid/replaced target") };
+        for letter in ['M', 'Z', 'd', ':', '/'] { assert!(!open_checked(&ds, letter, &id, |_| panic!(), never)); }
+        assert!(!open_checked(&[], 'D', &id, |_| panic!(), never));
+        assert!(!open_checked(&ds, 'D', &VolumeId::fixture(9), |_| panic!(), never), "stale gesture");
+        assert!(!open_checked(&ds, 'D', &id, |_| None, never), "removed or no longer a fixed volume");
+        assert!(!open_checked(&ds, 'D', &id, |_| Some(VolumeId::fixture(9)), never), "different fixed volume at same letter");
+    }
 
     #[test]
     fn sizes_are_short() {
@@ -78,7 +147,7 @@ mod tests {
     #[test]
     fn a_drive_shows_its_letter_whats_free_and_how_full_it_is() {
         let d = Drive::new('F', 100 << 30, 400 << 30);
-        assert_eq!(d, Drive { letter: 'F', free: "100 GB".into(), value: 0.75 });
+        assert_eq!(d, Drive { letter: 'F', volume: None, free: "100 GB".into(), value: 0.75 });
         // A drive that reports no size isn't a division by zero.
         assert_eq!(Drive::new('G', 0, 0).value, 0.0);
     }

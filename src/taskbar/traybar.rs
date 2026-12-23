@@ -76,6 +76,10 @@ pub(super) struct TrayView {
 }
 
 impl TrayView {
+    /// A separate new press can never be the release of an earlier double
+    /// click canceled by leaving the dock or by closing its overflow.
+    pub(super) fn new_primary_press(&mut self) { self.swallow_up = false; }
+
     /// What the dock draws of the tray: which icons, with which pictures,
     /// and whether "^" has any. A new tooltip alone changes nothing here.
     pub fn look(&self) -> (Vec<(TrayId, isize)>, bool) {
@@ -116,6 +120,20 @@ mod tests {
         assert_eq!(rects, [(open, cell), (closed, anchor)]);
         assert!(!rects.iter().any(|(id, _)| *id == unknown));
     }
+}
+
+fn overflow_anchor(left: i32, top: i32, scale: f32, cell: crate::layout::RectF) -> RectI {
+    let px = |v: f32| (v * scale).round() as i32;
+    RectI { left: left + px(cell.x), top: top + px(cell.y), right: left + px(cell.x+cell.w), bottom: top + px(cell.y+cell.h) }
+}
+
+#[cfg(test)]
+#[test]
+fn overflow_tip_and_shell_anchor_share_the_cell_on_a_scaled_negative_origin_screen() {
+    let cell = crate::layout::RectF { x: 3.0, y: 4.0, w: 11.0, h: 8.0 };
+    let r = overflow_anchor(-100, -50, 1.25, cell);
+    assert_eq!(r, RectI { left: -96, top: -45, right: -82, bottom: -35 });
+    assert!(r.contains(-96,-45)); assert!(!r.contains(-82,-35));
 }
 
 fn cursor() -> (i32, i32) {
@@ -227,10 +245,8 @@ impl Host {
         if let Some(f) = self.flyout.as_ref().filter(|f| f.flyout.kind == FlyoutKind::TrayOverflow) {
             let mut win = RECT::default();
             if unsafe { GetWindowRect(f.flyout.hwnd, &mut win) }.is_ok() {
-                let (s, px) = (f.flyout.scale(), |v: f32, s: f32| (v * s).round() as i32);
-                for (c, ic) in flyout::overflow_cells(f.tray.len()).iter().zip(&f.tray) {
-                    let r = RectI { left: win.left + px(c.x, s), top: win.top + px(c.y, s), right: win.left + px(c.x + c.w, s), bottom: win.top + px(c.y + c.h, s) };
-                    rects.push((ic.id, r));
+                for (c, ic) in flyout::overflow_cells(f.tray.len()).into_iter().zip(&f.tray) {
+                    rects.push((ic.id, overflow_anchor(win.left, win.top, f.flyout.scale(), c)));
                 }
             }
         }
@@ -358,6 +374,23 @@ impl Host {
         }
     }
 
+    /// A fresh Windows dwell, verified against the same cell used for native tray anchors.
+    pub(super) fn overflow_tip(&mut self, lp: LPARAM) {
+        let Some(f) = self.flyout.as_ref().filter(|f| f.is_overflow() && f.tracking) else { return };
+        let (x, y) = point(lp);
+        let (dx, dy) = f.flyout.to_dip(x, y);
+        let Some((hit @ flyout::RowHit::Open(i), cell)) = f.hit(dx, dy) else { return };
+        if f.hover != Some(hit) { return; }
+        let (Some(icon), Some(bar)) = (f.tray.get(i), self.bars.get(f.bar)) else { return };
+        let mut win = RECT::default();
+        if unsafe { GetWindowRect(f.flyout.hwnd, &mut win) }.is_err() { return; }
+        let anchor = overflow_anchor(win.left, win.top, f.flyout.scale(), cell);
+        let pos = cursor();
+        if !anchor.contains(pos.0, pos.1) { return; }
+        post_click(icon, TrayClick::Hover, pos);
+        self.tip.show(&self.dev, &self.text, &self.theme, &icon.tip, anchor, &bar.monitor, self.side);
+    }
+
     /// A button message in the "^" flyout (client px).
     pub(super) fn overflow_click(&mut self, msg: u32, lp: windows::Win32::Foundation::LPARAM) {
         let Some(f) = self.flyout.as_ref() else { return };
@@ -398,6 +431,7 @@ impl Host {
             }
             BarHit::Start => tr("Start").into(),
             BarHit::Notes => tr("Notes").into(),
+            BarHit::Todo => tr("Todo").into(),
             BarHit::Chevron => tr("Show hidden icons").into(),
             BarHit::More => tr("More apps").into(),
             BarHit::Mic => match (&self.tray_view.mic_use, self.mic) {

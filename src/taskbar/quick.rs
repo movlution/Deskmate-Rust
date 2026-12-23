@@ -10,7 +10,7 @@ use crate::i18n::tr;
 use crate::ui::hit::{Action, HitRegion};
 use crate::controls::tiles::{
     CtlAction, DetailRow, RowControl, Slider, TILES_PER_PAGE, TileId, battery_color, battery_glyph, detail_empty, detail_help, detail_kind_of, detail_link, detail_rows,
-    detail_title, flip, merged, pages, percent, should_send, tiles, volume_glyph,
+    detail_title, merged, pages, percent, requested_toggle, should_send, tiles, volume_glyph,
 };
 use crate::controls::service::{ControlAction, ControlsState, DetailKind, PendingService, Service};
 use crate::controls::system::KEYS_CAST;
@@ -73,6 +73,7 @@ pub enum QuickAction {
     More(TileId),
     Page(usize),
     SpeakerMute,
+    CycleScreen(u64),
     ShowOutputs,
     PickOutput(String),
     Slider(Slider, RectF),
@@ -118,6 +119,9 @@ pub struct QuickState {
     wheel_tiles: i32,
     pub scroll: f32,
     pending: Option<String>,
+    /// Discrete OS commands in flight; selected/checked always reflects the
+    /// last authoritative observation. No timers or animation while idle.
+    waiting: Vec<(QuickAction,u64)>,
     pub hits: Vec<QuickHit>,
     pointer: Option<(f32, f32)>,
     pressed: Option<QuickAction>,
@@ -169,6 +173,7 @@ impl QuickState {
             wheel_tiles: 0,
             scroll: 0.0,
             pending: None,
+            waiting: Vec::new(),
             hits: Vec::new(),
             pointer: None,
             pressed: None,
@@ -191,6 +196,7 @@ impl QuickState {
             return false;
         }
         self.pending = None;
+        self.waiting.clear(); // source and answered sequence already validated
         let drag = self.dragging.map(|(s, _)| {
             let v = match s {
                 Slider::Volume => self.state.volume.map_or(0.0, |(v, _)| v),
@@ -210,7 +216,9 @@ impl QuickState {
                 self.reset_pointer();
             }
         }
-        self.state = merged(incoming, drag);
+        let mut next = merged(incoming, drag);
+        if matches!(drag,Some((Slider::Brightness,_))) { next.monitor = self.state.monitor; }
+        self.state = next;
         true
     }
 
@@ -246,6 +254,7 @@ impl QuickState {
     }
 
     pub fn on_brightness_event(&mut self, pct: u8) -> bool {
+        if self.state.monitor.is_external() { return false; }
         if matches!(self.dragging, Some((Slider::Brightness, _))) {
             return false;
         }
@@ -364,15 +373,28 @@ impl QuickState {
         self.hit_at(x, y)?.hover
     }
 
+    /// A press is tactility, not success. Split Wi-Fi/BT tiles use their own
+    /// half's short underline; rows and switches stay inside their hit face.
+    pub(super) fn held_rect(&self) -> Option<RectF> {
+        if self.has_drag() { return None; }
+        let (x,y) = self.pointer?;
+        let hit = self.hit_at(x,y)?;
+        let held = self.pressed.as_ref()?;
+        if &hit.action != held || matches!(held, QuickAction::Slider(..) | QuickAction::MixerSlider(..)) { return None; }
+        hit.hover.or_else(|| Some(hit.rect.inset(2.0)))
+    }
+
     pub fn move_pointer(&mut self, point: Option<(f32, f32)>) -> bool {
-        let before = self.hovered_rect();
+        let before = (self.hovered_rect(),self.held_rect());
         self.pointer = point;
-        self.hovered_rect() != before
+        if point.is_none() && !self.has_drag() { self.pressed = None; }
+        (self.hovered_rect(),self.held_rect()) != before
     }
 
     pub fn press_at(&mut self, x: f32, y: f32) -> Option<QuickAction> {
         let action = self.hit_at(x, y).map(|h| h.action.clone());
         self.keyboard = None;
+        self.pointer = Some((x,y));
         self.pressed = action.clone();
         action
     }
@@ -452,7 +474,7 @@ impl QuickState {
         if should_send(self.last_send, now, done) {
             self.service.act(match slider {
                 Slider::Volume => ControlAction::Volume(f),
-                Slider::Brightness => ControlAction::Brightness(f),
+                Slider::Brightness => ControlAction::Brightness(self.state.monitor.epoch, f),
             });
             self.last_send = if done { None } else { Some(now) };
         }
@@ -538,7 +560,7 @@ impl QuickState {
                     let Some(b) = self.state.brightness else { return (false, None) };
                     let next = (b + steps as f32 * 0.05).clamp(0.0, 1.0);
                     self.state.brightness = Some(next);
-                    self.service.act(ControlAction::Brightness(next));
+                    self.service.act(ControlAction::Brightness(self.state.monitor.epoch, next));
                     (true, None)
                 }
             };
@@ -563,6 +585,19 @@ impl QuickState {
         }
     }
 
+    pub(super) fn pending_delay(&mut self, now: u64) -> Option<u32> {
+        self.waiting.retain(|(_, due)| *due > now);
+        self.waiting.iter().map(|(_, due)| due.saturating_sub(now) as u32).min()
+    }
+
+    fn request(&mut self, action: &QuickAction, cmd: ControlAction) -> bool {
+        let now = tick_ms();
+        self.pending_delay(now);
+        if self.waiting.iter().any(|(a,_)| a == action) || self.waiting.len() >= 32 { return false; }
+        self.waiting.push((action.clone(), now.saturating_add(4500)));
+        self.service.act(cmd);
+        true
+    }
     pub fn click(&mut self, action: &QuickAction) -> (bool, Option<(f32, bool)>) {
         self.wheel_tiles = 0;
         self.wheel_slider = None;
@@ -577,9 +612,8 @@ impl QuickState {
             QuickAction::MixerMute(id) => (self.mute_mixer(*id), None),
             QuickAction::ScrollMixer(by) => (self.scroll_mixer(*by as f32 * self.mixer_page_rows as f32), None),
             QuickAction::Toggle(id) => {
-                let Some(a) = flip(&mut self.state, *id) else { return (false, None) };
-                self.service.act(a);
-                (true, None)
+                let Some(a) = requested_toggle(&self.state,*id) else { return (false,None) };
+                (self.request(action,a), None)
             }
             QuickAction::More(id) => match detail_kind_of(*id) {
                 Some(kind) => {
@@ -591,11 +625,12 @@ impl QuickState {
             },
             QuickAction::Page(i) => (self.select_tile_page(*i), None),
             QuickAction::SpeakerMute => {
-                let Some(v) = self.state.volume.as_mut() else { return (false, None) };
-                v.1 = !v.1;
-                let res = *v;
-                self.service.act(ControlAction::SpeakerMute(v.1));
-                (true, Some(res))
+                let Some((_,muted)) = self.state.volume else { return (false,None) };
+                (self.request(action, ControlAction::SpeakerMute(!muted)), None)
+            }
+            QuickAction::CycleScreen(epoch) => {
+                if self.state.monitor.count < 2 || self.state.monitor.epoch != *epoch { return (false,None); }
+                (self.request(action, ControlAction::CycleScreen(*epoch)),None)
             }
             QuickAction::ShowOutputs => {
                 self.show_page(QuickPage::Outputs);
@@ -605,10 +640,7 @@ impl QuickState {
                 if self.page != QuickPage::Outputs || !self.state.outputs.iter().any(|o| &o.id == id) {
                     return (false, None);
                 }
-                for o in &mut self.state.outputs {
-                    o.default = &o.id == id;
-                }
-                self.service.act(ControlAction::OutputDevice(id.clone()));
+                if !self.request(action,ControlAction::OutputDevice(id.clone())) { return (false,None); }
                 self.show_page(QuickPage::Main);
                 (true, None)
             }
@@ -671,10 +703,7 @@ impl QuickState {
             return false;
         };
         let mute = row.mixed_mute || !row.muted;
-        row.muted = mute;
-        row.mixed_mute = false;
-        self.service.act(ControlAction::MixerMute(id, mute));
-        true
+        self.request(&QuickAction::MixerMute(id), ControlAction::MixerMute(id,mute))
     }
 
     fn apply_detail_action(&mut self, a: &CtlAction) -> bool {
@@ -971,6 +1000,41 @@ mod tests {
     }
 
     #[test]
+    fn dock_quick_press_pixels_are_local_and_radio_is_only_changed_by_ack() {
+        use crate::ui::painter::shot;
+        let (mut q,rx) = mock_audio();
+        let dev = shot::device();
+        let draw = |q: &mut QuickState| {
+            let (w,h) = q.size_dip();
+            shot::drawn(&dev,(w as u32,h as u32),1.0,(0,0),Rgba(0,0,0,0),|p| q.draw(p))
+        };
+        let idle = draw(&mut q);
+        let action = QuickAction::Toggle(TileId::Wifi);
+        let face = q.hits.iter().find(|h| h.action == action).unwrap().rect;
+        let pt = (face.x+face.w*0.5,face.y+face.h*0.5);
+        q.move_pointer(Some(pt)); let hover = draw(&mut q);
+        q.press_at(pt.0,pt.1); let down = draw(&mut q);
+        let width = WIDTH as usize;
+        let diffs: Vec<_> = down.chunks_exact(4).zip(hover.chunks_exact(4)).enumerate()
+            .filter_map(|(i,(a,b))| (a!=b).then_some((i%width,i/width))).collect();
+        assert!(!diffs.is_empty() && diffs.iter().all(|(x,y)| face.contains(*x as f32+0.5,*y as f32+0.5)));
+        assert!(q.move_pointer(None)); assert_eq!(draw(&mut q),idle);
+        assert!(q.release_at(pt.0,pt.1).is_none());
+        q.press_at(pt.0,pt.1); assert_eq!(q.release_at(pt.0,pt.1),Some(action.clone()));
+        assert_eq!(q.click(&action),(true,None)); assert_eq!(q.state.wifi,Some(true));
+        assert_eq!(rx.try_recv().unwrap(),ControlAction::Wifi(false));
+        assert_eq!(q.click(&action),(false,None)); assert!(rx.try_recv().is_err());
+        let pending = draw(&mut q); assert_ne!(pending,hover);
+        let stale = q.service.stamp(q.state.clone()); assert!(!q.on_controls(stale));
+        assert_eq!(q.waiting.len(),1);
+        let mut confirmed = q.state.clone(); confirmed.answered=1; confirmed.wifi=Some(false);
+        assert!(q.on_controls(q.service.stamp(confirmed))); assert_eq!(q.state.wifi,Some(false)); assert!(q.waiting.is_empty());
+        assert_ne!(draw(&mut q),pending);
+        assert_eq!(q.click(&action),(true,None)); assert!(q.pending_delay(u64::MAX).is_none());
+        assert_eq!(q.state.wifi,Some(false)); // timeout is not an invented success
+    }
+
+    #[test]
     fn reordered_dock_outputs_do_not_redirect_an_in_progress_click() {
         use crate::ui::painter::shot;
         let (mut q, rx) = mock_audio();
@@ -1200,6 +1264,7 @@ mod tests {
             wheel_tiles: 0,
             scroll: 0.0,
             pending: None,
+            waiting: Vec::new(),
             hits: Vec::new(),
             pointer: None,
             pressed: None,
@@ -1221,7 +1286,7 @@ mod tests {
         assert!(q.hits.iter().any(|h| matches!(h.action, QuickAction::Settings)));
 
         let (redraw, _) = q.click(&QuickAction::Toggle(TileId::Wifi));
-        assert!(redraw && q.state.wifi == Some(false));
+        assert!(redraw && q.state.wifi == Some(true)); // keep confirmed state until reply
         q.state.list_ready = true;
         q.state.list_slow = true;
         q.state.error = Some("Previous page error".into());
@@ -1236,7 +1301,7 @@ mod tests {
         assert!(q.click(&QuickAction::Back).0);
         // Speaker mute updates dock volume immediately.
         let (redraw, dock_vol) = q.click(&QuickAction::SpeakerMute);
-        assert!(redraw && dock_vol == Some((0.5, true)));
+        assert!(redraw && dock_vol.is_none() && q.state.volume == Some((0.5,false)));
         assert_eq!(
             rx.try_iter().collect::<Vec<_>>(),
             vec![ControlAction::Wifi(false), ControlAction::Detail(Some(DetailKind::Wifi)), ControlAction::Detail(None), ControlAction::SpeakerMute(true)]

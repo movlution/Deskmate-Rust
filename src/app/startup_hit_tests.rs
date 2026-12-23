@@ -85,12 +85,71 @@ fn first_click_activates_attached_notch_before_any_cursor_poll() {
     assert_eq!(first, hwnd, "freshly attached notch must win native hit testing on first entry");
     // WindowFromPoint, not the test, chose the recipient; only after validating
     // the handle do we inject the mouse message into this disposable window.
-    let lp = LPARAM((((inside.y-frame.top) as u16 as usize)<<16 | (inside.x-frame.left) as u16 as usize) as isize);
-    unsafe {
-        SendMessageW(first, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(lp));
-        SendMessageW(first, WM_LBUTTONUP, Some(WPARAM(0)), Some(lp));
-    }
+    let click_at = |screen: POINT| {
+        use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion, ScreenToClient};
+        let win = find(screen);
+        assert_eq!(win, hwnd, "only the genuine app-selected test HWND receives the press");
+        let mut client = screen;
+        unsafe {
+            assert!(ScreenToClient(win, &mut client).as_bool());
+            let region = CreateRectRgn(0, 0, 0, 0);
+            assert!(!region.is_invalid());
+            let kind = GetWindowRgn(win, region);
+            let inside_os_region = kind.0 > 1 && PtInRegion(region, client.x, client.y).as_bool();
+            let _ = DeleteObject(region.into());
+            assert!(inside_os_region, "same exact point must be inside the actual Windows region");
+        }
+        let lp = LPARAM((((client.y as i16 as u16 as usize)<<16) | (client.x as i16 as u16 as usize)) as isize);
+        assert_eq!((lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32), (client.x, client.y));
+        unsafe {
+            SendMessageW(win, WM_LBUTTONDOWN, Some(WPARAM(1)), Some(lp));
+            SendMessageW(win, WM_LBUTTONUP, Some(WPARAM(0)), Some(lp));
+        }
+    };
+    click_at(inside);
     assert_eq!(opened.get(),1,"first physical target's native down must open exactly once");
     eprintln!("real first hit: background outside, overlay inside; 1 activation, 0 cursor polls, 0 leave/re-entry events");
+    // Mirror a genuine auto-close after the cursor left. The private desktop
+    // has no real pointer; the app's normal native timer evaluates it outside.
+    unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(TIMER_COLLAPSE)), Some(LPARAM(0))); }
+    let core = POINT { x: inside.x, y: target.top+2 };
+    // This upper middle is painted in both open and closed shapes; outside
+    // is blank in the closed view. Withhold the compositor callback and poll.
+    let transient = find(core);
+    eprintln!("first click DURING close: inside={transient:?}, background={bg:?}, owner={hwnd:?}");
+    assert_eq!(transient, hwnd, "the original HWND owns the real first click during close; no extra input window");
+    assert_eq!(find(outside), bg, "unused former expanded canvas still belongs to its app");
+    click_at(core);
+    assert_eq!(opened.get(),2,"first click on returning to the visibly shared notch core must re-open exactly once");
+    // Rapid close/reopen while stale content and completion messages from the
+    // previous generation are still queued. No mouse poll or enter is supplied.
+    for expected in 3..=22 {
+        unsafe {
+            SendMessageW(hwnd, WM_TIMER, Some(WPARAM(TIMER_COLLAPSE)), Some(LPARAM(0)));
+            SendMessageW(hwnd, WM_APP_ANIM_DONE, Some(WPARAM(1)), Some(LPARAM(0)));
+            SendMessageW(hwnd, WM_TIMER, Some(WPARAM(TIMER_CONTENT)), Some(LPARAM(0)));
+        }
+        assert_eq!(find(outside), bg);
+        click_at(core);
+        assert_eq!(opened.get(),expected);
+    }
+    // The normal completion may fail to arrive for an open spring. Its own
+    // native poll eventually snaps it; a stale generation cannot undo a reopen.
+    let read = || unsafe { &*(windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(hwnd,windows::Win32::UI::WindowsAndMessaging::GWLP_USERDATA) as *const App) };
+    if let Some((token, deadline)) = read().shape_recovery {
+        unsafe { SendMessageW(hwnd,WM_APP_ANIM_DONE,Some(WPARAM(token.wrapping_sub(1))),Some(LPARAM(0))); }
+        assert_eq!(read().shape_recovery.map(|p|p.0), Some(token));
+        std::thread::sleep(std::time::Duration::from_millis(deadline.saturating_sub(App::now_ms())+5));
+        unsafe { SendMessageW(hwnd,WM_TIMER,Some(WPARAM(TIMER_POLL)),Some(LPARAM(0))); }
+        assert!(read().shape_at_rest && read().shape_recovery.is_none());
+        assert_eq!(read().size,SizeClass::Expanded);
+        eprintln!("omitted current completion recovered after real watchdog duration; obsolete generation did not settle the newer spring");
+    }
+    eprintln!("20 rapid close/first-click reopen cycles; stale callback and content timer do not disarm notch or steal background");
     unsafe { DestroyWindow(hwnd).unwrap(); DestroyWindow(bg).unwrap(); }
 }
+
+mod notes_dock;
+mod todo_notch;
+
+mod todo_dock;

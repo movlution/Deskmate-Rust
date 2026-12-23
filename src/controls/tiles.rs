@@ -52,6 +52,7 @@ pub enum CtlAction {
     /// Dragged to a fraction; `true` when released.
     Slide(Slider, f32, bool),
     SpeakerMute,
+    CycleScreen(u64),
     ShowOutputs,
     PickOutput(usize),
     ScrollOutputs(i32),
@@ -141,7 +142,10 @@ fn bt_rows(st: &ControlsState, pending: Option<&str>) -> Vec<DetailRow> {
             let glyph = if d.audio { '\u{E7F6}' } else { '\u{E702}' };
             let (control, action) =
                 if d.audio { (RowControl::Button(if d.connected { tr("Disconnect") } else { tr("Connect") }), Some(CtlAction::BtRow(i))) } else { (RowControl::None, None) };
-            row(glyph, &d.name, Some(sub.into()), d.connected, control, action)
+            let caption = if pending != Some(d.address.as_str()) && d.connected {
+                d.battery.filter(|&n| n <= 100).map(|n| format!("{sub} · {n}%"))
+            } else { None };
+            row(glyph, &d.name, Some(caption.unwrap_or_else(|| sub.into())), d.connected, control, action)
         })
         .collect()
 }
@@ -337,6 +341,23 @@ pub fn tiles(st: &ControlsState) -> Vec<TileSpec> {
 pub(crate) fn present_first(mut all: Vec<TileSpec>) -> Vec<TileSpec> {
     all.sort_by_key(|t| t.state == TileState::Missing);
     all
+}
+
+/// Request against the last observed hardware state, without painting it as
+/// completed. Only a newer accepted Windows snapshot can change the tile.
+pub(crate) fn requested_toggle(st: &ControlsState, id: TileId) -> Option<ControlAction> {
+    Some(match id {
+        TileId::Wifi => ControlAction::Wifi(!st.wifi?),
+        TileId::Bluetooth => ControlAction::Bluetooth(!st.bluetooth?),
+        TileId::Airplane => ControlAction::Airplane(!st.airplane?),
+        TileId::NightLight => ControlAction::NightLight(!st.night_light?),
+        TileId::Hotspot => ControlAction::Hotspot(!st.hotspot?),
+        TileId::Nearby => ControlAction::Nearby(!st.nearby?),
+        TileId::EnergySaver => ControlAction::EnergySaver(!st.energy_saver?),
+        TileId::Mic => ControlAction::MicMute(!st.mic_muted?),
+        TileId::LiveCaptions => ControlAction::LiveCaptions(!st.live_captions?),
+        _ => return None,
+    })
 }
 
 /// The service call for flipping a tile, and the new value to show.

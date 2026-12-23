@@ -794,3 +794,63 @@ Retry	再試行
 Unmute	ミュート解除
 Thin line length	細い線の長さ
 How long the line is over maximised windows	最大化ウィンドウ上での線の長さ
+Device Manager	デバイス マネージャー
+Disk Management	ディスクの管理
+Environment variables	環境変数
+Group Policy	グループ ポリシー
+Local Security Policy	ローカル セキュリティ ポリシー
+Lower shows more of what is behind the island and the dock	下げるほど、アイランドとドックの後ろがよく見えます
+NPU	NPU
+Network connections	ネットワーク接続
+Opacity	不透明度
+Power plans	電源プラン
+Programs and Features	プログラムと機能
+Sound devices	サウンド デバイス
+System properties	システムのプロパティ
+Themes without an accent of their own use it, and follow when it changes	独自のアクセントを持たないテーマはこの色を使い、変更にも追従します
+Windows accent colour	Windows のアクセントカラー
+Windows features	Windows の機能
+Windows tool	Windows ツール
+Add a custom HTTPS website	カスタム HTTPS サイトを追加
+Add a task, e.g. Pay rent friday	タスクを追加 (例: 家賃を払う 18:00)
+Add website	サイトを追加
+Built-in screen	内蔵ディスプレイ
+Centred	中央
+Couldn't read settings	設定を読み込めませんでした
+Couldn't save settings	設定を保存できませんでした
+Frequent	よく使う
+From the top	上から
+HTTPS address	HTTPS アドレス
+Hide	非表示
+Icons on a side dock	サイドのDockのアイコン
+Loading frequent items...	よく使う項目を読み込んでいます...
+Manage	管理
+Manage assistants	アシスタントを管理
+Name	名前
+No assistants selected	アシスタントが選択されていません
+No frequent items	よく使う項目はありません
+Nothing to do	やることはありません
+Page	ページ
+Save	保存
+Screen {}	ディスプレイ {}
+Select	選択
+Select an assistant to change its order	順番を変更するアシスタントを選択
+Settings changed. Try again.	設定が変更されました。もう一度お試しください。
+Show	表示
+Start at the top and add below, or centred along the side	上から並べて下に追加、またはサイドに沿って中央に配置
+Todo	ToDo
+Use a unique HTTPS address and a name of 1–24 characters	未登録の HTTPS アドレスと 1～24 文字の名前を入力してください
+Website name	サイト名
+{} done	完了 {} 件
+
+Add	追加
+Completed	完了
+Couldn't open the Todo window.	タスクウィンドウを開けませんでした。
+Couldn't update the task.	タスクを更新できませんでした。
+Filter	フィルター
+No date	期限なし
+Open full Todo window	タスクの全画面ウィンドウを開く
+Overdue	期限超過
+Upcoming	近日
+Todo has an unsaved draft. Save or cancel it first.	未保存の下書きがあります。先に保存またはキャンセルしてください。
+Discard the unsaved Todo draft and continue?	未保存のタスクの下書きを破棄して続行しますか？

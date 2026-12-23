@@ -56,10 +56,12 @@ pub enum Lang {
     Ja,
     Ko,
     Ru,
+    Vi,
+    Tr,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 10] = [Lang::En, Lang::PtBr, Lang::ZhCn, Lang::Es, Lang::Fr, Lang::De, Lang::Hi, Lang::Ja, Lang::Ko, Lang::Ru];
+    pub const ALL: [Lang; 12] = [Lang::En, Lang::PtBr, Lang::ZhCn, Lang::Es, Lang::Fr, Lang::De, Lang::Hi, Lang::Ja, Lang::Ko, Lang::Ru, Lang::Vi, Lang::Tr];
 
     /// Its value for `general.language`.
     pub fn code(self) -> &'static str {
@@ -74,6 +76,8 @@ impl Lang {
             Lang::Ja => "ja",
             Lang::Ko => "ko",
             Lang::Ru => "ru",
+            Lang::Vi => "vi",
+            Lang::Tr => "tr",
         }
     }
 
@@ -90,6 +94,8 @@ impl Lang {
             Lang::Ja => "日本語",
             Lang::Ko => "한국어",
             Lang::Ru => "Русский",
+            Lang::Vi => "Tiếng Việt",
+            Lang::Tr => "Türkçe",
         }
     }
 
@@ -107,6 +113,8 @@ impl Lang {
             Lang::Ja => "ja-JP",
             Lang::Ko => "ko-KR",
             Lang::Ru => "ru-RU",
+            Lang::Vi => "vi-VN",
+            Lang::Tr => "tr-TR",
         }
     }
 
@@ -127,6 +135,8 @@ impl Lang {
             Lang::Ja => include_str!("lang/ja.txt"),
             Lang::Ko => include_str!("lang/ko.txt"),
             Lang::Ru => include_str!("lang/ru.txt"),
+            Lang::Vi => include_str!("lang/vi.txt"),
+            Lang::Tr => include_str!("lang/tr.txt"),
         }
     }
 
@@ -202,6 +212,8 @@ pub fn from_locale(name: &str) -> Option<Lang> {
         "ja" => Lang::Ja,
         "ko" => Lang::Ko,
         "ru" => Lang::Ru,
+        "vi" => Lang::Vi,
+        "tr" => Lang::Tr,
         _ => return None,
     })
 }
@@ -241,7 +253,7 @@ fn entry(line: &str) -> Option<(&str, &str)> {
 }
 
 fn table(lang: Lang) -> &'static HashMap<&'static str, &'static str> {
-    static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; 10] = [const { OnceLock::new() }; 10];
+    static TABLES: [OnceLock<HashMap<&'static str, &'static str>>; Lang::ALL.len()] = [const { OnceLock::new() }; Lang::ALL.len()];
     TABLES[lang as usize].get_or_init(|| parse(lang.file()))
 }
 
@@ -359,6 +371,27 @@ mod tests {
             assert!(!l.native_name().is_empty() && !l.locale().is_empty());
         }
         assert_eq!(Lang::from_code("system"), None);
+    }
+
+    #[test]
+    fn new_languages_resolve_by_name_or_locale_and_preserve_deskmate_wording() {
+        let fork_key = "Notes changed on disk. Copy unsaved edits before closing Deskmate.";
+        for (lang, code, locale, sample) in [
+            (Lang::Vi, "VI", "vi_VN", "Đã sao chép"),
+            (Lang::Tr, "tr", "TR-TR", "Kopyalandı"),
+        ] {
+            assert_eq!(resolve(code, "ja-JP"), lang);
+            assert_eq!(resolve("system", locale), lang);
+            assert_eq!(table(lang).get("Copied").copied(), Some(sample));
+            let warning = table(lang).get(fork_key).expect("fork-specific warning");
+            assert!(warning.contains("Deskmate") && *warning != fork_key);
+            let before = current();
+            set(lang);
+            let unknown = "A runtime label with no dictionary entry";
+            assert_eq!(tr(unknown), unknown);
+            set(before);
+        }
+        assert_eq!(resolve("en", "vi-VN"), Lang::En);
     }
 
     #[test]

@@ -61,12 +61,17 @@ pub fn reserve_rect(monitor: RectI, scale: f32, thick_dip: f32, gap_dip: f32, si
 
 /// The dock window: `gap_dip` in from the screen-edge side of `area`,
 /// centred along it, and never longer than it.
-pub fn dock_rect(area: RectI, scale: f32, thick_dip: f32, gap_dip: f32, len_dip: f32, side: Side) -> RectI {
+pub fn dock_rect(area: RectI, scale: f32, thick_dip: f32, gap_dip: f32, len_dip: f32, side: Side, align_top: bool) -> RectI {
     let px = |d: f32| (d * scale).round() as i32;
     let (t, g) = (px(thick_dip), px(gap_dip));
     let span = if side.is_vertical() { area.bottom - area.top } else { area.right - area.left };
     let len = px(len_dip).min(span);
-    let a = if side.is_vertical() { area.top } else { area.left } + (span - len) / 2;
+    let a = if side.is_vertical() && align_top {
+        // At full length a gap before the dock would push its last cells offscreen.
+        area.top + g.clamp(0, (span - len).max(0))
+    } else {
+        (if side.is_vertical() { area.top } else { area.left }) + (span - len) / 2
+    };
     match side {
         Side::Bottom => RectI { left: a, top: area.bottom - g - t, right: a + len, bottom: area.bottom - g },
         Side::Top => RectI { left: a, top: area.top + g, right: a + len, bottom: area.top + g + t },
@@ -187,10 +192,34 @@ mod tests {
     }
 
     #[test]
+    fn side_alignment_anchors_only_vertical_edges_and_never_clips_full_height() {
+        let a = RectI { left: -1901, top: -213, right: -700, bottom: 688 };
+        for scale in [1.0, 1.25] {
+            for side in [Side::Left, Side::Right] {
+                let fit = |len| dock_rect(a, scale, 48.0, 8.0, len, side, true);
+                let short = fit(280.0);
+                let long = fit(400.0);
+                assert_eq!(short.top, a.top + (8.0 * scale).round() as i32);
+                assert_eq!(short.top, long.top);
+                assert!(short.bottom < long.bottom && long.bottom <= a.bottom);
+                assert_eq!((short.left, short.right), (long.left, long.right));
+                let full = fit(5000.0);
+                assert_eq!((full.top, full.bottom), (a.top, a.bottom));
+                let centred = dock_rect(a, scale, 48.0, 8.0, 400.0, side, false);
+                assert_eq!((centred.left, centred.right), (long.left, long.right));
+                assert!(centred.top > long.top);
+            }
+            for side in [Side::Top, Side::Bottom] {
+                assert_eq!(dock_rect(a, scale, 48.0, 8.0, 400.0, side, false), dock_rect(a, scale, 48.0, 8.0, 400.0, side, true));
+            }
+        }
+    }
+
+    #[test]
     fn dock_floats_in_the_middle_of_its_side() {
         let m = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
-        assert_eq!(dock_rect(m, 1.25, 48.0, 8.0, 400.0, Side::Bottom), RectI { left: 710, top: 1010, right: 1210, bottom: 1070 });
-        assert_eq!(dock_rect(m, 1.25, 48.0, 8.0, 400.0, Side::Left), RectI { left: 10, top: 290, right: 70, bottom: 790 });
+        assert_eq!(dock_rect(m, 1.25, 48.0, 8.0, 400.0, Side::Bottom, false), RectI { left: 710, top: 1010, right: 1210, bottom: 1070 });
+        assert_eq!(dock_rect(m, 1.25, 48.0, 8.0, 400.0, Side::Left, false), RectI { left: 10, top: 290, right: 70, bottom: 790 });
     }
 
     #[test]

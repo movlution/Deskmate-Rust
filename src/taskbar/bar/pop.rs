@@ -23,6 +23,7 @@ pub(super) struct Pop {
     /// Where the window is (physical px).
     rect: RectI,
     shown: bool,
+    under: Option<HWND>,
 }
 
 impl Pop {
@@ -33,7 +34,7 @@ impl Pop {
             let sprite = c.CreateSpriteVisual()?;
             root.Children()?.InsertAtTop(&sprite)?;
             let surface = dev.create_surface(1.0, 1.0)?;
-            Ok(Pop { hwnd, _target: target, sprite, surface, rect: RectI::default(), shown: false })
+            Ok(Pop { hwnd, _target: target, sprite, surface, rect: RectI::default(), shown: false, under: None })
         })();
         if built.is_err() {
             unsafe {
@@ -46,6 +47,11 @@ impl Pop {
     /// What to draw on; as large as the window.
     pub(super) fn surface(&self) -> &CompositionDrawingSurface {
         &self.surface
+    }
+
+    #[cfg(test)]
+    pub(super) fn owned_above(&self) -> Option<HWND> {
+        self.shown.then(|| unsafe {windows::Win32::UI::WindowsAndMessaging::GetWindow(self.hwnd,windows::Win32::UI::WindowsAndMessaging::GW_HWNDPREV)}.ok()).flatten()
     }
 
     pub(super) fn rect(&self) -> RectI {
@@ -72,25 +78,27 @@ impl Pop {
     }
 
     /// Publishes a painted icon frame only after the dock painted successfully.
-    pub(super) fn publish(&mut self) -> Result<()> {
-        if !self.shown {
+    pub(super) fn publish(&mut self, under: Option<HWND>) -> Result<()> {
+        if !self.shown || (under.is_some() && self.under != under) {
             let r = self.rect;
-            unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
+            unsafe { SetWindowPos(self.hwnd, Some(under.unwrap_or(HWND_TOPMOST)), r.left, r.top, r.width(), r.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW)? };
             self.shown = true;
         }
+        self.under = under;
         Ok(())
     }
 
     /// Back above the dock, which has just been put on top.
-    pub(super) fn raise(&self) {
+    pub(super) fn raise(&self, under: Option<HWND>) {
         if self.shown {
             unsafe {
-                let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                let _ = SetWindowPos(self.hwnd, Some(under.unwrap_or(HWND_TOPMOST)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             }
         }
     }
 
     pub(super) fn hide(&mut self) {
+        self.under = None;
         if std::mem::take(&mut self.shown) {
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_HIDE);

@@ -72,7 +72,7 @@ pub enum FlyoutKind {
 pub enum MenuOf {
     /// Right click on the app with this group key.
     Task(String),
-    Recent(String),
+    Recent(String, super::app_menu::ListKind),
     /// The apps that didn't fit.
     More,
     /// Right click on the dock itself.

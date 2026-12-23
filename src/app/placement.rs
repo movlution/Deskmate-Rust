@@ -57,15 +57,27 @@ impl App {
         let _ = self.visual.set_bars(None);
         overlay::set_click_through(self.hwnd(), true);
         self.content_shown = false;
+        self.clear_notch_ack();
         self.hits.clear();
         self.sync_notch_access();
-        if !windows_animates() {
+        let motion = windows_animates();
+        if !motion || self.cfg.current.island.open_on == OpenOn::Click {
             self.kill_content_swap();
+            // In Click mode the actual shell, hit region and layout must publish
+            // together. Cross-fade only the new content, not the hit geometry.
+            let _ = self.visual.set_content_opacity(0.0);
+            if let Err(e) = self.place(size, false) {
+                log::debug(&format!("closed placement failed: {e}"));
+                self.restore_failed_placement();
+                return;
+            }
             self.content_shown = true;
-            let _ = self.place(size, false);
-            let _ = self.visual.set_content_opacity(1.0);
             self.redraw();
             self.update_bars();
+            if !motion || self.visual.fade_content(1.0, FADE_IN_MS, 0).is_err() {
+                let _ = self.visual.set_content_opacity(1.0);
+            }
+            self.sync_notch_access();
             return;
         }
         let _ = self.visual.fade_content(0.0, FADE_OUT_MS, 0);
@@ -127,8 +139,10 @@ impl App {
             self.raise();
         }
         let offset = Vector2 { x: (target.left - frame.left) as f32, y: (target.top - frame.top) as f32 };
-        let animated = animate && !moved && windows_animates();
+        let click_rest = self.cfg.current.island.open_on == OpenOn::Click && size != SizeClass::Expanded && !size.is_popup();
+        let animated = animate && !moved && !click_rest && windows_animates();
         self.visual.set_shape_holding(tsize, offset, radius, hang, shoulder, animated, hold_content)?;
+        self.shape_recovery = animated.then(|| (self.visual.animation_token(), Self::now_ms().saturating_add(2_000)));
         self.shape_at_rest = !animated;
         self.size = size;
         self.target_rect = target;
@@ -166,6 +180,7 @@ impl App {
     pub(super) fn finish_shrink(&mut self, from_anim: bool) {
         if from_anim {
             self.shape_at_rest = true; // only a current compositor generation reaches this branch
+            self.shape_recovery = None;
             self.sync_rest_input();
             self.kill_content_swap();
             if let Err(e) = self.visual.settle_content() {
@@ -180,6 +195,22 @@ impl App {
             let _ = self.visual.fade_content(1.0, FADE_IN_MS, 0);
         }
         self.update_bars();
+    }
+
+    /// If a completion is lost, snap that same spring to its real target
+    /// before bounding the HWND. Never clip a newer or still-moving generation.
+    pub(super) fn recover_shape(&mut self, now: u64) {
+        let Some((generation, deadline)) = self.shape_recovery else { return };
+        if now < deadline { return; }
+        if self.paused || self.presence == Presence::Hidden || self.shape_at_rest || !self.visual.is_current_anim(generation) {
+            self.shape_recovery = None;
+            return;
+        }
+        if self.place(self.size, false).is_ok() {
+            self.finish_shrink(true);
+        } else {
+            self.shape_recovery = Some((generation, now.saturating_add(2_000)));
+        }
     }
 
     /// Where the island's top-left is in the window (pixels): the window has

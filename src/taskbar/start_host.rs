@@ -297,6 +297,7 @@ impl Host {
                 f.tracking = false;
                 f.flyout.show_hover(None, &self.theme);
                 let m = f.start.as_mut()?;
+                m.cancel_press();
                 let card = m.point_hand(-1.0, -1.0);
                 if m.point_power(-1.0, -1.0) || card {
                     self.draw_start();
@@ -316,7 +317,7 @@ impl Host {
                     self.run_start(a);
                 }
             }
-            WM_CAPTURECHANGED => self.flyout.as_mut()?.start.as_mut()?.cancel_press(),
+            WM_CAPTURECHANGED | windows::Win32::UI::WindowsAndMessaging::WM_CANCELMODE | windows::Win32::UI::WindowsAndMessaging::WM_KILLFOCUS => self.flyout.as_mut()?.start.as_mut()?.cancel_press(),
             WM_RBUTTONUP => {
                 self.start_context_menu(hwnd, Some(point(lp)));
             }
@@ -363,6 +364,7 @@ impl Host {
         let menu = self.flyout.as_mut().and_then(|f| f.start.as_mut());
         let open = menu.is_some();
         let redraw = match news {
+            search::News::Paste { .. } | search::News::PathChecked { .. } => false, // addressed to the Search tab only
             search::News::Files { asked, paths } => menu.is_some_and(|m| m.on_files(asked, paths, &self.catalog)),
             search::News::Apps(_) => {
                 let changed = self.catalog.on_news(&self.dev, news);

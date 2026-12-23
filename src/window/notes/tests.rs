@@ -10,6 +10,17 @@ use crate::notes::{
 };
 
 #[test]
+fn detached_feedback_ignores_editor_and_popup_backdrop() {
+    let region = |x, w, action| HitRegion { rect: RectF { x, y: 0.0, w, h: 32.0 }, action: Action::Note(action), drag: false };
+    let editor = region(0.0, 300.0, NoteAction::FocusEdit);
+    let background = region(0.0, 190.0, NoteAction::SlashPopup);
+    let button = region(4.0, 55.0, NoteAction::New);
+    let hits = [editor, background, button];
+    assert_eq!(feedback_target(&hits, 8.0, 5.0), Some(Action::Note(NoteAction::New)));
+    for x in [61.0, 204.0, 350.0] { assert_eq!(feedback_target(&hits, x, 5.0), None); }
+}
+
+#[test]
 fn detached_keyboard_navigation_enters_and_wraps_in_both_directions() {
     assert_eq!(focus_index(None, 0, false), None);
     assert_eq!(focus_index(None, 4, false), Some(0));
@@ -89,6 +100,7 @@ fn owned_notes_window_reuses_the_native_hwnd_across_minimize_close_and_reopen() 
     eprintln!("Notes QA: embedded icon decoded");
     assert!(owns(hwnd));
     assert!(!window.is_open());
+    assert_eq!(open_generation(hwnd),None, "a created but unpresented HWND has no motion generation");
     assert_eq!(unsafe { GetWindow(hwnd, GW_OWNER) }.unwrap_or_default(), HWND::default());
     let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) } as u32;
     assert_eq!(style & (WS_THICKFRAME.0 | WS_MINIMIZEBOX.0), WS_THICKFRAME.0 | WS_MINIMIZEBOX.0);
@@ -140,6 +152,36 @@ fn owned_notes_window_reuses_the_native_hwnd_across_minimize_close_and_reopen() 
     window.paint(&detached, &text, theme, &mut notes).expect("draw actual detached Notes");
     assert_eq!(checklist_hit(&window.hits, false), Some(unchecked.clone()));
     assert!(!window.hits.iter().any(|h| h.action == Action::Note(NoteAction::OpenFull)), "no nested duplicate launch");
+    // Same detached HWND that the Dock opens. Hover, press and cancel on
+    // the rendered fixture checklist must never toggle it or alter the note.
+    let r = window.hits.iter().find(|h| h.action == unchecked).unwrap().rect;
+    let scale = dpi(hwnd) as f32 / 96.0;
+    let x = ((r.x + r.w / 2.0) * scale).round() as i32;
+    let y = ((r.y + r.h / 2.0) * scale).round() as i32;
+    assert!(window.input(Input::Down(x, y), &mut notes, &mut detached));
+    assert_eq!(window.hovered.as_ref(), Some(&unchecked));
+    assert_eq!(window.pressed.as_ref(), Some(&unchecked));
+    window.paint(&detached, &text, theme, &mut notes).unwrap();
+    assert!(window.input(Input::Cancel, &mut notes, &mut detached));
+    assert!(window.hovered.is_none() && window.pressed.is_none());
+    assert!(checklist_hit(&window.hits, false).is_some());
+    let lp = LPARAM((((y as u16 as u32) << 16) | x as u16 as u32) as isize);
+    unsafe { SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(lp)) };
+    let movement = inbox().into_iter().find(|e| e.input == Input::Move).expect("uncaptured native mouse move was delivered");
+    assert!(window.input(movement.input, &mut notes, &mut detached));
+    assert_eq!(window.hovered.as_ref(), Some(&unchecked));
+    unsafe {
+        SendMessageW(hwnd, 0x02A3, None, None);
+        SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(lp));
+    }
+    let reentry = inbox().into_iter().filter(|e| e.input == Input::Move).collect::<Vec<_>>();
+    assert_eq!(reentry.len(), 1, "leave/re-entry share one latest-position frame");
+    assert!(!window.input(reentry[0].input, &mut notes, &mut detached), "same target should not redraw");
+    assert_eq!(window.hovered.as_ref(), Some(&unchecked));
+    unsafe { SendMessageW(hwnd, 0x02A3, None, None) };
+    let leave = inbox().into_iter().find(|e| e.input == Input::Move).unwrap();
+    assert!(window.input(leave.input, &mut notes, &mut detached));
+    assert!(window.hovered.is_none());
     // Focus a rendered checklist without asking Windows for foreground.
     let tab = Input::Key { key: VK_TAB.0, shift: false, ctrl: false, repeat: false };
     for _ in 0..window.hits.len() {
@@ -440,4 +482,12 @@ fn owned_notes_window_accepts_one_native_slash_command_and_saves_the_same_note()
     assert_eq!(desktop_name(input), original_input);
     let _ = unsafe { CloseDesktop(input) };
     eprintln!("Slash QA: untouched input desktop, literal slash/Escape and full-to-compact single writer verified");
+}
+
+
+// Read-only diagnostic for the isolated real Dock → Notes end-to-end fixture.
+impl Window {
+    pub(crate) fn qa_hit_for_dock_route(&self, action: &Action) -> Option<RectF> {
+        self.hits.iter().rev().find(|h| &h.action == action).map(|h| h.rect)
+    }
 }

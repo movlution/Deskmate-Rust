@@ -794,3 +794,63 @@ Retry	Повторить попытку
 Unmute	Включить звук
 Thin line length	Длина тонкой линии
 How long the line is over maximised windows	Длина линии над развернутыми окнами
+Device Manager	Диспетчер устройств
+Disk Management	Управление дисками
+Environment variables	Переменные среды
+Group Policy	Групповая политика
+Local Security Policy	Локальная политика безопасности
+Lower shows more of what is behind the island and the dock	Чем ниже, тем лучше видно то, что за островом и доком
+NPU	NPU
+Network connections	Сетевые подключения
+Opacity	Непрозрачность
+Power plans	Схемы электропитания
+Programs and Features	Программы и компоненты
+Sound devices	Звуковые устройства
+System properties	Свойства системы
+Themes without an accent of their own use it, and follow when it changes	Темы без собственного акцента используют его и следуют за ним при смене
+Windows accent colour	Акцентный цвет Windows
+Windows features	Компоненты Windows
+Windows tool	Средство Windows
+Add a custom HTTPS website	Добавить свой HTTPS-сайт
+Add a task, e.g. Pay rent friday	Добавьте задачу, например: Оплатить аренду 18:00
+Add website	Добавить сайт
+Built-in screen	Встроенный экран
+Centred	По центру
+Couldn't read settings	Не удалось прочитать настройки
+Couldn't save settings	Не удалось сохранить настройки
+Frequent	Частые
+From the top	Сверху
+HTTPS address	HTTPS-адрес
+Hide	Скрыть
+Icons on a side dock	Значки на боковой панели
+Loading frequent items...	Загрузка часто используемых элементов...
+Manage	Управление
+Manage assistants	Управление помощниками
+Name	Название
+No assistants selected	Помощники не выбраны
+No frequent items	Нет часто используемых элементов
+Nothing to do	Задач нет
+Page	Страница
+Save	Сохранить
+Screen {}	Экран {}
+Select	Выбрать
+Select an assistant to change its order	Выберите помощника, чтобы изменить порядок
+Settings changed. Try again.	Настройки изменились. Попробуйте ещё раз.
+Show	Показать
+Start at the top and add below, or centred along the side	Начинать сверху и добавлять ниже, или выравнивать по центру вдоль края
+Todo	Задачи
+Use a unique HTTPS address and a name of 1–24 characters	Укажите уникальный HTTPS-адрес и название длиной от 1 до 24 символов
+Website name	Название сайта
+{} done	Выполнено: {}
+
+Add	Добавить
+Completed	Завершённые
+Couldn't open the Todo window.	Не удалось открыть окно задач.
+Couldn't update the task.	Не удалось обновить задачу.
+Filter	Фильтр
+No date	Без даты
+Open full Todo window	Открыть полное окно задач
+Overdue	Просроченные
+Upcoming	Предстоящие
+Todo has an unsaved draft. Save or cancel it first.	Есть несохранённый черновик. Сначала сохраните или отмените его.
+Discard the unsaved Todo draft and continue?	Отбросить несохранённый черновик задачи и продолжить?

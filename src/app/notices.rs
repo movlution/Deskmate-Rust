@@ -68,7 +68,7 @@ impl App {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
             }
             if self.size.is_popup() {
-                if self.cursor_inside() {
+                if self.cfg.current.island.open_on == OpenOn::Hover && self.cursor_inside() {
                     self.expand();
                 } else {
                     self.begin_closed_transition(self.rest_size());
@@ -106,8 +106,9 @@ impl App {
         if std::mem::take(&mut self.cheer) && kind.celebrates() {
             self.throw_confetti();
         }
-        let clickable = app_of_popup(Some(&kind)).is_some() && self.cursor_inside();
-        overlay::set_click_through(self.hwnd(), !clickable);
+        // A click-mode non-notification popup opens the notch; a notification
+        // activates its own app. Do not overwrite the common hit policy on redraw.
+        self.sync_rest_input();
         if let Some(deadline) = self.popups.deadline() {
             let wait = deadline.saturating_sub(now).max(1) as u32;
             unsafe {

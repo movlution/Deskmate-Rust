@@ -326,19 +326,18 @@ impl Drop for Hooks {
     }
 }
 
-#[derive(Clone, Copy)]
 pub(super) enum MinimizeOrigin {
     Observed,
-    DockClick(Option<Anchor>),
+    DockClick(Option<Anchor>, Option<String>),
 }
 
 impl MinimizeOrigin {
-    fn anchor(self, current: Option<Anchor>, recorded: Option<Anchor>) -> Option<Anchor> {
+    fn anchor(&self, current: Option<Anchor>, recorded: Option<Anchor>) -> Option<Anchor> {
         match self {
             Self::Observed => current.or(recorded),
             // An unavailable explicit cell should not become a different app,
             // overflow button, or mirrored dock after the window minimizes.
-            Self::DockClick(source) => source,
+            Self::DockClick(source,_) => *source,
         }
     }
 }
@@ -354,6 +353,11 @@ struct Pending {
 pub(super) struct Observer {
     target: isize,
     hooks: Option<Hooks>,
+    // Single explicitly owned document; never add this HWND or any other internal window to TRACKED.
+    notes: Option<(isize, u64, Record)>,
+    notes_origin: Option<(isize, u64, Option<Anchor>)>,
+    notes_restore: Option<(isize, u64, Option<Anchor>)>,
+    notes_mark: Option<super::bar::NotesMark>,
     active: Option<isize>,
     records: HashMap<isize, Record>,
     pending: HashMap<isize, Pending>,
@@ -441,6 +445,14 @@ impl Observer {
 }
 
 impl Host {
+    pub(super) fn notes_custom_motion_enabled(&self) -> bool {
+        self.notes_entry && !self.bars.is_empty() && self.motion && self.cfg.window_effect != WindowEffect::Off && crate::window::motion::enabled()
+    }
+
+    pub(super) fn sync_notes_motion(&self) {
+        crate::window::notes::sync_custom_motion(self.notes_custom_motion_enabled());
+    }
+
     pub(super) fn sync_native_motion(&mut self) {
         let target = if self.motion && self.cfg.window_effect == WindowEffect::Casino { self.bars.first().map(|b| b.hwnd.0 as isize) } else { None };
         let starting = target.is_some_and(|t| t != self.native_motion.target);
@@ -459,12 +471,104 @@ impl Host {
             self.release_open_motion();
             self.hide_title_motion();
         }
+        self.sync_notes_motion();
     }
 
     pub(super) fn trusted_minimized_frame(&self, w: isize) -> Option<(Identity, Frame)> {
         let live = snapshot(w)?;
-        let previous = self.native_motion.records.get(&w)?;
+        let previous = if let Some(epoch) = crate::window::notes::open_generation(h(w)) {
+            let (window, generation, record) = self.native_motion.notes.as_ref()?;
+            if (*window, *generation) != (w, epoch) { return None }
+            record
+        } else { self.native_motion.records.get(&w)? };
         Some((live.identity, previous.trusted_reopen(live, current_output(w)?, now())?))
+    }
+
+    pub(super) fn note_owned_restore_source(&mut self, w:isize, generation:u64, anchor:Option<Anchor>) {
+        self.native_motion.notes_restore=Some((w,generation,anchor));
+    }
+
+    pub(super) fn owned_notes_minimize_intent(&mut self, w: isize, generation: u64, anchor: Option<Anchor>) {
+        self.sample_owned_notes(w, generation);
+        self.native_motion.notes_origin = Some((w, generation, anchor));
+    }
+
+    pub(super) fn sample_owned_notes(&mut self, w: isize, generation: u64) {
+        if crate::window::notes::open_generation(h(w)) != Some(generation) { return }
+        let mark = super::bar::NotesMark::sample();
+        if self.native_motion.notes_mark != Some(mark) {
+            self.native_motion.notes_mark = Some(mark);
+            self.redraw_all();
+        }
+        let Some(sample) = snapshot(w) else { return };
+        let anchor = sample.frame.and_then(|f| self.title_motion_anchor(w, f.rect));
+        let at = now();
+        let book = &mut self.native_motion;
+        let Some((_, _, r)) = book.notes.as_mut().filter(|(window, e, _)| *window == w && *e == generation) else {
+            book.notes = Some((w, generation, Record::new(sample, anchor, at)));
+            book.notes_origin = None;
+            book.notes_restore = None;
+            return;
+        };
+        let was = r.sample.state;
+        // Dock commands here are synchronous; never attribute a later titlebar transition
+        // to a click which Windows did not take.
+        if sample.state != State::Minimized { book.notes_origin = None; }
+        if sample.state == State::Minimized { book.notes_restore = None; }
+        let cue = r.update(sample, anchor, at);
+        let custom = crate::window::notes::owns_custom_motion(h(w));
+        if !custom {
+            book.notes_origin = None;
+            book.notes_restore = None;
+            self.retire_notes_effects();
+            return;
+        }
+        if was == State::Minimized && matches!(sample.state,State::Normal|State::Maximized) {
+            let restore = book.notes_restore.take().filter(|(window,epoch,_)| (*window,*epoch)==(w,generation));
+            // Retire the outgoing frame before starting any new local cue.
+            self.retire_notes_flight();
+            if let Some((_,_,Some(a))) = restore
+                && let Some(i)=self.bars.iter().position(|b| b.hwnd.0 as isize==a.bar && b.hiding.place()==Place::Out && b.part_on_screen(super::bar::BarHit::Notes)==Some(a.rect)) {
+                self.owned_glide(w,i,a.rect,sample.frame.map(|f|f.rect),true);
+            }
+        }
+        let Some(cue) = cue else { return };
+        let anchor = if cue.kind == Kind::Minimize {
+            match self.native_motion.notes_origin.take().filter(|(window, e, _)| *window == w && *e == generation) {
+                Some((_, _, requested)) => requested.and_then(|a| {
+                    let bar = self.bars.iter().find(|b| b.hwnd.0 as isize == a.bar && b.hiding.place() == Place::Out)?;
+                    let rect = bar.part_on_screen(super::bar::BarHit::Notes)?;
+                    (rect == a.rect).then_some(a)
+                }),
+                None => self.title_motion_anchor(w, cue.from.rect),
+            }
+        } else { self.native_motion.notes_origin = None; None };
+        // A new native maximize/unmaximize after a confirmed restore owns the frame,
+        // even if the preceding handoff is still waiting for its second stable sample.
+        if cue.kind == Kind::Resize { self.cancel_owned_open(w); }
+        if cue.kind == Kind::Minimize && self.cfg.window_effect == WindowEffect::Glide
+            && let Some(a) = anchor && let Some(i)=self.bar_index(h(a.bar)) {
+            self.owned_glide(w,i,a.rect,Some(cue.from.rect),false);
+            return;
+        }
+        let screen = cue.to.map_or(cue.from.screen, |f| union(cue.from.screen, f.screen));
+        self.play_confirmed_title_motion(w, cue.kind, cue.from.rect, cue.to.map(|f| f.rect), screen, cue.to.map_or(cue.from.scale, |f| f.scale), anchor);
+    }
+
+    pub(super) fn close_owned_notes(&mut self, w: isize, generation: u64) {
+        // hide() retires the epoch before sending this event. Reject deferred events after reopening the same HWND.
+        if !crate::window::notes::owns(h(w)) || crate::window::notes::open_generation(h(w)).is_some() { return }
+        if !self.native_motion.notes.as_ref().is_some_and(|(window,e,_)| (*window,*e) == (w,generation)) { return }
+        let (_, _, record) = self.native_motion.notes.take().unwrap();
+        self.native_motion.notes_origin = None;
+        self.native_motion.notes_restore = None;
+        self.cancel_owned_open(w);
+        self.retire_notes_effects();
+        if crate::window::notes::owns_custom_motion(h(w))
+            && matches!(record.sample.state, State::Normal | State::Maximized)
+            && let Some(f) = record.last_frame {
+            self.play_confirmed_title_motion(w, Kind::Close, f.rect, None, f.screen, f.scale, None);
+        }
     }
 
     pub(super) fn reset_native_motion(&mut self) {
@@ -558,9 +662,14 @@ impl Host {
                 let anchor = sample.frame.and_then(|f| self.title_motion_anchor(w, f.rect));
                 if let Some(cue) = self.native_motion.record(w, sample, anchor, at) {
                     let anchor = if cue.kind == Kind::Minimize {
-                        match p.minimize {
+                        match &p.minimize {
                             MinimizeOrigin::Observed => p.minimize.anchor(self.title_motion_anchor(w, cue.from.rect), cue.anchor),
-                            MinimizeOrigin::DockClick(_) => p.minimize.anchor(None, None),
+                            MinimizeOrigin::DockClick(source,pin) => source.filter(|src| {
+                                let Some(bar) = self.bars.iter().find(|b| b.hwnd.0 as isize == src.bar) else { return false };
+                                let Some(group) = self.tasks.group_of(w) else { return false };
+                                let Some(i) = bar.slot_for(&self.tasks.groups()[group].key,src.rect) else { return false };
+                                bar.identity_of(i).is_some_and(|(_,p)|p==pin.as_deref())
+                            }),
                         }
                     } else {
                         None
@@ -577,6 +686,11 @@ impl Host {
     }
 
     pub(super) fn title_motion_anchor(&self, window: isize, frame: RectI) -> Option<Anchor> {
+        if crate::window::notes::open_generation(h(window)).is_some() {
+            let centre = (frame.left + frame.width() / 2, frame.top + frame.height() / 2);
+            let bar = self.bars.iter().find(|b| b.hiding.place() == Place::Out && b.monitor.rect.contains(centre.0,centre.1))?;
+            return Some(Anchor { bar: bar.hwnd.0 as isize, rect: bar.part_on_screen(super::bar::BarHit::Notes)? });
+        }
         let key = &self.tasks.groups()[self.tasks.group_of(window)?].key;
         let centre = (frame.left + frame.width() / 2, frame.top + frame.height() / 2);
         let mut same = None;
@@ -602,6 +716,15 @@ pub(super) fn fixture_quick_reopen(visible: Sample, live: Sample, output: (RectI
 
 pub(super) fn union(a: RectI, b: RectI) -> RectI {
     RectI { left: a.left.min(b.left), top: a.top.min(b.top), right: a.right.max(b.right), bottom: a.bottom.max(b.bottom) }
+}
+
+#[cfg(test)]
+impl Observer {
+    /// Exercise the explicit dock route without installing any process-wide
+    /// OS hook or watching a single other application's window.
+    pub(super) fn owned_fixture(target: HWND) -> Self {
+        Self { target:target.0 as isize, hooks:Some(Hooks{_destroy:Hook(0),_minimize:Hook(0),location:None}), ..Default::default() }
+    }
 }
 
 #[cfg(test)]
@@ -636,8 +759,8 @@ mod tests {
     fn dock_minimize_keeps_the_clicked_mirrored_launcher_without_retargeting() {
         let source = Anchor { bar: 23, rect: RectI { left: 91, top: 986, right: 130, bottom: 1024 } };
         let other = Anchor { bar: 9, rect: RectI { left: -1410, top: 885, right: -1364, bottom: 930 } };
-        assert_eq!(MinimizeOrigin::DockClick(Some(source)).anchor(Some(other), Some(other)), Some(source));
-        assert_eq!(MinimizeOrigin::DockClick(None).anchor(Some(other), Some(other)), None);
+        assert_eq!(MinimizeOrigin::DockClick(Some(source),Some("original.lnk".into())).anchor(Some(other), Some(other)), Some(source));
+        assert_eq!(MinimizeOrigin::DockClick(None,None).anchor(Some(other), Some(other)), None);
         assert_eq!(MinimizeOrigin::Observed.anchor(Some(other), Some(source)), Some(other));
         assert_eq!(MinimizeOrigin::Observed.anchor(None, Some(source)), Some(source));
     }

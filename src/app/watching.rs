@@ -70,7 +70,7 @@ impl App {
         if self.owns_pointer_sequence() { return; }
         let mut pt = POINT::default();
         let inside = unsafe { GetCursorPos(&mut pt) }.is_ok() && r.contains(pt.x, pt.y);
-        let popup = self.size == SizeClass::Popup && matches!(self.popups.peek(), Some(PopupKind::Notification { .. }));
+        let popup = self.size == SizeClass::Popup && super::notices::app_of_popup(self.popups.peek()).is_some();
         let interactive = self.size == SizeClass::Expanded || popup || self.cfg.current.island.open_on == OpenOn::Click;
         let drag = inside && foreground::moving_or_sizing();
         let take = visible && interactive && !drag && ((want.is_some() && self.rest_region.bounded()) || inside);
@@ -198,14 +198,24 @@ impl App {
     /// Cursor poll: hover dwell opens the island; follows the cursor across
     /// monitors while closed; collapses if the cursor left without a leave event.
     pub(super) fn on_poll(&mut self) {
-        let mut pt = POINT::default();
-        if unsafe { GetCursorPos(&mut pt) }.is_err() {
-            return;
-        }
+        self.recover_shape(Self::now_ms());
+        #[cfg(not(test))]
+        let qa_sample: Option<POINT> = None;
+        #[cfg(test)]
+        let qa_sample = QA_POLL_SAMPLE.get().filter(|(owner, _, _)| *owner == self.hwnd().0 as isize).map(|(_, x, y)| POINT { x, y });
+        let Some(pt) = qa_sample.or_else(|| {
+            let mut p = POINT::default();
+            unsafe { GetCursorPos(&mut p) }.ok().map(|_| p)
+        }) else { return };
         let now = unsafe { GetTickCount64() };
         if self.notch_visible() && now >= self.next_top_check {
             self.next_top_check = now + TOP_CHECK_MS;
             self.keep_on_top();
+            // Retry a transient SetWindowRgn failure on the existing slow health check.
+            if self.shape_at_rest && !self.rest_region.bounded() && self.picker.is_none() && !self.size.is_popup()
+                && self.size != SizeClass::Expanded && self.cfg.current.island.open_on == OpenOn::Click {
+                self.sync_rest_input();
+            }
         }
         if self.paused || self.owns_pointer_sequence() || self.picker.is_some() {
             return;
@@ -316,3 +326,8 @@ mod tests {
         assert!(!should_take_pointer(panel, (-470, -260), true, false));
     }
 }
+
+// A non-input desktop has no physical cursor. Only its owned HWND may sample
+// a synthetic coordinate for one synchronous, otherwise unmodified poll.
+#[cfg(test)]
+thread_local! { pub(super) static QA_POLL_SAMPLE: std::cell::Cell<Option<(isize,i32,i32)>> = const { std::cell::Cell::new(None) }; }

@@ -794,3 +794,63 @@ Retry	重试
 Unmute	取消静音
 Thin line length	细线长度
 How long the line is over maximised windows	窗口最大化时细线的长度
+Device Manager	设备管理器
+Disk Management	磁盘管理
+Environment variables	环境变量
+Group Policy	组策略
+Local Security Policy	本地安全策略
+Lower shows more of what is behind the island and the dock	越低，越能看到灵动岛和程序坞后面的内容
+NPU	NPU
+Network connections	网络连接
+Opacity	不透明度
+Power plans	电源计划
+Programs and Features	程序和功能
+Sound devices	声音设备
+System properties	系统属性
+Themes without an accent of their own use it, and follow when it changes	没有自己强调色的主题会使用它，并在它变化时跟随
+Windows accent colour	Windows 强调色
+Windows features	Windows 功能
+Windows tool	Windows 工具
+Add a custom HTTPS website	添加自定义 HTTPS 网站
+Add a task, e.g. Pay rent friday	添加待办，例如：交房租 18:00
+Add website	添加网站
+Built-in screen	内置屏幕
+Centred	居中
+Couldn't read settings	无法读取设置
+Couldn't save settings	无法保存设置
+Frequent	常用
+From the top	顶部
+HTTPS address	HTTPS 地址
+Hide	隐藏
+Icons on a side dock	侧边程序坞上的图标
+Loading frequent items...	正在加载常用项目...
+Manage	管理
+Manage assistants	管理助手
+Name	名称
+No assistants selected	未选择助手
+No frequent items	没有常用项目
+Nothing to do	没有待办
+Page	页
+Save	保存
+Screen {}	屏幕 {}
+Select	选择
+Select an assistant to change its order	选择一个助手以调整顺序
+Settings changed. Try again.	设置已更改，请重试。
+Show	显示
+Start at the top and add below, or centred along the side	从顶部开始并向下添加，或沿侧边居中
+Todo	待办
+Use a unique HTTPS address and a name of 1–24 characters	请输入未使用的 HTTPS 地址和 1 至 24 个字符的名称
+Website name	网站名称
+{} done	已完成 {} 项
+
+Add	添加
+Completed	已完成
+Couldn't open the Todo window.	无法打开待办事项窗口。
+Couldn't update the task.	无法更新待办事项。
+Filter	筛选
+No date	无日期
+Open full Todo window	打开完整待办事项窗口
+Overdue	已逾期
+Upcoming	即将到期
+Todo has an unsaved draft. Save or cancel it first.	有未保存的待办事项草稿。请先保存或取消。
+Discard the unsaved Todo draft and continue?	放弃未保存的待办事项草稿并继续？

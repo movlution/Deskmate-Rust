@@ -11,13 +11,12 @@
 //! here instead. Explorer still sets its value for reasons of its own (an
 //! app bar came, a screen changed); `Guard` bounds the answers to that.
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow};
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowRect, IsIconic, IsWindowArranged, IsWindowVisible, IsZoomed, SPI_SETWORKAREA, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOZORDER,
-    SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowPos, SystemParametersInfoW,
+    SPI_SETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
 };
-use windows::core::BOOL;
+use super::reflow::Screen;
 
 use super::geometry::Side;
 use crate::layout::RectI;
@@ -104,12 +103,36 @@ const FRAME_PX: i32 = 24;
 pub struct Guard {
     since: u64,
     count: u32,
+    failures: u32,
+    pending: Vec<Screen>,
+    started: Option<std::time::Instant>,
 }
 
 const GUARD_MS: u64 = 10_000;
 const GUARD_MAX: u32 = 6;
 
 impl Guard {
+    /// Before asking the shell to acquire, resize, or release a reservation.
+    pub(super) fn begin_transition(&mut self, monitors: &[RectI]) {
+        self.finish_transition();
+        self.failures = 0;
+        self.pending = monitors.iter().filter_map(|&r| Screen::capture(r)).collect();
+        self.started = Some(std::time::Instant::now());
+    }
+
+    /// Keep an outstanding snapshot briefly if Explorer posts rcWork later.
+    pub(super) fn finish_transition(&mut self) -> bool {
+        if self.started.is_none_or(|t| t.elapsed() > std::time::Duration::from_millis(600)) {
+            if self.pending.iter().any(Screen::awaiting_geometry) {
+                log::debug("taskbar: work-area resize did not visibly settle before timeout; leaving window alone");
+            }
+            self.pending.clear();
+        } else {
+            self.pending.retain_mut(|s| !s.settle());
+        }
+        !self.pending.is_empty()
+    }
+
     /// How long until it lets a change through again (0: now).
     pub fn opens_in(&self, now: u64) -> u64 {
         if self.count < GUARD_MAX { 0 } else { (self.since + GUARD_MS).saturating_sub(now) }
@@ -117,7 +140,8 @@ impl Guard {
 
     pub fn pass(&mut self, now: u64) -> bool {
         if now.saturating_sub(self.since) >= GUARD_MS {
-            *self = Guard { since: now, count: 0 };
+            self.since = now;
+            self.count = 0;
         }
         self.count += 1;
         self.count <= GUARD_MAX
@@ -148,61 +172,72 @@ fn changes(gone: &[RectI], here: &[RectI], ours: &[RectI]) -> Vec<(RectI, RectI)
 /// While our dock runs: the bars at `gone` (Windows' hidden ones, and
 /// places our docks had) hold nothing, and our docks at `here` their strips;
 /// what our app bars at `ours` hold, Windows keeps for them.
-/// Returns true when a change was held back by `guard`: try again later.
-pub fn keep(gone: &[RectI], here: &[RectI], ours: &[RectI], guard: &mut Guard, now: u64) -> bool {
-    let changes = changes(gone, here, ours);
-    if changes.is_empty() {
-        return false;
+pub(super) enum Keep { Done, Deferred(u64), Failed }
+
+pub(super) fn keep(gone: &[RectI], here: &[RectI], ours: &[RectI], held: &mut Vec<RectI>, guard: &mut Guard, now: u64) -> Keep {
+    let observed = screens();
+    reconcile(&observed, gone, here, ours, held, guard, now, change)
+}
+
+// Record fallback ownership *per acknowledged screen*, not only after a
+// whole multi-monitor pass succeeds. A later edit or Quit may precede
+// another screen's retry. Never claim an independent coincident reservation.
+fn reconcile(
+    observed: &[(RectI, RectI)], gone: &[RectI], here: &[RectI], ours: &[RectI],
+    held: &mut Vec<RectI>, guard: &mut Guard, now: u64, mut apply: impl FnMut(RectI, RectI) -> bool,
+) -> Keep {
+    let mut pending = Vec::new();
+    for &(screen, old) in observed {
+        let new = settled_keeping(old, screen, gone, here, ours);
+        if new != old { pending.push((screen, old, new)); }
+        else {
+            // No write: retain only a previously owned, still-effective strip.
+            held.retain(|r| side_of(*r, screen).is_none() || (here.contains(r) && reclaimed(old, screen, *r).is_some()));
+        }
     }
-    if !guard.pass(now) {
-        return true;
+    if pending.is_empty() { guard.failures = 0; return Keep::Done; }
+    if !guard.pass(now) { return Keep::Deferred(guard.opens_in(now)); }
+    let mut ok = true;
+    for (screen, old, new) in pending {
+        if !apply(old, new) { ok = false; continue; }
+        // A successful SPI call on ONE axis proves no ownership of a
+        // coincident external reservation on the other. Preserve a strip
+        // already held, or record one whose own boundary actually changed.
+        let next: Vec<_> = here.iter().copied().filter(|r| {
+            let boundary_changed = match side_of(*r, screen) {
+                Some(Side::Left) => old.left != new.left, Some(Side::Right) => old.right != new.right,
+                Some(Side::Top) => old.top != new.top, Some(Side::Bottom) => old.bottom != new.bottom,
+                None => false,
+            };
+            (boundary_changed || held.contains(r)) && reclaimed(new, screen, *r).is_some()
+        }).collect();
+        held.retain(|r| side_of(*r, screen).is_none());
+        held.extend(next);
     }
-    log::debug(&format!("taskbar: work area of {} screen(s) set", changes.len()));
-    changes.into_iter().for_each(|(old, new)| change(old, new));
-    false
+    if ok {
+        guard.failures = 0;
+        Keep::Done
+    } else {
+        guard.failures = guard.failures.saturating_add(1);
+        if guard.failures <= 3 { Keep::Deferred(250 * u64::from(guard.failures)) } else { Keep::Failed }
+    }
 }
 
 /// Our docks at `gone` leave; Windows' taskbars at `here` are back.
 pub fn give_back(gone: &[RectI], here: &[RectI]) {
-    changes(gone, here, &[]).into_iter().for_each(|(old, new)| change(old, new));
+    for (old, new) in changes(gone, here, &[]) { change(old, new); }
 }
 
-/// Turns the work area `old` of a screen into `new` (until sign-out;
-/// Windows doesn't save it) and moves the windows that filled it.
-fn change(old: RectI, new: RectI) {
+/// Use SPI only for a verified fallback delta. Capture windows *before* SPI:
+/// Windows may itself have moved them by the time the call returns.
+fn change(old: RectI, new: RectI) -> bool {
+    let Some(mut before) = Screen::capture(old) else { return false; };
+    if !before.matches_work(old) { return false; }
     let mut r = RECT { left: new.left, top: new.top, right: new.right, bottom: new.bottom };
     let quietly = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
     match unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some((&mut r as *mut RECT).cast()), quietly) } {
-        Ok(()) => move_windows(old, new),
-        Err(e) => log::debug(&format!("taskbar: work area not set: {e}")),
-    }
-}
-
-/// Moves the maximised and snapped windows that filled `old` along to `new`.
-fn move_windows(old: RectI, new: RectI) {
-    struct Walk(HMONITOR, RectI, RectI);
-    unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
-        // SAFETY: lp is the &Walk passed below, alive for the call.
-        let Walk(monitor, old, new) = unsafe { &*(lp.0 as *const Walk) };
-        unsafe {
-            let fills = IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && (IsZoomed(hwnd).as_bool() || IsWindowArranged(hwnd).as_bool());
-            let mut r = RECT::default();
-            if fills
-                && MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) == *monitor
-                && GetWindowRect(hwnd, &mut r).is_ok()
-                && let Some(to) = followed(rect_i(r), *old, *new)
-            {
-                // Asynchronous: a hung window doesn't hold up the dock.
-                let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
-                let _ = SetWindowPos(hwnd, None, to.left, to.top, to.width(), to.height(), flags);
-            }
-        }
-        BOOL(1)
-    }
-    let r = RECT { left: old.left, top: old.top, right: old.right, bottom: old.bottom };
-    let walk = Walk(unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST) }, old, new);
-    unsafe {
-        let _ = EnumWindows(Some(each), LPARAM(&walk as *const Walk as isize));
+        Ok(()) => { before.settle(); before.matches_work(new) }
+        Err(e) => { log::debug(&format!("taskbar: work area not set: {e}")); false }
     }
 }
 
@@ -243,6 +278,41 @@ mod tests {
         // Ours at the bottom, Windows' on the left: only the left is freed.
         let bottom = RectI { top: 1035, ..SCREEN };
         assert_eq!(settled(RectI { left: 60, ..SCREEN }, SCREEN, &[LEFT], &[bottom]), RectI { bottom: 1035, ..SCREEN });
+    }
+
+    #[test]
+    fn partial_multimonitor_fallback_keeps_only_acknowledged_geometry_on_rapid_release() {
+        let b = RectI { left: 1920, right: 3840, ..SCREEN };
+        let small_a = RectI { top: 1048, ..BOTTOM };
+        let small_b = RectI { left: b.left, right: b.right, ..small_a };
+        let large_a = RectI { top: 1008, ..small_a };
+        let large_b = RectI { top: 1008, ..small_b };
+        let mut held = vec![small_a, small_b];
+        let mut guard = Guard::default();
+        let prior = held.clone();
+        let monitors = [(SCREEN, RectI { bottom: 1048, ..SCREEN }), (b, RectI { bottom: 1048, ..b })];
+        let outcome = reconcile(&monitors, &prior, &[large_a, large_b], &[], &mut held, &mut guard, 100, |old, _| old.left == SCREEN.left);
+        assert!(matches!(outcome, Keep::Deferred(_)));
+        assert!(held.contains(&large_a) && held.contains(&small_b) && held.len() == 2);
+        // A switched to 72px, B refused and still owns 32px. A change to
+        // auto-hide (or the same receipts passed to Quit) releases BOTH.
+        let prior = held.clone();
+        let observed = [(SCREEN, RectI { bottom: 1008, ..SCREEN }), monitors[1]];
+        let mut restored = Vec::new();
+        assert!(matches!(reconcile(&observed, &prior, &[], &[], &mut held, &mut guard, 110,
+            |_, target| { restored.push(target); true }), Keep::Done));
+        assert_eq!(restored, vec![SCREEN, b]);
+        assert!(held.is_empty());
+        // Another app already held 32px: no write, no fallback receipt.
+        assert!(matches!(reconcile(&monitors, &[], &[small_a, small_b], &[], &mut held, &mut guard, 120,
+            |_, _| panic!("coincident reservations need no SPI")), Keep::Done));
+        assert!(held.is_empty());
+        // Successful horizontal SPI did not create the existing bottom32.
+        let both = RectI { left: 60, bottom: 1048, ..SCREEN };
+        let released = RectI { left: 0, ..both };
+        assert!(matches!(reconcile(&[(SCREEN, both)], &[LEFT], &[small_a], &[], &mut held, &mut guard, 130,
+            |from, to| { assert_eq!((from, to), (both, released)); true }), Keep::Done));
+        assert!(held.is_empty(), "an unrelated axis change claimed another app's bottom edge");
     }
 
     #[test]

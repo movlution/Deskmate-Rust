@@ -82,6 +82,8 @@ impl Kind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
     pub scale: f32,
+    /// Local additive landing impulse; separate from hover/flip magnification.
+    pub ripple: f32,
     /// Turned this many degrees about its middle.
     pub turn: f32,
     /// The badge this far above its place (DIP), and its size.
@@ -104,7 +106,7 @@ pub struct Pose {
 }
 
 impl Pose {
-    pub const REST: Pose = Pose { scale: 1.0, turn: 0.0, badge_lift: 0.0, badge_scale: 1.0, gleam: 0.0, flip: 0.0, sweep: None, badge_spin: 1.0, lift: 0.0, shift: 0.0, fade: 1.0 };
+    pub const REST: Pose = Pose { scale: 1.0, ripple: 0.0, turn: 0.0, badge_lift: 0.0, badge_scale: 1.0, gleam: 0.0, flip: 0.0, sweep: None, badge_spin: 1.0, lift: 0.0, shift: 0.0, fade: 1.0 };
 
     /// Whether its back shows.
     pub fn face_down(&self) -> bool {
@@ -120,6 +122,7 @@ impl Pose {
     pub fn with(self, o: Pose) -> Pose {
         Pose {
             scale: self.scale * o.scale,
+            ripple: self.ripple + o.ripple,
             turn: self.turn + o.turn,
             badge_lift: self.badge_lift + o.badge_lift,
             badge_scale: self.badge_scale * o.badge_scale,

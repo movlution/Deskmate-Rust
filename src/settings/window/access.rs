@@ -107,7 +107,7 @@ impl Access {
         let old_ids: Vec<_> = old.iter().map(|e| e.id).collect();
         s.scale = scale;
         s.size = view.size;
-        s.name = tr("Deskmate Settings").to_owned();
+        s.name = view.window_name();
         let previous_focus = s.focus.take();
         for (r, hit) in controls {
             let (name, kind, enabled) = describe(view, hit);

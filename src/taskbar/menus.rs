@@ -4,7 +4,7 @@
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_LWIN;
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
-use super::app_menu::{self, Profile, Recent};
+use super::app_menu::{self, ListKind, Profile, Recent};
 use super::buttons::{GLYPH_CLOSE, OpenFlyout, ROW_INDENT, ROW_TEXT, TIMER_RECENT, now_ms};
 use super::bar::BarHit;
 use super::flyout::{self, Flyout, FlyoutKind, MenuOf};
@@ -153,7 +153,7 @@ pub(super) enum MenuCmd {
     Launch(String),
     Browser(String, &'static str),
     Windows(String, RectI),
-    Recent(String, String, RectI),
+    Recent(String, String, RectI, ListKind),
     TaskMenu(String, RectI),
     RecentItem(String),
     Status,
@@ -236,7 +236,9 @@ impl Host {
         if let Some(id) = id.filter(|id| pins::valid_app_id(id))
             && profile.and_then(Profile::browser_actions).is_none()
         {
-            items.push(MenuItem::item(tr("Recent items"), Some(GLYPH_RECENT), MenuCmd::Recent(key.clone(), id.to_owned(), anchor)));
+            for list in [ListKind::Recent, ListKind::Frequent] {
+                items.push(MenuItem::item(tr(list.title()), Some(GLYPH_RECENT), MenuCmd::Recent(key.clone(), id.to_owned(), anchor, list)));
+            }
         }
         if group.windows.len() > 1 {
             items.push(MenuItem::item(tr("Show windows"), Some(GLYPH_APPS), MenuCmd::Windows(key.clone(), anchor)));
@@ -263,7 +265,7 @@ impl Host {
         self.toggle_menu(i, MenuOf::Task(key), items, Some(anchor));
     }
 
-    fn recent_items(key: String, anchor: RectI, result: Option<Vec<Recent>>) -> Vec<MenuItem> {
+    fn recent_items(key: String, anchor: RectI, list: ListKind, result: Option<Vec<Recent>>) -> Vec<MenuItem> {
         let back = MenuItem::item(tr("Back"), Some(GLYPH_BACK), MenuCmd::TaskMenu(key, anchor));
         let mut items = vec![back];
         match result {
@@ -274,22 +276,29 @@ impl Host {
                 }));
             }
             other => {
-                let label = if other.is_none() { tr("Loading recent items...") } else { tr("No recent items") };
+                let label = tr(list.status(other.is_none()));
                 items.push(MenuItem::item(label, None, MenuCmd::Status).sep());
             }
         }
         items
     }
 
-    fn open_recent(&mut self, i: usize, key: String, id: String, anchor: RectI) {
-        let kind = FlyoutKind::Menu(MenuOf::Recent(key.clone()));
-        if self.show_menu(i, kind, Self::recent_items(key.clone(), anchor, None), anchor)
+    fn retry_recent(key: String, id: String, anchor: RectI, list: ListKind) -> Vec<MenuItem> {
+        vec![
+            MenuItem::item(tr("Back"), Some(GLYPH_BACK), MenuCmd::TaskMenu(key.clone(), anchor)),
+            MenuItem::item(tr("Try again"), None, MenuCmd::Recent(key, id, anchor, list)).sep(),
+        ]
+    }
+
+    fn open_recent(&mut self, i: usize, key: String, id: String, anchor: RectI, list: ListKind) {
+        let kind = FlyoutKind::Menu(MenuOf::Recent(key.clone(), list));
+        if self.show_menu(i, kind, Self::recent_items(key.clone(), anchor, list, None), anchor)
             && let Some(f) = self.flyout.as_mut()
         {
             if unsafe { SetTimer(Some(f.flyout.hwnd), TIMER_RECENT, 60, None) } != 0 {
-                f.recent = Some((app_menu::recent_async(id), now_ms().saturating_add(2000)));
+                f.recent = Some((app_menu::recent_async(id.clone(), list), now_ms().saturating_add(2000), id));
             } else {
-                f.items = Self::recent_items(key, anchor, Some(Vec::new()));
+                f.items = Self::retry_recent(key, id, anchor, list);
                 self.redraw_menu();
             }
         }
@@ -303,8 +312,8 @@ impl Host {
 
     pub(super) fn poll_recent(&mut self) {
         let Some(f) = self.flyout.as_mut() else { return };
-        let FlyoutKind::Menu(MenuOf::Recent(key)) = &f.flyout.kind else { return };
-        let Some((rx, deadline)) = &f.recent else { return };
+        let FlyoutKind::Menu(MenuOf::Recent(key, list)) = &f.flyout.kind else { return };
+        let Some((rx, deadline, id)) = &f.recent else { return };
         if unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } != f.flyout.hwnd {
             self.close_flyout();
             return;
@@ -312,20 +321,27 @@ impl Host {
         let result = match rx.try_recv() {
             Ok(result) => result,
             Err(std::sync::mpsc::TryRecvError::Empty) if now_ms() < *deadline => return,
-            Err(_) => Vec::new(),
+            Err(_) => {
+                let items = Self::retry_recent(key.clone(), id.clone(), f.anchor, *list);
+                unsafe { let _ = KillTimer(Some(f.flyout.hwnd), TIMER_RECENT); }
+                f.recent = None;
+                f.items = items;
+                self.redraw_menu();
+                return;
+            }
         };
-        let (bar, anchor, key) = (f.bar, f.anchor, key.clone());
+        let (bar, anchor, key, list) = (f.bar, f.anchor, key.clone(), *list);
         if result.is_empty() {
             unsafe {
                 let _ = KillTimer(Some(f.flyout.hwnd), TIMER_RECENT);
             }
             f.recent = None;
-            f.items = Self::recent_items(key, anchor, Some(result));
+            f.items = Self::recent_items(key, anchor, list, Some(result));
             self.redraw_menu();
         } else {
             self.close_flyout();
             self.drop_faded();
-            self.show_menu(bar, FlyoutKind::Menu(MenuOf::Recent(key.clone())), Self::recent_items(key, anchor, Some(result)), anchor);
+            self.show_menu(bar, FlyoutKind::Menu(MenuOf::Recent(key.clone(), list)), Self::recent_items(key, anchor, list, Some(result)), anchor);
         }
     }
 
@@ -552,7 +568,7 @@ impl Host {
                     self.task_menu_for(i, &groups[g], anchor);
                 }
             }
-            MenuCmd::Recent(key, id, anchor) => self.open_recent(i, key, id, anchor),
+            MenuCmd::Recent(key, id, anchor, list) => self.open_recent(i, key, id, anchor, list),
             MenuCmd::RecentItem(path) => pins::launch_async(path, None),
             MenuCmd::Status => {}
             MenuCmd::EndTask(key) => {
@@ -672,6 +688,21 @@ impl Host {
 mod tests {
     use super::*;
     use super::super::flyout;
+
+    #[test]
+    fn frequent_menu_uses_inert_pending_empty_rows_and_only_selected_file_actions() {
+        let a = RectI { left: -42, top: 2, right: 0, bottom: 44 };
+        for result in [None, Some(vec![])] {
+            let r = Host::recent_items("app".into(), a, ListKind::Frequent, result);
+            assert!(matches!(&r[0].cmd, MenuCmd::TaskMenu(key, rect) if key == "app" && *rect == a));
+            assert_eq!(r[1].cmd, MenuCmd::Status);
+        }
+        let retry = Host::retry_recent("app".into(), "a.b".into(), a, ListKind::Frequent);
+        assert!(matches!(&retry[1].cmd, MenuCmd::Recent(key, id, rect, ListKind::Frequent) if key=="app" && id=="a.b" && *rect==a));
+        let path = r"C:\Work\plan.txt";
+        let r = Host::recent_items("app".into(), a, ListKind::Frequent, Some(vec![Recent { label:"Plan".into(),path:path.into() }]));
+        assert_eq!(r[1].cmd, MenuCmd::RecentItem(path.into()));
+    }
 
     #[test]
     fn an_apps_menu_offers_pinning_and_closing_what_is_open() {

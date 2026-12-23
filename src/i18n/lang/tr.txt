@@ -1,0 +1,850 @@
+# Turkish for Deskmate.
+# Matching translations adapted from PixelPerch (MIT), language additions 9769b840 and updates through a994b000.
+# Deskmate-only strings are maintained locally. English is the lookup key.
++{} background	+{} arka planda
++{} more	+{} daha
+0 min	0 dk
+1 event	1 etkinlik
+10, 1:30, 2h	10, 1:30, 2h
+7 days	7 gün
+A note before events	Etkinliklerden önce hatırlatma
+A thin strip at the end of the dock	Dock'un sonunda ince bir şerit
+AI	Yapay zekâ
+About this PC	Hakkında
+Accessibility	Erişilebilirlik
+Activation	Etkinleştirme
+Add a time, like 6pm or tomorrow	Saat ekleyin, ör. 18:00 veya “tomorrow”
+Airplane mode	Uçak modu
+All	Tümü
+All apps	Tüm uygulamalar
+All day	Tüm gün
+Allow it in Windows Settings › Privacy & security › Notifications	Windows Ayarları › Gizlilik ve güvenlik › Bildirimler bölümünden izin verin
+Alt+Space	Alt+Space
+Always	Her zaman
+An earlier update backup is still present. Deskmate did not overwrite it.	Önceki güncellemenin yedeği hâlâ duruyor. Deskmate bu yedeğin üzerine yazmadı.
+Animation speed	Animasyon hızı
+Anime	Anime
+App	Uygulama
+App banners muted	Uygulama bildirim başlıkları sessizde
+Appearance	Görünüm
+Apps	Uygulamalar
+Apps listed in the Task Manager tab	Görev Yöneticisi sekmesinde listelenen uygulamalar
+Apps on each screen	Her ekrandaki uygulamalar
+Apps, Windows settings and your files, by name	Uygulamalar, Windows ayarları ve dosyalarınız, ada göre
+Area	Alan
+Audio session	Ses oturumu
+Auto	Otomatik
+Auto-hide	Otomatik gizle
+Back	Geri
+Background	Arka plan
+Backup lyrics source	Yedek şarkı sözü kaynağı
+Battery opens	Pil simgesi şunu açar
+Behaviour	Davranış
+Black	Siyah
+Bluetooth	Bluetooth
+Bluetooth and devices	Bluetooth ve cihazlar
+Bluetooth devices	Bluetooth cihazları
+Bluetooth is off	Bluetooth kapalı
+Bold	Kalın
+Bottom	Alt
+Brightness	Parlaklık
+Brightness can't be changed on this screen	Bu ekranda parlaklık değiştirilemez
+Bulleted list	Madde işaretli liste
+Busy	Meşgul
+CPU	CPU
+Calendar	Takvim
+Calm	Sakin
+Camera	Kamera
+Can't be read	Okunamıyor
+Cancel	İptal
+Caps Lock	Caps Lock
+Cards	Kartlar
+Cards lift and fan out, or icons only grow	Kartlar yükselip yelpaze gibi açılır ya da yalnızca simgeler büyür
+Cards, coins and gold, or the plain look	Kartlar, paralar ve altın tonları ya da sade görünüm
+Casino	Kumarhane
+Cast	Yayınla
+Change	Değiştir
+Change temperature unit	Sıcaklık birimini değiştir
+Changing…	Değiştiriliyor…
+Check for updates	Güncellemeleri denetle
+Checking the link…	Bağlantı denetleniyor…
+Checklist	Yapılacaklar listesi
+Chips	Fişler
+Choose files	Dosya seçin
+City	Şehir
+Clear	Temizle
+Clear all	Tümünü temizle
+Clear all?	Tümü temizlensin mi?
+Clear sky	Açık
+Clear unpinned?	Sabitlenmemişler temizlensin mi?
+Clear?	Temizlensin mi?
+Click	Tıkla
+Clicking an item also pastes it where you were typing	Bir öğeye tıklamak onu yazdığınız yere de yapıştırır
+Clipboard	Pano
+Clipboard history	Pano geçmişi
+Clipboard history could not be saved.	Pano geçmişi kaydedilemedi.
+Clipboard history, screenshots and wallpapers	Pano geçmişi, ekran görüntüleri ve duvar kağıtları
+Clipboard settings	Pano ayarları
+Clock	Saat
+Clock on the dock	Dock'ta saat
+Close	Kapat
+Close Deskmate and reopen it without administrator rights to install the update.	Güncellemeyi yüklemek için Deskmate'i kapatıp yönetici hakları olmadan yeniden açın.
+Close after leaving	Ayrılınca kapanma süresi
+Close all windows	Tüm pencereleri kapat
+Close window	Pencereyi kapat
+Closed corners	Köşeler (kapalı)
+Closed height	Yükseklik (kapalı)
+Closed width	Genişlik (kapalı)
+Closing…	Kapatılıyor…
+Cloudy	Bulutlu
+Color filters	Renk filtreleri
+Colors	Renkler
+Colours of the island	Adanın renkleri
+Connect	Bağlan
+Connected	Bağlı
+Connected, secured	Bağlı, güvenli
+Controls	Denetimler
+Convert	Dönüştür
+Convert files	Dosyaları dönüştür
+Converted	Dönüştürüldü
+Copied	Kopyalandı
+Copied, and kept in the Tools tab	Kopyalandı ve Araçlar sekmesinde saklandı
+Copied; paste failed	Kopyalandı; yapıştırılamadı
+Copy	Kopyala
+Copy clipboard item	Pano öğesini kopyala
+Copy screenshots	Ekran görüntülerini kopyala
+Copy text, links, pictures or files and they show up here	Metin, bağlantı, resim veya dosya kopyalayın; burada görünürler
+Copy the ICS link, then press Paste link.	ICS bağlantısını kopyalayıp “Bağlantıyı yapıştır” düğmesine basın.
+Copy the link, then press Paste link.	Bağlantıyı kopyalayıp “Bağlantıyı yapıştır” düğmesine basın.
+Copy “Secret address in iCal format”, then press Paste link.	“iCal biçimindeki gizli adres”i kopyalayıp “Bağlantıyı yapıştır” düğmesine basın.
+Could not mute app	Uygulamanın sesi kapatılamadı
+Couldn't be opened	Açılamadı
+Couldn't copy	Kopyalanamadı
+Couldn't keep a copy of your own wallpaper, so nothing was changed	Kendi duvar kağıdınızın kopyası saklanamadı, bu yüzden hiçbir şey değiştirilmedi
+Couldn't open the Notes window.	Notlar penceresi açılamadı.
+Couldn't paste image	Görsel yapıştırılamadı
+Couldn't read the settings file.	Ayarlar dosyası okunamadı.
+Couldn't restart Deskmate. It is still running.	Deskmate yeniden başlatılamadı. Hâlâ çalışıyor.
+Couldn't save the picture	Resim kaydedilemedi
+Couldn't save the picture: {}	Resim kaydedilemedi: {}
+Counts an app's new notifications on its icon	Bir uygulamanın yeni bildirimlerini simgesinde sayar
+Ctrl+Print Screen	Ctrl+Print Screen
+Ctrl+Shift+S	Ctrl+Shift+S
+Ctrl+Space	Ctrl+Space
+DISK	DİSK
+Daily	Günlük
+Data & about	Veriler ve hakkında
+Data folder	Veri klasörü
+Data usage	Veri kullanımı
+Date and time	Tarih ve saat
+Default apps	Varsayılan uygulamalar
+Delete it?	Silinsin mi?
+Delete note	Notu sil
+Delete settings and history too	Ayarları ve geçmişi de sil
+Deleted	Silindi
+Deskmate Settings	Deskmate Ayarları
+Deskmate Setup	Deskmate Kurulumu
+Deskmate Setup is already running	Deskmate kurulumu zaten çalışıyor
+Deskmate is removed	Deskmate kaldırıldı
+Deskmate is running	Deskmate çalışıyor
+Deskmate is still in use: {}	Deskmate hâlâ kullanımda: {}
+Deskmate is still running and couldn't be closed: {}	Deskmate hâlâ çalışıyor ve kapatılamadı: {}
+Deskmate isn't in that folder any more	Deskmate artık o klasörde değil
+Deskmate needs Windows 10 version 2004 or later.	Deskmate için Windows 10 sürüm 2004 veya üzeri gerekir.
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate artık görev çubuğunun yerini almıyor ancak bu ayar kaydedilemedi.
+Deskmate's own dock	Deskmate'ün kendi dock'u
+Disconnect	Bağlantıyı kes
+Display	Ekran
+Dock	Dock
+Documents	Belgeler
+Downloads	İndirilenler
+Drag all	Tümünü sürükle
+Drag over an area, or click a window  ·  Enter takes everything  ·  Esc	Alan seçin veya pencereye tıklayın  ·  Enter tüm ekranı yakalar  ·  Esc
+Drive {}	Sürücü {}
+Drives	Sürücüler
+Drizzle	Çisenti
+Drop files here	Dosyaları buraya bırakın
+Drop pictures, videos or documents here	Resim, video veya belgeleri buraya bırakın
+Duplicate	Çoğalt
+Dynamic Island and dock	Dynamic Island ve dock
+Edit	Düzenle
+Empty pill	Boş kapsül
+End	Sonlandır
+End task	Görevi sonlandır
+Energy saver	Enerji tasarrufu
+Enter	Enter
+Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter açar  ·  Ctrl+Enter klasörü gösterir  ·  Esc kapatır
+Enter to open	Açmak için Enter'a basın
+Esc	Esc
+Events from the calendars you use	Kullandığınız takvimlerdeki etkinlikler
+Every screen	Her ekran
+Extend	Genişlet
+Fetched from LRCLIB using only the song title and artist	Yalnızca şarkı adı ve sanatçı kullanılarak LRCLIB'den alındı
+File Explorer	Dosya Gezgini
+File shelf	Dosya rafı
+Files	Dosyalar
+Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	“Calendar Subscription URL” öğesini (veya bir projedeki “Project calendar feed” öğesini) bulun.
+Floating	Yüzen
+Floating shape only	Yalnızca yüzen biçimde
+Fog	Sis
+Folder	Klasör
+Folder with 1 item	1 öğe içeren klasör
+Folder with 10,000 items or more	10.000 veya daha fazla öğe içeren klasör
+Folder with {} items	{} öğe içeren klasör
+Follow mouse	Fareyi izle
+Fonts	Yazı tipleri
+For the weather in the Widgets tab	Pencere öğeleri sekmesindeki hava durumu için
+Force end	Zorla sonlandır
+Forest	Orman
+Formatting commands	Biçimlendirme komutları
+Found 1 event in {} ✓	{} içinde 1 etkinlik bulundu ✓
+Found {} events in {} ✓	{1} içinde {0} etkinlik bulundu ✓
+From the Start button and the Windows key unless another app takes it; off opens Windows' own	Başlat düğmesiyle veya başka bir uygulama kullanmıyorsa Windows tuşuyla açılır. Kapalıyken Windows'un kendi menüsü açılır.
+From the section you switch "Daily" on for in the Wallpapers tab	Duvar kağıtları sekmesinde “Günlük” seçeneğini açtığınız bölümden
+Full width	Tam genişlik
+GPU	GPU
+Game Mode	Oyun Modu
+Games and videos get the whole screen	Oyunlar ve videolar tüm ekranı kullanır
+Gap from edge	Kenara uzaklık
+Gap from top	Üste uzaklık
+General	Genel
+Get LibreOffice	LibreOffice'i edinin
+Getting today's pictures…	Bugünün resimleri alınıyor…
+Ghibli	Ghibli
+GitHub couldn't be asked	GitHub'a ulaşılamadı
+Glass	Cam
+Glide	Süzülme
+Google Calendar, Outlook or Todoist, by their secret link	Gizli bağlantılarıyla Google Takvim, Outlook veya Todoist
+Graphite	Grafit
+Hang from the edge like the notch, float above it, or fill the whole edge	Çentik gibi kenara tutunur, kenarın üzerinde yüzer veya kenarı boydan boya kaplar
+Hanging	Sarkan
+Hanging joins the top edge like a laptop notch	Sarkan: dizüstü bilgisayar çentiği gibi üst kenara bitişir
+Heading	Başlık
+Heading 1	Başlık 1
+Heading 2	Başlık 2
+Heading 3	Başlık 3
+Heavy rain	Şiddetli yağmur
+Hidden (password). Click to copy it again.	Gizli (parola). Yeniden kopyalamak için tıklayın.
+Hidden on screen and encrypted for your Windows account	Ekranda gizlenir ve Windows hesabınız için şifrelenir
+Hide in fullscreen	Tam ekranda gizle
+Hide the dock	Dock'u gizle
+Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Açıkken Windows görev çubuğunu gizler. Geri getirmek için dock’a sağ tıklayıp “Windows görev çubuğunu göster”i seçin.
+Hold it down and drag	Basılı tutup sürükleyin
+Hotspot	Etkin nokta
+Hover	Üzerine gelme
+Hover look	Üzerine gelince görünüm
+Hover rests the pointer on it; a click lets it pass over	Üzerine gelme modunda imleci bekletmek açar; tıklama modunda imleç açmadan geçebilir
+How fast the dock moves	Dock'un ne kadar hızlı hareket ettiği
+How large an icon grows under the pointer	İmlecin altındaki simgenin ne kadar büyüyeceği
+How long the line is over maximised windows	Ekranı kaplayan pencerelerin üzerindeki çizginin uzunluğu
+How long the pointer rests before it opens	Açılmadan önce işaretçinin ne kadar bekleyeceği
+How long volume, caps lock… popups stay	Ses düzeyi, Caps Lock… açılır pencerelerinin ekranda kalma süresi
+How quickly the island opens and closes	Adanın ne kadar hızlı açılıp kapandığı
+How thick the dock is	Dock'un kalınlığı
+How thick the line is over maximised windows	Ekranı kaplayan pencerelerin üstündeki çizginin kalınlığı
+Icon style	Simge stili
+Icon zoom	Simge yakınlaştırma
+Icons grow under the pointer	Simgeler işaretçinin altında büyür
+Image unavailable	Görsel kullanılamıyor
+Images	Resimler
+Import	İçe aktar
+In Explorer and on the desktop; arrow keys go on, Space or Esc closes	Dosya Gezgini'nde ve masaüstünde; ok tuşlarıyla ilerlenir, Space veya Esc kapatır
+In {} days	{} gün sonra
+Install	Yükle
+Install and restart	Yükle ve yeniden başlat
+Install update	Güncellemeyi yükle
+Installed apps	Yüklü uygulamalar
+Installing. Windows asks for your permission for notifications…	Yükleniyor. Windows bildirimler için izninizi istiyor…
+Installing…	Yükleniyor…
+Into Word it needs Office or LibreOffice	Word'e dönüştürmek için Office veya LibreOffice gerekir
+Into another format	Başka bir biçime
+Island	Ada
+Island in the music's colour	Müziğin renginde ada
+It couldn't be put in that folder: {}	O klasöre konamadı: {}
+It couldn't be saved	Kaydedilemedi
+It couldn't be started: {}	Başlatılamadı: {}
+It is in {}	Konumu: {}
+It starts with Windows, for this account only.	Yalnızca bu hesap için Windows ile başlar.
+It stays on your PC. Off in Settings, Tabs.	Veriler bilgisayarınızda kalır. Takibi Ayarlar › Sekmeler bölümünden kapatabilirsiniz.
+Items to keep	Saklanacak öğe sayısı
+Its settings and history are gone too.	Ayarları ve geçmişi de silindi.
+Its settings are kept for the next time.	Ayarları bir sonraki sefer için saklandı.
+Keep on the shelf	Rafta tut
+Keep password copies	Parola kopyalarını sakla
+Keep pill	Kapsülü koru
+Keep what you copy	Kopyaladıklarınızı saklayın
+Kept in the Tools tab	Araçlar sekmesinde saklandı
+Language	Dil
+Language and region	Dil ve bölge
+Last: {}	Son çalan: {}
+Last: {} · {}	Son çalan: {} · {}
+Left	Sol
+LibreOffice couldn't convert that file	LibreOffice bu dosyayı dönüştüremedi
+LibreOffice isn't there any more	LibreOffice artık yüklü değil
+LibreOffice took too long	LibreOffice çok uzun sürdü
+Light	Açık
+Line on Show desktop	“Masaüstünü göster” çizgisi
+Lines	Çizgiler
+Links	Bağlantılar
+Live captions	Canlı altyazılar
+Loading controls…	Denetimler yükleniyor…
+Loading image	Görsel yükleniyor
+Loading notes…	Notlar yükleniyor…
+Loading recent items...	Son öğeler yükleniyor...
+Location	Konum
+Lock screen	Kilit ekranı
+Look for updates	Güncellemeleri ara
+Looking for audio apps.	Ses kullanan uygulamalar aranıyor.
+Looking for lyrics…	Şarkı sözleri aranıyor…
+Looking outside…	Hava durumu alınıyor…
+Looking…	Aranıyor…
+Looking… Windows may ask for your location first	Aranıyor… Windows önce konumunuzu sorabilir
+Lyrics and colours while something plays	Bir şey çalarken şarkı sözleri ve renkler
+Magnifier	Büyüteç
+Main screen	Ana ekran
+Make it…	Dönüştür…
+Make them… (one PDF for all)	Dönüştür… (hepsi tek PDF)
+Mark task complete	Görevi tamamlandı olarak işaretle
+Mark task incomplete	Görevi tamamlanmadı olarak işaretle
+Master volume	Ana ses düzeyi
+Measuring…	Ölçülüyor…
+Memory	Bellek
+Microphone	Mikrofon
+Microphone in use	Mikrofon kullanımda
+Microphone is muted	Mikrofon sessiz
+Microphone mute	Mikrofonu sessize al
+Microphone on the dock	Dock'ta mikrofon
+Minimal	Minimal
+Mirror Windows notifications in the island	Windows bildirimlerini adada göster
+Mixed volumes	Farklı ses düzeyleri
+Mixer	Ses karıştırıcısı
+Mobile hotspot	Mobil etkin nokta
+Mobile hotspot isn't available on this connection	Bu bağlantıda mobil etkin nokta kullanılamıyor
+Mono audio	Mono ses
+More Bluetooth settings	Diğer Bluetooth ayarları
+More Wi-Fi settings	Diğer Wi-Fi ayarları
+More accessibility settings	Diğer erişilebilirlik ayarları
+More apps	Diğer uygulamalar
+More display settings	Diğer ekran ayarları
+More files	Diğer dosyalar
+Mostly clear	Çoğunlukla açık
+Mouse	Fare
+Move	Taşı
+Move down	Aşağı taşı
+Move up	Yukarı taşı
+Multitasking	Çoklu görev
+Music	Müzik
+Mute or unmute	Sesi kapat veya aç
+Mute {}	{} sesini kapat
+Muted	Sessiz
+Muted apps	Sessize alınan uygulamalar
+NET	AĞ
+Narrator	Ekran Okuyucusu
+Nature	Doğa
+Nearby sharing	Yakındaki paylaşım
+Needs Office or LibreOffice (free)	Office veya LibreOffice (ücretsiz) gerekir
+Needs a password: opening Windows' Wi-Fi list	Parola gerekiyor: Windows Wi-Fi listesi açılıyor
+Network and internet	Ağ ve internet
+New InPrivate window	Yeni InPrivate penceresi
+New incognito window	Yeni gizli pencere
+New note	Yeni not
+New notifications drop down from the island	Yeni bildirimler adadan aşağı açılır
+New notifications from your apps show up here	Uygulamalarınızdan gelen yeni bildirimler burada görünür
+New private window	Yeni özel pencere
+New wallpaper every day	Her gün yeni duvar kağıdı
+New window	Yeni pencere
+Next month	Sonraki ay
+Next page	Sonraki sayfa
+Next to the original, which is unchanged	Orijinal dosya değişmez. Yeni dosya yanına kaydedilir
+Next track	Sonraki parça
+Next: {}	Sıradaki: {}
+Night light	Gece ışığı
+Night light can't be changed on this Windows build	Bu Windows derlemesinde gece ışığı değiştirilemez
+No Wi-Fi adapter	Wi-Fi bağdaştırıcısı yok
+No apps have audio sessions yet.	Henüz ses oturumu olan bir uygulama yok.
+No cards to deal	Dağıtılacak kart yok
+No lyrics for this track	Bu parça için şarkı sözü yok
+No matches	Eşleşme yok
+No more fit	Yer kalmadı
+No networks found	Ağ bulunamadı
+No output device	Çıkış cihazı yok
+No paired devices	Eşleştirilmiş cihaz yok
+No place by that name	Bu adla bir yer bulunamadı
+No recent apps yet · dealing your pinned apps	Henüz son kullanılan uygulama yok · sabitlenen uygulamaların kartları dağıtılıyor
+No recent items	Son kullanılan öğe yok
+No screenshot	Ekran görüntüsü alınamadı
+No sound device	Ses cihazı yok
+No wireless displays found	Kablosuz ekran bulunamadı
+None. Use the bell-off button on a notification to mute its app.	Yok. Bir uygulamayı sessize almak için bildirimindeki üstü çizili zil düğmesini kullanın.
+Normal	Normal
+Not adjustable on this screen	Bu ekranda ayarlanamaz
+Not all converted	Tümü dönüştürülmedi
+Not available	Kullanılamıyor
+Not converted	Dönüştürülmedi
+Not converted: {}	Dönüştürülmedi: {}
+Not converted: {} and {} more	Dönüştürülmedi: {} ve {} tane daha
+Not read yet	Henüz okunmadı
+Not saved yet	Henüz kaydedilmedi
+Not set up	Ayarlanmadı
+Not supported on this Windows build	Bu Windows derlemesinde desteklenmiyor
+Not there now	Artık orada değil
+Notch	Çentik
+Notes	Notlar
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	Diskteki notlar değişti. Deskmate'i kapatmadan önce kaydedilmemiş düzenlemeleri kopyalayın.
+Notes could not be read. The original file has not been changed.	Notlar okunamadı. Özgün dosya değiştirilmedi.
+Notes could not be saved. An encrypted recovery copy was kept.	Notlar kaydedilemedi. Şifreli kurtarma kopyası saklandı.
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	Notlar kaydedilemedi. Yeniden deneyin veya Deskmate'i kapatmadan önce düzenlemelerinizi kopyalayın.
+Nothing came out of that file	Dönüştürme sonucunda dosya oluşturulamadı
+Nothing copied yet	Henüz bir şey kopyalanmadı
+Nothing counted here yet	Henüz ekran süresi kaydedilmedi
+Nothing on this day	Bu günde bir şey yok
+Nothing playing	Çalan bir şey yok
+Notification access is off	Bildirim erişimi kapalı
+Notifications	Bildirimler
+Notifications aren't set up: {}. You can do it later in the Notifications tab.	Bildirimler ayarlanmadı: {}. Bunu daha sonra Bildirimler sekmesinde yapabilirsiniz.
+Notifications couldn't be set up: {}	Bildirimler ayarlanamadı: {}
+Notifications in the island	Adada bildirimler
+Notifications need your permission	Bildirimler için izniniz gerekiyor
+Notifications: not set up yet: see the Notifications tab	Bildirimler: henüz ayarlanmadı: Bildirimler sekmesine bakın
+Notifications: set up	Bildirimler: ayarlandı
+Numbered list	Numaralı liste
+Ocean	Okyanus
+Of the words in the island, the dock and Settings	Ada, dock ve Ayarlar'daki metinlerin dili
+Off	Kapalı
+Off: nothing is counted. It never leaves your PC.	Kapalıyken süre kaydedilmez. Veriler yalnızca bilgisayarınızda kalır.
+Office couldn't be started	Office başlatılamadı
+Office couldn't convert that file	Office bu dosyayı dönüştüremedi
+Office took too long	Office çok uzun sürdü
+On	Açık
+On GitHub, every 10 minutes; they are installed when you say so	GitHub'da, 10 dakikada bir; siz söyleyince yüklenir
+On the island, 10 minutes before each one starts	Adada, her biri başlamadan 10 dakika önce
+On the left, under “Settings for my calendars”, pick a calendar.	Solda, “Takvimlerimin ayarları” altında bir takvim seçin.
+One moment	Bir saniye
+Only read: Deskmate never changes your calendar.	Salt okunur: Deskmate takviminizi asla değiştirmez.
+Only that screen's	Yalnızca o ekrandakiler
+Open	Aç
+Open Deskmate when you sign in	Oturum açınca Deskmate açılsın
+Open Google Calendar's settings with the button below.	Aşağıdaki düğmeyle Google Takvim ayarlarını açın.
+Open Outlook's shared calendar settings with the button below.	Aşağıdaki düğmeyle Outlook paylaşılan takvim ayarlarını açın.
+Open Todoist's integration settings with the button below.	Aşağıdaki düğmeyle Todoist tümleştirme ayarlarını açın.
+Open after hovering	Üzerine gelince açılma süresi
+Open config file	Yapılandırma dosyasını aç
+Open corners	Köşeler (açık)
+Open data folder	Veri klasörünü aç
+Open full Notes window	Notlar'ı tam pencerede aç
+Open height	Yükseklik (açık)
+Open link	Bağlantıyı aç
+Open network	Açık ağ
+Open settings	Ayarları aç
+Open width	Genişlik (açık)
+Open with	Birlikte aç
+Open {}	{} sayfasını aç
+Opens the Search tab from any app	Arama sekmesini her uygulamadan açar
+Over maximised windows	Ekranı kaplayan pencerelerin üstünde
+Own Start menu	Deskmate Başlat menüsü
+PC screen only	Yalnızca bilgisayar ekranı
+Page {}	Sayfa {}
+Paired	Eşleştirildi
+Partly cloudy	Parçalı bulutlu
+Partly muted	Kısmen sessizde
+Paste link	Bağlantıyı yapıştır
+Paste on click	Tıklayınca yapıştır
+Paste shortcut sent	Yapıştırma kısayolu gönderildi
+Pasting image...	Görsel yapıştırılıyor...
+Pause notch	Çentiği duraklat
+Pause or resume recording	Kaydı duraklat veya sürdür
+Pause or resume timer	Zamanlayıcıyı duraklat veya sürdür
+Paused	Duraklatıldı
+Permission wasn't given	İzin verilmedi
+Photos	Fotoğraflar
+Pick an area or a window, from any app	Herhangi bir uygulamadan bir alan veya pencere seçin
+Pin clipboard item	Pano öğesini sabitle
+Pin to taskbar	Görev çubuğuna sabitle
+Pinned	Sabitlenenler
+Pinned items are always kept	Sabitlenen öğeler her zaman saklanır
+Plain	Sade
+Play or pause	Oynat veya duraklat
+Playback position	Oynatma konumu
+Popup time	Açılır pencere süresi
+Popups	Açılır pencereler
+Power and battery	Güç ve pil
+Press Enter to save	Kaydetmek için Enter'a basın
+Preview	Önizleme
+Preview files with Space	Space ile dosya önizleme
+Previous month	Önceki ay
+Previous page	Önceki sayfa
+Previous track	Önceki parça
+Printers and scanners	Yazıcılar ve tarayıcılar
+Privacy and security	Gizlilik ve güvenlik
+Project	Yansıt
+Project page	Proje sayfası
+Push the pointer against the edge to bring the dock back	Dock'u geri getirmek için işaretçiyi kenara doğru itin
+Quick	Hızlı
+Quick Controls	Hızlı Denetimler
+Quick Settings on the dock, in the notch, or in Windows	Hızlı Ayarlar'ı Dock'ta, çentikte veya Windows'ta aç
+Quit	Çıkış
+RAM	RAM
+Rain	Yağmur
+Ready to paste; each one is kept in the data folder too	Yapıştırmaya hazır; her biri ayrıca veri klasöründe saklanır
+Recent	Son kullanılanlar
+Recent items	Son öğeler
+Recovered notes are available as separate copies.	Kurtarılan notlar ayrı kopyalar olarak kullanılabilir.
+Recovered notes are available. Make space to import them.	Kurtarılan notlar var. İçe aktarmak için yer açın.
+Recovery	Kurtarma
+Reminder	Anımsatıcı
+Reminder deleted	Anımsatıcı silindi
+Remote Desktop	Uzak Masaüstü
+Removal not confirmed	Kaldırma doğrulanmadı
+Remove	Kaldır
+Remove Deskmate	Deskmate'ü kaldır
+Remove Deskmate from this PC?	Deskmate bu bilgisayardan kaldırılsın mı?
+Remove calendar	Takvimi kaldır
+Remove clipboard item	Pano öğesini kaldır
+Remove reminder	Anımsatıcıyı kaldır
+Removed	Kaldırıldı
+Removing notifications…	Bildirimler kaldırılıyor…
+Removing. Windows may ask for your permission…	Kaldırılıyor. Windows izninizi isteyebilir…
+Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.	Açmak için işaretçiyi ekranın üstündeki adanın üzerinde bekletin. Windows ile başlar; bu ve diğer her şey Ayarlar'dadır.
+Restart	Yeniden başlat
+Retry	Yeniden dene
+Retrying Clipboard history…	Pano geçmişi yeniden deneniyor…
+Right	Sağ
+Rose	Gül
+Running marks	Çalışan uygulama işaretleri
+Same as Windows	Windows ile aynı
+Saved as {}	{} olarak kaydedildi
+Saved just now	Az önce kaydedildi
+Saved {} ago	{} önce kaydedildi
+Say Yes when Windows asks	Windows sorduğunda Evet deyin
+Screen	Ekran
+Screen time	Ekran süresi
+Screens	Ekranlar
+Screenshot	Ekran görüntüsü
+Screenshot key	Ekran görüntüsü tuşu
+Screenshot taken	Ekran görüntüsü alındı
+Scroll over the dock to turn the volume	Ses düzeyini değiştirmek için dock üzerinde kaydırın
+Scroll to view image	Görseli görmek için kaydırın
+Search	Ara
+Search key	Arama tuşu
+Search the web for “{}”	Web'de ara: “{}”
+Second screen only	Yalnızca ikinci ekran
+Secured	Güvenli
+Selected	Seçildi
+Set up	Ayarla
+Setting up	Ayarlanıyor
+Settings	Ayarlar
+Settings and clipboard history live here	Ayarlar ve pano geçmişi burada durur
+Settings error	Ayar hatası
+Settings, pause and quit; without it, open Settings from the Start menu	Ayarlar, duraklatma ve çıkış; simge gizliyse Ayarlar'ı Başlat menüsünden açın
+Shape	Şekil
+Show Windows taskbar	Windows görev çubuğunu göster
+Show Windows' taskbar	Windows görev çubuğunu göster
+Show desktop	Masaüstünü göster
+Show hidden icons	Gizli simgeleri göster
+Show it	Göster
+Show notch	Çentiği göster
+Show notifications	Bildirimleri göster
+Show windows	Pencereleri göster
+Showers	Sağanak
+Shows network status; click opens Quick Settings	Ağ durumunu gösterir; tıklayınca Hızlı Ayarlar açılır
+Shows time and date; click opens the calendar	Saat ve tarihi gösterir; tıklayınca takvim açılır
+Shows volume; click opens Quick Settings, scroll adjusts volume	Ses düzeyini gösterir; tıklayınca Hızlı Ayarlar açılır, kaydırınca ses düzeyi değişir
+Shows when it's muted or in use; a click opens its settings	Mikrofon sessizdeyken veya kullanımdayken görünür. Ayarları açmak için tıklayın
+Shrink to a thin line so it never covers tabs	Sekmelerin üzerini örtmemek için ince bir çizgiye dönüşür
+Side	Kenar
+Sign-in options	Oturum açma seçenekleri
+Size	Boyut
+Snow	Kar
+Solid when closed	Kapalıyken opak
+Some files are still in use: {}	Bazı dosyalar hâlâ kullanımda: {}
+Sound	Ses
+Sound on the dock	Görev çubuğunda ses
+Sound output	Ses çıkışı
+Space	Uzay
+Space between an island dock and the screen edge	Ada biçimli dock ile ekran kenarı arasındaki boşluk
+Speakers	Hoparlörler
+Start	Başlat
+Start settings	Başlat ayarları
+Start with Windows	Windows ile başlat
+Startup apps	Başlangıç uygulamaları
+Startup, updates and where the island shows	Başlangıç, güncellemeler ve adanın görüneceği yer
+Sticky keys	Yapışkan Tuşlar
+Sticky keys aren't available	Yapışkan Tuşlar kullanılamıyor
+Stop timer	Zamanlayıcıyı durdur
+Stopped; the rest wasn't converted	Durduruldu; kalanlar dönüştürülmedi
+Storage	Depolama
+Sunset	Gün batımı
+Synced lyrics	Eşitlenmiş şarkı sözleri
+System Sounds	Sistem sesleri
+Table	Tablo
+Table shown as rows	Tablo satırlar hâlinde gösteriliyor
+Tabs	Sekmeler
+Task Manager	Görev Yöneticisi
+Task Manager order	Görev Yöneticisi sırası
+Task Manager rows	Görev Yöneticisi satırları
+Taskbar	Görev çubuğu
+Taskbar settings	Görev çubuğu ayarları
+Temperature	Sıcaklık
+Text	Metin
+Text size	Metin boyutu
+That PDF can't be read	Bu PDF okunamıyor
+That audio session changed. Select the app again.	Ses oturumu değişti. Uygulamayı yeniden seçin.
+That calendar is here already.	Bu takvim zaten ekli.
+That device can only be connected from Windows' Bluetooth settings	Bu cihaz yalnızca Windows Bluetooth ayarlarından bağlanabilir
+That didn't work	Bu işe yaramadı
+That file can't be read	Bu dosya okunamıyor
+That file has a password	Bu dosya parola korumalı
+That file has no name	Bu dosyanın adı yok
+That folder can't be written to	Bu klasöre yazılamıyor
+That isn't a calendar link: copy the link first, then press Paste link.	Takvim bağlantısı bulunamadı. Önce bağlantıyı kopyalayıp “Bağlantıyı yapıştır” düğmesine basın.
+That kind of file can't be converted	Bu tür dosyalar dönüştürülemez
+That link gives a web page, not a calendar: copy the secret (iCal) address.	Bu bağlantı bir web sayfası açıyor. Takvimin gizli iCal adresini kopyalayın.
+That picture couldn't be written	Bu resim yazılamadı
+That time is over	Bu saat geçti
+The app volume mixer is unavailable.	Uygulama ses karıştırıcısı kullanılamıyor.
+The closed island stays a thin line; hover it to see the music	Kapalıyken ince bir çizgi görünür. Müzik bilgileri için işaretçiyi üzerine getirin
+The dock sits in the middle of this edge	Dock bu kenarın ortasında durur
+The last ones show here	Son ekran görüntüleri burada görünür
+The link didn't answer: check the internet connection, or copy it again.	Bağlantı yanıt vermedi: internet bağlantısını denetleyin veya yeniden kopyalayın.
+The picture service didn't answer	Resim hizmeti yanıt vermedi
+The shelf is full	Raf dolu
+The update couldn't be put in place. Nothing has changed.	Güncelleme uygulanamadı. Hiçbir değişiklik yapılmadı.
+The update is being fetched again	Güncelleme yeniden indiriliyor
+The weather service didn't answer	Hava durumu hizmeti yanıt vermedi
+The window couldn't be opened.	Pencere açılamadı.
+Theme	Tema
+Theme, shape and size of the island	Adanın teması, şekli ve boyutu
+Themes	Temalar
+Then go to another folder or app and drag them out again	Sonra başka bir klasöre veya uygulamaya gidip yeniden dışarı sürükleyin
+There is no room for the pictures	Resimler için yer yok
+There is no room to work in	Geçici çalışma klasörü oluşturulamadı
+There is no update	Güncelleme yok
+There is no wallpaper of your own to go back to	Geri dönülecek kendi duvar kağıdınız yok
+These never pop up	Bu uygulamaların bildirimleri açılır pencerede gösterilmez
+Thin line	İnce çizgi
+Thin line length	İnce çizginin uzunluğu
+Thin line thickness	İnce çizgi kalınlığı
+Thin line while music plays	Müzik çalarken ince çizgi
+This file can't be made into that format	Bu dosya o biçime dönüştürülemez
+This file can't be read: {}	Bu dosya okunamıyor: {}
+This file couldn't be converted	Bu dosya dönüştürülemedi
+This file isn't whole ({} names)	Bu dosya eksik ({} ad)
+This is Deskmate {}	Bu, Deskmate {}
+This is the newest	En yeni sürümü kullanıyorsunuz
+This needs Microsoft Office or LibreOffice	Bunun için Microsoft Office veya LibreOffice gerekir
+This note is too long to preview. Select Edit to read all of it.	Bu not önizleme için çok uzun. Tamamını okumak için Düzenle'yi seçin.
+Thunderstorm	Gök gürültülü fırtına
+Time's up	Süre doldu
+Timer	Zamanlayıcı
+To drag out again anywhere	İstediğiniz yere yeniden sürüklemek için
+To {}  ·  {}%	{} biçimine  ·  %{}
+Today	Bugün
+Today {} to {}	Bugün {} / {}
+Today's	Bugünün
+Toggle {}	{} aç/kapat
+Tomorrow	Yarın
+Tools	Araçlar
+Top	Üst
+Total: {}	Toplam: {}
+Touchpad	Dokunmatik yüzey
+Town or city	İlçe veya şehir
+Tray icon	Sistem tepsisi simgesi
+Troubleshoot	Sorun giderme
+Try again	Yeniden dene
+Try another word, or another tab	Başka bir sözcük veya başka bir sekme deneyin
+Turn auto-hide off	Otomatik gizlemeyi kapat
+Turn auto-hide on	Otomatik gizlemeyi aç
+Turn on location for desktop apps to see networks	Ağları görmek için masaüstü uygulamalarında konumu açın
+Turn on the color filter shortcut in Settings once	Ayarlar'da renk filtresi kısayolunu bir kez açın
+Type your town to see it here	Hava durumunu görmek için şehrinizi yazın
+Typing	Yazma
+Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.	“Takvim yayımla” altında bir takvim ve “Tüm ayrıntıları görüntüleyebilir” seçeneğini seçin, ardından Yayımla'ya basın.
+Undo	Geri al
+Uninstall	Kaldır
+Unknown title	Bilinmeyen başlık
+Unmute	Sesi aç
+Unmute {}	{} sesini aç
+Unpin clipboard item	Pano öğesinin sabitlemesini kaldır
+Unpin from taskbar	Görev çubuğundan sabitlemeyi kaldır
+Unread badges	Okunmamış rozetleri
+Until {}	{} saatine kadar
+Untitled window	Adsız pencere
+Up to 8 calendars can be followed.	En fazla 8 takvim izlenebilir.
+Update	Güncelle
+Update ready	Güncelleme hazır
+Updated	Güncellendi
+Updates	Güncellemeler
+Updates come from the Microsoft Store	Güncellemeler Microsoft Store'dan gelir
+Use Deskmate's taskbar	Deskmate görev çubuğunu kullan
+VPN	VPN
+Version {}	Sürüm {}
+Violet	Mor
+Voice access	Sesli erişim
+Volume	Ses düzeyi
+Volume mixer	Ses karıştırıcı
+Volume with the wheel	Tekerlekle ses düzeyi
+Wait for this one first	Önce bunun bitmesini bekleyin
+Wallpaper	Duvar kağıdı
+Wallpapers	Duvar kağıtları
+Weather	Hava durumu
+What drops down from the island	Adadan aşağı açılanlar
+What plays when an app's window opens or closes	Bir uygulama penceresi açıldığında veya kapandığında gösterilen efekt
+What shows under an app that runs	Çalışan uygulamanın altında ne gösterileceği
+What the closed island shows	Kapalı adanın gösterdiği
+What you copy, kept for later	Kopyaladıklarınız, sonrası için saklanır
+Whatever you start shows up here	Başlattığınız her şey burada görünür
+When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	LRCLIB'de bulunamazsa NetEase Cloud Music'te aynı parça ve sanatçı adıyla aranır
+When nothing is playing	Hiçbir şey çalmıyorken
+Where Deskmate goes	Deskmate yükleme konumu
+Where things are kept, and the version	Verilerin saklandığı yer ve sürüm
+Which monitor shows the island	Adanın gösterileceği monitör
+Which tabs the open island has, in what order, and their keys	Açık adada gösterilen sekmeler, sıraları ve kısayol tuşları
+While something plays	Bir şey çalarken
+Wi-Fi	Wi-Fi
+Wi-Fi is off	Wi-Fi kapalı
+Wi-Fi on the dock	Dock'ta Wi-Fi
+Widgets	Pencere öğeleri
+Window effect	Pencere efekti
+Windows	Windows
+Windows Security	Windows Güvenliği
+Windows Update	Windows Update
+Windows asks for your permission once	Windows izninizi bir kez ister
+Windows asks once; Deskmate then restarts	Windows bir kez sorar; ardından Deskmate yeniden başlar
+Windows behind don't show through; music colours still do	Arkadaki pencereler görünmez; müzik renkleri yine görünür
+Windows can't read that picture	Windows bu resmi okuyamıyor
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows bu ekranlardan yalnızca birinde boş arka planı geri yükleyemiyor. Hiçbir duvar kâğıdı değiştirilmedi.
+Windows could not change this app's audio.	Windows bu uygulamanın sesini değiştiremedi.
+Windows couldn't join {}	Windows şu ağa bağlanamadı: {}
+Windows couldn't list Wi-Fi networks	Windows Wi-Fi ağlarını listeleyemedi
+Windows couldn't switch the display mode	Windows ekran modunu değiştiremedi
+Windows didn't allow it just now	Windows buna şu anda izin vermedi
+Windows didn't change the mobile hotspot	Windows mobil etkin noktayı değiştirmedi
+Windows didn't take the certificate	Windows sertifikayı kabul etmedi
+Windows didn't take the picture	Windows resmi kabul etmedi
+Windows didn't turn {} on	Windows şunu açmadı: {}
+Windows go under the dock	Pencereler dock'un altına uzanır
+Windows has no support for this file's format	Windows bu dosyanın biçimini desteklemiyor
+Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.	Windows Bluetooth cihazlarınızı bulamadı. Windows'un kendi Bluetooth sayfası da aramaya devam ediyorsa Windows sorunu araştırabilir.
+Windows kept {} on	Windows şunu açık bıraktı: {}
+Windows notifications in the island	Adada Windows bildirimleri
+Windows quick links (Win+X)	Windows hızlı bağlantıları (Win+X)
+Windows refused the change	Windows değişikliği reddetti
+Windows refused the change ({})	Windows değişikliği reddetti ({})
+Windows' folder wasn't found	Windows klasörü bulunamadı
+Windows' picture support is missing	Windows resim desteği eksik
+Windows' search isn't running, so files are left out	Windows Search çalışmıyor, bu yüzden dosyalar dahil edilmedi
+With Auto-hide off: maximised windows fill the screen	Otomatik gizleme kapalıyken: ekranı kaplayan pencereler tüm ekranı doldurur
+With Auto-hide on	Otomatik gizleme açıkken
+With more than one screen	Birden fazla ekranla
+Without it, the strip lights up only under the pointer	Bu kapalıyken şerit yalnızca işaretçinin altında yanar
+Working on it…	Üzerinde çalışılıyor…
+Write something down…	Bir şeyler yazın…
+W{}	H{}
+Yesterday	Dün
+You're all caught up	Yeni bildirim yok
+Your calendars	Takvimleriniz
+Your info	Bilgileriniz
+Your notes	Notlarınız
+Your {} minute timer	{} dakikalık zamanlayıcınız
+Your {} timer	{} zamanlayıcınız
+Yours	Sizinki
+Zoom	Yakınlaştırma
+Zoom size	Yakınlaştırma boyutu
+admin	yönetici
+min	dk
+not on this PC yet	henüz bu bilgisayarda değil
+now	şimdi
+permission wasn't given	izin verilmedi
+there is no app to update	güncellenecek uygulama yok
+under 1 min	1 dk'dan az
+{} PDFs	{} PDF
+{} a day	Günde {}
+{} bytes	{} bayt
+{} cleared	{} temizlendi
+{} cleared; others remain	{} temizlendi; diğerleri duruyor
+{} days ago	{} gün önce
+{} documents	{} belge
+{} events	{} etkinlik
+{} files saved	{} dosya kaydedildi
+{} free	{} boş
+{} h	{} sa
+{} h {} min	{} sa {} dk
+{} is out of range	{} kapsama alanı dışında
+{} is ready	{} hazır
+{} is taken by another app. Pick other keys in Settings, Tabs.	{} başka bir uygulama tarafından kullanılıyor. Ayarlar, Sekmeler'den başka tuşlar seçin.
+{} min	{} dk
+{} more, scroll here	{} tane daha, buradan kaydırın
+{} on the shelf	Rafta {}
+{} pictures	{} resim
+{} presentations	{} sunu
+{} removed	{} kaldırıldı
+{} sound files	{} ses dosyası
+{} spreadsheets	{} elektronik tablo
+{} videos	{} video
+{} volume	{} ses düzeyi
+{} — {} windows	{} — {} pencere
+{}, feels like {}	{}, hissedilen {}
+{}: open the island and click Update	{}: adayı açıp Güncelle'ye tıklayın
+{}d	{} g
+{}h	{} sa
+{}m	{} dk
+Device Manager	Aygıt Yöneticisi
+Disk Management	Disk Yönetimi
+Environment variables	Ortam değişkenleri
+Group Policy	Grup İlkesi
+Local Security Policy	Yerel Güvenlik İlkesi
+Lower shows more of what is behind the island and the dock	Düşürdükçe ada ve dock'un arkası daha çok görünür
+NPU	NPU
+Network connections	Ağ bağlantıları
+Opacity	Opaklık
+Power plans	Güç planları
+Programs and Features	Programlar ve Özellikler
+Sound devices	Ses aygıtları
+System properties	Sistem özellikleri
+Themes without an accent of their own use it, and follow when it changes	Kendi vurgusu olmayan temalar bunu kullanır ve değişince onu izler
+Windows accent colour	Windows vurgu rengi
+Windows features	Windows özellikleri
+Windows tool	Windows aracı
+Add a custom HTTPS website	Özel HTTPS web sitesi ekle
+Add a task, e.g. Pay rent friday	Görev ekleyin, ör. Kirayı öde 18:00
+Add website	Web sitesi ekle
+Built-in screen	Dahili ekran
+Centred	Ortada
+Couldn't read settings	Ayarlar okunamadı
+Couldn't save settings	Ayarlar kaydedilemedi
+Frequent	Sık kullanılanlar
+From the top	Üstte
+HTTPS address	HTTPS adresi
+Hide	Gizle
+Icons on a side dock	Dikey dock'ta simgeler
+Loading frequent items...	Sık kullanılan öğeler yükleniyor...
+Manage	Yönet
+Manage assistants	Asistanları yönet
+Name	Ad
+No assistants selected	Seçili asistan yok
+No frequent items	Sık kullanılan öğe yok
+Nothing to do	Yapılacak bir şey yok
+Page	Sayfa
+Save	Kaydet
+Screen {}	Ekran {}
+Select	Seç
+Select an assistant to change its order	Sırasını değiştirmek için bir asistan seçin
+Settings changed. Try again.	Ayarlar değişti. Tekrar deneyin.
+Show	Göster
+Start at the top and add below, or centred along the side	Üstten başlar, yenileri altına eklenir; ya da kenarın ortasında durur
+Todo	Yapılacaklar
+Use a unique HTTPS address and a name of 1–24 characters	Benzersiz bir HTTPS adresi ve 1–24 karakterlik bir ad kullanın
+Website name	Web sitesinin adı
+{} done	{} tamamlandı
+
+Add	Ekle
+Completed	Tamamlananlar
+Couldn't open the Todo window.	Yapılacaklar penceresi açılamadı.
+Couldn't update the task.	Görev güncellenemedi.
+Filter	Filtre
+No date	Tarih yok
+Open full Todo window	Tam yapılacaklar penceresini aç
+Overdue	Gecikmiş
+Upcoming	Yaklaşan
+Todo has an unsaved draft. Save or cancel it first.	Kaydedilmemiş bir taslak var. Önce kaydedin veya iptal edin.
+Discard the unsaved Todo draft and continue?	Kaydedilmemiş görev taslağı atılsın ve devam edilsin mi?

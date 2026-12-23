@@ -22,6 +22,7 @@ use crate::net::{self, Net};
 use crate::{kept, log};
 
 /// How often the events are fetched again.
+const RETRY: Duration = Duration::from_secs(60);
 const EVERY: Duration = Duration::from_secs(30 * 60);
 /// How often the clock is looked at for the notes before events.
 const LOOK: Duration = Duration::from_secs(20);
@@ -181,11 +182,12 @@ fn wake() {
 }
 
 fn run(tx: &EventSender, woken: &Receiver<()>) {
+    let mut failures = 0u32;
     let mut fetched: Option<Instant> = None;
-    let mut noted: HashSet<(i64, String)> = HashSet::new();
+    let mut noted: HashSet<(i64, std::sync::Arc<str>)> = HashSet::new();
     loop {
-        if fetched.is_none_or(|t| t.elapsed() >= EVERY) {
-            fetch_all();
+        if fetched.is_none_or(|t| t.elapsed() >= wait_after(failures)) {
+            failures = if fetch_all() { 0 } else { failures.saturating_add(1) };
             fetched = Some(Instant::now());
             tx.send(AppEvent::CalendarsChanged);
         }
@@ -193,7 +195,7 @@ fn run(tx: &EventSender, woken: &Receiver<()>) {
             let events: Vec<Event> = state().events.iter().map(|(_, e)| e.clone()).collect();
             for e in due(&events, remind::now(), &noted) {
                 noted.insert((e.start, e.title.clone()));
-                tx.send(AppEvent::EventSoon { what: e.title.clone(), at: e.start });
+                tx.send(AppEvent::EventSoon { what: e.title.chars().take(200).collect(), at: e.start });
             }
         }
         match woken.recv_timeout(LOOK) {
@@ -204,9 +206,18 @@ fn run(tx: &EventSender, woken: &Receiver<()>) {
     }
 }
 
+/// How long until the next fetch, after `failures` in a row: at sign-in the
+/// network often isn't there yet (#294).
+fn wait_after(failures: u32) -> Duration {
+    match failures {
+        0 => EVERY,
+        n => RETRY.saturating_mul(1 << (n - 1).min(10)).min(EVERY),
+    }
+}
+
 /// Events that start within the next `NOTE_BEFORE` minutes and were not
 /// noted yet (all-day ones never are).
-fn due<'a>(events: &'a [Event], now: i64, noted: &HashSet<(i64, String)>) -> Vec<&'a Event> {
+fn due<'a>(events: &'a [Event], now: i64, noted: &HashSet<(i64, std::sync::Arc<str>)>) -> Vec<&'a Event> {
     events.iter().filter(|e| !e.all_day && e.start > now && e.start - now <= NOTE_BEFORE && !noted.contains(&(e.start, e.title.clone()))).collect()
 }
 
@@ -230,9 +241,9 @@ fn fetch(link: &str) -> Result<(Option<String>, Vec<Event>), Check> {
     Ok((ics::name(&text), events))
 }
 
-fn fetch_all() {
+fn fetch_all() -> bool {
     let feeds: Vec<(u64, String)> = state().feeds.iter().map(|f| (f.id, f.link.clone())).collect();
-    let fetched = feeds
+    let fetched: Vec<_> = feeds
         .into_iter()
         .map(|(id, link)| {
             let found = fetch(&link).map(|(_, list)| list);
@@ -243,7 +254,9 @@ fn fetch_all() {
             (id, found)
         })
         .collect();
+    let all = fetched.iter().all(|(_, found)| found.is_ok());
     apply(&mut state(), fetched);
+    all
 }
 
 /// Takes in what was fetched: for calendars still followed only (one may
@@ -420,6 +433,15 @@ pub fn pretend(names: &[&str], events: Vec<(usize, Event)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_failed_fetch_is_tried_again_soon_and_less_often_each_time() {
+        assert_eq!(wait_after(0), EVERY);
+        let minutes: Vec<u64> = (1..=6).map(|n| wait_after(n).as_secs() / 60).collect();
+        assert_eq!(minutes, [1, 2, 4, 8, 16, 30]);
+        assert_eq!(wait_after(u32::MAX), EVERY);
+    }
+
+
 
     #[test]
     #[ignore = "fetches Google's public holiday calendar"]
@@ -456,7 +478,7 @@ mod tests {
     }
 
     fn ev(start: i64, all_day: bool) -> Event {
-        Event { title: format!("e{start}"), start, end: start + 30, all_day }
+        Event { title: format!("e{start}").into(), start, end: start + 30, all_day }
     }
 
     #[test]
@@ -465,7 +487,7 @@ mod tests {
         let mut noted = HashSet::new();
         let first: Vec<i64> = due(&events, 1000, &noted).iter().map(|e| e.start).collect();
         assert_eq!(first, [1005], "not one already begun, too far off or all day");
-        noted.insert((1005, "e1005".to_string()));
+        noted.insert((1005, "e1005".into()));
         assert!(due(&events, 1000, &noted).is_empty(), "noted once");
         let later: Vec<i64> = due(&events, 1001, &noted).iter().map(|e| e.start).collect();
         assert_eq!(later, [1011], "now 10 minutes away");

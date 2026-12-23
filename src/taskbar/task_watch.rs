@@ -107,7 +107,13 @@ impl Host {
                 }
                 self.look_again();
             }
-            Some(ShellEvent::Flash(w)) => self.update_tasks(|t| t.flash(w)),
+            Some(ShellEvent::Flash(w)) => {
+                // Flash can precede creation; normal task eligibility still applies.
+                if self.tasks.window(w).is_none() { self.on_window(w); }
+                let mut began = false;
+                self.update_tasks(|t| { began = t.flash(w); began });
+                if began { self.show_task_attention(w); }
+            }
             None => {}
         }
     }

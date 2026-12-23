@@ -18,6 +18,7 @@ use crate::log;
 use crate::panels::PanelId;
 
 const CALENDAR_TICK_MS: u32 = 1000;
+pub(super) const TIMER_QUICK_PENDING: usize = 31;
 
 /// Repeat is useful for navigation, but holding a key must not repeatedly
 /// toggle a speaker or page. Bit 30 is the key's previous down state.
@@ -117,6 +118,13 @@ impl Host {
     pub(super) fn draw_quick(&mut self) {
         let Some(f) = self.flyout.as_mut() else { return };
         let Some(q) = f.quick.as_mut() else { return };
+        // Only an outstanding command owns a deadline. The accepted worker
+        // response disarms it; a missing response never leaves a frozen cue.
+        let delay = q.pending_delay(now_ms());
+        unsafe {
+            let _ = KillTimer(Some(f.flyout.hwnd), TIMER_QUICK_PENDING);
+            if let Some(ms) = delay { SetTimer(Some(f.flyout.hwnd), TIMER_QUICK_PENDING, ms.max(1), None); }
+        }
         if let Err(e) = f.flyout.draw(&self.dev, &self.text, &self.theme, |p| q.draw(p)) {
             q.hits.clear();
             q.cancel_drag();
@@ -128,13 +136,21 @@ impl Host {
     pub(super) fn draw_calendar(&mut self) {
         let Some(f) = self.flyout.as_mut() else { return };
         let Some(c) = f.cal.as_mut() else { return };
-        if let Err(e) = f.flyout.draw(&self.dev, &self.text, &self.theme, |p| c.draw(p)) {
+        let focus = &f.focus;
+        if let Err(e) = f.flyout.draw(&self.dev, &self.text, &self.theme, |p| {
+            c.draw(p);
+            if let Some(super::messages::Target::Calendar(a)) = focus
+                && let Some(h) = c.hits.iter().find(|h| &h.action == a) {
+                super::access::outline(p,h.hover.unwrap_or(h.rect));
+            }
+        }) {
             log::debug(&format!("taskbar calendar draw failed: {e}"));
         }
     }
 
     pub(super) fn on_quick_flyout(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         match msg {
+            WM_TIMER if wp.0 == TIMER_QUICK_PENDING => self.draw_quick(),
             WM_TIMER if wp.0 == TIMER_QUICK_REFRESH => {
                 let f = self.flyout.as_mut()?;
                 unsafe {
@@ -148,7 +164,9 @@ impl Host {
                 let (px, py) = point(lp);
                 let (x, y) = f.flyout.to_dip(px, py);
                 let q = f.quick.as_mut()?;
-                let start = match q.press_at(x, y) {
+                let action = q.press_at(x, y);
+                let actionable = action.is_some();
+                let start = match action {
                     Some(QuickAction::Slider(slider, track)) => {
                         q.dragging = Some((slider, track));
                         true
@@ -171,6 +189,8 @@ impl Host {
                     if let Some(v) = dock_vol {
                         self.apply_dock_volume(v);
                     }
+                } else if actionable {
+                    self.draw_quick();
                 }
             }
             WM_MOUSEMOVE => {
@@ -202,7 +222,7 @@ impl Host {
                     self.draw_quick();
                 }
             }
-            WM_CANCELMODE | WM_CAPTURECHANGED => {
+            WM_CANCELMODE | WM_CAPTURECHANGED | windows::Win32::UI::WindowsAndMessaging::WM_KILLFOCUS => {
                 let f = self.flyout.as_mut()?;
                 f.quick.as_mut()?.cancel_drag();
                 if msg == WM_CANCELMODE {
@@ -237,11 +257,13 @@ impl Host {
                     let (px, py) = point(lp);
                     let (x, y) = f.flyout.to_dip(px, py);
                     let q = f.quick.as_mut()?;
+                    let held = q.held_rect().is_some();
                     let Some(act) = q.release_at(x, y) else {
+                        if held { self.draw_quick(); }
                         return Some(LRESULT(0));
                     };
                     let (r, dv) = q.click(&act);
-                    (r, dv, act)
+                    (r || held, dv, act)
                 };
                 if matches!(action, QuickAction::Settings | QuickAction::MoreSettings | QuickAction::Help) {
                     self.close_flyout();
@@ -298,6 +320,15 @@ impl Host {
     pub(super) fn on_cal_flyout(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         match msg {
             WM_TIMER if wp.0 == TIMER_CALENDAR => self.draw_calendar(),
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                if self.flyout.as_mut()?.focus.take().is_some() { self.draw_calendar(); }
+            }
+            WM_KEYDOWN if wp.0 as u16 == windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB.0 => {
+                let f = self.flyout.as_mut()?;
+                let choices: Vec<_> = f.cal.as_ref()?.hits.iter().map(|h| super::messages::Target::Calendar(h.action.clone())).collect();
+                f.navigate(&choices, unsafe { GetKeyState(i32::from(VK_SHIFT.0)) < 0 });
+                self.draw_calendar();
+            }
             WM_MOUSEMOVE => {
                 let f = self.flyout.as_mut()?;
                 let (px, py) = point(lp);
@@ -317,13 +348,23 @@ impl Host {
                 f.tracking = false;
                 f.flyout.show_hover(None, &self.theme);
             }
-            WM_LBUTTONUP => {
+            WM_LBUTTONUP | WM_KEYDOWN => {
                 let (action, redraw) = {
                     let f = self.flyout.as_mut()?;
                     let (px, py) = point(lp);
                     let (x, y) = f.flyout.to_dip(px, py);
                     let c = f.cal.as_mut()?;
-                    let Some(act) = c.hit_at(x, y).map(|h| h.action.clone()) else {
+                    let choice = if msg == WM_LBUTTONUP {
+                        c.hit_at(x,y).map(|h| h.action.clone())
+                    } else {
+                        if ![VK_RETURN.0,VK_SPACE.0].contains(&(wp.0 as u16)) { return None; }
+                        if !quick_key_press(wp.0 as u16,lp.0) { return Some(LRESULT(0)); }
+                        f.focus.as_ref().and_then(|target| match target {
+                            super::messages::Target::Calendar(a) if c.hits.iter().any(|h| &h.action == a) => Some(a.clone()),
+                            _ => None,
+                        })
+                    };
+                    let Some(act) = choice else {
                         return Some(LRESULT(0));
                     };
                     let r = c.click(&act);

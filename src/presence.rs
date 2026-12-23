@@ -65,6 +65,11 @@ impl HoverDwell {
         false
     }
 
+    pub fn closed_at(&mut self, pointer_in_rest_target: bool) {
+        *self = Self::default();
+        self.blocked = pointer_in_rest_target;
+    }
+
     pub fn block_until_leave(&mut self) {
         self.blocked = true;
     }
@@ -99,6 +104,19 @@ mod tests {
         assert_eq!(presence(true, false, &cfg(true, Dodge::Slim)), Presence::Hidden);
     }
 
+    #[test]
+    fn returning_after_auto_close_needs_only_one_entry_but_dismiss_inside_must_leave() {
+        let mut d = HoverDwell::default();
+        assert!(d.update(true, 0, 0));
+        d.closed_at(false);
+        assert!(!d.update(true, 10, 100));
+        assert!(d.update(true, 110, 100));
+        d.closed_at(true);
+        assert!(!d.update(true, 500, 100));
+        assert!(!d.update(false, 510, 100));
+        assert!(!d.update(true, 520, 100));
+        assert!(d.update(true, 620, 100));
+    }
     #[test]
     fn fullscreen_without_hide_falls_back_to_dodge() {
         assert_eq!(presence(true, false, &cfg(false, Dodge::Slim)), Presence::Slim);

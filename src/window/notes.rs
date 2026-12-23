@@ -1,8 +1,8 @@
-//! Detached Notes surface. Win32 owns the caption and window states; the
-//! App owns the one Notes panel, its document and its saver.
+//! Shared native detached Notes/Todo surface. Win32 owns caption and window states;
+//! App owns each panel model and persistence.
 use std::cell::Cell;
 use std::sync::Once;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 
 use windows::Foundation::Numerics::Vector2;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetKeyState, ReleaseCapture, SetCapture, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetKeyState, ReleaseCapture, SetCapture, TRACKMOUSEEVENT, TME_LEAVE, TrackMouseEvent, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Interface, PCWSTR, Result, w};
 
@@ -35,8 +35,61 @@ const WANTED_DIP: (f32, f32) = (920.0, 640.0);
 const MIN_DIP: (f32, f32) = (560.0, 340.0);
 const TIMER_PANEL: usize = 1;
 const NOTES_ICON: PCWSTR = PCWSTR(2 as _);
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind { Notes, Todo }
+const TODO_CLASS: PCWSTR = w!("DeskmateTodo");
+const TODO_ICON: PCWSTR = PCWSTR(3 as _);
+static TODO_OWNED: AtomicIsize = AtomicIsize::new(0);
+static TODO_RUNNING: AtomicBool = AtomicBool::new(false);
+impl Kind {
+    fn class(self) -> PCWSTR { match self { Self::Notes => CLASS, Self::Todo => TODO_CLASS } }
+    fn icon(self) -> PCWSTR { match self { Self::Notes => NOTES_ICON, Self::Todo => TODO_ICON } }
+    fn title(self) -> &'static str { match self { Self::Notes => tr("Notes"), Self::Todo => tr("Todo") } }
+    fn owned(self) -> &'static AtomicIsize { match self { Self::Notes => &OWNED, Self::Todo => &TODO_OWNED } }
+    fn running(self) -> &'static AtomicBool { match self { Self::Notes => &RUNNING, Self::Todo => &TODO_RUNNING } }
+}
+pub(crate) fn todo_owns(hwnd: HWND) -> bool { !hwnd.is_invalid() && TODO_OWNED.load(Ordering::Acquire) == hwnd.0 as isize }
+pub(crate) fn todo_running() -> bool { TODO_RUNNING.load(Ordering::Acquire) }
+
 static OWNED: AtomicIsize = AtomicIsize::new(0);
+// Only a confirmed per-HWND DWM opt-out permits custom Notes effects. The
+// Dock enables this on its own policy, and gives Windows motion back on Off.
+static NOTES_CUSTOM_MOTION: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn owns_custom_motion(hwnd: HWND) -> bool {
+    owns(hwnd) && NOTES_CUSTOM_MOTION.load(Ordering::Acquire)
+}
+
+/// Called on the UI thread before presentation and when the Dock changes
+/// its policy. Todo stays independent and has no opt-out.
+pub(crate) fn sync_custom_motion(desired: bool) {
+    let hwnd = HWND(OWNED.load(Ordering::Acquire) as *mut _);
+    if !owns(hwnd) { return; }
+    let confirmed = crate::window::motion::set_native_transitions_disabled(hwnd, desired);
+    NOTES_CUSTOM_MOTION.store(desired && confirmed, Ordering::Release);
+    if !confirmed { crate::log::debug("Notes DWM transition attribute not accepted; custom effect disabled"); }
+}
+
+/// Simulate refusal of the opt-out while keeping the same owned test HWND.
+#[cfg(test)]
+pub(crate) fn qa_revoke_notes_motion_owner(hwnd: HWND) {
+    assert!(owns(hwnd));
+    assert!(std::env::var("DESKMATE_QA_NONINPUT_DESKTOP").is_ok_and(|x| x.starts_with("DotDeskmateQa-Notes-")));
+    sync_custom_motion(false);
+}
 static RUNNING: AtomicBool = AtomicBool::new(false);
+// Lifetime is per presentation, not per reusable HWND. A late card from a
+// closed document host must never act on a new presentation of that HWND.
+static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
+static PRESENTED: AtomicU64 = AtomicU64::new(0);
+
+fn next_epoch(n: u64) -> u64 { n.wrapping_add(1).max(1) }
+
+pub(crate) fn open_generation(hwnd: HWND) -> Option<u64> {
+    if !owns(hwnd) || !RUNNING.load(Ordering::Acquire) || !unsafe { IsWindowVisible(hwnd) }.as_bool() { return None; }
+    let generation = PRESENTED.load(Ordering::Acquire);
+    (generation != 0).then_some(generation)
+}
 
 pub(crate) fn owns(hwnd: HWND) -> bool {
     !hwnd.is_invalid() && OWNED.load(Ordering::Acquire) == hwnd.0 as isize
@@ -46,9 +99,15 @@ pub(crate) fn running() -> bool {
 }
 
 pub(crate) fn dock_icon(dev: &RenderDevice) -> Result<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1> {
+    icon_bitmap_for(dev, NOTES_ICON)
+}
+pub(crate) fn todo_icon(dev: &RenderDevice) -> Result<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1> {
+    icon_bitmap_for(dev, TODO_ICON)
+}
+fn icon_bitmap_for(dev: &RenderDevice, icon_id: PCWSTR) -> Result<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1> {
     unsafe {
         let module = GetModuleHandleW(None)?;
-        let icon = HICON(LoadImageW(Some(module.into()), NOTES_ICON, IMAGE_ICON, 64, 64, LR_DEFAULTCOLOR)?.0);
+        let icon = HICON(LoadImageW(Some(module.into()), icon_id, IMAGE_ICON, 64, 64, LR_DEFAULTCOLOR)?.0);
         let bitmap = crate::render::image::icon_bitmap(dev, icon, 64);
         let _ = DestroyIcon(icon);
         bitmap
@@ -58,6 +117,7 @@ pub(crate) fn dock_icon(dev: &RenderDevice) -> Result<windows::Win32::Graphics::
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Input {
     Layout,
+    Observe,
     Close,
     Down(i32, i32),
     Move,
@@ -81,17 +141,20 @@ pub(crate) struct Event {
 
 struct Dispatch {
     tx: EventSender,
+    kind: Kind,
     generation: Cell<u64>,
     open: Cell<bool>,
     layout_posted: Cell<bool>,
     move_posted: Cell<bool>,
+    tracking: Cell<bool>,
     move_to: Cell<Option<(i32, i32)>>,
 }
 
 impl Dispatch {
     fn send(&self, hwnd: HWND, input: Input) {
         if self.open.get() {
-            self.tx.send(AppEvent::NotesWindow(Event { hwnd: hwnd.0 as isize, generation: self.generation.get(), input }));
+            let event = Event { hwnd: hwnd.0 as isize, generation: self.generation.get(), input };
+            self.tx.send(match self.kind { Kind::Notes => AppEvent::NotesWindow(event), Kind::Todo => AppEvent::TodoWindow(event) });
         }
     }
 
@@ -101,9 +164,11 @@ impl Dispatch {
         }
     }
 
-    fn motion(&self, hwnd: HWND, x: i32, y: i32) {
+    fn motion(&self, hwnd: HWND, at: Option<(i32, i32)>) {
         if self.open.get() {
-            self.move_to.set(Some((x, y)));
+            // Enter, move and leave share one mailbox. If Windows sends leave
+            // then immediate re-entry, a queued stale leave cannot win.
+            self.move_to.set(at);
             if !self.move_posted.replace(true) {
                 self.send(hwnd, Input::Move);
             }
@@ -111,20 +176,22 @@ impl Dispatch {
     }
 }
 
-fn register() {
+fn register(kind: Kind) {
     static ONCE: Once = Once::new();
-    ONCE.call_once(|| unsafe {
+    static TODO_ONCE: Once = Once::new();
+    let once = match kind { Kind::Notes => &ONCE, Kind::Todo => &TODO_ONCE };
+    once.call_once(|| unsafe {
         let Ok(module) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSEXW {
             cbSize: size_of::<WNDCLASSEXW>() as u32,
             hInstance: module.into(),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            hIcon: LoadIconW(Some(module.into()), NOTES_ICON).unwrap_or_default(),
-            hIconSm: LoadImageW(Some(module.into()), NOTES_ICON, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED)
+            hIcon: LoadIconW(Some(module.into()), kind.icon()).unwrap_or_default(),
+            hIconSm: LoadImageW(Some(module.into()), kind.icon(), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED)
                 .map(|h| HICON(h.0))
                 .unwrap_or_default(),
             lpfnWndProc: Some(proc),
-            lpszClassName: CLASS,
+            lpszClassName: kind.class(),
             ..Default::default()
         };
         RegisterClassExW(&wc);
@@ -250,6 +317,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     if let Some(d) = route {
         match msg {
             WM_CLOSE => d.send(hwnd, Input::Close),
+            WM_ACTIVATE | WM_EXITSIZEMOVE => {
+                // Observe after the native operation; never steal the OS
+                // focus/activation contract or repaint private editor data.
+                d.send(hwnd, Input::Observe);
+                return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+            }
             WM_SIZE | WM_THEMECHANGED => d.layout(hwnd),
             WM_KILLFOCUS => {
                 release(hwnd);
@@ -262,9 +335,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     d.send(hwnd, Input::Down(x, y));
                 }
             }
-            WM_MOUSEMOVE if unsafe { GetCapture() } == hwnd => {
+            WM_MOUSEMOVE if d.open.get() => {
+                if !d.tracking.get() {
+                    let mut tr = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                    d.tracking.set(unsafe { TrackMouseEvent(&mut tr) }.is_ok());
+                }
                 let (x, y) = mouse(lp);
-                d.motion(hwnd, x, y);
+                d.motion(hwnd, Some((x, y)));
+            }
+            0x02A3 => { // WM_MOUSELEAVE
+                d.tracking.set(false);
+                d.motion(hwnd, None);
             }
             WM_LBUTTONUP => {
                 let (x, y) = mouse(lp);
@@ -324,6 +405,7 @@ pub(crate) struct Window {
     surface: Option<(CompositionDrawingSurface, i32, i32)>,
     hits: Vec<HitRegion>,
     pressed: Option<Action>,
+    hovered: Option<Action>,
     key_focus: Option<Action>,
     suppress_char: Option<u16>,
     selecting: bool,
@@ -334,16 +416,24 @@ pub(crate) struct Window {
 
 impl Window {
     pub(crate) fn create(dev: &RenderDevice, monitor: &MonitorInfo, tx: EventSender) -> Result<Self> {
-        register();
+        Self::create_kind(dev, monitor, tx, Kind::Notes)
+    }
+
+    pub(crate) fn create_todo(dev: &RenderDevice, monitor: &MonitorInfo, tx: EventSender) -> Result<Self> {
+        Self::create_kind(dev, monitor, tx, Kind::Todo)
+    }
+
+    fn create_kind(dev: &RenderDevice, monitor: &MonitorInfo, tx: EventSender, kind: Kind) -> Result<Self> {
+        register(kind);
         let dispatch =
-            Box::new(Dispatch { tx, generation: Cell::new(0), open: Cell::new(false), layout_posted: Cell::new(false), move_posted: Cell::new(false), move_to: Cell::new(None) });
+            Box::new(Dispatch { tx, kind, generation: Cell::new(0), open: Cell::new(false), layout_posted: Cell::new(false), tracking: Cell::new(false), move_posted: Cell::new(false), move_to: Cell::new(None) });
         let r = start_rect(monitor);
         let hwnd = unsafe {
             let module = GetModuleHandleW(None)?;
             CreateWindowExW(
                 EX_STYLE,
-                CLASS,
-                &HSTRING::from(tr("Notes")),
+                kind.class(),
+                &HSTRING::from(kind.title()),
                 STYLE,
                 r.left,
                 r.top,
@@ -368,7 +458,8 @@ impl Window {
         };
         match build() {
             Ok((target, sprite)) => {
-                OWNED.store(hwnd.0 as isize, Ordering::Release);
+                if kind == Kind::Notes { NOTES_CUSTOM_MOTION.store(false, Ordering::Release); }
+                kind.owned().store(hwnd.0 as isize, Ordering::Release);
                 Ok(Self {
                     hwnd,
                     dispatch,
@@ -377,6 +468,7 @@ impl Window {
                     surface: None,
                     hits: Vec::new(),
                     pressed: None,
+                    hovered: None,
                     key_focus: None,
                     suppress_char: None,
                     selecting: false,
@@ -403,8 +495,13 @@ impl Window {
     /// Begins an ownership generation before any show-induced message.
     pub(crate) fn prepare(&mut self, monitor: &MonitorInfo) {
         if !self.is_open() {
-            self.dispatch.generation.set(self.dispatch.generation.get().wrapping_add(1));
+            let epoch = NEXT_EPOCH.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(next_epoch(n))).unwrap();
+            self.dispatch.generation.set(epoch);
             self.dispatch.open.set(true);
+            // Windows retains rcNormalPosition while iconic. Applying the
+            // minimized (-32000, -32000) HWND rect here destroys that placement.
+            // Preserve it and let the normal native restore choose its monitor.
+            if unsafe { IsIconic(self.hwnd) }.as_bool() { return; }
             if self.monitor != monitor.id {
                 self.monitor.clone_from(&monitor.id);
                 reposition(self.hwnd, start_rect(monitor));
@@ -426,16 +523,27 @@ impl Window {
     pub(crate) fn show(&self) {
         unsafe {
             let _ = ShowWindow(self.hwnd, if IsIconic(self.hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
-            // Explicit Dock/Notch user action only; never inject input or
-            // take foreground by making the window topmost.
-            let _ = SetForegroundWindow(self.hwnd);
-            RUNNING.store(IsWindowVisible(self.hwnd).as_bool(), Ordering::Release);
+            // A launcher may start the process with STARTF_USESHOWWINDOW and
+            // SW_HIDE, overriding the first ShowWindow command. Only for this
+            // explicit user gesture, publish the already-painted HWND once
+            // without moving it, changing z order, or synthesizing input.
+            if !IsWindowVisible(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool() {
+                let _ = SetWindowPos(self.hwnd, None, 0, 0, 0, 0,
+                    SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+            let visible = IsWindowVisible(self.hwnd).as_bool();
+            if visible { let _ = SetForegroundWindow(self.hwnd); }
+            if self.dispatch.kind == Kind::Notes { PRESENTED.store(if visible { self.dispatch.generation.get() } else { 0 }, Ordering::Release); }
+            self.dispatch.kind.running().store(visible, Ordering::Release);
         }
     }
 
     pub(crate) fn hide(&mut self) {
-        RUNNING.store(false, Ordering::Release);
+        if self.dispatch.kind == Kind::Notes { PRESENTED.store(0, Ordering::Release); }
+        self.dispatch.kind.running().store(false, Ordering::Release);
         self.dispatch.open.set(false);
+        self.dispatch.tracking.set(false);
+        self.hovered = None;
         self.dispatch.layout_posted.set(false);
         self.dispatch.move_posted.set(false);
         self.dispatch.move_to.set(None);
@@ -453,6 +561,7 @@ impl Window {
     }
 
     pub(crate) fn invalidate_input(&mut self) {
+        self.hovered = None;
         self.hits.clear();
         self.pressed = None;
         self.key_focus = None;
@@ -477,9 +586,18 @@ impl Window {
     pub(crate) fn paint(&mut self, ctx: &Ctx<'_>, text: &TextCache, theme: &Theme, panel: &mut dyn Panel) -> Result<()> {
         let mut r = RECT::default();
         unsafe { GetClientRect(self.hwnd, &mut r)? };
-        let w = r.right - r.left;
-        let h = r.bottom - r.top;
-        if w <= 0 || h <= 0 || unsafe { IsIconic(self.hwnd) }.as_bool() {
+        let iconic = unsafe { IsIconic(self.hwnd) }.as_bool();
+        // On re-opening a hidden iconic HWND, redraw the retained surface from
+        // the current model BEFORE restore: the Notch may have edited the note.
+        // A normally minimized, still-presented app continues to skip painting.
+        let preparing_iconic = iconic && self.is_open() && !unsafe { IsWindowVisible(self.hwnd) }.as_bool();
+        let (w, h) = if preparing_iconic {
+            self.surface.as_ref().map(|(_, w, h)| (*w, *h)).filter(|(w,h)| *w > 0 && *h > 0)
+                .ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?
+        } else {
+            (r.right - r.left, r.bottom - r.top)
+        };
+        if w <= 0 || h <= 0 || (iconic && !preparing_iconic) {
             self.set_tick(None);
             return Ok(());
         }
@@ -492,6 +610,18 @@ impl Window {
             let Rgba(r, g, b, _) = theme.tint;
             p.round_rect(area, 0.0, Rgba(r, g, b, 0xff));
             panel.draw_detached(p, area, &mut hits);
+            // A calm inset edge on controls only. Leave editing and popup
+            // whitespace untouched; keyboard focus is drawn above this cue.
+            if let Some(action) = self.hovered.as_ref()
+                && let Some(hit) = hits.iter().rev().find(|h| &h.action == action)
+                && hit.rect.w >= 8.0 && hit.rect.h >= 8.0
+            {
+                let down = self.pressed.as_ref() == Some(action);
+                let Rgba(r,g,b,_) = if down { theme.accent } else { theme.text };
+                let rect = hit.rect.inset(if down { 2.0 } else { 1.0 });
+                p.round_rect(rect, 5.0, Rgba(r,g,b, if down { 30 } else { 12 }));
+                p.round_rect_stroke(rect, 5.0, if down { 1.8 } else { 1.0 }, Rgba(r,g,b, if down { 190 } else { 79 }));
+            }
             if let Some(focus) = self.key_focus.as_ref().and_then(|a| hits.iter().find(|h| h.action == *a)) {
                 p.round_rect_stroke(focus.rect.inset(1.0), 6.0, 2.0, theme.text);
             }
@@ -507,6 +637,7 @@ impl Window {
             self.surface = Some((surface, w, h));
         }
         self.key_focus = self.key_focus.take().filter(|a| hits.iter().any(|h| h.action == *a));
+        self.hovered = self.hovered.take().filter(|a| hits.iter().any(|h| h.action == *a));
         self.hits = hits;
         self.set_tick(panel.tick_ms());
         Ok(())
@@ -534,6 +665,7 @@ impl Window {
             use crate::notes::panel::NoteAction::{SlashPopup, SlashSelect};
             let choices = self.hits.iter().filter(|h| !matches!(h.action, Action::Note(SlashPopup | SlashSelect { .. }))).collect::<Vec<_>>();
             let current = self.key_focus.as_ref().and_then(|a| choices.iter().position(|h| h.action == *a));
+            self.hovered = None;
             self.key_focus = focus_index(current, choices.len(), shift).map(|which| choices[which].action.clone());
             return self.key_focus.is_some() || (had_transient && !panel.has_transient_input());
         }
@@ -568,43 +700,56 @@ impl Window {
                 self.invalidate_input();
                 true
             }
+            Input::Observe => false,
             Input::Tick => true,
             Input::Close => false,
             Input::Down(x, y) => {
                 let (x, y) = self.point(x, y);
                 let had_focus = self.key_focus.take().is_some();
                 self.pressed = hit_test(&self.hits, x, y).map(|hit| hit.action.clone());
+                let hover = feedback_target(&self.hits, x, y);
+                let hover_changed = self.hovered != hover;
+                self.hovered = hover;
                 let had_transient = panel.has_transient_input();
                 self.selecting = panel.on_press(x, y, ctx);
-                had_focus || self.selecting || (had_transient && !panel.has_transient_input())
+                hover_changed || self.hovered.is_some() || had_focus || self.selecting || (had_transient && !panel.has_transient_input())
             }
             Input::Move => {
                 self.dispatch.move_posted.set(false);
-                if self.selecting
-                    && let Some((x, y)) = self.dispatch.move_to.take()
-                {
-                    let (x, y) = self.point(x, y);
+                let Some((x, y)) = self.dispatch.move_to.take() else { return self.hovered.take().is_some(); };
+                let (x, y) = self.point(x, y);
+                if self.selecting {
                     panel.on_press_move(x, y);
                     return true;
                 }
-                false
+                let next = feedback_target(&self.hits, x, y).filter(|h| self.pressed.as_ref().is_none_or(|p| p == h));
+                if next == self.hovered { return false; }
+                self.hovered = next;
+                true
             }
             Input::Up(x, y) => {
                 let (x, y) = self.point(x, y);
                 let pressed = self.pressed.take();
+                let had_contact = self.hovered.is_some() || pressed.as_ref().is_some_and(is_feedback_action);
+                self.hovered = feedback_target(&self.hits, x, y);
                 if std::mem::take(&mut self.selecting) {
                     panel.on_press_move(x, y);
                     true
                 } else {
-                    pressed.is_some_and(|a| hit_test(&self.hits, x, y).is_some_and(|h| h.action == a) && panel.on_action(&a, ctx))
+                    pressed.is_some_and(|a| hit_test(&self.hits, x, y).is_some_and(|h| h.action == a) && panel.on_action(&a, ctx)) || had_contact
                 }
             }
             Input::Cancel => {
                 self.selecting = false;
-                self.pressed = None;
-                false
+                if self.pressed.take().is_some() {
+                    self.hovered = None;
+                    true
+                } else {
+                    false // Capture released after ordinary Up: keep hover.
+                }
             }
             Input::Blur => {
+                self.hovered = None;
                 self.selecting = false;
                 self.pressed = None;
                 self.half = None;
@@ -616,8 +761,9 @@ impl Window {
             }
             Input::Wheel(x, y, delta) => {
                 let (x, y) = self.point(x, y);
+                let clear = self.hovered.take().is_some() | self.pressed.take().is_some();
                 panel.on_hover(x, y);
-                panel.on_wheel(delta)
+                panel.on_wheel(delta) || clear
             }
             Input::Key { key, shift, ctrl, repeat } => self.key(key, shift, ctrl, repeat, panel, ctx),
             Input::Char(unit, input) => self.suppress_char.take() != Some(unit) && self.char(unit).is_some_and(|c| panel.on_text_input(c, input, ctx)),
@@ -627,6 +773,16 @@ impl Window {
             }
         }
     }
+}
+
+fn is_feedback_action(action: &Action) -> bool {
+    use crate::notes::panel::NoteAction::{FocusEdit, SlashPopup};
+    matches!(action, Action::Note(n) if !matches!(n, FocusEdit | SlashPopup))
+        || matches!(action, Action::Todo(t) if !matches!(t, crate::todo::panel::TodoAction::Write | crate::todo::panel::TodoAction::Search | crate::todo::panel::TodoAction::FocusEdit))
+}
+
+fn feedback_target(hits: &[HitRegion], x: f32, y: f32) -> Option<Action> {
+    hit_test(hits, x, y).filter(|h| is_feedback_action(&h.action)).map(|h| h.action.clone())
 }
 
 fn focus_index(current: Option<usize>, len: usize, backwards: bool) -> Option<usize> {
@@ -643,13 +799,28 @@ fn focus_index(current: Option<usize>, len: usize, backwards: bool) -> Option<us
 
 impl Drop for Window {
     fn drop(&mut self) {
-        if OWNED.compare_exchange(self.hwnd.0 as isize, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-            RUNNING.store(false, Ordering::Release);
+        if self.dispatch.kind.owned().compare_exchange(self.hwnd.0 as isize, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            if self.dispatch.kind == Kind::Notes {
+                PRESENTED.store(0, Ordering::Release);
+                NOTES_CUSTOM_MOTION.store(false, Ordering::Release);
+            }
+            self.dispatch.kind.running().store(false, Ordering::Release);
         }
         self.dispatch.open.set(false);
         self.set_tick(None);
         release(self.hwnd);
         let _ = unsafe { DestroyWindow(self.hwnd) };
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    #[test]
+    fn notes_epoch_never_reuses_the_hidden_sentinel() {
+        assert_eq!(next_epoch(1), 2);
+        assert_eq!(next_epoch(u64::MAX), 1);
+        assert!(open_generation(HWND::default()).is_none());
     }
 }
 

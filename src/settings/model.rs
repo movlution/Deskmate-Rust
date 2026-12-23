@@ -85,6 +85,9 @@ impl Row {
 /// key gets a row or a line here.
 #[cfg(test)]
 const NOT_IN_SETTINGS: &[(&str, &str)] = &[
+    ("ai.hidden", "chosen in AI > Manage"),
+    ("ai.order", "reordered in AI > Manage"),
+    ("ai.apps", "added and removed in AI > Manage"),
     ("general.fixed_monitor", "with follow = \"fixed\", a screen's id: config.toml only"),
     ("themes", "own themes are written in config.toml"),
     ("panels_version", "kept by the app itself"),
@@ -240,6 +243,10 @@ pub fn pages() -> Vec<Page> {
             colour: Rgba(0xC9, 0x4F, 0xE0, 0xFF),
             rows: vec![
                 row(k!("Theme"), k!("Colours of the island"), Control::Themes),
+                row(k!("Windows accent colour"), k!("Themes without an accent of their own use it, and follow when it changes"),
+                    toggle("general", "windows_accent", |c| c.general.windows_accent)),
+                row(k!("Opacity"), k!("Lower shows more of what is behind the island and the dock"),
+                    slider("island", "opacity", 20.0, 100.0, 5.0, "%", |c| (f32::from(c.island_dock_theme().tint.3) / 2.55).round())),
                 row(k!("Solid when closed"), k!("Windows behind don't show through; music colours still do"), toggle("island", "solid", |c| c.island.solid)),
                 row(
                     k!("Shape"),
@@ -338,6 +345,19 @@ pub fn pages() -> Vec<Page> {
                             BarEdge::Left => "left",
                             BarEdge::Right => "right",
                             BarEdge::Top => "top",
+                        },
+                    },
+                ),
+                row(
+                    k!("Icons on a side dock"),
+                    k!("Start at the top and add below, or centred along the side"),
+                    Control::Choice {
+                        table: "taskbar",
+                        key: "vertical_align",
+                        options: &[("centre", k!("Centred")), ("top", k!("From the top"))],
+                        get: |c| match c.taskbar.vertical_align {
+                            crate::config::VerticalAlign::Centre => "centre",
+                            crate::config::VerticalAlign::Top => "top",
                         },
                     },
                 ),
@@ -706,6 +726,12 @@ mod tests {
                 let text = set_value("", table, key, &value);
                 let parsed = crate::config::parse(&text);
                 assert!(parsed.is_ok(), "{table}.{key} = {value}: {:?}", parsed.err());
+                if key == "opacity" {
+                    let new = parsed.unwrap();
+                    assert_eq!(new.island_dock_theme(), c.island_dock_theme());
+                    assert_eq!(new.active_theme(), c.active_theme());
+                    continue;
+                }
                 assert_eq!(parsed.unwrap(), c, "{table}.{key} default must round-trip");
             }
         }
@@ -728,6 +754,7 @@ mod tests {
                 "enabled",
                 "shape",
                 "edge",
+                "vertical_align",
                 "autohide",
                 "hide",
                 "under",
@@ -801,7 +828,7 @@ mod tests {
     fn rows_are_grouped_into_cards() {
         assert_eq!(cards_of("General"), [0..3, 3..8, 8..10, 10..11]);
         // The theme cards stand alone; sizes and corners each have their own card.
-        assert_eq!(cards_of("Appearance"), [0..1, 1..3, 3..7, 7..10]);
+        assert_eq!(cards_of("Appearance"), [0..1, 1..5, 5..9, 9..12]);
         let behaviour = cards_of("Behaviour");
         assert_eq!((behaviour.len(), behaviour[0].clone()), (1, 0..4));
         assert_eq!(cards_of("Data & about"), [0..1, 1..2]);
@@ -832,7 +859,9 @@ mod tests {
     #[test]
     fn every_language_is_offered_after_following_windows() {
         let all = languages();
-        assert_eq!(all.len(), 11);
+        assert_eq!(all.len(), 1 + Lang::ALL.len());
+        assert!(all.contains(&("vi", "Tiếng Việt")));
+        assert!(all.contains(&("tr", "Türkçe")));
         assert_eq!(all[0], ("system", "Same as Windows"));
         assert!(all.iter().any(|&(v, name)| v == "zh-CN" && name == "简体中文"));
         for (v, _) in &all {

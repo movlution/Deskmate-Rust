@@ -31,7 +31,7 @@ pub(crate) fn owned_notes_fixture_keyboard(hwnd: HWND) -> impl Drop {
     use windows::Win32::System::Threading::GetCurrentThreadId;
     use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
 
-    assert!(!hwnd.is_invalid() && crate::window::notes::owns(hwnd));
+    assert!(!hwnd.is_invalid() && (crate::window::notes::owns(hwnd) || crate::window::notes::todo_owns(hwnd)));
     assert_eq!(unsafe { GetWindowThreadProcessId(hwnd, None) }, unsafe { GetCurrentThreadId() });
     assert!(std::env::var("DESKMATE_QA_NONINPUT_DESKTOP").is_ok_and(|name| name.starts_with("DotDeskmateQa-Notes-")));
     struct Restore;
@@ -141,6 +141,9 @@ impl Field {
     pub fn type_char(&mut self, c: char) {
         self.text = edited(&self.text, c);
     }
+    pub fn type_char_bounded(&mut self, c: char, limit: usize) {
+        self.text = edited_limit(&self.text, c, limit);
+    }
 
     /// The text (or `hint` while empty and unused) in `r`, with a caret.
     pub fn draw(&self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
@@ -169,11 +172,13 @@ impl Field {
 
 /// `text` after typing `c` (Backspace deletes, Esc clears; other control
 /// characters are ignored). At most `MAX_TEXT` characters.
-fn edited(text: &str, c: char) -> String {
+fn edited(text: &str, c: char) -> String { edited_limit(text, c, MAX_TEXT) }
+fn edited_limit(text: &str, c: char, limit: usize) -> String {
     match c {
         '\u{8}' => text[..super::edit::previous_grapheme(text, text.len())].to_owned(),
+        '\u{7f}' => text[..super::edit::previous_word(text, text.len())].to_owned(),
         '\u{1b}' => String::new(),
-        c if c.is_control() || text.chars().count() >= MAX_TEXT => text.to_string(),
+        c if c.is_control() || text.chars().count() >= limit => text.to_string(),
         c => format!("{text}{c}"),
     }
 }
@@ -192,6 +197,21 @@ mod tests {
         assert_eq!(caret_x(100.0, 80.0, 0.0), 101.0);
         assert_eq!(caret_x(100.0, 80.0, 30.0), 131.0);
         assert_eq!(caret_x(100.0, 80.0, 500.0), 179.0);
+    }
+
+    #[test]
+    fn ctrl_backspace_removes_one_word_at_the_same_grapheme_boundary_as_notes() {
+        for (s, want) in [
+            ("open google chrome", "open google "), ("hello   world  ", "hello   "),
+            ("été à Genève", "été à "), ("ok e\u{301}", "ok "), ("", ""),
+            // A combining mark attached to the space may not be split off it.
+            ("ab \u{301}cd", "ab"),
+        ] {
+            let mut f = Field::typed(s);
+            f.type_char('\u{7f}');
+            assert_eq!(f.text, want, "{s:?}");
+        }
+        assert_eq!(edited("e\u{301}", '\u{8}'), "");
     }
 
     #[test]

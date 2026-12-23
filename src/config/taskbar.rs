@@ -3,6 +3,15 @@
 
 use super::*;
 
+/// Relative start of the application rail on a vertical dock only.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum VerticalAlign {
+    #[default]
+    Centre,
+    Top,
+}
+
 /// Which monitors get a taskbar.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -138,6 +147,7 @@ pub struct TaskbarCfg {
     pub monitors: BarMonitors,
     pub shape: BarShape,
     pub edge: BarEdge,
+    pub vertical_align: VerticalAlign,
     /// Off: the dock stays, and maximised windows stop beside it.
     pub autohide: bool,
     /// With `autohide` off: maximised windows fill the screen, and the dock
@@ -204,6 +214,7 @@ impl Default for TaskbarCfg {
             monitors: BarMonitors::All,
             shape: BarShape::Notch,
             edge: BarEdge::Auto,
+            vertical_align: VerticalAlign::Centre,
             autohide: true,
             under: false,
             hide: BarHide::Maximized,

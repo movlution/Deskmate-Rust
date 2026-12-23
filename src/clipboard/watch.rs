@@ -227,6 +227,16 @@ pub fn read_text(hwnd: HWND) -> Option<String> {
     out
 }
 
+/// Explicit paste from one bounded revision on a worker. A changed or
+/// oversized clipboard must not silently substitute or truncate a file path.
+pub(crate) fn bounded_text_at(hwnd: HWND, rev: u32, limit: usize) -> Option<String> {
+    if rev == 0 || !open(hwnd) { return None; }
+    let value = if sequence() == rev && unsafe { IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32) }.is_ok() { text(limit) } else { None };
+    let same = sequence() == rev;
+    unsafe { let _ = CloseClipboard(); }
+    value.filter(|_| same)
+}
+
 pub fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }

@@ -68,6 +68,7 @@ struct Shown {
     binding: u64,
     start_ticks: i64,
     duration_ms: u64,
+    no_seek: bool,
 }
 
 const ACTION_LIMIT: usize = 12;
@@ -259,8 +260,9 @@ fn act(shown: &Shown, action: MusicAction) {
         MusicAction::Next => s.TrySkipNextAsync().map(drop),
         MusicAction::Prev => s.TrySkipPreviousAsync().map(drop),
         MusicAction::Seek(f) => {
+            if shown.no_seek || shown.duration_ms == 0 || !f.is_finite() { return; }
             let ms = (f.clamp(0.0, 1.0) as f64 * shown.duration_ms as f64) as i64;
-            s.TryChangePlaybackPositionAsync(shown.start_ticks + ms * TICKS_PER_MS).map(drop)
+            s.TryChangePlaybackPositionAsync(shown.start_ticks.saturating_add(ms.saturating_mul(TICKS_PER_MS))).map(drop)
         }
     };
     if let Err(e) = result {
@@ -365,17 +367,17 @@ fn refresh(shared: &Shared, st: &mut State, weak: &Weak<Shared>) -> bool {
     // Prefer exactly Windows' current session object when ids repeat (browser tabs).
     let pick = pick_session(&states, current_id.as_deref()).map(|i| if !states[i].playing && current.is_some() { current.unwrap_or(i) } else { i });
 
-    let mut snap = pick.and_then(|i| snapshot(st, i));
+    let built = pick.and_then(|i| snapshot(st, i));
+    let (mut snap, start_ticks) = built.map_or((None, 0), |(s, start)| (Some(s), start));
     st.shown = match (&mut snap, pick) {
         (Some(s), Some(i)) => {
             let session = &st.sessions[i].session;
-            let start_ticks = session.GetTimelineProperties().and_then(|t| t.StartTime()).map(|t| t.duration).unwrap_or(0);
             let key = (s.title.clone(), s.artist.clone(), s.album.clone(), start_ticks);
             if st.shown.session.as_ref() != Some(session) || st.shown.key.as_ref() != Some(&key) {
                 st.next_binding = st.next_binding.wrapping_add(1).max(1);
             }
             s.binding = st.next_binding;
-            Shown { session: Some(session.clone()), key: Some(key), binding: s.binding, start_ticks, duration_ms: s.duration_ms }
+            Shown { session: Some(session.clone()), key: Some(key), binding: s.binding, start_ticks, duration_ms: s.duration_ms, no_seek: s.no_seek }
         }
         _ => Shown::default(),
     };
@@ -403,23 +405,65 @@ fn wants_art_retry(st: &mut State) -> bool {
     due
 }
 
-fn snapshot(st: &mut State, i: usize) -> Option<MediaSnapshot> {
+/// Apple Music for Windows puts "Artist — Album" in the artist and leaves
+/// the album empty, which hides the song from the lyrics search. Only spaced
+/// em or en dashes split it, so a name like "AC-DC" stays whole.
+const APPLE_MUSIC_ID: &str = "applemusic";
+const APPLE_SEPARATORS: [&str; 2] = [" \u{2014} ", " \u{2013} "];
+
+/// The artist and album, told apart when the app ran them together.
+fn artist_and_album(app_id: &str, artist: &str, album: &str) -> (String, String) {
+    let whole = (artist.to_string(), album.to_string());
+    if !album.is_empty() || !app_id.to_ascii_lowercase().contains(APPLE_MUSIC_ID) {
+        return whole;
+    }
+    APPLE_SEPARATORS
+        .iter()
+        .find_map(|sep| artist.split_once(sep))
+        .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))
+        .filter(|(a, _)| !a.is_empty())
+        .unwrap_or(whole)
+}
+
+/// Extracts (position_ms, duration_ms, start_ticks) from GSMTC timeline ticks,
+/// falling back to MinSeekTime/MaxSeekTime when a player leaves EndTime at 0.
+fn parse_timeline(start: i64, end: i64, min_seek: i64, max_seek: i64, pos: i64) -> (u64, u64, i64) {
+    let (origin, finish) = if end > start {
+        (start, end)
+    } else if max_seek > min_seek {
+        (min_seek, max_seek)
+    } else if max_seek > 0 {
+        (0, max_seek)
+    } else {
+        (start, end)
+    };
+    let pos_ms = (pos.saturating_sub(origin).max(0) / TICKS_PER_MS) as u64;
+    let dur_ms = (finish.saturating_sub(origin).max(0) / TICKS_PER_MS) as u64;
+    (pos_ms, dur_ms, origin)
+}
+
+fn snapshot(st: &mut State, i: usize) -> Option<(MediaSnapshot, i64)> {
     let t = &st.sessions[i];
     let props = t.session.TryGetMediaPropertiesAsync().ok()?.join().ok()?;
     let title = props.Title().map(|h| h.to_string_lossy()).unwrap_or_default();
     let artist = props.Artist().map(|h| h.to_string_lossy()).unwrap_or_default();
     let album = props.AlbumTitle().map(|h| h.to_string_lossy()).unwrap_or_default();
+    let (artist, album) = artist_and_album(&t.id, &artist, &album);
     let info = t.session.GetPlaybackInfo().ok();
+    let no_seek = info.as_ref().and_then(|p| p.Controls().ok()).and_then(|c| c.IsPlaybackPositionEnabled().ok()) == Some(false);
     let rate = info.as_ref().and_then(|p| p.PlaybackRate().ok()).and_then(|r| r.Value().ok()).unwrap_or(1.0);
-    let (position_ms, duration_ms, updated_at_ms) = match t.session.GetTimelineProperties() {
+    let (position_ms, duration_ms, start_ticks, updated_at_ms) = match t.session.GetTimelineProperties() {
         Ok(tl) => {
             let start = tl.StartTime().map(|d| d.duration).unwrap_or(0);
             let end = tl.EndTime().map(|d| d.duration).unwrap_or(0);
             let pos = tl.Position().map(|d| d.duration).unwrap_or(0);
             let upd = tl.LastUpdatedTime().map(|d| d.universal_time).unwrap_or(0);
-            (((pos - start).max(0) / TICKS_PER_MS) as u64, ((end - start).max(0) / TICKS_PER_MS) as u64, counting_from(datetime_to_tick_ms(upd), t.resumed_ms))
+            let min = tl.MinSeekTime().map(|d| d.duration).unwrap_or(0);
+            let max = tl.MaxSeekTime().map(|d| d.duration).unwrap_or(0);
+            let (position, duration, origin) = parse_timeline(start, end, min, max, pos);
+            (position, duration, origin, counting_from(datetime_to_tick_ms(upd), t.resumed_ms))
         }
-        Err(_) => (0, 0, now_ms()),
+        Err(_) => (0, 0, 0, now_ms()),
     };
     let playing = t.playing;
     let app_id = t.id.clone();
@@ -440,7 +484,7 @@ fn snapshot(st: &mut State, i: usize) -> Option<MediaSnapshot> {
             st.art_tries += 1;
         }
     }
-    Some(MediaSnapshot { binding: 0, app_id, title, artist, album, playing, position_ms, duration_ms, updated_at_ms, rate, art: st.art.clone() })
+    Some((MediaSnapshot { binding: 0, no_seek, app_id, title, artist, album, playing, position_ms, duration_ms, updated_at_ms, rate, art: st.art.clone() }, start_ticks))
 }
 
 fn read_thumbnail(props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Vec<u8>> {
@@ -459,6 +503,33 @@ fn read_thumbnail(props: &windows::Media::Control::GlobalSystemMediaTransportCon
 #[cfg(test)]
 mod tests {
     use super::*;
+    const APPLE: &str = "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App";
+
+    #[test]
+    fn apple_music_artist_and_album_are_told_apart() {
+        // Apple Music for Windows sends "Artist — Album" as the artist and
+        // leaves the album empty.
+        let got = artist_and_album(APPLE, "Queen \u{2014} A Night at the Opera", "");
+        assert_eq!(got, ("Queen".to_string(), "A Night at the Opera".to_string()));
+        let got = artist_and_album(APPLE, "Queen \u{2013} Jazz", "");
+        assert_eq!(got, ("Queen".to_string(), "Jazz".to_string()));
+    }
+
+    #[test]
+    fn other_artists_and_apps_are_left_as_they_are() {
+        let keep = |id: &str, a: &str, b: &str| artist_and_album(id, a, b) == (a.to_string(), b.to_string());
+        assert!(keep(APPLE, "AC-DC", ""));
+        assert!(keep(APPLE, "Queen \u{2014} Live", "Live Killers"));
+        assert!(keep("Spotify.exe", "Queen \u{2014} Jazz", ""));
+    }
+    #[test]
+    fn timeline_falls_back_to_seek_bounds_when_end_time_is_zero() {
+        assert_eq!(parse_timeline(0, 0, 0, 180_000 * TICKS_PER_MS, 45_000 * TICKS_PER_MS), (45_000, 180_000, 0));
+        assert_eq!(parse_timeline(10 * TICKS_PER_MS, 100 * TICKS_PER_MS, 0, 0, 40 * TICKS_PER_MS), (30, 90, 10 * TICKS_PER_MS));
+        assert_eq!(parse_timeline(0, 0, 0, 0, 0), (0, 0, 0));
+    }
+
+
 
     #[test]
     fn dropping_music_never_waits_for_a_blocked_provider() {

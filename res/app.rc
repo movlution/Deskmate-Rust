@@ -2,3 +2,4 @@
 1 RT_MANIFEST "app.manifest"
 1 ICON "deskmate.ico"
 2 ICON "notes.ico"
+3 ICON "todo.ico"

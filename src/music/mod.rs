@@ -23,6 +23,8 @@ pub struct MediaSnapshot {
     /// When `position_ms` was true, in `GetTickCount64` milliseconds.
     pub updated_at_ms: u64,
     pub rate: f64,
+    /// Explicit negative capability reported by the player.
+    pub no_seek: bool,
     /// Encoded thumbnail (PNG/JPEG), present when the track has art.
     pub art: Option<std::sync::Arc<Vec<u8>>>,
 }

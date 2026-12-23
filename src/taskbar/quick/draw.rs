@@ -41,6 +41,8 @@ fn draw_home_level(p: &mut Painter, row: RectF, slider: Slider, st: &ControlsSta
         Slider::Brightness => (tr("Brightness"), st.brightness.map(|v| (v, false))),
     };
     let icon = RectF { x: row.x + 8.0, y: row.y + 5.0, w: SLIDER_BTN, h: SLIDER_BTN };
+    let screen = matches!(slider,Slider::Brightness).then(|| st.monitor.label()).flatten();
+    let title=screen.as_deref().unwrap_or(title);
     let (level, muted) = value.unwrap_or_default();
     let ink = if muted {
         crate::config::readable_ink(DANGER, theme.ink_surface())
@@ -55,6 +57,10 @@ fn draw_home_level(p: &mut Painter, row: RectF, slider: Slider, st: &ControlsSta
         Slider::Brightness => GLYPH_SUN,
     };
     p.icon(glyph, icon, 13.0, ink);
+    if screen.is_some() {
+        p.icon('\u{E76C}',RectF { x:icon.x+18.0, y:icon.y+16.0, w:12.0, h:12.0 },8.0,theme.accent_ink());
+        hits.push(QuickHit { rect:icon, hover:Some(icon), action:QuickAction::CycleScreen(st.monitor.epoch) });
+    }
     if matches!(slider, Slider::Volume) && value.is_some() {
         hits.push(QuickHit { rect: icon, hover: Some(icon), action: QuickAction::SpeakerMute });
     }
@@ -92,6 +98,28 @@ impl QuickState {
                 p.round_rect(rect, 1.0, fade(p.theme.accent_ink(), 0xDC));
             } else {
                 p.round_rect(rect, 8.0, fade(p.theme.text, 0x1C));
+            }
+        }
+        for (action,_) in &self.waiting {
+            if let Some(hit) = self.hits.iter().find(|h| &h.action == action ||
+                (matches!(action,QuickAction::PickOutput(_)) && h.action == QuickAction::ShowOutputs)) {
+                // Three quiet dots, not a check or a toggle. Stay inside the
+                // actionable half, including split Wi-Fi/Bluetooth rows.
+                let face = hit.rect;
+                let cx = face.x + face.w * 0.5;
+                let cy = face.y + face.h - 4.0;
+                for offset in [-3.8,0.0,3.8] { p.circle(cx + offset,cy,1.15,p.theme.accent_ink()); }
+            }
+        }
+        if let Some(face) = self.held_rect() {
+            let ink = p.theme.accent_ink();
+            if face.h <= 2.0 {
+                // Thicken inward, never into the neighboring tile/chevron.
+                p.round_rect(RectF { y: face.y - 1.5, h: face.h + 1.5, ..face }, 1.75, ink);
+            } else {
+                let face = face.inset(0.8);
+                p.round_rect(face, 6.0, fade(ink,0x24));
+                p.round_rect_stroke(face, 6.0, 1.5, fade(ink,0xB8));
             }
         }
         if let Some(hit) = self.keyboard_hit() {

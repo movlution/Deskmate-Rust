@@ -10,6 +10,9 @@
 //! disconnect request on its kernel-streaming filter, which is what this
 //! uses; other devices (mice, keyboards) connect by themselves when used.
 
+#[path = "bt_battery.rs"]
+mod battery;
+
 use windows::Devices::Enumeration::{DeviceInformation, DeviceInformationKind};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW, CR_SUCCESS};
 use windows::Win32::Devices::Bluetooth::{BLUETOOTH_DEVICE_INFO, BLUETOOTH_DEVICE_SEARCH_PARAMS, BluetoothFindDeviceClose, BluetoothFindFirstDevice, BluetoothFindNextDevice};
@@ -26,6 +29,8 @@ pub struct BtDevice {
     pub connected: bool,
     /// Headphones or a speaker: these can be connected from the list.
     pub audio: bool,
+    /// Only a confirmed reading from the currently connected device.
+    pub battery: Option<u8>,
 }
 
 /// Whether a kernel-streaming filter path belongs to the Bluetooth device
@@ -126,7 +131,8 @@ fn paired() -> Vec<(String, String, bool)> {
 pub fn devices() -> Vec<BtDevice> {
     let filters = audio_filters();
     let mut list: Vec<BtDevice> =
-        paired().into_iter().map(|(address, name, connected)| BtDevice { audio: filters.iter().any(|f| address_in_path(&address, f)), connected, address, name }).collect();
+        paired().into_iter().map(|(address, name, connected)| BtDevice { audio: filters.iter().any(|f| address_in_path(&address, f)), connected, address, name, battery: None }).collect();
+    battery::annotate(&mut list);
     list.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())));
     list
 }

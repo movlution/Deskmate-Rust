@@ -77,12 +77,15 @@ impl Text {
     /// Pasted text: line ends as ours, and nothing that can't be seen.
     pub fn insert(&mut self, s: &str) {
         let s: String = s.replace("\r\n", "\n").replace('\r', "\n").chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).collect();
-        self.replace(self.selection(), &s, false);
+        // Empty/filtered clipboard text is not a delete command.
+        if !s.is_empty() {
+            self.replace(self.selection(), &s, false);
+        }
     }
 
     /// Takes the selection away, or the character (or word) before the caret.
     pub fn backspace(&mut self, word: bool) {
-        let from = if word { whole(&self.text, word_start(&self.text, self.caret)) } else { previous_grapheme(&self.text, self.caret) };
+        let from = if word { previous_word(&self.text, self.caret) } else { previous_grapheme(&self.text, self.caret) };
         self.remove(from..self.caret);
     }
 
@@ -182,6 +185,11 @@ impl Text {
     /// `joins`: part of the step before. Text past the limit is left out.
     fn replace(&mut self, gone: Range<usize>, with: &str, joins: bool) -> bool {
         let room = MAX_TEXT.saturating_sub(self.text.chars().count() - self.text[gone.clone()].chars().count());
+        // A rejected paste/keystroke in a legacy oversize note must not
+        // turn into a deletion. Explicit deletion remains possible.
+        if room == 0 && !with.is_empty() {
+            return false;
+        }
         let with: String = with.chars().take(room).collect();
         if with == self.text[gone.clone()] {
             return false;
@@ -204,11 +212,16 @@ enum Edge {
     Next,
 }
 
-fn cluster_edge(text: &str, at: usize, edge: Edge) -> usize {
+fn scalar_floor(text: &str, at: usize) -> usize {
     let mut at = at.min(text.len());
     while !text.is_char_boundary(at) {
         at -= 1;
     }
+    at
+}
+
+fn cluster_edge(text: &str, at: usize, edge: Edge) -> usize {
+    let at = scalar_floor(text, at);
     if text.is_ascii() && !text.contains("\r\n") {
         return match edge {
             Edge::Previous => at.saturating_sub(1),
@@ -256,6 +269,11 @@ fn after(text: &str, at: usize) -> usize {
     cluster_edge(text, at, Edge::Next)
 }
 
+/// Same boundary for Ctrl+Backspace in single- and multiline editors.
+pub(super) fn previous_word(text: &str, at: usize) -> usize {
+    whole(text, word_start(text, at))
+}
+
 fn word_start(text: &str, at: usize) -> usize {
     let words = text[..at].trim_end_matches(char::is_whitespace);
     words.char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8())
@@ -269,7 +287,7 @@ fn word_end(text: &str, at: usize) -> usize {
 
 /// Windows counts in UTF-16 units.
 pub fn to_utf16(text: &str, at: usize) -> u32 {
-    text[..at].encode_utf16().count() as u32
+    text[..scalar_floor(text, at)].encode_utf16().count() as u32
 }
 
 pub fn from_utf16(text: &str, at: u32) -> usize {
@@ -291,6 +309,60 @@ mod tests {
         let mut t = Text::default();
         s.chars().for_each(|c| t.type_char(c));
         t
+    }
+
+    #[test]
+    fn filtered_pastes_preserve_selection_and_redo() {
+        let s = "a\u{301} \u{1f682}";
+        let mut t = Text::new(s);
+        t.go_to(s.len(), false);
+        t.go_to(0, true);
+        t.insert("valid");
+        assert!(t.undo());
+        let before = t.clone();
+        for paste in ["", "\u{0}\u{7}\u{1b}"] {
+            t.insert(paste);
+            assert_eq!(t, before);
+        }
+        assert!(t.redo());
+        assert_eq!(t.as_str(), "valid");
+    }
+
+    #[test]
+    fn rejected_replacements_in_oversized_notes_are_not_deletions() {
+        let old = "a".repeat(MAX_TEXT + 1);
+        let mut t = Text::new(&old);
+        t.go_to(1, false);
+        t.go_to(0, true);
+        let before = t.clone();
+        t.insert("b");
+        t.type_char('c');
+        assert_eq!(t, before);
+        // Explicit delete can recover the oversize note; undo preserves selection.
+        t.delete(false);
+        assert_eq!(t.as_str().len(), MAX_TEXT);
+        assert!(t.undo());
+        assert_eq!(t.positions(), before.positions());
+        assert_eq!(t.as_str(), old.as_str());
+        t.go_to(0, false);
+        t.go_to(2, true);
+        t.insert("b");
+        assert!(t.as_str().starts_with("ba"));
+        assert_eq!(t.as_str().len(), MAX_TEXT);
+    }
+
+    #[test]
+    fn utf16_stale_partial_offsets_do_not_panic_or_reenter_icu() {
+        let s = "\u{e9}\u{1f682}x";
+        assert_eq!(to_utf16(s, 1), 0);
+        assert_eq!(to_utf16(s, 4), 1);
+        assert_eq!(to_utf16(s, usize::MAX), 4);
+        assert_eq!(to_utf16("", usize::MAX), 0);
+        let mut t = Text::new("e\u{301}\u{1f682}");
+        t.go_to(1, false);
+        assert_eq!(t.caret(), 0);
+        t.go_to(usize::MAX, false);
+        assert_eq!(t.caret(), t.as_str().len());
     }
 
     #[test]

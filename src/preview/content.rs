@@ -5,8 +5,10 @@ use std::io::Read;
 use std::os::windows::fs::MetadataExt;
 use std::path::Path;
 
-use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN};
+use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN};
 
+use windows::Win32::UI::Shell::StrCmpLogicalW;
+use windows::core::HSTRING;
 use crate::calendar::dates::Day;
 use crate::log;
 use crate::render::picture;
@@ -20,6 +22,8 @@ const THUMB_PX: i32 = 1024;
 const ICON_PX: i32 = 256;
 /// The start of a text is enough for a look.
 const TEXT_BYTES: u64 = 256 * 1024;
+const FOLDER_COUNT: usize = 10_000;
+pub(super) const FOLDER_ROWS: usize = 1_000;
 
 pub struct Pixels {
     pub size: (u32, u32),
@@ -40,7 +44,17 @@ pub enum Body {
     Text(String),
     /// Nothing to see inside: its icon.
     Icon(Option<Pixels>),
+    Folder(Vec<Item>),
 }
+
+/// One thing in a folder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub name: String,
+    pub folder: bool,
+}
+
+
 
 #[derive(Debug)]
 pub struct Loaded {
@@ -131,30 +145,66 @@ fn changed(m: &Metadata) -> Option<String> {
     Day::of_file_time(m.last_write_time()).map(|d| d.text("d MMM yyyy"))
 }
 
-fn folder_fact(path: &str) -> String {
-    match std::fs::read_dir(path).map(|d| d.take(10_000).count()) {
-        Ok(1) => tr("Folder with 1 item").into(),
-        Ok(10_000) => tr("Folder with 10,000 items or more").into(),
-        Ok(n) => trf("Folder with {} items", &[&n]),
-        Err(_) => tr("Folder").into(),
+fn folder_fact(count: Option<usize>) -> String {
+    match count {
+        Some(1) => tr("Folder with 1 item").into(),
+        Some(FOLDER_COUNT) => tr("Folder with 10,000 items or more").into(),
+        Some(n) => trf("Folder with {} items", &[&n]),
+        None => tr("Folder").into(),
     }
+}
+
+/// Hidden from Explorer unless asked for: not listed, not counted.
+fn hidden(attributes: u32) -> bool {
+    attributes & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM).0 != 0
+}
+
+/// Folders first, then names in Explorer's order ("2" before "10").
+fn sort_items(items: &mut [Item]) {
+    items.sort_by(|a, b| {
+        let named = || unsafe { StrCmpLogicalW(&HSTRING::from(&a.name), &HSTRING::from(&b.name)) }.cmp(&0);
+        b.folder.cmp(&a.folder).then_with(named)
+    });
+}
+
+/// What `path` holds (the first of it), and how many things that is.
+fn folder_items(path: &str) -> Option<(Vec<Item>, usize)> {
+    let mut items: Vec<Item> = std::fs::read_dir(path)
+        .ok()?
+        .take(FOLDER_COUNT)
+        .flatten()
+        .filter_map(|e| {
+            // Read with the folder's listing: nothing is opened or downloaded.
+            let m = e.metadata().ok()?;
+            // A lossy name can address a different file: do not invent a path.
+            let name = e.file_name().into_string().ok()?;
+            (!hidden(m.file_attributes())).then(|| Item { name, folder: m.is_dir() })
+        })
+        .collect();
+    let count = items.len();
+    sort_items(&mut items);
+    items.truncate(FOLDER_ROWS);
+    Some((items, count))
 }
 
 /// Reads what there is to show of `path`.
 pub fn load(path: &str) -> Loaded {
     let name = Some(split_path(path.trim_end_matches('\\')).0).filter(|n| !n.is_empty()).unwrap_or(path).to_string();
-    let Ok(m) = std::fs::metadata(path) else {
+    let Ok(m) = std::fs::symlink_metadata(path) else {
         return Loaded { path: path.into(), name, facts: tr("Can't be read").into(), body: other_body(path) };
     };
     let mut facts = Vec::new();
-    let body = if m.is_dir() {
-        facts.push(folder_fact(path));
-        other_body(path)
-    } else if elsewhere(m.file_attributes()) {
+    let body = if elsewhere(m.file_attributes()) {
         facts.push(size_text(m.len()));
         facts.push(tr("not on this PC yet").into());
-        // Asking for its thumbnail could download it.
         icon_body(path)
+    } else if m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
+        // Don't follow junctions, symlinks or provider placeholders to another target.
+        icon_body(path)
+    } else if m.is_dir() {
+        let read = folder_items(path);
+        facts.push(folder_fact(read.as_ref().map(|(_, count)| *count)));
+        match read { Some((items, _)) => Body::Folder(items), None => icon_body(path) }
     } else {
         let kind = ending(path);
         let seen = picture::ENDINGS.contains(&kind.as_str()).then(|| picture_body(path)).flatten();
@@ -220,7 +270,9 @@ mod tests {
         assert_eq!(l.name, "note.txt");
         assert!(l.facts.starts_with("7 bytes  ·  "), "{}", l.facts);
         assert!(matches!(&l.body, Body::Text(t) if t == "one\ntwo"));
-        assert!(load(&dir.to_string_lossy()).facts.starts_with("Folder with 1 item"));
+        let folder = load(&dir.to_string_lossy());
+        assert!(folder.facts.starts_with("Folder with 1 item"));
+        assert!(matches!(&folder.body, Body::Folder(rows) if rows.len()==1 && rows[0].name=="note.txt" && !rows[0].folder));
         let _ = std::fs::remove_file(&file);
         let _ = std::fs::remove_dir(&dir);
     }

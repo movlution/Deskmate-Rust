@@ -18,10 +18,17 @@ const DURATION_SLACK_MS: u64 = 3_000;
 /// allowed). Lines without a valid stamp, like "[ar:...]", are ignored.
 pub fn parse_lrc(s: &str) -> Vec<LyricLine> {
     let mut out = Vec::new();
-    for raw in s.lines() {
-        let mut rest = raw.trim_start();
+    let mut offset = 0i32;
+    for raw in s.strip_prefix('\u{feff}').unwrap_or(s).lines() {
+        if let Some(value) = raw.trim().strip_prefix("[offset:").and_then(|s| s.strip_suffix(']')) {
+            if let Ok(ms) = value.trim().parse() {
+                offset = ms;
+            }
+            continue;
+        }
+        let mut rest = raw;
         let mut stamps = Vec::new();
-        while let Some(after) = rest.strip_prefix('[') {
+        while let Some(after) = rest.trim_start().strip_prefix('[') {
             let Some(end) = after.find(']') else { break };
             match parse_stamp(&after[..end]) {
                 Some(ms) => stamps.push(ms),
@@ -33,13 +40,26 @@ pub fn parse_lrc(s: &str) -> Vec<LyricLine> {
         out.extend(stamps.into_iter().map(|at_ms| LyricLine { at_ms, text: text.to_string() }));
     }
     out.sort_by_key(|l| l.at_ms);
+    // Positive LRC offsets bring the text forward. Sort before clamping at zero.
+    if offset != 0 {
+        for line in &mut out {
+            line.at_ms = (i64::from(line.at_ms) - i64::from(offset)).clamp(0, i64::from(u32::MAX)) as u32;
+        }
+    }
     out
 }
 
 fn parse_stamp(t: &str) -> Option<u32> {
     let (mm, rest) = t.split_once(':')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(mm.trim()) || rest.ends_with('.') {
+        return None;
+    }
     let mm: u32 = mm.trim().parse().ok()?;
     let (ss, frac) = rest.split_once('.').unwrap_or((rest, ""));
+    if !digits(ss) {
+        return None;
+    }
     let ss: u32 = ss.parse().ok()?;
     if ss >= 60 || !frac.chars().all(|c| c.is_ascii_digit()) {
         return None;
@@ -50,7 +70,8 @@ fn parse_stamp(t: &str) -> Option<u32> {
         2 => frac.parse::<u32>().ok()? * 10,
         _ => frac[..3].parse::<u32>().ok()?,
     };
-    Some((mm * 60 + ss) * 1000 + frac_ms)
+    let ms = u64::from(mm) * 60_000 + u64::from(ss) * 1000 + u64::from(frac_ms);
+    u32::try_from(ms).ok()
 }
 
 /// The line being sung at `pos_ms`: the last one that has started.
@@ -87,7 +108,7 @@ fn synced(v: &serde_json::Value) -> Option<Vec<LyricLine>> {
 
 /// Words that mark a bracketed part of a video title as noise, as in
 /// "(Official Video)" or "[Lyrics]".
-const TITLE_NOISE: [&str; 12] = ["official", "video", "audio", "lyric", "visuali", "remaster", "hd", "4k", "mv", "live", "feat", "ft."];
+const TITLE_NOISE: [&str; 9] = ["official", "video", "audio", "lyric", "visuali", "remaster", "live", "feat", "ft."];
 
 /// Words that mark a part after " - " as a version, not the song, as in
 /// "Yesterday - Remastered 2009".
@@ -104,7 +125,8 @@ fn strip_noise(s: &str) -> String {
         let Some(j) = rest[i..].find(close) else { break };
         let inner = rest[i + 1..i + j].to_lowercase();
         out.push_str(&rest[..i]);
-        if !TITLE_NOISE.iter().any(|w| inner.contains(w)) {
+        let short = inner.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "hd" | "4k" | "mv"));
+        if !short && !TITLE_NOISE.iter().any(|w| inner.contains(w)) {
             out.push_str(&rest[i..=i + j]);
         }
         rest = &rest[i + j + 1..];
@@ -118,13 +140,13 @@ fn strip_noise(s: &str) -> String {
 /// second search when the plain title and artist find nothing.
 pub fn clean_terms(title: &str, artist: &str) -> (String, String) {
     let mut a = artist.trim().trim_end_matches(" - Topic").to_string();
-    if a.to_ascii_lowercase().ends_with("vevo") {
+    if a.len() > 4 && a.to_ascii_lowercase().ends_with("vevo") {
         a.truncate(a.len() - 4);
         a = a.trim().to_string();
     }
     // 'Band performs "Song" LIVE on …': the song is what is quoted.
     if let Some((before, song)) = quoted(title) {
-        let lower = before.to_lowercase();
+        let lower = before.to_ascii_lowercase();
         let by = ["performs", "perform", "sings", "covers"].iter().find_map(|w| lower.find(w).map(|i| before[..i].trim()));
         let by = by.or_else(|| before.trim().strip_suffix(['-', '\u{2013}', ':']).map(str::trim));
         return (song, by.filter(|b| !b.is_empty()).map_or(a, str::to_string));
@@ -139,12 +161,12 @@ pub fn clean_terms(title: &str, artist: &str) -> (String, String) {
     {
         t = left.trim().to_string();
     }
-    for sep in [" - ", " \u{2013} ", " \u{2014} "] {
-        if let Some((l, r)) = t.split_once(sep) {
-            a = l.trim().to_string();
-            t = r.trim().to_string();
-            break;
-        }
+    if let Some((left, right)) = [" - ", " – ", " — "].iter()
+        .filter_map(|sep| t.split_once(sep))
+        .min_by_key(|(left, _)| left.len())
+    {
+        a = left.trim().to_string();
+        t = right.trim().to_string();
     }
     (t, a)
 }
@@ -162,7 +184,7 @@ fn quoted(title: &str) -> Option<(&str, String)> {
 
 /// "Song feat. Someone" is "Song": the search knows it by its main artist.
 fn without_feature(t: &str) -> String {
-    let lower = t.to_lowercase();
+    let lower = t.to_ascii_lowercase();
     match [" feat. ", " ft. ", " featuring "].iter().filter_map(|w| lower.find(w)).min() {
         Some(i) => t[..i].trim().to_string(),
         None => t.to_string(),
@@ -252,6 +274,12 @@ mod tests {
         assert_eq!(c("Song One (Live)", "Band X"), s("Song One", "Band X"));
     }
 
+    #[test]
+    fn unicode_artist_before_a_marker_keeps_byte_boundaries() {
+        assert_eq!(clean_terms("İpek performs \"Ada\"", "station"), ("Ada".into(), "İpek".into()));
+        assert_eq!(clean_terms("Şİir feat. guest", "a"), ("Şİir".into(), "a".into()));
+    }
+
     fn l(at_ms: u32, text: &str) -> LyricLine {
         LyricLine { at_ms, text: text.into() }
     }
@@ -266,6 +294,72 @@ mod tests {
     fn ignores_metadata_tags() {
         let v = parse_lrc("[ar:Someone]\n[ti:Song]\n[length: 03:20]\n[00:01.00]Hi\nno stamp here");
         assert_eq!(v, [l(1_000, "Hi")]);
+    }
+
+    #[test]
+    fn stamps_outside_the_timeline_do_not_wrap_to_the_start() {
+        let v = parse_lrc("[71582:47.295]last\n[71582:47.296]overflow\n[00:01]first");
+        assert_eq!(v, [l(1_000, "first"), l(u32::MAX, "last")]);
+        assert_eq!(parse_stamp("4294967295:59"), None);
+    }
+
+    #[test]
+    fn a_bom_does_not_hide_the_first_line() {
+        let lines = parse_lrc("\u{feff}[00:01]one\r\n[00:02]two");
+        assert_eq!(lines, [l(1000, "one"), l(2000, "two")]);
+    }
+
+    #[test]
+    fn repeated_stamps_with_spaces_share_the_same_text() {
+        let lines = parse_lrc("[00:07] \t[00:03] Chorus\n[00:09] [Outro]");
+        assert_eq!(lines, [l(3000, "Chorus"), l(7000, "Chorus"), l(9000, "[Outro]")]);
+    }
+
+    #[test]
+    fn only_digits_make_up_a_timestamp() {
+        for bad in ["+1:02", "01:+2", "1:02.", "1:2.3x", "01:60", "01:12.３"] {
+            assert_eq!(parse_stamp(bad), None, "{bad}");
+        }
+        assert_eq!(parse_stamp("1:02.3456"), Some(62_345));
+    }
+
+    #[test]
+    fn an_offset_applies_to_the_whole_track_even_after_the_first_verse() {
+        assert_eq!(parse_lrc("[00:01]one\n[offset:+250]\n[00:02]two"), [l(750, "one"), l(1750, "two")]);
+        assert_eq!(parse_lrc("[offset:-500]\n[00:01]one"), [l(1500, "one")]);
+        assert_eq!(parse_lrc("[offset:bad]\n[00:01]one"), [l(1000, "one")]);
+        assert_eq!(parse_lrc("[offset:1500]\n[00:01]one"), [l(0, "one")]);
+    }
+
+    #[test]
+    fn the_last_line_at_zero_wins_after_an_offset() {
+        let lines = parse_lrc("[offset:2000]\n[00:02]b\n[00:01]a\n[00:03]c");
+        assert_eq!(current_line(&lines, 0), Some(1));
+        assert_eq!(lines[1].text, "b");
+        assert_eq!(current_line(&lines, 1000), Some(2));
+        assert_eq!(current_line(&lines, 999), Some(1));
+        assert_eq!(parse_lrc("[offset:-1]\n[71582:47.295]x"), [l(u32::MAX, "x")]);
+    }
+
+    #[test]
+    fn short_video_markers_only_match_whole_words() {
+        assert_eq!(strip_noise("Song (Birthday Mix) [HD]"), "Song (Birthday Mix)");
+        assert_eq!(strip_noise("Song (Nightdrive) [4K MV]"), "Song (Nightdrive)");
+        assert_eq!(strip_noise("Song [Official Visualizer]"), "Song");
+    }
+
+    #[test]
+    fn a_later_hyphen_in_a_track_name_does_not_replace_the_artist() {
+        let (song, artist) = clean_terms("Ada — June - Moon (Official Audio)", "channel");
+        assert_eq!(artist, "Ada");
+        assert_eq!(song, "June - Moon");
+    }
+
+    #[test]
+    fn a_suffix_without_an_artist_does_not_make_the_query_empty() {
+        assert_eq!(clean_terms("Song [HD]", "VEVO"), ("Song".into(), "VEVO".into()));
+        assert_eq!(clean_terms("Song", "AdaVeVo"), ("Song".into(), "Ada".into()));
+        assert_eq!(clean_terms("Song", "Ada - Topic"), ("Song".into(), "Ada".into()));
     }
 
     #[test]

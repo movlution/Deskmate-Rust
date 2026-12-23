@@ -18,6 +18,7 @@ pub enum Action {
     Ctl(crate::controls::tiles::CtlAction),
     Cal(crate::calendar::panel::CalAction),
     Note(crate::notes::panel::NoteAction),
+    Todo(crate::todo::panel::TodoAction),
     Widget(crate::widgets::panel::WidgetAction),
     Wall(crate::wallpaper::panel::WallAction),
     Search(crate::search::panel::SearchAction),
@@ -26,6 +27,7 @@ pub enum Action {
     Time(crate::screentime::panel::TimeAction),
     /// Opens an assistant from the AI tab.
     Ai(usize),
+    Assistant(crate::ai::panel::Command),
     /// One of the places the empty Music tab offers.
     Listen(usize),
     /// The music panel's volume bar (a drag region).

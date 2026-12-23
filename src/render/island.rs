@@ -66,6 +66,9 @@ pub struct IslandVisual {
     /// previews, the island's tabs) first, then the ones it left behind,
     /// still fading where they were, the oldest last.
     lights: [Light; 3],
+    // Lazily created on first discrete notch activation only; other windows never allocate it.
+    notch_ack_light: Option<Light>,
+    notch_static_highlight: bool,
     /// Whether the first light is on (or coming on).
     hl_on: bool,
     /// Where and how the first light was last put; kept while it fades out.
@@ -369,6 +372,8 @@ impl IslandVisual {
             content_size: Vector2 { x: 0.0, y: 0.0 },
             panel_moved: false,
             lights,
+            notch_ack_light: None,
+            notch_static_highlight: false,
             hl_on: false,
             hl_last: None,
             pressed: false,
@@ -521,8 +526,7 @@ impl IslandVisual {
         self.geometry.StartAnimation(&HSTRING::from("Size"), &spring2(c, self.pace, geo_size)?)?;
         self.geometry.StartAnimation(&HSTRING::from("Offset"), &spring2(c, self.pace, geo_off)?)?;
         self.geometry.StartAnimation(&HSTRING::from("CornerRadius"), &spring2(c, self.pace, r)?)?;
-        batch.End()?;
-
+        // Register before End: a stationary or very short spring may finish synchronously.
         let hwnd = self.hwnd;
         batch.Completed(&TypedEventHandler::new(move |_, _| {
             unsafe {
@@ -530,7 +534,7 @@ impl IslandVisual {
             }
             Ok(())
         }))?;
-        Ok(())
+        batch.End()
     }
 
     /// Lights up `r` (physical px, window coordinates); `None` fades the
@@ -576,6 +580,66 @@ impl IslandVisual {
         }
     }
 
+    /// Notch-specific reduced-motion path: at rest, never drift/fade a previous
+    /// hover under a different button. Other surfaces keep their existing policy.
+    pub fn set_notch_highlight(&mut self, r: Option<RectF>, radius: f32, ink:Rgba, motion: bool)->Result<()> {
+        if motion {
+            self.notch_static_highlight=false;
+            return self.set_highlight(r,radius,ink);
+        }
+        let desired=r.map(|v|(v,radius,ink));
+        if self.notch_static_highlight && self.hl_on==desired.is_some()
+            && (desired.is_none() || self.hl_last==desired) {return Ok(())}
+        self.notch_static_highlight=true;
+        let c=&self.dev_compositor;
+        self.pressed=false;
+        for light in &self.lights {
+            light.sprite.StopAnimation(&HSTRING::from("Opacity"))?;
+            light.sprite.SetOpacity(0.0)?;
+            light.rest(c)?;
+        }
+        self.hl_on=desired.is_some();
+        self.hl_last=desired;
+        if let Some((r,radius,col))=desired {
+            self.lights[0].put(c,r,radius,col)?;
+            self.lights[0].sprite.SetOpacity(1.0)?;
+        }
+        Ok(())
+    }
+
+    /// A single edge glint above opaque content so an accepted activation is
+    /// readable even on a filled tile. Purely visual: never moves a control.
+    pub fn notch_ack(&mut self, r:RectF, ink:Rgba, motion:bool)->Result<()> {
+        let c=&self.dev_compositor;
+        if self.notch_ack_light.is_none() {self.notch_ack_light=Some(Light::new(c,&self.content)?);}
+        let Some(light)=&self.notch_ack_light else {return Ok(())};
+        light.put(c,r,r.h*0.5,ink)?;
+        let opacity=c.CreateScalarKeyFrameAnimation()?;
+        opacity.InsertKeyFrame(0.0,1.0)?;
+        // Reduced motion holds a static contrast mark and clears it in less
+        // than one display frame; no translated or scaled pixels, no timer.
+        opacity.InsertKeyFrame(if motion {0.32} else {0.999},1.0)?;
+        opacity.InsertKeyFrame(1.0,0.0)?;
+        opacity.SetDuration(span(if motion {180} else {150}))?;
+        let scale=HSTRING::from("Scale");
+        light.sprite.StopAnimation(&scale)?;
+        light.sprite.SetScale(Vector3{x:1.0,y:1.0,z:1.0})?;
+        if motion {
+            let widen=c.CreateVector3KeyFrameAnimation()?;
+            widen.InsertKeyFrame(0.0,Vector3{x:0.68,y:1.0,z:1.0})?;
+            widen.InsertKeyFrame(1.0,Vector3{x:1.0,y:1.0,z:1.0})?;
+            widen.SetDuration(span(100))?;
+            light.sprite.StartAnimation(&scale,&widen)?;
+        }
+        light.sprite.SetIsVisible(true)?;
+        light.sprite.StartAnimation(&HSTRING::from("Opacity"),&opacity)
+    }
+
+    pub fn clear_notch_ack(&self)->Result<()> {
+        if let Some(light)=&self.notch_ack_light { light.sprite.SetIsVisible(false)?; }
+        Ok(())
+    }
+
     /// Holds down (`down`) or lets go of the lit part: its light darkens and
     /// gives way a little, then springs back and settles to its hover shade.
     /// With Windows' animations off (`motion` false) only the shade changes.
@@ -589,9 +653,9 @@ impl IslandVisual {
         let (c, pace) = (&self.dev_compositor, self.pace);
         let light = &self.lights[0];
         if down {
-            light.color_to(c, pace, pressed_shade(col), PRESS_IN_MS)?;
+            light.color_to(c, pace, pressed_shade(col), if motion {PRESS_IN_MS} else {0})?;
         } else {
-            light.color_to(c, pace, col, PRESS_OUT_MS)?;
+            light.color_to(c, pace, col, if motion {PRESS_OUT_MS} else {0})?;
         }
         if motion { light.give(c, pace, down) } else { light.rest(c) }
     }

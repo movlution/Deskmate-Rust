@@ -4,11 +4,12 @@
 //! an empty file means "all defaults". Unknown keys are errors so typos are
 //! reported instead of silently ignored.
 
+pub(crate) mod accent;
 mod taskbar;
 mod theme;
 pub mod watch;
 
-pub use taskbar::{BarApps, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, BatteryOpens, HoverLook, IconStyle, RunningMarks, TaskbarCfg, WindowEffect};
+pub use taskbar::{BarApps, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, BatteryOpens, HoverLook, IconStyle, RunningMarks, TaskbarCfg, VerticalAlign, WindowEffect};
 pub use theme::{Theme, WALLPAPER_THEME, set_wallpaper_theme};
 pub(crate) use theme::{over, readable_ink};
 use theme::builtin_themes;
@@ -131,14 +132,16 @@ pub struct General {
     pub follow: FollowMode,
     pub fixed_monitor: Option<String>,
     /// The words' language: `system` (Windows' own), or `en`, `pt-BR`,
-    /// `zh-CN`, `es`, `fr`, `de`, `hi`, `ja`, `ko`, `ru`. Anything else
+    /// `zh-CN`, `es`, `fr`, `de`, `hi`, `ja`, `ko`, `ru`, `vi`, `tr`. Anything else
     /// follows Windows too.
     pub language: String,
+    /// Opt in to the Windows accent when a theme does not supply its own.
+    pub windows_accent: bool,
 }
 
 impl Default for General {
     fn default() -> Self {
-        Self { start_with_windows: true, updates: true, show_tray_icon: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string() }
+        Self { start_with_windows: true, updates: true, show_tray_icon: true, follow: FollowMode::Follow, fixed_monitor: None, language: crate::i18n::SYSTEM.to_string(), windows_accent: false }
     }
 }
 
@@ -167,6 +170,8 @@ pub struct IslandCfg {
     /// The closed island in its theme's colour, solid: what is behind it
     /// doesn't show through (the music's colour still does).
     pub solid: bool,
+    /// Optional background opacity percentage for the Island and Dock only.
+    pub opacity: Option<f32>,
     /// The closed island stays a thin line while music plays too.
     pub music_line: bool,
 }
@@ -191,14 +196,20 @@ impl Default for IslandCfg {
             slim_w: 120.0,
             slim_h: 6.0,
             solid: false,
+            opacity: None,
             music_line: false,
         }
     }
 }
 
 /// Every tab, in the usual order.
-pub const PANELS: [&str; 14] =
-    ["music", "search", "ai", "calendar", "notes", "widgets", "wallpapers", "tools", "shelf", "taskmgr", "screentime", "clipboard", "notifications", "controls"];
+pub const PANELS: [&str; 15] =
+    ["music", "search", "ai", "calendar", "todo", "notes", "widgets", "wallpapers", "tools", "shelf", "taskmgr", "screentime", "clipboard", "notifications", "controls"];
+
+/// Optional tabs are discoverable in Settings, never inserted into existing layouts.
+fn default_panels() -> Vec<String> {
+    PANELS.into_iter().filter(|name| *name != "todo").map(String::from).collect()
+}
 
 /// Which tabs there were when `panels` was written.
 pub const PANELS_VERSION: u32 = 1;
@@ -466,6 +477,7 @@ pub struct Config {
     pub panels_version: u32,
     pub popups: PopupsCfg,
     pub music: MusicCfg,
+    pub ai: crate::ai::model::AiCfg,
     pub calendar: CalendarCfg,
     pub clipboard: ClipboardCfg,
     pub notifications: NotificationsCfg,
@@ -485,10 +497,11 @@ impl Default for Config {
             island: IslandCfg::default(),
             theme: "glass".into(),
             themes: BTreeMap::new(),
-            panels: PANELS.map(String::from).to_vec(),
+            panels: default_panels(),
             panels_version: 0,
             popups: PopupsCfg::default(),
             music: MusicCfg::default(),
+            ai: crate::ai::model::AiCfg::default(),
             calendar: CalendarCfg::default(),
             clipboard: ClipboardCfg::default(),
             notifications: NotificationsCfg::default(),
@@ -533,6 +546,15 @@ impl Config {
     }
 
     /// The selected theme, or `glass` when the name is unknown.
+    pub(crate) fn island_dock_theme(&self) -> Theme {
+        let mut t = self.active_theme().clone();
+        if let Some(percent) = self.island.opacity.filter(|v| v.is_finite()) {
+            t.tint.3 = (percent.clamp(20.0, 100.0) * 2.55).round() as u8;
+            t.backdrop = if t.tint.3 == 255 { Backdrop::Solid } else { Backdrop::Glass };
+        }
+        t
+    }
+
     pub fn active_theme(&self) -> &Theme {
         self.themes
             .get(&self.theme)
@@ -562,6 +584,7 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let mut cfg: Config =
         toml::from_str(text).map_err(|e| ConfigError { line: e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1), message: e.message().to_string() })?;
     cfg.add_builtin_themes();
+    accent::apply(&mut cfg, text);
     cfg.add_later_panels();
     Ok(cfg)
 }
@@ -640,6 +663,14 @@ impl ConfigHolder {
         Ok(true)
     }
 
+    /// Only repaint colour consumers: no input reset, file writes or panel reconfiguration.
+    pub(crate) fn refresh_accent(&mut self) -> bool {
+        if !self.current.general.windows_accent || !accent::set(accent::read()) { return false; }
+        let Some(config) = self.text.as_deref().and_then(|text| parse(text).ok()) else { return false };
+        self.current.themes = config.themes;
+        true
+    }
+
     pub fn refresh_wallpaper_theme(&mut self) -> bool {
         if self.current.theme == WALLPAPER_THEME
             && let Some(text) = &self.text
@@ -657,9 +688,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn island_opacity_is_optional_and_leaves_other_surfaces_and_accents_untouched() {
+        let plain = parse("theme = \"black\"").unwrap();
+        assert_eq!(&plain.island_dock_theme(), plain.active_theme());
+        let less = parse("theme = \"black\"\n[island]\nopacity = 60").unwrap();
+        assert_eq!(less.island_dock_theme().tint, Rgba(0,0,0,153));
+        assert_eq!(less.active_theme().tint.3, 255, "full Notes and Settings are not dimmed");
+        assert_eq!(parse("[island]\nopacity = 5").unwrap().island_dock_theme().tint.3, 51);
+        assert_eq!(parse("[island]\nopacity = 120").unwrap().island_dock_theme().backdrop, Backdrop::Solid);
+        let invalid = parse("[island]\nopacity = nan").unwrap();
+        assert_eq!(&invalid.island_dock_theme(), invalid.active_theme());
+    }
+
+    #[test]
     fn password_copies_are_left_out_until_switched_on() {
         assert!(!Config::default().clipboard.capture_private);
         assert!(parse("[clipboard]\ncapture_private = true\n").unwrap().clipboard.capture_private);
+    }
+
+    #[test]
+    fn side_dock_alignment_is_opt_in() {
+        assert_eq!(parse("").unwrap().taskbar.vertical_align, VerticalAlign::Centre);
+        assert_eq!(parse("[taskbar]\nvertical_align = \"top\"").unwrap().taskbar.vertical_align, VerticalAlign::Top);
+        assert_eq!(parse("[taskbar]\nvertical_align = \"centre\"").unwrap().taskbar.vertical_align, VerticalAlign::Centre);
+        assert!(parse("[taskbar]\nvertical_align = \"bottom\"").is_err());
     }
 
     #[test]
@@ -820,7 +872,10 @@ speed = \"quick\"
     #[test]
     fn empty_text_gives_defaults() {
         let c = parse("").unwrap();
-        assert_eq!(c.panels, PANELS);
+        assert_eq!(c.panels, default_panels());
+        assert!(!c.panels.iter().any(|p| p == "todo"));
+        assert!(PANELS.contains(&"todo"));
+        assert_eq!(parse("panels = [\"todo\"]\npanels_version = 1").unwrap().panels, ["todo"]);
         assert_eq!(c.theme, "glass");
         assert!(!c.music.lyrics);
         assert_eq!(c.clipboard.max_items, 200);
@@ -903,7 +958,7 @@ speed = \"quick\"
         assert!(!unreadable.current.calendar.notes);
         assert!(unreadable.reload_file(Ok(String::new())).unwrap());
         assert!(unreadable.has_confirmed_text());
-        assert_eq!(unreadable.current.panels, PANELS);
+        assert_eq!(unreadable.current.panels, default_panels());
     }
 
     #[test]

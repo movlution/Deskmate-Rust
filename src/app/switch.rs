@@ -67,7 +67,7 @@ impl App {
         if let Err(e) = res {
             log::debug(&format!("tab row redraw failed: {e}"));
         }
-        self.hits = hits;
+        self.replace_notch_hits(hits);
         self.sync_notch_access();
     }
 
@@ -78,9 +78,7 @@ impl App {
         let step = self.tab_wheel.turn(delta);
         let shown = self.shown_tab();
         let mut to = step_tab(shown, self.panels.len(), step);
-        if to != shown && self.notes_window_open() && self.panels[to].id() == PanelId::Notes {
-            to = step_tab(to, self.panels.len(), step.signum());
-        }
+        for _ in 0..self.panels.len() { if to == shown || !self.is_detached(self.panels[to].id()) { break; } to = step_tab(to, self.panels.len(), step.signum()); }
         if to != shown {
             self.select_tab(self.panels[to].id());
         }
@@ -94,7 +92,7 @@ impl App {
     }
 
     pub(super) fn select_tab(&mut self, id: PanelId) {
-        if id == PanelId::Notes && self.focus_notes_window() {
+        if (id == PanelId::Notes && self.focus_notes_window()) || (id == PanelId::Todo && self.focus_todo_window()) {
             return;
         }
         if !can_select_tab(self.size) || !self.content_shown {

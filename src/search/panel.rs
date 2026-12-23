@@ -13,7 +13,8 @@ use super::index::Files;
 use super::recent::Recent;
 use super::shell::Shell;
 use crate::platform::shell::show_in_folder;
-use super::{AppItem, Found, News, Target, icon_source, open, rank};
+use super::{AppItem, Found, News, Target, icon_source, open, rank_with_answer};
+use crate::clipboard::watch::{self, Payload};
 use crate::config::{Rgba, data_dir};
 use crate::events::AppEvent;
 use crate::clipboard::panel::tick_ms;
@@ -25,6 +26,19 @@ use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
 use crate::ui::undo::{self, UNDO_TICK_MS, Undo};
+
+// Bounded across close/reopen. A delayed clipboard owner or unresponsive
+// path never holds the panel, and cannot create an unbounded set of workers.
+use std::sync::atomic::AtomicUsize;
+static PASTE_JOBS: AtomicUsize = AtomicUsize::new(0);
+static PATH_JOBS: AtomicUsize = AtomicUsize::new(0);
+fn search_worker(name: &'static str, count: &'static AtomicUsize, job: impl FnOnce() + Send + 'static) -> bool {
+    if count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < 2).then_some(n + 1)).is_err() { return false; }
+    struct Slot(&'static AtomicUsize);
+    impl Drop for Slot { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::AcqRel); } }
+    let slot = Slot(count);
+    std::thread::Builder::new().name(name.into()).spawn(move || { let _slot = slot; job(); }).is_ok()
+}
 
 const FIELD_H: f32 = 34.0;
 const FIELD_GAP: f32 = 8.0;
@@ -75,6 +89,10 @@ pub struct SearchPanel {
     /// Windows' search can't be asked.
     no_files: bool,
     asked: u64,
+    /// At most one asynchronous clipboard acquisition; close or edit invalidates its ticket.
+    paste_pending: Option<(u64, u64)>,
+    path_pending: Option<(u64, u64)>,
+    request_ticket: u64,
     found: Vec<Found>,
     /// What was opened before; it stands in `found` while nothing is typed.
     recent: Recent,
@@ -134,6 +152,7 @@ fn glyph_of(t: &Target) -> char {
         Target::Page(_) => GLYPH_SETTINGS,
         Target::File(_) => GLYPH_FILE,
         Target::Web(_) => GLYPH_WEB,
+        Target::Answer(_) => '\u{E8EF}', // calculator
     }
 }
 
@@ -144,8 +163,10 @@ impl SearchPanel {
 
     fn look(&mut self) {
         self.asked += 1;
-        if let Some(i) = &self.index {
-            i.ask(self.asked, &self.field.text);
+        self.paste_pending = None;
+        self.path_pending = None;
+        if super::direct_path(&self.field.text).is_none() {
+            if let Some(i) = &self.index { i.ask(self.asked, &self.field.text); }
         }
         // Until the new files are there, the old ones that still fit stay.
         let text = self.field.text.clone();
@@ -159,7 +180,7 @@ impl SearchPanel {
         self.failed = false;
         // The same result stays selected when better ones come in above it.
         let was = self.found.get(self.selected).filter(|_| self.selected > 0).cloned();
-        self.found = if self.shows_recent() { self.recent.list().to_vec() } else { rank(&self.apps, &self.files, &self.field.text) };
+        self.found = if self.shows_recent() { self.recent.list().to_vec() } else { rank_with_answer(&self.apps, &self.files, &self.field.text) };
         self.selected = was.and_then(|w| self.found.iter().position(|f| *f == w)).unwrap_or(0);
         self.top = scrolled(0, self.selected, self.rows.max(1), self.found.len());
         self.icon_generation.fetch_add(1, Ordering::AcqRel);
@@ -172,6 +193,7 @@ impl SearchPanel {
     }
 
     fn want_icons(&mut self) {
+        if super::direct_path(&self.field.text).is_some() { return; }
         let Some(shell) = self.shell.as_ref().filter(|_| self.open) else { return };
         let now = tick_ms();
         self.icon_misses.retain(|_, until| *until > now);
@@ -191,7 +213,38 @@ impl SearchPanel {
     }
 
     fn run(&mut self, i: usize, show: bool, ctx: &Ctx) {
+        if self.paste_pending.take().is_some() { return; } // one explicit cancel, never a stale launch
         let Some(f) = self.found.get(i).cloned() else { return };
+        if let Target::File(path) = &f.target {
+            if super::direct_path(&self.field.text).is_some() {
+                if self.path_pending.is_none() { self.check_path(path.clone(), show, ctx); }
+                return;
+            }
+        }
+        self.run_found(i, f, show, ctx);
+    }
+
+    fn check_path(&mut self, path: String, show: bool, ctx: &Ctx) {
+        let asked = self.asked;
+        self.request_ticket = self.request_ticket.wrapping_add(1);
+        let ticket = self.request_ticket;
+        let tx = ctx.tx.clone();
+        let started = search_worker("search-path", &PATH_JOBS, move || {
+            let usable = super::valid_local_target(&path);
+            tx.send(AppEvent::Search(News::PathChecked { asked, ticket, show, usable }));
+        });
+        self.path_pending = started.then_some((asked, ticket));
+        self.failed = !started;
+    }
+
+    fn run_found(&mut self, i: usize, f: Found, show: bool, ctx: &Ctx) {
+        if let Target::Answer(answer) = &f.target {
+            if !show && self.copy_answer(i, answer, |value| watch::write(ctx.hwnd, Payload::Text(value)).is_ok()) {
+                // A copy opens no window. Normal panel close hands focus back.
+                ctx.tx.send(AppEvent::CloseIsland);
+            }
+            return;
+        }
         let opened = match &f.target {
             Target::File(path) if show => show_in_folder(path),
             t => open(t),
@@ -202,6 +255,13 @@ impl SearchPanel {
             self.field.let_go();
             ctx.tx.send(AppEvent::CloseIsland);
         }
+    }
+
+    /// Called only on explicit row activation/Enter, never as the query changes.
+    fn copy_answer(&mut self, i: usize, answer: &str, write: impl FnOnce(&str) -> bool) -> bool {
+        self.selected = i;
+        self.failed = !write(answer);
+        !self.failed
     }
 
     fn note_launch(&mut self, i: usize, found: &Found, opened: bool) {
@@ -215,7 +275,37 @@ impl SearchPanel {
     /// Enter: the selected result. The web row only when it was gone to: it
     /// may be there alone because the files haven't come yet, and a file's
     /// name is nobody else's business.
+    fn paste(&mut self, ctx: &Ctx) {
+        if !self.open || !self.field.has_keyboard() { return; }
+        self.request_ticket = self.request_ticket.wrapping_add(1);
+        let ticket = self.request_ticket;
+        self.path_pending = None;
+        let asked = self.asked;
+        let seq = watch::sequence();
+        let tx = ctx.tx.clone();
+        let hwnd = ctx.hwnd.0 as isize;
+        let started = search_worker("search-paste", &PASTE_JOBS, move || {
+            let text = watch::bounded_text_at(windows::Win32::Foundation::HWND(hwnd as *mut _), seq, 8192);
+            tx.send(AppEvent::Search(News::Paste { asked, ticket, value: super::Pasted(text) }));
+        });
+        if started { self.paste_pending = Some((asked, ticket)); }
+    }
+
+    fn accept_paste(&mut self, asked: u64, ticket: u64, value: Option<&str>, focused: bool) -> bool {
+        if self.paste_pending != Some((asked,ticket)) { return false; }
+        self.paste_pending = None;
+        if !focused || !self.open || asked != self.asked { return false; }
+        let Some(text) = value.filter(|s| !s.is_empty() && !s.chars().any(char::is_control)) else { return false; };
+        let next = format!("{}{text}", self.field.text);
+        let cap = if super::direct_path(&next).is_some() { super::PATH_ROOM } else { crate::ui::field::MAX_TEXT };
+        if next.encode_utf16().count() > cap { return false; }
+        self.field.text = next;
+        self.look();
+        true
+    }
+
     fn enter(&mut self, show: bool, ctx: &Ctx) {
+        if self.paste_pending.take().is_some() { return; }
         if self.waits_for_word() {
             self.web_meant = true;
         } else {
@@ -248,7 +338,11 @@ impl SearchPanel {
         let name_w = if f.detail.is_empty() { right - x } else { (right - x - DETAIL_W).max(120.0).max((p.text_width(f.shown_name(), &name_st) + 2.0).min(right - x - 60.0)) };
         p.text(f.shown_name(), RectF { x, y: r.y, w: name_w, h: r.h }, &name_st);
         let dx = x + name_w + 10.0;
-        let detail = if here && self.failed { tr("Couldn't be opened") } else { f.shown_detail() };
+        let detail = if here && self.failed {
+            if matches!(f.target, Target::Answer(_)) { tr("Couldn't copy") } else { tr("Couldn't be opened") }
+        } else {
+            f.shown_detail()
+        };
         if !detail.is_empty() && right > dx {
             let st = TextStyle { size: 11.5, color: theme.subtext, align: Align::Right, ..TextStyle::default() };
             p.text(detail, RectF { x: dx, y: r.y, w: right - dx, h: r.h }, &st);
@@ -353,6 +447,8 @@ impl Panel for SearchPanel {
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
         self.open = false;
+        self.paste_pending = None;
+        self.path_pending = None;
         self.icon_generation.fetch_add(1, Ordering::AcqRel);
         self.field.release();
         self.field.text.clear();
@@ -409,13 +505,20 @@ impl Panel for SearchPanel {
 
     fn on_char(&mut self, c: char, ctx: &mut Ctx) -> bool {
         match c {
+            '\u{16}' => self.paste(ctx), // Ctrl+V; the reply edits only, it never submits.
             '\r' => self.enter(false, ctx),
             // Ctrl+Enter.
             '\n' => self.enter(true, ctx),
             '\u{1b}' if self.field.text.is_empty() => ctx.tx.send(AppEvent::CloseIsland),
             _ => {
                 let before = self.field.text.clone();
-                self.field.type_char(c);
+                if !c.is_control() {
+                    let cap = if super::direct_path(&self.field.text).is_some() { super::PATH_ROOM } else { crate::ui::field::MAX_TEXT };
+                    if self.field.text.encode_utf16().count() + c.len_utf16() > cap { return false; }
+                    self.field.text.push(c);
+                } else {
+                    self.field.type_char(c);
+                }
                 if self.field.text == before {
                     return false;
                 }
@@ -452,6 +555,16 @@ impl Panel for SearchPanel {
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool {
         let AppEvent::Search(news) = e else { return false };
         match news {
+            News::Paste { asked, ticket, value } => { let focused = self.field.has_keyboard(); return self.accept_paste(*asked, *ticket, value.0.as_deref(), focused); }
+            News::PathChecked { asked, ticket, show, usable } => {
+                if self.path_pending != Some((*asked,*ticket)) { return false; }
+                self.path_pending = None;
+                if !self.open || *asked != self.asked || !self.field.has_keyboard() { return false; }
+                let Some(f) = self.found.first().cloned() else { return false; };
+                if !matches!(&f.target, Target::File(p) if super::direct_path(&self.field.text) == Some(Some(p.clone()))) { return false; }
+                if *usable { self.run_found(0, f, *show, ctx); } else { self.note_launch(0, &f, false); }
+                return true;
+            }
             News::Apps(list) => {
                 self.apps = list.clone();
                 self.refresh();
@@ -495,6 +608,27 @@ impl Panel for SearchPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_paste_is_atomic_and_never_submits_after_edit_close_or_lost_focus() {
+        let mut s = SearchPanel::new();
+        s.open = true;
+        s.asked = 12;
+        s.paste_pending = Some((12,7));
+        assert!(!s.accept_paste(12,6,Some("superseded"),true));
+        assert!(s.accept_paste(12,7, Some(r"C:\temp\demo.txt"), true));
+        assert_eq!(s.field.text, r"C:\temp\demo.txt");
+        assert_eq!(s.found.len(), 1);
+        assert!(s.recent.list().is_empty());
+        for (text, focused, current) in [("X\nY", true, 13), ("later", false, 13), ("stale", true, 14)] {
+            s.paste_pending = Some((13,8));
+            s.asked = current;
+            assert!(!s.accept_paste(13,8, Some(text), focused));
+            assert_eq!(s.field.text, r"C:\temp\demo.txt");
+        }
+        s.open = false; s.paste_pending = Some((s.asked,9));
+        assert!(!s.accept_paste(s.asked,9, Some("after close"), true));
+    }
+
 
     #[test]
     fn the_selected_row_is_always_on_view() {
@@ -566,6 +700,20 @@ mod tests {
         let has = |a: SearchAction| hits.iter().any(|h| matches!(&h.action, Action::Search(b) if *b == a));
         assert!(has(SearchAction::Open(9)) && has(SearchAction::Forget(9)) && has(SearchAction::ForgetAll));
         assert!(hits.iter().all(|h| h.rect.y + h.rect.h <= 202.0));
+    }
+
+    #[test]
+    fn copying_an_answer_is_deliberate_retryable_and_not_a_recent_launch() {
+        let mut s = opened(&["old.txt"]);
+        s.field.text = "2^3^2".into();
+        s.look();
+        let answer = match &s.found[0].target { Target::Answer(a) => a.clone(), other => panic!("{other:?}") };
+        assert_eq!(s.recent.list().len(), 1);
+        assert!(!s.copy_answer(0, &answer, |_| false));
+        assert!(s.failed);
+        assert!(s.copy_answer(0, &answer, |v| v == "512"));
+        assert!(!s.failed);
+        assert_eq!(s.recent.list()[0].name, "old.txt");
     }
 
     #[test]

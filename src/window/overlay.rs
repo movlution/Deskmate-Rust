@@ -31,6 +31,7 @@ thread_local! {
     /// Events arrived while busy; drain them once the outer call returns.
     static PENDING_DRAIN: Cell<bool> = const { Cell::new(false) };
     static PENDING_ACCESS: Cell<bool> = const { Cell::new(false) };
+    static PENDING_SHAPE: Cell<Option<usize>> = const { Cell::new(None) };
     /// Asked to quit while busy: destroying the window frees the `App`.
     static PENDING_QUIT: Cell<bool> = const { Cell::new(false) };
 }
@@ -129,6 +130,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
         if !app.is_null() {
             if BUSY.get() {
+                if msg == crate::events::WM_APP_ANIM_DONE {
+                    // A modal/nested dispatch must not discard an already received completion.
+                    if PENDING_SHAPE.get().is_none_or(|old| (wparam.0.wrapping_sub(old) as isize) >= 0) {
+                        PENDING_SHAPE.set(Some(wparam.0));
+                    }
+                    return LRESULT(0);
+                }
                 if msg == notch_access::ACT {
                     PENDING_ACCESS.set(true);
                     return LRESULT(0);
@@ -143,8 +151,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 while !PENDING_QUIT.get() {
                     let events = PENDING_DRAIN.replace(false);
                     let access = PENDING_ACCESS.replace(false);
-                    if !events && !access {
-                        break;
+                    let shape = PENDING_SHAPE.take();
+                    if !events && !access && shape.is_none() { break; }
+                    if let Some(seq) = shape {
+                        (*app).handle_message(crate::events::WM_APP_ANIM_DONE, WPARAM(seq), LPARAM(0));
                     }
                     if events {
                         (*app).handle_message(WM_APP_EVENT, WPARAM(0), LPARAM(0));

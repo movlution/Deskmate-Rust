@@ -22,6 +22,9 @@ pub struct SystemSample {
     pub mem_total: u64,
     pub gpu: Option<f32>,
     pub gpu_temp_c: Option<u32>,
+    /// Hardware stays present even when an individual sample is missing.
+    pub has_npu: bool,
+    pub npu: Option<f32>,
     pub disk_bps: u64,
     pub net_bps: u64,
     pub apps: Vec<AppRow>,
@@ -86,7 +89,8 @@ struct State {
     procs: ProcReader,
     names: Names,
     pdh: Option<Pdh>,
-    nvidia: Option<u32>,
+    nvidia: Option<(u32, u32)>,
+    npu_luids: Vec<(u32, u32)>,
     nvml: Option<Nvml>,
     nvml_failed: bool,
     prev_cpu: HashMap<ProcId, u64>,
@@ -107,6 +111,7 @@ impl State {
             names: Names::default(),
             pdh: Pdh::open(),
             nvidia: sys::nvidia_luid(),
+            npu_luids: sys::npu_luids(),
             nvml: None,
             nvml_failed: false,
             prev_cpu: HashMap::new(),
@@ -153,9 +158,9 @@ impl State {
         let net_bps = (net.saturating_sub(self.prev_net) as f64 / secs) as u64;
         self.prev_net = net;
 
-        let (gpu, gpu_temp_c, disk_bps) = self.gpu_and_disk();
+        let (gpu, gpu_temp_c, npu, disk_bps) = self.gpu_and_disk();
         let (mem_used, mem_total) = sys::memory();
-        self.last = SystemSample { cpu, mem_used, mem_total, gpu, gpu_temp_c, disk_bps, net_bps, apps: Vec::new() };
+        self.last = SystemSample { cpu, mem_used, mem_total, gpu, gpu_temp_c, has_npu: !self.npu_luids.is_empty(), npu, disk_bps, net_bps, apps: Vec::new() };
         self.resend()
     }
 
@@ -171,12 +176,17 @@ impl State {
         SystemSample { apps: top, ..self.last.clone() }
     }
 
-    fn gpu_and_disk(&mut self) -> (Option<f32>, Option<u32>, u64) {
-        let Some(pdh) = &self.pdh else { return (None, None, 0) };
+    fn gpu_and_disk(&mut self) -> (Option<f32>, Option<u32>, Option<f32>, u64) {
+        let Some(pdh) = &self.pdh else { return (None, None, None, 0) };
         pdh.collect();
         let inst = pdh.gpu_instances();
         let disk = pdh.disk_bps();
-        let gpu = super::calc::gpu_percent(&inst);
+        let (gpu, npu) = if self.npu_luids.is_empty() {
+            (super::calc::gpu_percent(&inst), None)
+        } else {
+            let is_npu = |id: Option<(u32, u32)>| id.is_some_and(|id| self.npu_luids.contains(&id));
+            (super::calc::engines_percent(&inst, |id| !is_npu(id)), super::calc::engines_percent(&inst, is_npu))
+        };
         // Only ask NVML while the NVIDIA GPU is already awake: querying a
         // sleeping laptop dGPU would wake it and cost battery.
         let awake = self.nvidia.is_some_and(|luid| super::calc::luid_busy(&inst, luid));
@@ -185,7 +195,7 @@ impl State {
             self.nvml_failed = self.nvml.is_none();
         }
         let temp = if awake { self.nvml.as_ref().and_then(Nvml::temperature) } else { None };
-        (gpu, temp, disk)
+        (gpu, temp, npu, disk)
     }
 }
 

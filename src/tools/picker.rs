@@ -3,40 +3,29 @@
 
 use std::sync::Once;
 
-use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST, IDC_CROSS, LoadCursorW, PostMessageW,
-    RegisterClassExW, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_RBUTTONUP, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, HWND_TOPMOST, IDC_CROSS, LoadCursorW,
+    PostMessageW, RegisterClassExW, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_RBUTTONUP, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, Result, w};
 
 use super::capture::{Shot, windows as open_windows};
-use crate::config::{Backdrop, Rgba, Theme};
+use super::shade::{Look, Shade};
+use crate::config::Theme;
 use crate::events::WM_APP_PICKER;
 use crate::layout::{RectF, RectI};
 use crate::monitors::{self, MonitorInfo};
 use crate::render::device::RenderDevice;
-use crate::render::image::upload_pbgra;
-use crate::render::island::IslandVisual;
-use crate::ui::painter::{Align, TextCache, TextStyle, draw_on};
+use crate::ui::painter::TextCache;
 
 const CLASS: PCWSTR = w!("DeskmatePicker");
-const HINT: &str = k!("Drag over an area, or click a window  ·  Enter takes everything  ·  Esc");
 
 /// Less movement than this (px) is a click, not an area.
 const CLICK: i32 = 4;
-const SHADE: Rgba = Rgba(0, 0, 0, 0x73);
-const PILL: Rgba = Rgba(0x1C, 0x1C, 0x1E, 0xE6);
-const WHITE: Rgba = Rgba(0xFF, 0xFF, 0xFF, 0xFF);
-/// Sizes in DIP.
-const LINE: f32 = 1.5;
-const PILL_H: f32 = 32.0;
-const LABEL_H: f32 = 24.0;
 
 /// What the picker's window tells the island's.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -109,15 +98,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 pub struct Picker {
     hwnd: HWND,
-    visual: IslandVisual,
+    shade: Shade,
     shot: Shot,
-    picture: ID2D1Bitmap1,
     windows: Vec<RectI>,
     screens: Vec<MonitorInfo>,
     from: Option<(i32, i32)>,
     at: (i32, i32),
-    /// What is bright now, and whether an area is being dragged.
-    shown: Option<(RectI, bool)>,
+    shown: Option<Look>,
     /// The window that had the keyboard before.
     prev: HWND,
 }
@@ -127,7 +114,8 @@ impl Picker {
         register_class();
         let all = shot.at;
         let windows = open_windows();
-        let picture = upload_pbgra(dev, all.width() as u32, all.height() as u32, &shot.px)?;
+        let screens = monitors::enumerate();
+        let scale = screens.iter().map(|m| m.scale).fold(1.0, f32::max);
         let (w, h) = (all.width(), all.height());
         unsafe {
             let mut pt = POINT::default();
@@ -135,16 +123,13 @@ impl Picker {
             let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP;
             let instance = GetModuleHandleW(None)?.into();
             let hwnd = CreateWindowExW(ex, CLASS, w!("Deskmate screenshot"), WS_POPUP, all.left, all.top, w, h, None, None, Some(instance), None)?;
-            let visual = IslandVisual::new(dev, hwnd).inspect_err(|_| {
+            let shade = Shade::new(dev, hwnd, &shot, scale, text, theme).inspect_err(|_| {
                 let _ = DestroyWindow(hwnd);
             })?;
             let prev = GetForegroundWindow();
             // From here on dropping it destroys the window.
-            let mut p = Picker { hwnd, visual, shot, picture, windows, screens: monitors::enumerate(), from: None, at: (pt.x, pt.y), shown: None, prev };
-            let size = Vector2 { x: w as f32, y: h as f32 };
-            p.visual.set_theme(&Theme { backdrop: Backdrop::Solid, tint: Rgba(0, 0, 0, 0xFF), ..theme.clone() })?;
-            p.visual.resize_content(dev, size.x, size.y)?;
-            p.visual.set_shape(size, Vector2 { x: 0.0, y: 0.0 }, 0.0, None, 0.0, false)?;
+            let mut p =
+                Picker { hwnd, shade, shot, windows, screens, from: None, at: (pt.x, pt.y), shown: None, prev };
             p.draw(dev, text, theme)?;
             SetWindowPos(hwnd, Some(HWND_TOPMOST), all.left, all.top, w, h, SWP_SHOWWINDOW)?;
             let _ = SetForegroundWindow(hwnd);
@@ -183,6 +168,8 @@ impl Picker {
         }
         if let Err(e) = self.draw(dev, text, theme) {
             crate::log::debug(&format!("picker redraw failed: {e}"));
+            // A device loss must not leave a stale or blank topmost selector over the desktop.
+            return Some(Picked::Nothing);
         }
         None
     }
@@ -192,51 +179,18 @@ impl Picker {
     }
 
     fn draw(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<()> {
-        let part = self.part();
-        let dragging = self.from.is_some();
-        if self.shown == Some((part, dragging)) {
-            return Ok(());
-        }
-        self.shown = Some((part, dragging));
         let all = self.shot.at;
-        let screen = self.screens.iter().find(|m| m.rect.contains(self.at.0, self.at.1));
-        let (s, sr) = screen.map_or((1.0, all), |m| (m.scale, m.rect));
         let local = |r: RectI| RectF { x: (r.left - all.left) as f32, y: (r.top - all.top) as f32, w: r.width() as f32, h: r.height() as f32 };
-        let (full, bright, sr) = (local(all), local(part), local(sr));
-        let picture = &self.picture;
-        let st = TextStyle { size: 13.0 * s, weight: 600, color: WHITE, align: Align::Center, ..TextStyle::default() };
-        // Drawn in px: the screens may differ in scale.
-        draw_on(self.visual.content_surface(), &dev.dwrite, text, theme, 1.0, |p| {
-            p.scaled_image(picture, full);
-            p.round_rect(full, 0.0, SHADE);
-            let line = (LINE * s).round().max(1.0);
-            let edge = RectF { x: bright.x - line, y: bright.y - line, w: bright.w + 2.0 * line, h: bright.h + 2.0 * line };
-            p.round_rect(edge, 0.0, theme.accent);
-            p.push_clip(bright);
-            p.scaled_image(picture, full);
-            p.pop_clip();
-            let size = format!("{} × {}", part.width(), part.height());
-            let w = p.text_width(&size, &st) + 20.0 * s;
-            let label = label_place(bright, (w, LABEL_H * s), 8.0 * s, sr);
-            p.round_rect(label, label.h / 2.0, PILL);
-            p.text(&size, label, &st);
-            if !dragging {
-                let w = p.text_width(crate::i18n::tr(HINT), &st) + 36.0 * s;
-                let pill = RectF { x: sr.x + (sr.w - w) / 2.0, y: sr.y + sr.h * 0.82, w, h: PILL_H * s };
-                p.round_rect(pill, pill.h / 2.0, PILL);
-                p.text(crate::i18n::tr(HINT), pill, &st);
-            }
-        })
+        let screen = self.screens.iter().find(|m| m.rect.contains(self.at.0, self.at.1));
+        let (scale, screen) = screen.map_or((1.0, all), |m| (m.scale, m.rect));
+        let look = Look { part: local(self.part()), screen: local(screen), scale, hint: self.from.is_none() };
+        if self.shown != Some(look) {
+            self.shown = None;
+            self.shade.show(&look, dev, text, theme)?;
+            self.shown = Some(look);
+        }
+        Ok(())
     }
-}
-
-/// Where the size goes: under the part's right end, or inside it when there
-/// is no room below.
-fn label_place(part: RectF, size: (f32, f32), gap: f32, screen: RectF) -> RectF {
-    let below = part.y + part.h + gap;
-    let y = if below + size.1 <= screen.y + screen.h { below } else { part.y + part.h - gap - size.1 };
-    let x = (part.x + part.w - size.0).min(screen.x + screen.w - gap - size.0).max(screen.x + gap);
-    RectF { x, y: y.max(screen.y), w: size.0, h: size.1 }
 }
 
 impl Drop for Picker {
@@ -281,19 +235,9 @@ mod tests {
     }
 
     #[test]
-    fn the_size_stays_on_the_screen() {
-        let screen = RectF { x: 0.0, y: 0.0, w: 1920.0, h: 1080.0 };
-        let l = label_place(RectF { x: 10.0, y: 10.0, w: 300.0, h: 200.0 }, (80.0, 24.0), 8.0, screen);
-        assert_eq!((l.x, l.y), (230.0, 218.0));
-        let l = label_place(screen, (80.0, 24.0), 8.0, screen);
-        assert!(l.y + l.h <= 1080.0 && l.x + l.w <= 1920.0);
-        let tiny = label_place(RectF { x: 0.0, y: 0.0, w: 5.0, h: 5.0 }, (80.0, 24.0), 8.0, screen);
-        assert!(tiny.x >= 0.0);
-    }
-
-    #[test]
     fn signals_come_back_from_their_numbers() {
         assert_eq!(Signal::from_id(Signal::Up as usize), Some(Signal::Up));
         assert_eq!(Signal::from_id(0), None);
     }
+
 }

@@ -215,12 +215,25 @@ impl App {
     /// The island's theme, its tint leaning towards the music's colour
     /// while it plays (with that option on).
     fn island_theme(&self) -> crate::config::Theme {
-        let theme = self.cfg.current.active_theme().clone();
+        let theme = self.cfg.current.island_dock_theme();
         let theme = match self.tinted {
             Some(c) => crate::config::Theme { tint: crate::render::music_tint(theme.tint, c), ..theme },
             None => theme,
         };
         if self.solid_now { solid_of(theme) } else { theme }
+    }
+
+    pub(super) fn refresh_windows_accent(&mut self) {
+        if self.cfg.refresh_accent() {
+            self.set_island_theme();
+            if !self.taskbar_released {
+                taskbar::update_palette(self.cfg.current.island_dock_theme());
+            }
+            self.redraw();
+            self.redraw_notes_window(false);
+            self.redraw_todo_window(false);
+            crate::settings::window::reread();
+        }
     }
 
     pub(super) fn set_island_theme(&mut self) {
@@ -268,7 +281,16 @@ impl App {
             // draft the worker couldn't save. Reevaluate on later config edits.
             new_order.insert(index.min(new_order.len()), PanelId::Notes);
         }
+        if !new_order.contains(&PanelId::Todo)
+            && let Some(index) = old_order.iter().position(|id| *id == PanelId::Todo)
+            && !self.panels[index].prepare_remove()
+        {
+            new_order.insert(index.min(new_order.len()), PanelId::Todo);
+            self.show_action_error(tr("Todo has an unsaved draft. Save or cancel it first.").into());
+        }
         if new_order != old_order {
+            if !new_order.contains(&PanelId::Todo) { self.close_todo_window(); }
+            if new_order.iter().all(|id| self.is_detached(*id)) && self.size == SizeClass::Expanded { self.collapse(); }
             if !new_order.contains(&PanelId::Notes) {
                 self.close_notes_window();
             } else if new_order == [PanelId::Notes] && self.notes_window_open() && self.size == SizeClass::Expanded {
@@ -277,7 +299,7 @@ impl App {
                 self.collapse();
             }
             let active_id = old_order.get(self.active).copied();
-            let (active, same) = compact_panel_after_reload(&new_order, active_id, self.notes_window_open());
+            let (active, same) = compact_panel_after_reload(&new_order, active_id, self.notes_window_open(), self.todo_window_open());
             let old = std::mem::take(&mut self.panels);
             self.panels = arrange_panels(&new_order, old, &self.tx);
             self.active = active;
@@ -293,13 +315,14 @@ impl App {
         self.update_sources();
         self.redraw();
         self.redraw_notes_window(true);
+        self.redraw_todo_window(true);
     }
 }
 
 /// An active detached Notes model must never be drawn by the compact Notch as
 /// a fallback when the current compact panel disappears in a config reload.
-fn compact_panel_after_reload(order: &[PanelId], previous: Option<PanelId>, notes_detached: bool) -> (usize, bool) {
-    let eligible = |id| !notes_detached || id != PanelId::Notes;
+fn compact_panel_after_reload(order: &[PanelId], previous: Option<PanelId>, notes_detached: bool, todo_detached: bool) -> (usize, bool) {
+    let eligible = |id| (!notes_detached || id != PanelId::Notes) && (!todo_detached || id != PanelId::Todo);
     if let Some(stays) = previous.filter(|id| eligible(*id)).and_then(|id| order.iter().position(|p| *p == id)) {
         (stays, true)
     } else {
@@ -315,10 +338,13 @@ mod reload_tests {
     #[test]
     fn replacing_the_active_compact_tab_never_reattaches_open_full_notes() {
         let order = [PanelId::Notes, PanelId::Calendar, PanelId::Music];
-        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Tools), true), (1, false));
-        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Notes), true), (1, false));
-        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Music), true), (2, true));
-        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Tools), false), (0, false));
-        assert_eq!(compact_panel_after_reload(&[PanelId::Notes], Some(PanelId::Tools), true), (0, false));
+        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Tools), true, false), (1, false));
+        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Notes), true, false), (1, false));
+        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Music), true, false), (2, true));
+        assert_eq!(compact_panel_after_reload(&order, Some(PanelId::Tools), false, false), (0, false));
+        assert_eq!(compact_panel_after_reload(&[PanelId::Notes], Some(PanelId::Tools), true, false), (0, false));
+        let both = [PanelId::Notes, PanelId::Todo, PanelId::Calendar];
+        assert_eq!(compact_panel_after_reload(&both, Some(PanelId::Todo), true, true), (2,false));
+        assert_eq!(compact_panel_after_reload(&both, Some(PanelId::Todo), true, false), (1,true));
     }
 }

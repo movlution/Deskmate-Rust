@@ -1,27 +1,126 @@
 //! The bars' window messages, routed to the methods that act on them.
 
 use super::*;
-use windows::Win32::UI::WindowsAndMessaging::{WM_KEYDOWN, WM_KILLFOCUS, WM_SYSKEYDOWN};
+use windows::Win32::UI::WindowsAndMessaging::{WM_CANCELMODE, WM_KEYDOWN, WM_KILLFOCUS, WM_MBUTTONDOWN, WM_SYSKEYDOWN};
+
+/// Remember the target, not just the release position. A refresh/reorder
+/// between down and up must never open or close the new occupant of that slot.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Target {
+    Dock(BarHit),
+    App(String, Option<String>),
+    Tray(tray::parse::TrayId),
+    Window(isize, bool),
+    Menu(menus::MenuCmd),
+    Calendar(cal_flyout::CalFlyoutAction),
+}
+#[derive(Default)]
+pub(super) struct Armed(Option<(isize, Target)>);
+
+impl Armed {
+    fn begin(&mut self, hwnd: HWND, target: Option<Target>) {
+        self.0 = target.map(|t| (hwnd.0 as isize, t));
+    }
+    fn release(&mut self, hwnd: HWND, target: Option<Target>) -> bool {
+        let held = self.0.take();
+        matches!((held, target), (Some((owner, a)), Some(b)) if owner == hwnd.0 as isize && a == b)
+    }
+    pub(super) fn cancel(&mut self, hwnd: HWND) {
+        if self.0.as_ref().is_some_and(|(owner, _)| *owner == hwnd.0 as isize) {
+            self.0 = None;
+        }
+    }
+}
+
 
 impl Host {
     pub(super) fn on_message(&mut self, hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         let held = held_down(msg);
+        if matches!(msg, WM_CAPTURECHANGED | WM_MOUSELEAVE | WM_CANCELMODE | WM_KILLFOCUS) {
+            self.armed.cancel(hwnd);
+            self.middle.cancel(hwnd);
+        }
+        let primary_down = matches!(msg, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK);
+        if primary_down { self.tray_view.new_primary_press(); }
+        let primary_up = msg == WM_LBUTTONUP;
+        let (px, py) = point(lp);
         if let Some(f) = self.flyout.as_mut().filter(|f| f.flyout.hwnd == hwnd) {
             if let Some(down) = held {
-                f.flyout.press(down, self.motion);
+                let (x, y) = f.flyout.to_dip(px, py);
+                if f.quick.is_some() {
+                    // Quick paints its own bounded hit/press state on the very
+                    // first frame; never add a second generic plate.
+                } else if let Some(start) = &f.start {
+                    if down {
+                        let face = start.hit_at(x, y).and_then(|h| h.hover.or_else(|| {
+                            matches!(h.action, start::StartAction::Open(_) | start::StartAction::Do(_)).then_some(h.rect.inset(2.0))
+                        }));
+                        f.flyout.show_hover(face, &self.theme);
+                    }
+                    f.flyout.press(down, self.motion);
+                } else {
+                    let (target, face) = if let Some(cal) = &f.cal {
+                        cal.hit_at(x, y).map(|h| (Some(Target::Calendar(h.action.clone())), h.hover)).unwrap_or_default()
+                    } else if let Some((row, r)) = f.hit(x, y) {
+                        let (k, close) = match row { flyout::RowHit::Open(k) => (k,false), flyout::RowHit::Close(k) => (k,true) };
+                        let id = match &f.flyout.kind {
+                            flyout::FlyoutKind::Menu(_) => f.items.get(k).map(|it| Target::Menu(it.cmd.clone())),
+                            flyout::FlyoutKind::TrayOverflow => f.tray.get(k).map(|it| Target::Tray(it.id)),
+                            _ => f.rows.get(k).map(|w| Target::Window(*w,close)),
+                        };
+                        (id,Some(r))
+                    } else { (None,None) };
+                    if down { f.flyout.show_hover(face, &self.theme); }
+                    f.flyout.press(down,self.motion);
+                    if primary_down { self.armed.begin(hwnd,target); }
+                    else if primary_up && !self.armed.release(hwnd,target) { return Some(LRESULT(0)); }
+                }
             }
             return self.on_flyout(msg, wp, lp);
         }
         if let Some(p) = self.peek.as_mut().filter(|p| p.hwnd == hwnd) {
             if let Some(down) = held {
+                let hit = p.hit(px,py);
+                if down { p.hover = hit; p.show_hover(&self.theme); }
                 p.press(down, self.motion);
+                if primary_down || primary_up || matches!(msg, WM_MBUTTONDOWN | WM_MBUTTONUP) {
+                    let armed = if matches!(msg, WM_MBUTTONDOWN | WM_MBUTTONUP) { &mut self.middle } else { &mut self.armed };
+                    let target = hit.and_then(|h| {
+                        let (k, close) = match h { peek::PeekHit::Open(k) => (k,false), peek::PeekHit::Close(k) => (k,true) };
+                        p.windows.get(k).map(|w| Target::Window(*w,close))
+                    });
+                    if down { armed.begin(hwnd,target); }
+                    else if !armed.release(hwnd,target) { return Some(LRESULT(0)); }
+                }
             }
             return self.on_peek(msg, lp);
         }
         let i = self.bar_index(hwnd)?;
-        // A tucked or gone dock shows no buttons to press.
+        // A tucked/gone strip is still an explicit reveal trigger, not a
+        // button. Don't consume its up or accidentally acknowledge a task.
         if let Some(down) = held.filter(|_| self.bars[i].hiding.place() == Place::Out) {
+            let hit = self.bars[i].hit(px,py);
+            if down { self.set_hover(i,hit); }
             self.bars[i].press(down, self.motion);
+            if primary_down || primary_up || matches!(msg, WM_MBUTTONDOWN | WM_MBUTTONUP) {
+                let target = hit.and_then(|h| match h {
+                    BarHit::Tray(k) => self.tray_view.shown.get(k).map(|t| Target::Tray(t.id)),
+                    BarHit::Task(k) => {
+                        let (key,pin) = self.bars[i].identity_of(k)?;
+                        let groups = self.bar_groups(i);
+                        let live = groups.get(k)?;
+                        (live.key == key && self.pin_entry(live).as_deref() == pin).then(|| Target::App(key.to_owned(),pin.map(str::to_owned)))
+                    }
+                    control => Some(Target::Dock(control)),
+                });
+                let armed = if matches!(msg, WM_MBUTTONDOWN | WM_MBUTTONUP) { &mut self.middle } else { &mut self.armed };
+                if down { armed.begin(hwnd,target); }
+                else if !armed.release(hwnd,target) {
+                    if primary_up { self.end_press(); }
+                    self.close_peek();
+                    return Some(LRESULT(0));
+                }
+            }
         }
         if msg != 0 && msg == SHELL_MSG.get() {
             if wp.0 as u32 == HSHELL_GETMINRECT {
@@ -69,7 +168,7 @@ impl Host {
             WM_SYSKEYDOWN if access::local_f10(wp, lp) && self.dock_keyboard_key(i, wp, lp) => {}
             // The end of a drag isn't a click.
             WM_LBUTTONUP if self.end_press() => self.close_peek(),
-            WM_CAPTURECHANGED => {
+            WM_CAPTURECHANGED | WM_CANCELMODE => {
                 self.end_press();
             }
             WM_TIMER if wp.0 == TIMER_LOOK => self.on_look_timer(hwnd),
@@ -80,6 +179,10 @@ impl Host {
             WM_TIMER if wp.0 == TIMER_DOCK_POINTER => self.on_dock_pointer(hwnd),
             WM_TIMER if wp.0 == TIMER_APPBAR_POSITION => self.on_appbar_position(hwnd),
             WM_TIMER if wp.0 == TIMER_DEAD => self.on_dead_timer(hwnd),
+            WM_TIMER if wp.0 == TIMER_REFLOW => {
+                let _ = unsafe { KillTimer(Some(hwnd), TIMER_REFLOW) };
+                self.finish_work_transition();
+            }
             WM_TIMER if wp.0 == TIMER_SPACE => {
                 unsafe {
                     let _ = KillTimer(Some(hwnd), TIMER_SPACE);
@@ -102,7 +205,7 @@ impl Host {
             WM_MOUSEMOVE => {
                 let (x, y) = point(lp);
                 let hit = self.bars[i].hit(x, y);
-                let on_launcher = matches!(hit, Some(BarHit::Start | BarHit::Notes | BarHit::Task(_)));
+                let on_launcher = matches!(hit, Some(BarHit::Start | BarHit::Notes | BarHit::Todo | BarHit::Task(_)));
                 self.move_lens(i, on_launcher.then_some(if self.side.is_vertical() { y } else { x }));
                 if wp.0 & MK_LBUTTON.0 as usize == 0 {
                     self.press = None;
@@ -199,6 +302,12 @@ impl Host {
                     self.tx.send(AppEvent::ActivateDockNotes { display: bar.monitor.id.clone(), source: bar.hwnd.0 as isize });
                 }
             }
+            BarHit::Todo => {
+                self.tip.hide();
+                if let Some(bar) = self.bars.get(i).filter(|bar| bar.hiding.place() == Place::Out && bar.part_on_screen(BarHit::Todo).is_some()) {
+                    self.tx.send(AppEvent::ActivateDockTodo { display: bar.monitor.id.clone(), source: bar.hwnd.0 as isize });
+                }
+            }
             BarHit::More => self.more_menu(i),
             BarHit::Battery if self.cfg.battery == BatteryOpens::Windows => windows_quick::toggle(quick_was_open),
             BarHit::Battery if self.cfg.battery == BatteryOpens::Island => self.tx.send(AppEvent::OpenControls),
@@ -243,8 +352,8 @@ impl Host {
 /// opens a menu, and that is an action on the part as well.
 fn held_down(msg: u32) -> Option<bool> {
     match msg {
-        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN => Some(true),
-        WM_LBUTTONUP | WM_RBUTTONUP | WM_CAPTURECHANGED | WM_MOUSELEAVE => Some(false),
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_MBUTTONDOWN => Some(true),
+        WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_CAPTURECHANGED | WM_MOUSELEAVE | WM_CANCELMODE | WM_KILLFOCUS => Some(false),
         _ => None,
     }
 }
@@ -254,11 +363,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pointer_actions_match_owner_and_drawn_identity_not_release_row() {
+        let hwnd = HWND(1usize as _);
+        let other = HWND(2usize as _);
+        let mut a = Armed::default();
+        let pin = |path: &str| Some(Target::App("editor.exe".into(),Some(path.to_string())));
+        a.begin(hwnd,pin("first.lnk"));
+        assert!(!a.release(hwnd,pin("second.lnk")));
+        assert!(!a.release(hwnd,pin("first.lnk")));
+        a.begin(hwnd,pin("first.lnk"));
+        assert!(!a.release(other,pin("first.lnk")));
+        let clear = || Some(Target::Calendar(cal_flyout::CalFlyoutAction::ClearAllNotifs));
+        a.begin(hwnd,Some(Target::Calendar(cal_flyout::CalFlyoutAction::DismissNotif(20))));
+        assert!(!a.release(hwnd,clear()));
+        a.begin(hwnd,clear()); a.cancel(hwnd);
+        assert!(!a.release(hwnd,clear()));
+        a.begin(hwnd,clear()); a.cancel(other); assert!(a.release(hwnd,clear()));
+        a.begin(hwnd,Some(Target::Window(9,false))); assert!(!a.release(hwnd,Some(Target::Window(9,true))));
+        let mut middle = Armed::default();
+        middle.begin(hwnd,pin("a.lnk")); assert!(!middle.release(hwnd,Some(Target::Dock(BarHit::Volume))));
+        middle.begin(hwnd,pin("a.lnk")); middle.cancel(hwnd); assert!(!middle.release(hwnd,pin("a.lnk")));
+        a.begin(hwnd,pin("a.lnk")); middle.begin(hwnd,pin("b.lnk"));
+        assert!(a.release(hwnd,pin("a.lnk"))); assert!(middle.release(hwnd,pin("b.lnk")));
+    }
+
+    #[test]
     fn a_part_is_held_from_either_button_down_until_it_is_let_go_or_left() {
-        for msg in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_RBUTTONDOWN] {
+        for msg in [WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_RBUTTONDOWN, WM_MBUTTONDOWN] {
             assert_eq!(held_down(msg), Some(true), "{msg:#x}");
         }
-        for msg in [WM_LBUTTONUP, WM_RBUTTONUP, WM_CAPTURECHANGED, WM_MOUSELEAVE] {
+        for msg in [WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP, WM_CAPTURECHANGED, WM_MOUSELEAVE, WM_CANCELMODE, WM_KILLFOCUS] {
             assert_eq!(held_down(msg), Some(false), "{msg:#x}");
         }
         assert_eq!(held_down(WM_MOUSEMOVE), None);

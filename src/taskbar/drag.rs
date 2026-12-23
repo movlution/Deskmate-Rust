@@ -15,6 +15,7 @@ pub(super) struct Press {
     /// The dock (index), the app's group key, and where it was pressed (px).
     bar: usize,
     key: String,
+    pin: Option<String>,
     at: (i32, i32),
     dragging: bool,
 }
@@ -59,7 +60,8 @@ pub fn moved<T: Clone>(list: &[T], from: usize, to: usize) -> Vec<T> {
 impl Host {
     pub(super) fn on_press(&mut self, i: usize, x: i32, y: i32) {
         let Some(BarHit::Task(g)) = self.bars[i].hit(x, y) else { return };
-        self.press = self.bar_groups(i).get(g).map(|g| Press { bar: i, key: g.key.clone(), at: (x, y), dragging: false });
+        let Some((key, pin)) = self.bars[i].identity_of(g) else { return };
+        self.press = Some(Press { bar: i, key: key.to_string(), pin: pin.map(str::to_owned), at: (x, y), dragging: false });
     }
 
     /// The pointer moved with the button down; whether a drag is on.
@@ -83,12 +85,17 @@ impl Host {
     }
 
     fn drag_to(&mut self, i: usize, x: i32, y: i32) {
-        let Some(key) = self.press.as_ref().map(|p| p.key.clone()) else { return };
+        let Some(held) = self.press.as_ref() else { return };
         let vertical = self.side.is_vertical();
         let pos = if vertical { y } else { x } as f32 / self.bars[i].scale();
         let groups = self.bar_groups(i);
         let Some(to) = slot_at(&self.bars[i].parts.tasks, pos, vertical) else { return };
-        let Some(from) = groups.iter().position(|g| g.key == key) else { return };
+        // Pin entries remain stable when pin indices change; generated
+        // "pin:<slot>" keys do not. Missing target means no reorder.
+        let Some(from) = groups.iter().position(|g| match &held.pin {
+            Some(pin) => self.pin_entry(g).as_ref() == Some(pin),
+            None => g.pin.is_none() && g.key == held.key,
+        }) else { return };
         if to == from || to >= groups.len() {
             return;
         }
@@ -120,7 +127,7 @@ impl Host {
         unsafe {
             let _ = ReleaseCapture();
         }
-        if self.tasks.groups().iter().any(|g| g.key == p.key && g.pin.is_some())
+        if p.pin.is_some()
             && let Some(list) = self.cfg.pinned.clone()
         {
             self.save("pinned", &crate::settings::edit::toml_array(&list));

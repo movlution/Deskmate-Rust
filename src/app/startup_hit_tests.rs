@@ -472,7 +472,7 @@ fn owned_notch_motion_paces_live_change_and_reversal(){
     struct Owned(HWND,HWND);impl Drop for Owned{fn drop(&mut self){unsafe{let _=DestroyWindow(self.0);let _=DestroyWindow(self.1);}}}
     let _owned=Owned(hwnd,bg);
     let(tx,rx)=EventSender::new(hwnd);
-    let config=|speed:&str|format!("panels = [\"notes\"]\npanels_version = 1\n[general]\nshow_tray_icon = false\nstart_with_windows = false\nupdates = false\n[island]\nopen_on = \"click\"\nidle = \"pill\"\ndodge = \"off\"\n[taskbar]\nenabled = false\nspeed = \"{}\"",speed);
+    let config=|speed:&str|format!("theme = \"balatro\"\npanels = [\"notes\"]\npanels_version = 1\n[general]\nshow_tray_icon = false\nstart_with_windows = false\nupdates = false\n[island]\nopen_on = \"click\"\nidle = \"pill\"\ndodge = \"off\"\n[taskbar]\nenabled = false\nspeed = \"{}\"",speed);
     let(cfg,err)=ConfigHolder::startup(Ok(config("normal")));assert!(err.is_none());
     let mut app=App::hidden(cfg,tx,rx).unwrap();
     let opened=Rc::new(Cell::new(0));app.panels=vec![Box::new(Probe(opened.clone()))];
@@ -743,7 +743,7 @@ mod arcade_notch_content_qa {
         let out=std::path::PathBuf::from(std::env::var_os("NP_SHOTS").expect("fixture output"));
         assert!(out.is_dir());
         for (w,h,dpi) in [(520.0_f32,200.0_f32,1.0_f32),(560.0,260.0,1.25)]{
-            for (theme,intended) in [("glass",true),("graphite",true),("black",true),("light",false)]{
+            for (theme,intended) in [("glass",false),(config::BALATRO_THEME,true),("black",false),("light",false)]{
                 let mut cfg=Config::default();
                 cfg.theme=theme.into();cfg.island.expanded_w=w;cfg.island.expanded_h=h;
                 // User can opt out of Todo; include it here for the widest real tab row.
@@ -758,6 +758,7 @@ mod arcade_notch_content_qa {
                 // Feature-specific derived Notch palette must not mutate the global
                 // theme underlying Dock, Start or detached Notes/Todo.
                 assert_eq!(cfg.active_theme(),&base);
+                if theme==config::BALATRO_THEME{assert_eq!(cfg.notch_content_theme(),base,"Balatro is the global selected palette, not a Casino-only tint");}
                 let casino=paint_set(&cfg,&format!("{theme}-{w:.0}-casino"),dpi);
                 for (a,b) in plain.iter().zip(casino.iter()){
                     assert_eq!(a.name,b.name);
@@ -766,8 +767,12 @@ mod arcade_notch_content_qa {
                         let (x,y)=(h.rect.x+h.rect.w/2.0,h.rect.y+h.rect.h/2.0);
                         assert_eq!(hit_test(&a.hits,x,y),hit_test(&b.hits,x,y),"{theme} {} altered winning hit",a.name);
                     }
-                    if intended {assert!(a.pixels!=b.pixels,"{theme} {w} {} omitted Arcade palette",a.name);}
-                    else {assert!(a.pixels==b.pixels,"{theme} {w} {} leaked Arcade paint tokens",a.name);}
+                    let decorated=intended && (theme!=config::BALATRO_THEME || !matches!(a.name,"idle"|"collapsed"));
+                    // Balatro owns the base colors in Plain too. Idle and the
+                    // cover-only content have no Casino print art in this WARP
+                    // pass; their optional shell trim is tested natively.
+                    if decorated {assert!(a.pixels!=b.pixels,"{theme} {w} {} omitted Arcade decoration",a.name);}
+                    else {assert!(a.pixels==b.pixels,"{theme} {w} {} leaked Casino paint tokens into this content",a.name);}
                 }
                 eprintln!("{theme} {w} DIP @ {dpi}: {} content scenes, exact typed hit/scroll geometry; Arcade={intended}",plain.len());
             }
@@ -775,6 +780,32 @@ mod arcade_notch_content_qa {
     }
 
 
+    #[test]
+    fn explicit_custom_graphite_renders_identically_in_plain_and_casino(){
+        // An explicit user theme with the historical key is not the removed
+        // stock theme. Exercise a real panel while preserving its own ink
+        // and actions, without using a default alias or reading a user file.
+        let mut cfg=config::parse("theme = \"graphite\"\n[themes.graphite]\nbackdrop = \"solid\"\ntint = \"#20283A\"\ntext = \"#E4D7C0\"\nsubtext = \"#ACB7C3\"\naccent = \"#4090C0\"").unwrap();
+        assert_eq!(cfg.theme,"graphite");
+        let base=cfg.active_theme().clone();
+        assert_eq!(base.tint,Rgba(0x20,0x28,0x3a,0xff));
+        cfg.island.expanded_w=520.0;cfg.island.expanded_h=240.0;
+        let order=panel_order(&cfg.panels);
+        let render=|cfg:&Config,label:&str|{
+            assert!(!cfg.notch_arcade_ace());
+            assert_eq!(cfg.notch_content_theme(),base);
+            frame(cfg,label,1.0,"custom-controls",SizeClass::Expanded,|p,full,hits|{
+                let area=draw_tabs_with_update(p,full,&order,PanelId::Controls,false,hits);
+                ControlsPanel::for_tile_feedback_picture().draw(p,area,hits);
+            })
+        };
+        cfg.taskbar.icon_style=IconStyle::Plain;
+        let plain=render(&cfg,"custom-graphite-plain");
+        cfg.taskbar.icon_style=IconStyle::Casino;
+        let casino=render(&cfg,"custom-graphite-casino");
+        assert_eq!(plain.hits,casino.hits);
+        assert_eq!(plain.pixels,casino.pixels);
+    }
     // Synthetic receipts use the real panel renderers, but never perform a
     // conversion, dismissal, settings change or persistent Todo edit.
     fn earned_set(cfg:&Config,label:&str,dpi:f32)->Vec<Frame>{
@@ -872,7 +903,7 @@ mod arcade_notch_content_qa {
         let out=std::path::PathBuf::from(std::env::var_os("NP_SHOTS").expect("fixture output"));
         assert!(out.is_dir());
         for (w,h,dpi) in [(520.0_f32,240.0_f32,1.0_f32),(560.0,260.0,1.25)]{
-            for (theme,intended) in [("graphite",true),("light",false)]{
+            for (theme,intended) in [(config::BALATRO_THEME,true),("light",false)]{
                 let mut cfg=Config::default();
                 cfg.theme=theme.into();cfg.island.expanded_w=w;cfg.island.expanded_h=h;
                 for id in ["todo","tools","controls","notifications"]{
@@ -890,8 +921,12 @@ mod arcade_notch_content_qa {
                         let (x,y)=(h.rect.x+h.rect.w/2.0,h.rect.y+h.rect.h/2.0);
                         assert_eq!(hit_test(&a.hits,x,y),hit_test(&b.hits,x,y));
                     }
-                    if intended {assert!(a.pixels!=b.pixels,"{theme} {w} {} missed the scoped Arcade palette",a.name);}
-                    else {assert!(a.pixels==b.pixels,"{theme} {w} {} leaked impact visuals into Light",a.name);}
+                    let decorated=intended && !matches!(a.name,"popup-complete"|"popup-partial"|"popup-error"|"popup-timer");
+                    // Result/Timer/Error popup content has identical Balatro
+                    // base ink in either icon style. The earned burst is a
+                    // separate real compositor visual, not a synthetic frame.
+                    if decorated {assert!(a.pixels!=b.pixels,"{theme} {w} {} missed scoped Casino impact",a.name);}
+                    else {assert!(a.pixels==b.pixels,"{theme} {w} {} leaked impact into base-only content",a.name);}
                 }
                 eprintln!("{theme} {w} DIP @ {dpi}: {} pending/committed/failed/partial/stopped/level states, exact winning hit parity",plain.len());
             }
@@ -924,7 +959,7 @@ fn owned_arcade_popup_earned_feedback(){
     impl Drop for Owned{fn drop(&mut self){unsafe{let _=DestroyWindow(self.0);}}}
     let _owned=Owned(hwnd);
     let(tx,rx)=EventSender::new(hwnd);
-    let cfg="theme = \"graphite\"\npanels = [\"tools\"]\npanels_version = 1\n[general]\nshow_tray_icon = false\nstart_with_windows = false\nupdates = false\n[island]\nopen_on = \"click\"\nidle = \"pill\"\ndodge = \"off\"\n[taskbar]\nenabled = false\nicon_style = \"casino\"";
+    let cfg="theme = \"graphite\"\npanels = [\"tools\"]\npanels_version = 1\n[general]\nshow_tray_icon = false\nstart_with_windows = false\nupdates = false\n[island]\nopen_on = \"click\"\nidle = \"pill\"\ndodge = \"off\"\n[taskbar]\nenabled = false\nicon_style = \"casino\"\nspeed = \"normal\"\nheight = 48.0\n[theme_profiles.balatro.taskbar]\nspeed=\"calm\"\nheight=42.0\n[theme_profiles.balatro.island]\nexpanded_w=560.0\ncollapsed_w=216.0\nopacity=85.0\n[theme_profiles.glass.taskbar]\nspeed=\"quick\"\nheight=30.0\nicon_style=\"plain\"\n[theme_profiles.glass.island]\nexpanded_w=520.0\ncollapsed_w=188.0\nopacity=55.0";
     let(holder,err)=ConfigHolder::startup(Ok(cfg.into()));
     assert!(err.is_none());
     let mut app=App::hidden(holder,tx,rx).unwrap();
@@ -933,6 +968,11 @@ fn owned_arcade_popup_earned_feedback(){
     overlay::attach(hwnd,Box::new(app));
     overlay::qa_setup_with_busy(||{
         let a=unsafe{&mut *(win::GetWindowLongPtrW(hwnd,win::GWLP_USERDATA) as *mut App)};
+        assert_eq!(a.cfg.current.theme,config::BALATRO_THEME,"legacy stock Graphite parses as canonical Balatro");
+        assert_eq!(a.cfg.current.active_theme().tint,Rgba(0x17,0x1a,0x29,0xff));
+        assert_eq!(a.cfg.current.taskbar.height,42.0);
+        assert_eq!(a.visual.motion_pace(),1.5);
+        assert_eq!(a.cfg.current.island.expanded_w,560.0);
         assert!(a.cfg.current.notch_arcade_ace());
         assert!(a.visual.arcade_notch_active());
         assert_eq!(a.presence,Presence::Normal);
@@ -969,6 +1009,50 @@ fn owned_arcade_popup_earned_feedback(){
         assert!(!a.visual.arcade_celebration_visible(),"second queued success never celebrates on older error");
         advance(a,&two);
         assert!(a.visual.arcade_celebration_visible(),"later real success receives its own one-time cue");
+        // In-memory config reload, same safe hooks as the private pace
+        // fixture (no tray/autostart/host settings or user file writes).
+        // Keep the real popup receipt while changing the selected profile.
+        let receipt=a.popups.generation();
+        let inherited=|theme:&str,src:&str|src.replacen("theme = \"glass\"",&format!("theme = \"{theme}\""),1);
+        let switch=|a:&mut App,text:String|{
+            assert!(a.cfg.reload_file(Ok(text)).unwrap());
+            a.sync_motion_pace();
+            a.set_island_theme();
+            a.resize_content().unwrap();a.place(a.size,false).unwrap();a.redraw();
+            assert_eq!(a.window_rect,frame_rect(a.monitor.rect,a.monitor.scale,&a.cfg.current.island));
+            assert_eq!(a.popups.generation(),receipt,"theme/profile reload must not replace the popup");
+            assert_eq!(a.popups.peek(),Some(&two));
+            a.show_current_popup();
+            assert!(!a.visual.arcade_celebration_visible(),"theme/profile reload cannot replay the old result");
+        };
+        let initial_frame=a.window_rect;
+        let glass=cfg.replacen("theme = \"graphite\"","theme = \"glass\"",1);
+        switch(a,glass.clone());
+        assert_eq!(a.cfg.current.theme,"glass");
+        assert_eq!(a.cfg.current.taskbar.height,30.0);
+        assert_eq!(a.cfg.current.taskbar.icon_style,crate::config::IconStyle::Plain);
+        assert_eq!(a.cfg.current.island.expanded_w,520.0);
+        assert_eq!(a.cfg.current.island.opacity,Some(55.0));
+        assert_eq!(a.visual.motion_pace(),0.6);
+        assert!(!a.visual.arcade_notch_active());
+        assert_ne!(a.window_rect.width(),initial_frame.width(),"actual frame tracks selected layout");
+        let glass_edited=glass.replace("height=30.0","height=36.0");
+        switch(a,glass_edited.clone());
+        assert_eq!(a.cfg.current.taskbar.height,36.0);
+        switch(a,inherited("light",&glass_edited));
+        assert_eq!(a.cfg.current.taskbar.height,48.0,"absent profile inherits original legacy baseline");
+        assert_eq!(a.visual.motion_pace(),1.0);
+        assert!(!a.visual.arcade_notch_active());
+        switch(a,inherited(config::BALATRO_THEME,&glass_edited));
+        assert_eq!(a.cfg.current.taskbar.height,42.0,"another theme's edit never changes Balatro");
+        assert_eq!(a.cfg.current.island.expanded_w,560.0);
+        assert_eq!(a.cfg.current.island.opacity,Some(85.0));
+        assert_eq!(a.visual.motion_pace(),1.5);
+        assert!(a.visual.arcade_notch_active());
+        assert_eq!(a.window_rect.width(),initial_frame.width());
+        assert!(!a.cfg.current.taskbar.enabled,"global behavior unchanged across all profiles");
+        a.push_popup(full("three"));
+        assert!(a.visual.arcade_celebration_visible(),"only a newly earned receipt after switching may play");
         a.visual.set_visible(false).unwrap();
         assert!(!a.visual.arcade_celebration_visible(),"hide retires the earned art");
         a.visual.set_visible(true).unwrap();
@@ -983,6 +1067,6 @@ fn owned_arcade_popup_earned_feedback(){
     });
     let input=unsafe{OpenInputDesktop(0,0,1)};
     assert_eq!(desktop_name(input),original);unsafe{CloseDesktop(input);}
-    eprintln!("owned Arcade popup: error then queued success, one receipt, redraw no replay, partial silent, new success own receipt, hide and reduced motion clear; no input or OS preference change");
+    eprintln!("owned Arcade popup: error then queued success, one receipt, redraw no replay, partial silent, new success own receipt, profile switch/confirm preserves prior profile, hide and reduced motion clear; no input, live config or OS preference change");
 }
 

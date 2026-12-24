@@ -93,7 +93,7 @@ Closing…	正在关闭…
 Cloudy	阴
 Color filters	颜色滤镜
 Colors	颜色
-Colours of the island	灵动岛的颜色
+Design, palette and animation per theme	每个主题独立的设计、配色与动画
 Connect	连接
 Connected	已连接
 Connected, secured	已连接，安全
@@ -205,7 +205,7 @@ Hide the dock	隐藏程序坞
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	开启后会隐藏 Windows 任务栏。右键单击程序坞可选择“显示 Windows 任务栏”。
 Hold it down and drag	按住并拖动
 Hotspot	热点
-How fast the Dock and Notch animate	Dock 和 Notch 的动画速度
+Animation speed for this theme	此主题的动画速度
 How long the pointer rests before it opens	指针停留多久后打开
 How long volume, caps lock… popups stay	音量、大写锁定等弹窗的显示时长
 How quickly the island opens and closes	灵动岛打开和关闭的速度

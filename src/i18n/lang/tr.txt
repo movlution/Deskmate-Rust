@@ -99,7 +99,7 @@ Closing…	Kapatılıyor…
 Cloudy	Bulutlu
 Color filters	Renk filtreleri
 Colors	Renkler
-Colours of the island	Adanın renkleri
+Design, palette and animation per theme	Temaya özel tasarım, renk paleti ve animasyon
 Connect	Bağlan
 Connected	Bağlı
 Connected, secured	Bağlı, güvenli
@@ -232,7 +232,7 @@ Hotspot	Etkin nokta
 Hover	Üzerine gelme
 Hover look	Üzerine gelince görünüm
 Hover rests the pointer on it; a click lets it pass over	Üzerine gelme modunda imleci bekletmek açar; tıklama modunda imleç açmadan geçebilir
-How fast the Dock and Notch animate	Dock ve Notch animasyonlarının hızı
+Animation speed for this theme	Bu temanın animasyon hızı
 How large an icon grows under the pointer	İmlecin altındaki simgenin ne kadar büyüyeceği
 How long the line is over maximised windows	Ekranı kaplayan pencerelerin üzerindeki çizginin uzunluğu
 How long the pointer rests before it opens	Açılmadan önce işaretçinin ne kadar bekleyeceği

@@ -36,13 +36,48 @@ lands with a satisfying but contained response.
 These are reference tokens, not permission to override user choices.
 Use the existing style/theme gate and scope it to the surface being changed.
 Casino Dock and the approved Arcade Ace Notch provide the first examples.
-Stock neutral dark Notch palettes may derive the accent style; Plain, Light,
+**Balatro** is the named built-in theme replacing stock Graphite, using the
+original Arcade Ace palette. Existing stock `graphite` selections resolve to
+`balatro` without rewriting the file; explicitly customized Graphite is kept.
+Other named themes retain their own palettes and now have a separate editable
+visual configuration profile. Their future redesigns are separate. Stock
+Balatro earns the Arcade Ace decorative motion with Casino style; Plain, Light,
 colored, wallpaper, custom, system accent, opacity and reduced motion choices
 remain respected. Do not silently theme unrelated windows or rewrite settings.
 Maintain semantic danger, availability, muted and success states; distinguish
 them with text/icon/position, not color alone. Use original icons, readable
 system text, consistent spacing and accessible focus. Pixel motifs decorate
 cards; body text is not pixelated.
+
+### Theme profiles: isolated design, animation and palette
+
+Theme is a visual design profile, not merely a tint. A stock theme has its
+own named palette and can own its animation language, decorative motifs and
+visual feedback. Balatro is the current completed design family; other
+themes retain their own palettes and existing selectable motion options until
+their individual redesigns are approved.
+
+Store the selected theme's visual configuration independently under
+`[theme_profiles.<theme>.taskbar]`, `[theme_profiles.<theme>.island]`, and `[theme_profiles.<theme>.music]` (tint only).
+Visual controls including Dock shape, height/gap, zoom amount, hover, running
+marks, icon style, window effect and animation speed, and Notch shape,
+sizes, corners, offset, opacity, solid/idle appearance, line mode and music tint resolve
+from that theme. Editing one theme must never rewrite another theme or the
+legacy global baseline. Older configurations inherit their existing values
+until a theme-specific override is saved; a new theme may define different
+defaults without resetting a user's deliberately saved overrides. Preserve
+custom palette definitions and user Windows accent/reduced-motion preference.
+
+Operational settings are not visual profile data: monitor selection, edge,
+auto-hide/overlap, fullscreen/dodge, opening input policy, pins, app visibility,
+notifications permissions, keyboard shortcuts, data and service options remain
+global and independent. A change of theme may update physical geometry and
+appearance only through existing safe placement and reservation paths.
+Never let an interaction started under one theme (especially a slider drag
+or queued preview) write or temporarily apply to another theme, even when
+their values happen to be equal. Capture the canonical theme identity; reject
+stale saves and previews. Settings reads the effective active profile, and
+theme switching preserves each profile's previous values.
 
 ### Gamification and motion
 

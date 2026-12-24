@@ -4,7 +4,8 @@ The notch is peripheral until intentionally opened. Keep its existing silhouette
 
 ## Arcade Ace direction
 
-The product-wide [DESIGN.md](../DESIGN.md) defines the Balatro-inspired gamified productivity direction. In Casino with unmodified stock Glass, Graphite or Black, the compact Notch derives cream text, navy card stock, wine selection and fine matte-gold detail; other theme choices stay literal. Functional accent and opacity follow Settings. Keep existing shape, target geometry, tab content and user data unchanged. The short local rail and acknowledgement cues follow existing speed and reduced-motion settings; never delay the real interaction.
+The product-wide [DESIGN.md](../DESIGN.md) defines the Balatro-inspired gamified productivity direction. In Casino with unmodified stock Balatro, the compact Notch derives cream text, navy card stock, wine selection and fine matte-gold detail; other theme choices stay literal. Stock Graphite resolves to Balatro for existing
+configurations (custom Graphite is preserved). Functional accent and opacity follow Settings. Keep existing shape, target geometry, tab content and user data unchanged. The short local rail and acknowledgement cues follow existing speed and reduced-motion settings; never delay the real interaction.
 
 ## Evidence and design decisions
 

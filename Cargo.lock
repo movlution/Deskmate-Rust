@@ -90,7 +90,7 @@ checksum = "773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b"
 
 [[package]]
 name = "deskmate"
-version = "1.2.15"
+version = "1.2.16"
 dependencies = [
  "chrono",
  "comrak",

@@ -93,7 +93,7 @@ Closing…	닫는 중…
 Cloudy	흐림
 Color filters	색 필터
 Colors	색
-Colours of the island	아일랜드 색상
+Design, palette and animation per theme	테마별 디자인, 색상 팔레트 및 애니메이션
 Connect	연결
 Connected	연결됨
 Connected, secured	연결됨, 보안
@@ -205,7 +205,7 @@ Hide the dock	독 숨기기
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	켜져 있는 동안 Windows 작업 표시줄을 숨깁니다. 독을 마우스 오른쪽 단추로 클릭해 Windows 작업 표시줄 표시를 선택하세요.
 Hold it down and drag	누른 채로 끌어 놓으세요
 Hotspot	핫스팟
-How fast the Dock and Notch animate	Dock 및 Notch 애니메이션 속도
+Animation speed for this theme	이 테마의 애니메이션 속도
 How long the pointer rests before it opens	열리기 전 포인터를 올려 둘 시간
 How long volume, caps lock… popups stay	볼륨, Caps Lock… 팝업이 표시되는 시간
 How quickly the island opens and closes	아일랜드가 열리고 닫히는 속도

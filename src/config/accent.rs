@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 use super::theme::ACCENT;
-use super::{Config, Rgba, WALLPAPER_THEME};
+use super::{BALATRO_THEME, Config, Rgba, WALLPAPER_THEME};
 
 /// What Windows' accent was when we last looked.
 static WINDOWS: Mutex<Option<Rgba>> = Mutex::new(None);
@@ -64,7 +64,11 @@ pub fn apply(cfg: &mut Config, text: &str) {
     for (name, theme) in cfg.themes.iter_mut() {
         // The wallpaper's accent comes from the picture. A built-in theme that
         // has its own accent isn't the default cyan, so it is left alone too.
-        let chooses = own_accent.contains(name) || name == WALLPAPER_THEME || (!own.contains(name) && theme.accent != ACCENT);
+        // Balatro replaces neutral Graphite, whose accent could follow
+        // Windows. Its stock matte gold is a default, not an explicit
+        // override of that user's opt-in; a custom accent line still wins.
+        let chooses = own_accent.contains(name) || name == WALLPAPER_THEME
+            || (!own.contains(name) && name != BALATRO_THEME && theme.accent != ACCENT);
         if !chooses {
             theme.accent = readable_on(windows, theme.tint);
         }
@@ -213,7 +217,7 @@ mod tests {
         let cfg = parse(text).unwrap();
         let accent = |n: &str| cfg.themes[n].accent;
         // The ones that don't choose follow Windows (made readable on their tint).
-        for n in ["glass", "light", "mine"] {
+        for n in ["glass", "light", BALATRO_THEME, "mine"] {
             assert_eq!(accent(n), readable_on(win, cfg.themes[n].tint), "{n}");
         }
         // A theme's own colour wins, in the file or built in.
@@ -225,6 +229,13 @@ mod tests {
         let off = parse("[themes.mine]\ntint = \"#101010\"\n").unwrap();
         assert_eq!(off.themes["mine"].accent, ACCENT);
         assert_eq!(off.themes["glass"].accent, ACCENT);
+        assert_eq!(off.themes[BALATRO_THEME].accent,Rgba(0xD2,0xAB,0x6A,255));
+        let legacy=parse("theme = \"graphite\"\n[general]\nwindows_accent = true").unwrap();
+        assert_eq!(legacy.theme,BALATRO_THEME);
+        assert_eq!(legacy.active_theme().accent,readable_on(win,legacy.active_theme().tint));
+        let explicit=parse("theme = \"balatro\"\n[general]\nwindows_accent = true\n[themes.balatro]\naccent = \"#ACCABB\"").unwrap();
+        assert_eq!(explicit.active_theme().accent,Rgba(0xAC,0xCA,0xBB,255));
+        assert!(!explicit.notch_arcade_ace());
         // It follows a change made in Windows.
         assert!(set(Some(Rgba(0, 0x78, 0xD4, 0xFF))));
         assert!(!set(Some(Rgba(0, 0x78, 0xD4, 0xFF))));

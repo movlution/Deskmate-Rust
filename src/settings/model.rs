@@ -90,6 +90,7 @@ const NOT_IN_SETTINGS: &[(&str, &str)] = &[
     ("ai.apps", "added and removed in AI > Manage"),
     ("general.fixed_monitor", "with follow = \"fixed\", a screen's id: config.toml only"),
     ("themes", "own themes are written in config.toml"),
+    ("theme_profiles", "managed per selected theme by existing visual and animation controls"),
     ("panels_version", "kept by the app itself"),
     ("taskbar.preview", "for checking the dock's look while developing"),
     ("taskbar.search", "ignored: the button was taken out"),
@@ -242,7 +243,7 @@ pub fn pages() -> Vec<Page> {
             subtitle: k!("Theme, shape and size of the island"),
             colour: Rgba(0xC9, 0x4F, 0xE0, 0xFF),
             rows: vec![
-                row(k!("Theme"), k!("Colours of the island"), Control::Themes),
+                row(k!("Theme"), k!("Design, palette and animation per theme"), Control::Themes),
                 row(k!("Windows accent colour"), k!("Themes without an accent of their own use it, and follow when it changes"),
                     toggle("general", "windows_accent", |c| c.general.windows_accent)),
                 row(k!("Opacity"), k!("Lower shows more of what is behind the island and the dock"),
@@ -451,7 +452,7 @@ pub fn pages() -> Vec<Page> {
                 ),
                 row(
                     k!("Animation speed"),
-                    k!("How fast the Dock and Notch animate"),
+                    k!("Animation speed for this theme"),
                     Control::Choice {
                         table: "taskbar",
                         key: "speed",

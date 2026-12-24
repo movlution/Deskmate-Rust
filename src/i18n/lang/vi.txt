@@ -99,7 +99,7 @@ Closing…	Đang đóng…
 Cloudy	Nhiều mây
 Color filters	Bộ lọc màu
 Colors	Màu sắc
-Colours of the island	Màu sắc của island
+Design, palette and animation per theme	Thiết kế, bảng màu và hoạt ảnh theo từng chủ đề
 Connect	Kết nối
 Connected	Đã kết nối
 Connected, secured	Đã kết nối, có bảo mật
@@ -232,7 +232,7 @@ Hotspot	Điểm phát sóng
 Hover	Di chuột
 Hover look	Hiệu ứng khi di chuột
 Hover rests the pointer on it; a click lets it pass over	Chọn di chuột để mở khi con trỏ dừng ở đây; chọn nhấp để con trỏ có thể đi qua mà không mở
-How fast the Dock and Notch animate	Tốc độ hiệu ứng động của Dock và Notch
+Animation speed for this theme	Tốc độ hoạt ảnh của chủ đề này
 How large an icon grows under the pointer	Mức phóng to biểu tượng dưới con trỏ
 How long the line is over maximised windows	Độ dài vạch khi hiển thị trên cửa sổ phóng to
 How long the pointer rests before it opens	Thời gian con trỏ dừng trước khi mở

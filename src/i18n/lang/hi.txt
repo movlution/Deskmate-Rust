@@ -93,7 +93,7 @@ Closing…	बंद हो रहा है…
 Cloudy	बादल
 Color filters	रंग फ़िल्टर
 Colors	रंग
-Colours of the island	आइलैंड के रंग
+Design, palette and animation per theme	हर थीम का डिज़ाइन, रंग-पैलेट और ऐनिमेशन
 Connect	कनेक्ट करें
 Connected	कनेक्ट है
 Connected, secured	कनेक्ट है, सुरक्षित
@@ -205,7 +205,7 @@ Hide the dock	डॉक छिपाएँ
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	चालू होने पर Windows का टास्कबार छिपाता है। Windows टास्कबार दिखाएँ के लिए डॉक पर राइट-क्लिक करें।
 Hold it down and drag	दबाए रखें और खींचें
 Hotspot	हॉटस्पॉट
-How fast the Dock and Notch animate	Dock और Notch की ऐनिमेशन गति
+Animation speed for this theme	इस थीम की ऐनिमेशन गति
 How long the pointer rests before it opens	खुलने से पहले पॉइंटर कितनी देर रुके
 How long volume, caps lock… popups stay	वॉल्यूम, Caps Lock… पॉपअप कितनी देर दिखें
 How quickly the island opens and closes	आइलैंड कितनी जल्दी खुलता और बंद होता है

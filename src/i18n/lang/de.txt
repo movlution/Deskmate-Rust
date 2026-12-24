@@ -93,7 +93,7 @@ Closing…	Wird geschlossen…
 Cloudy	Bewölkt
 Color filters	Farbfilter
 Colors	Farben
-Colours of the island	Farben der Insel
+Design, palette and animation per theme	Design, Farbpalette und Animation pro Thema
 Connect	Verbinden
 Connected	Verbunden
 Connected, secured	Verbunden, gesichert
@@ -205,7 +205,7 @@ Hide the dock	Dock ausblenden
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Blendet die Windows-Taskleiste aus, solange aktiv. Rechtsklick auf das Dock für „Windows-Taskleiste anzeigen“.
 Hold it down and drag	Gedrückt halten und ziehen
 Hotspot	Hotspot
-How fast the Dock and Notch animate	Wie schnell Dock und Notch animiert werden
+Animation speed for this theme	Animationsgeschwindigkeit für dieses Thema
 How long the pointer rests before it opens	Verweildauer des Zeigers vor dem Öffnen
 How long volume, caps lock… popups stay	Anzeigedauer der Popups (Lautstärke, Feststelltaste…)
 How quickly the island opens and closes	Wie schnell die Insel öffnet und schließt

@@ -93,7 +93,7 @@ Closing…	Закрытие…
 Cloudy	Облачно
 Color filters	Цветовые фильтры
 Colors	Цвета
-Colours of the island	Цвета острова
+Design, palette and animation per theme	Дизайн, палитра и анимация для каждой темы
 Connect	Подключиться
 Connected	Подключено
 Connected, secured	Подключено, защищено
@@ -205,7 +205,7 @@ Hide the dock	Скрывать док
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Скрывает панель задач Windows. Вернуть: правый щелчок по доку › «Показать панель задач Windows».
 Hold it down and drag	Зажмите и перетащите
 Hotspot	Точка Wi‑Fi
-How fast the Dock and Notch animate	Скорость анимации Dock и Notch
+Animation speed for this theme	Скорость анимации этой темы
 How long the pointer rests before it opens	Сколько держать указатель до открытия
 How long volume, caps lock… popups stay	Сколько видны окна громкости, Caps Lock…
 How quickly the island opens and closes	Как быстро остров открывается и закрывается

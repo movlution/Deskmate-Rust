@@ -451,7 +451,11 @@ impl View {
     fn draw_themes(&self, p: &mut Painter, r: RectF, hits: &mut Vec<(RectF, Hit)>) {
         let in_row = themes_in_row(r.w);
         for (i, name) in self.cfg.theme_names().into_iter().enumerate() {
-            let Some(t) = self.cfg.themes.get(name) else { continue };
+            // The tile previews each base theme. A stock Balatro swatch keeps
+            // its designed gold chip while the actual live preview above
+            // follows the user's optional Windows accent. Custom cards and
+            // every other theme retain their normal configured colours.
+            let Some(t) = self.cfg.theme_swatch(name) else { continue };
             let x = r.x + INSET + (i % in_row) as f32 * (SWATCH_W + SWATCH_GAP);
             let card = RectF { x, y: r.y + 60.0 + (i / in_row) as f32 * SWATCH_STEP, w: SWATCH_W, h: 62.0 };
             let look = self.ptr.look(card);
@@ -716,7 +720,8 @@ pub(super) fn theme_name(name: &str) -> String {
         config::WALLPAPER_THEME => k!("Wallpaper"),
         "glass" => k!("Glass"),
         "black" => k!("Black"),
-        "graphite" => k!("Graphite"),
+        config::BALATRO_THEME => return "Balatro".to_owned(), // proper name, also used by UI Automation
+        "graphite" => k!("Graphite"), // explicit custom legacy name only
         "light" => k!("Light"),
         "ocean" => k!("Ocean"),
         "forest" => k!("Forest"),
@@ -770,6 +775,114 @@ mod tests {
         let mut hits = Vec::new();
         crate::ui::painter::shot::take(name, W as u32, H as u32, |p| v.draw(p, true, &mut hits));
         hits
+    }
+
+    #[test]
+    fn balatro_theme_grid_preserves_actions_and_selection() {
+        use crate::ui::painter::shot;
+        const GRID_W: u32 = 640;
+        const GRID_H: u32 = 340;
+        const SCALE: f32 = 2.0;
+        const STOCK: [&str; 10] = ["wallpaper", "glass", "black", config::BALATRO_THEME,
+            "light", "ocean", "forest", "sunset", "rose", "violet"];
+
+        let draw_grid = |name: &str, v: &View| {
+            let mut hits = Vec::new();
+            let settings = Config::default();
+            let px = shot::themed_at(name, GRID_W, GRID_H, SCALE, settings.active_theme(), |p| {
+                let grid = RectF { x: 0.0, y: 0.0, w: GRID_W as f32, h: GRID_H as f32 };
+                v.draw_themes(p, grid, &mut hits);
+            });
+            (hits, px)
+        };
+        let at = |pixels: &[u8], x: f32, y: f32| {
+            let i = ((y * SCALE).round() as usize * (GRID_W as f32 * SCALE) as usize
+                + (x * SCALE).round() as usize) * 4;
+            [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+        };
+
+        let mut v = view("Appearance", Pointer::default());
+        let legacy = config::parse("theme = \"graphite\"").unwrap();
+        assert_eq!(legacy.theme, config::BALATRO_THEME);
+        v.set_cfg(legacy.clone());
+        let (hits, migrated_px) = draw_grid("settings-appearance-balatro-grid", &v);
+        assert_eq!(hits.len(), STOCK.len());
+        for (i, (rect, hit)) in hits.iter().enumerate() {
+            assert_eq!(*hit, Hit::Theme(STOCK[i].to_owned()));
+            assert!(rect.x >= 0.0 && rect.y >= 0.0 && rect.x + rect.w <= GRID_W as f32 && rect.y + rect.h <= GRID_H as f32);
+            assert_eq!((rect.w, rect.h), (SWATCH_W, 62.0));
+        }
+        let balatro = hits[3].0;
+        let selected_pixel = at(&migrated_px, balatro.x + balatro.w / 2.0, balatro.y - 3.5);
+        let gold_chip = at(&migrated_px, balatro.x + balatro.w - 18.0, balatro.y + 19.0);
+        assert_eq!(gold_chip, [0x6A, 0xAB, 0xD2, 0xFF], "stock tile's gold chip");
+        let t = v.cfg.theme_swatch(config::BALATRO_THEME).unwrap();
+        assert_eq!(t.tint, Rgba(0x17, 0x1A, 0x29, 0xFF));
+        assert_eq!(t.text, Rgba(0xF4, 0xE8, 0xCC, 0xFF));
+        assert_eq!(t.accent, Rgba(0xD2, 0xAB, 0x6A, 0xFF));
+
+        // The old on-disk name and newly written name paint exactly the
+        // same selected card, at the same position. A different selection
+        // moves its real ring without changing any target rectangle.
+        let mut canonical = config::parse("theme = \"balatro\"").unwrap();
+        // Compare the same wallpaper sample even if an unrelated fixture
+        // updates the cached wallpaper palette during a parallel test.
+        canonical.themes.insert(config::WALLPAPER_THEME.into(), legacy.themes[config::WALLPAPER_THEME].clone());
+        v.set_cfg(canonical);
+        let (canonical_hits, canonical_px) = draw_grid("settings-appearance-balatro-canonical-grid", &v);
+        assert_eq!(hits, canonical_hits);
+        assert_eq!(migrated_px, canonical_px);
+        let mut light = legacy.clone();
+        light.select_preview_theme("light");
+        v.set_cfg(light);
+        let (light_hits, light_px) = draw_grid("settings-appearance-balatro-light-selected-grid", &v);
+        assert_eq!(hits, light_hits);
+        assert_ne!(selected_pixel, at(&light_px, balatro.x + balatro.w / 2.0, balatro.y - 3.5));
+
+        // Synthetic accent, no dependency on the test PC's actual setting.
+        // The actual theme still exposes this user's colour; the tile is gold.
+        let mut accent = legacy.clone();
+        accent.general.windows_accent = true;
+        let chosen = Rgba(0x69, 0xB8, 0xEA, 0xFF);
+        accent.themes.get_mut(config::BALATRO_THEME).unwrap().accent = chosen;
+        assert_eq!(accent.active_theme().accent, chosen);
+        v.set_cfg(accent);
+        let (accent_hits, accent_px) = draw_grid("settings-appearance-balatro-system-accent-grid", &v);
+        assert_eq!(hits, accent_hits);
+        assert_eq!(gold_chip, at(&accent_px, balatro.x + balatro.w - 18.0, balatro.y + 19.0));
+        let visible = drawn("settings-appearance-balatro-selected", &v);
+        let selected = visible.iter().filter(|(_, h)| matches!(h, Hit::Theme(name) if name == config::BALATRO_THEME)).count();
+        assert_eq!(selected, 1, "the normal Appearance page exposes the selected theme");
+        assert!(!visible.iter().any(|(_, h)| matches!(h, Hit::Theme(name) if name == "graphite")));
+
+        // Explicit custom Graphite remains discoverable and selected by its
+        // own exact ID/colour. It is not mistaken for the stock legacy alias.
+        let custom = config::parse("theme = \"graphite\"\n[themes.graphite]\ntint = \"#334455\"\naccent = \"#98C4EF\"").unwrap();
+        assert_eq!(custom.theme, "graphite");
+        v.set_cfg(custom);
+        let (custom_hits, custom_px) = draw_grid("settings-appearance-balatro-custom-graphite-grid", &v);
+        assert_eq!(custom_hits.len(), STOCK.len() + 1);
+        assert_eq!(&custom_hits[..STOCK.len()], &hits);
+        let (graphite, hit) = &custom_hits[STOCK.len()];
+        assert_eq!(*hit, Hit::Theme("graphite".into()));
+        assert_ne!(selected_pixel, at(&custom_px, balatro.x + balatro.w / 2.0, balatro.y - 3.5));
+        assert_eq!(selected_pixel, at(&custom_px, graphite.x + graphite.w / 2.0, graphite.y - 3.5));
+        assert_eq!(at(&custom_px, graphite.x + graphite.w - 18.0, graphite.y + 19.0), [0xEF, 0xC4, 0x98, 0xFF]);
+        let custom_balatro = config::parse("theme = \"balatro\"\n[themes.balatro]\ntint = \"#334455\"\naccent = \"#ABCDEF\"").unwrap();
+        assert_eq!(custom_balatro.theme_swatch(config::BALATRO_THEME).unwrap().accent, Rgba(0xAB, 0xCD, 0xEF, 0xFF));
+    }
+
+    #[test]
+    fn balatro_label_is_the_same_proper_name_in_every_locale() {
+        use crate::i18n::{Lang, current, set};
+        let previous = current();
+        for lang in Lang::ALL {
+            set(lang);
+            assert_eq!(theme_name(config::BALATRO_THEME), "Balatro");
+            assert_eq!(theme_name("graphite"), tr("Graphite"));
+            assert_eq!(theme_name("studio custom"), "Studio custom");
+        }
+        set(previous);
     }
 
     #[test]
@@ -914,7 +1027,7 @@ mod tests {
         v.size = (625.0, 480.0);
         for (suffix, theme, shape, solid) in [("glass-hanging", "glass", config::Shape::Hanging, false), ("light-floating-solid", "light", config::Shape::Floating, true)] {
             let mut cfg = Config::default();
-            cfg.theme = theme.into();
+            cfg.select_preview_theme(theme);
             cfg.island.shape = shape;
             cfg.island.solid = solid;
             cfg.island.expanded_w = 800.0;

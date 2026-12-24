@@ -255,6 +255,7 @@ fn owned_dock_settings_reload_and_fullscreen_visibility(){
         mutate(|h|{
             assert!(h.takeover.is_none()&&h.tray.is_none()&&h.watching.is_none());
             h.cfg=holder.current.taskbar.clone();
+            h.theme_profile=holder.current.theme_profile_id().to_owned();
             h.motion=false;
             assert!(h.draw_bar(0));
             h.bars[0].finish_reveal_without_notification().unwrap();
@@ -277,7 +278,7 @@ fn owned_dock_settings_reload_and_fullscreen_visibility(){
         crate::settings::window::owned_dock_slider_gesture(&dev, &holder.current, |request| {
             match request {
                 Request::Preview(sample) => {
-                    preview_metric(Some(sample));
+                    preview_metric(Request::Preview(sample));
                     inspect(|h| {
                         safe_host(h, bar);
                         assert!(h.bars[0].previewing);
@@ -288,7 +289,7 @@ fn owned_dock_settings_reload_and_fullscreen_visibility(){
                     assert_cell(bar, BarHit::Notes);
                     previews += 1;
                 }
-                Request::End { .. } => preview_metric(None),
+                end @ Request::End { .. } => preview_metric(end),
             }
         });
         assert_eq!(previews, 3);
@@ -297,13 +298,52 @@ fn owned_dock_settings_reload_and_fullscreen_visibility(){
         assert_cell(bar, BarHit::Notes);
         // A release may arrive before the final timer; normal config sync must
         // still retire a preview and publish the exact committed size.
-        preview_metric(Some(Sample { metric: Metric::Height, base: 48.0, value: 56.0 }));
+        preview_metric(Request::Preview(Sample { metric: Metric::Height, base:48.0,value:56.0,theme:holder.current.theme_profile_id().to_owned() }));
         assert!(inspect(|h|h.bars[0].previewing));
         change(&mut holder,config_text(false,false,"maximized","notch",50.0,8.0),&dev,&tx,bar);
         assert!(!inspect(|h|h.bars[0].previewing));
         assert_eq!(inspect(|h|h.cfg.height_set()),50.0);
         change(&mut holder,config_text(false,false,"maximized","notch",48.0,8.0),&dev,&tx,bar);
         assert_eq!(inspect(|h|h.bars[0].area),area0);
+
+        // Change only visual profile while both have exactly the same
+        // persisted height/gap. A reentrant stale sample or End must not
+        // be admitted, nor cancel the new theme's live scrub.
+        let old_theme=holder.current.theme_profile_id().to_owned();
+        let other=if old_theme=="light"{"glass"}else{"light"};
+        let sample_for=|theme:&str,value|Request::Preview(Sample{metric:Metric::Height,base:48.0,value,theme:theme.to_owned()});
+        let end_for=|theme:&str|Request::End{reload:false,theme:theme.to_owned()};
+        preview_metric(sample_for(&old_theme,56.0));
+        assert!(inspect(|h|h.bars[0].previewing));
+        let switched=format!("theme = \"{other}\"\n{}",config_text(false,false,"maximized","notch",48.0,8.0));
+        change(&mut holder,switched,&dev,&tx,bar);
+        let new_theme=holder.current.theme_profile_id().to_owned();
+        assert_ne!(new_theme,old_theme);
+        inspect(|h|{
+            safe_host(h,bar);
+            assert_eq!(h.theme_profile,new_theme);
+            assert_eq!(h.cfg.height_set(),48.0);
+            assert!(!h.bars[0].previewing);
+            assert_eq!(h.bars[0].area,area0);
+            assert_eq!(h.bars[0].reservation_area(&h.cfg),area0);
+        });
+        preview_metric(sample_for(&old_theme,62.0));
+        assert!(!inspect(|h|h.bars[0].previewing),"stale equal-base profile rejected by actual Host");
+        preview_metric(sample_for(&new_theme,54.0));
+        let new_area=inspect(|h|{safe_host(h,bar);assert!(h.bars[0].previewing);h.bars[0].area});
+        assert_ne!(new_area,area0);
+        preview_metric(end_for(&old_theme));
+        preview_metric(sample_for(&old_theme,62.0));
+        inspect(|h|{
+            safe_host(h,bar);
+            assert!(h.bars[0].previewing,"stale End or sample did not clear new profile scrub");
+            assert_eq!(h.bars[0].area,new_area);
+            assert_eq!(h.bars[0].reservation_area(&h.cfg),area0);
+        });
+        preview_metric(end_for(&new_theme));
+        assert!(!inspect(|h|h.bars[0].previewing));
+        assert_eq!(inspect(|h|h.bars[0].area),area0);
+        assert_cell(bar,BarHit::Notes);
         change(&mut holder,config_text(true,false,"maximized","notch",48.0,8.0),&dev,&tx,bar);
         assert_eq!(inspect(|h|h.cfg.hiding()),BarHide::Maximized);
         assert!(inspect(|h|h.bars[0].hiding.place()==Place::Tucked||h.bars[0].hiding.watching()),"maximized should tuck unless pointer/keyboard currently calling it");

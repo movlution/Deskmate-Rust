@@ -138,7 +138,7 @@ pub(crate) fn with<R>(dev:&RenderDevice,tx:&EventSender,f:impl FnOnce(&Fixture)-
     let mut b=Bar::new(dev,&mon,&cfg,side).unwrap();b.set_theme(&theme).unwrap();
     let bar=b.hwnd;
     let mut host=Host{
-        mode:Mode::Preview,side,cfg,arcade_start:false,notes_entry:true,todo_entry:true,todo_icon:crate::window::notes::todo_icon(dev).ok(),notes_icon:None,theme,dev:dev.clone(),tx:tx.clone(),text:TextCache::default(),
+        mode:Mode::Preview,side,cfg,theme_profile:Config::default().theme_profile_id().to_owned(),arcade_start:false,notes_entry:true,todo_entry:true,todo_icon:crate::window::notes::todo_icon(dev).ok(),notes_icon:None,theme,dev:dev.clone(),tx:tx.clone(),text:TextCache::default(),
         bars:vec![b],takeover:None,pending_takeover:None,explorer:None,explorer_looks:0,appbar_timer:None,next_layer_check:0,blur_available:false,dead_looks:0,
         work_guard:Default::default(),held:vec![],hover:None,motion:true,mic:None,audio:None,volume:None,output_name:None,wheel_vol:0,net_watch:None,
         net_status:Default::default(),battery:None,quick_was_open:false,quick_brightness:None,power:vec![],tasks:tasks::TaskList::new(),front:None,

@@ -106,7 +106,18 @@ not a whole-crate dependency analyzer.
 Prefer a small, verified migration over a rewrite. The current code has legacy
 cross-feature links; do not expand them merely to avoid touching an interface.
 
-- **Notch Arcade Ace:** stock neutral dark themes with Casino icon style derive
+- **Named Balatro theme:** stock Graphite is replaced by canonical `balatro`
+  with the original Arcade Ace tokens. Legacy stock `graphite` is an in-memory
+  alias, not a forced config rewrite; custom Graphite and other theme choices
+  remain intact. The Settings tile and active theme are the same identity.
+- **Theme profile ownership:** `Config` resolves the selected visual profile
+  into the existing effective island/taskbar settings. Sparse typed overrides
+  are keyed by theme identity, with legacy top-level settings as baseline.
+  Central settings writes bind the active theme and update its own table only;
+  behavior/data keys stay global. A queued Dock slider preview or release is
+  valid only for its original profile even when dimensions match. Switching
+  uses existing config sync and native reflow, with no stale art or value bleed.
+- **Notch Arcade Ace:** stock Balatro with Casino icon style derives
   a dedicated Notch paint/compositing palette. The compact Notch entry points
   explicitly tag their painter and renderer; shared panels, detached windows,
   Dock and Start stay on their own settings. Custom, light and coloured themes

@@ -180,6 +180,12 @@ fn released_action(start: Option<Hit>, end: Option<Hit>) -> Option<Hit> {
     start.filter(|h| Some(h) == end.as_ref())
 }
 
+/// A slider at the same displayed value is an input no-op. In particular,
+/// inherited opacity can display 100% without an explicit profile override.
+fn unchanged_visual_slider(table: &str, key: &str, value: f32, base: f32) -> bool {
+    Config::is_theme_visual_key(table, key) && value == base
+}
+
 fn contact_duration(speed: crate::config::BarSpeed) -> u64 {
     (SETTLE_MS as f32 * speed.pace()).round().max(1.0) as u64
 }
@@ -273,6 +279,17 @@ mod impact_tests {
     }
 
     #[test]
+    fn equal_displayed_visual_slider_does_not_freeze_an_inherited_value() {
+        let cfg = config::parse("theme = \"balatro\"").unwrap();
+        assert!(cfg.island.opacity.is_none());
+        let displayed = (f32::from(cfg.island_dock_theme().tint.3) / 2.55).round();
+        assert_eq!(displayed, 100.0);
+        assert!(unchanged_visual_slider("island", "opacity", 100.0, displayed));
+        assert!(!unchanged_visual_slider("island", "opacity", 95.0, displayed));
+        assert!(!unchanged_visual_slider("island", "hover_delay_ms", 250.0, 250.0));
+    }
+
+    #[test]
     #[ignore="isolated WARP Settings impact samples; NP_SHOTS output"]
     fn picture_arcade_settings_contact() {
         use crate::ui::painter::shot;
@@ -328,6 +345,9 @@ struct Win {
     pressed: Option<Hit>,
     settle: Option<(Hit, Instant, u64)>,
     last_dock_preview: Option<super::dock_preview::Sample>,
+    /// Stable selected profile for the entire slider gesture, including
+    /// the period before the first queued Dock preview sample.
+    drag_theme: Option<String>,
     /// A finger down: where, its last height, and whether it has dragged.
     finger: Option<((f32, f32), f32, bool)>,
     /// Windows will say when the mouse leaves.
@@ -363,19 +383,23 @@ pub fn refresh() {
 /// The settings themselves mean something else now.
 pub fn reread() {
     if let Some(w) = state(HWND(OPEN.get() as *mut _)) {
-        let cfg = read_config();
-        let changed = w.last_dock_preview.is_some_and(|s|
-            s.metric.current(&cfg.taskbar) != s.base
-                || cfg.taskbar.shape != w.view.cfg.taskbar.shape
-                || cfg.taskbar.edge != w.view.cfg.taskbar.edge
-                || cfg.taskbar.monitors != w.view.cfg.taskbar.monitors
-                || cfg.taskbar.enabled != w.view.cfg.taskbar.enabled
-                || cfg.taskbar.preview != w.view.cfg.taskbar.preview);
-        if changed { w.cancel_press(true); }
-        if w.view.cfg != cfg { w.settle = None; }
-        w.view.set_cfg(cfg);
+        w.replace_view_config(read_config());
         w.retitle();
         w.redraw();
+    }
+}
+
+/// The app already validated and accepted this configuration. Reuse it
+/// rather than racing a second disk read. An ACK of our own unchanged
+/// visible state must not interrupt its earned feedback.
+pub(crate) fn sync_accepted_config(cfg: &Config) {
+    if let Some(w) = state(HWND(OPEN.get() as *mut _)) {
+        let changed = w.view.cfg.theme_profile_id() != cfg.theme_profile_id() || !w.view.cfg.same_effective_settings(cfg);
+        if changed {
+            w.replace_view_config(cfg.clone());
+            w.retitle();
+            w.redraw();
+        }
     }
 }
 
@@ -613,10 +637,27 @@ impl Win {
             pressed: None,
             settle: None,
             last_dock_preview: None,
+            drag_theme: None,
             finger: None,
             tracking: false,
             scale,
         })
+    }
+
+    /// Both reload entry points must quiesce an old press/drag before
+    /// showing a different theme, even if its effective metric is equal.
+    fn replace_view_config(&mut self, cfg: Config) {
+        let theme_changed = self.view.cfg.theme_profile_id() != cfg.theme_profile_id();
+        let changed = self.last_dock_preview.as_ref().is_some_and(|s|
+            s.metric.current(&cfg.taskbar) != s.base
+                || cfg.taskbar.shape != self.view.cfg.taskbar.shape
+                || cfg.taskbar.edge != self.view.cfg.taskbar.edge
+                || cfg.taskbar.monitors != self.view.cfg.taskbar.monitors
+                || cfg.taskbar.enabled != self.view.cfg.taskbar.enabled
+                || cfg.taskbar.preview != self.view.cfg.taskbar.preview);
+        if theme_changed || changed { self.cancel_press(true); }
+        if theme_changed || !self.view.cfg.same_effective_settings(&cfg) { self.settle = None; }
+        self.view.set_cfg(cfg);
     }
 
     fn handle(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
@@ -624,9 +665,7 @@ impl Win {
             WM_SIZE => self.layout(),
             WM_ACTIVATE => {
                 // Pick up edits made in the file or the island meanwhile.
-                let cfg = read_config();
-                if self.view.cfg != cfg { self.settle = None; }
-                self.view.set_cfg(cfg);
+                self.replace_view_config(read_config());
                 self.redraw();
                 return None;
             }
@@ -907,8 +946,9 @@ impl Win {
     fn set_slider(&mut self, i: usize, value: f32) {
         if let Some((t, k, min, max, step, base)) = self.view.slider_info(i) {
             let value = slider_value((value - min) / (max - min), min, max, step);
-            let cue = self.controls.iter().find(|(_, h)| matches!(h, Hit::Slider(n, _) if *n == i)).map(|(_, h)| h.clone());
             self.settle = None;
+            if unchanged_visual_slider(t, k, value, base) { self.redraw(); return; }
+            let cue = self.controls.iter().find(|(_, h)| matches!(h, Hit::Slider(n, _) if *n == i)).map(|(_, h)| h.clone());
             let accepted = self.write(t, k, &slider_toml(value, step));
             if self.view.cfg.notch_arcade_ace() && value != base && accepted {
                 self.confirm_contact(cue);
@@ -925,6 +965,7 @@ impl Win {
     fn cancel_press(&mut self, release: bool) -> bool {
         // No commit on capture loss. Restore the last confirmed slider value.
         let had = self.pressed.take().is_some() | self.finger.take().is_some() | self.view.drag.take().is_some() | self.view.ptr.down;
+        self.drag_theme = None;
         self.view.ptr.down = false;
         self.end_dock_preview(false);
         if release { release_owned_capture(self.hwnd); }
@@ -982,6 +1023,7 @@ impl Win {
             Hit::Slider(i, track) => {
                 let Some(x) = pointer_x else { return };
                 if unsafe { GetCapture() } != self.hwnd { return; }
+                self.drag_theme = Some(self.view.cfg.theme_profile_id().to_owned());
                 self.view.drag = Some((i, track, 0.0));
                 self.on_drag(x);
                 return;
@@ -1028,6 +1070,11 @@ impl Win {
 
     fn on_drag(&mut self, x: f32) {
         let Some((i, track, _)) = self.view.drag else { return };
+        if self.drag_theme.as_deref() != Some(self.view.cfg.theme_profile_id()) {
+            self.cancel_press(true);
+            self.redraw();
+            return;
+        }
         let Some((_, _, min, max, step)) = self.view.slider_of(i) else { return };
         let v = slider_value((x - track.x) / track.w, min, max, step);
         let changed = self.view.drag.is_none_or(|(_, _, previous)| previous != v);
@@ -1047,37 +1094,54 @@ impl Win {
         let Some((table, key, _, _, _, base)) = self.view.slider_info(i) else { return false };
         let Some(metric) = Metric::from_key(table, key) else { return false };
         if self.last_dock_preview.is_none() && base == value { return false; }
-        let sample = Sample { metric, value, base };
-        if self.last_dock_preview == Some(sample) { return false; }
-        self.last_dock_preview = Some(sample);
+        let Some(theme) = self.drag_theme.as_ref().filter(|t| t.as_str() == self.view.cfg.theme_profile_id()) else { return false; };
+        let sample = Sample { metric, value, base, theme: theme.clone() };
+        if self.last_dock_preview.as_ref() == Some(&sample) { return false; }
+        self.last_dock_preview = Some(sample.clone());
         super::dock_preview::queue(Request::Preview(sample));
         true
     }
 
     fn end_dock_preview(&mut self, reload: bool) {
-        if self.last_dock_preview.take().is_some() {
+        if let Some(sample) = self.last_dock_preview.take() {
             unsafe { let _ = KillTimer(Some(self.hwnd), TIMER_DOCK_PREVIEW); }
-            super::dock_preview::queue(super::dock_preview::Request::End { reload });
+            super::dock_preview::queue(super::dock_preview::Request::End { reload, theme: sample.theme });
         }
     }
 
     fn on_drag_end(&mut self, x: f32) {
         // Taken before letting go, which runs WM_CAPTURECHANGED at once.
         let drag = self.view.drag.take().filter(|_| unsafe { GetCapture() } == self.hwnd);
+        let theme = self.drag_theme.take();
         release_owned_capture(self.hwnd);
         // A finger leaves nothing under it to light up.
         self.view.ptr = if touch::from_finger() { Pointer::default() } else { Pointer { down: false, ..self.view.ptr } };
         let Some((i, track, _)) = drag else { self.end_dock_preview(false); self.redraw(); return };
+        let Some(theme) = theme.filter(|t| t == self.view.cfg.theme_profile_id()) else {
+            self.end_dock_preview(false);
+            self.redraw();
+            return;
+        };
         if let Some((t, k, min, max, step, base)) = self.view.slider_info(i) {
             self.settle = None;
             // The mouse-up position is authoritative even if Windows coalesced the last move.
             let v = slider_value((x - track.x) / track.w, min, max, step);
+            let metric = super::dock_preview::Metric::from_key(t, k);
+            let base = metric.map_or(base, |metric| self.last_dock_preview.as_ref()
+                .filter(|s| s.metric == metric && s.theme == theme).map_or(base, |s| s.base));
+            if unchanged_visual_slider(t, k, v, base) {
+                self.end_dock_preview(false);
+                self.redraw();
+                return;
+            }
             let value = slider_toml(v, step);
-            let accepted = if let Some(metric) = super::dock_preview::Metric::from_key(t, k) {
-                let base = self.last_dock_preview.filter(|s| s.metric == metric).map_or(base, |s| s.base);
-                let result = super::edit::save_metric(t, k, &value, metric, base);
+            let accepted = if let Some(metric) = metric {
+                let result = super::edit::save_metric(t, k, &value, metric, base, &theme);
                 self.accept_write(result)
-            } else { self.write(t, k, &value) };
+            } else {
+                let result = super::edit::save_keys_for_theme(t, &[(k, &value)], &theme);
+                self.accept_write(result)
+            };
             if self.view.cfg.notch_arcade_ace() && accepted {
                 self.confirm_contact(Some(Hit::Slider(i, track)));
             }
@@ -1099,7 +1163,7 @@ impl Win {
     }
 
     fn write_all(&mut self, table: &str, keys: &[(&str, &str)]) -> bool {
-        let result = super::edit::save_keys_receipt(table, keys);
+        let result = super::edit::save_keys_for_theme(table, keys, self.view.cfg.theme_profile_id());
         self.accept_write(result)
     }
 
@@ -1136,6 +1200,7 @@ pub(crate) fn owned_dock_slider_gesture(dev: &RenderDevice, cfg: &Config,
     assert_eq!(OPEN.get(), 0);
     assert!(dock_preview::take().is_none());
     let before = std::fs::read(config::config_path()).ok();
+    let owner = cfg.theme_profile_id().to_owned();
     create(dev).unwrap();
     let hwnd = HWND(OPEN.get() as *mut _);
     struct Close(HWND);
@@ -1164,7 +1229,7 @@ pub(crate) fn owned_dock_slider_gesture(dev: &RenderDevice, cfg: &Config,
     assert!(unsafe { GetCapture() } == hwnd, "private Settings captured slider");
     assert!(state(hwnd).unwrap().view.drag.is_some());
     let first = dock_preview::take().expect("preview queued on down");
-    assert!(matches!(first, Request::Preview(_))); received(first);
+    assert!(matches!(&first, Request::Preview(s) if s.theme == owner)); received(first.clone());
     unsafe {
         SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(MK_LBUTTON)), Some(point(0.25)));
         SendMessageW(hwnd, WM_TIMER, Some(WPARAM(TIMER_DOCK_PREVIEW)), Some(LPARAM(0)));
@@ -1172,8 +1237,9 @@ pub(crate) fn owned_dock_slider_gesture(dev: &RenderDevice, cfg: &Config,
     let second = dock_preview::take().expect("latest preview on timer");
     assert_ne!(first, second); received(second);
     unsafe { SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), Some(LPARAM(0))); }
-    assert_eq!(dock_preview::take(), Some(Request::End { reload: false }));
-    received(Request::End { reload: false });
+    let canceled = Request::End { reload: false, theme: owner.clone() };
+    assert_eq!(dock_preview::take(), Some(canceled.clone()));
+    received(canceled);
     assert!(unsafe { GetCapture() } != hwnd);
     unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(TIMER_DOCK_PREVIEW)), Some(LPARAM(0))); }
     assert!(dock_preview::take().is_none(), "stale timer cannot resurrect canceled gesture");
@@ -1194,7 +1260,8 @@ pub(crate) fn owned_dock_slider_gesture(dev: &RenderDevice, cfg: &Config,
         }
     }
     let _restore = Restore(path.clone(), before);
-    std::fs::write(&path, format!("[taskbar]\nheight = {}\n", cfg.taskbar.height_set())).unwrap();
+    let original_height = cfg.taskbar.height_set();
+    std::fs::write(&path, format!("theme = {}\n[taskbar]\nheight = {original_height}\n", toml_string(&owner))).unwrap();
     state(hwnd).unwrap().view.set_cfg(cfg.clone());
     state(hwnd).unwrap().redraw();
     unsafe { SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_LBUTTON)), Some(point(0.75))); }
@@ -1203,12 +1270,39 @@ pub(crate) fn owned_dock_slider_gesture(dev: &RenderDevice, cfg: &Config,
     assert_eq!(crate::config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap().taskbar.height_set(), cfg.taskbar.height_set());
     // No MOVE after down; the release itself is at the 0.9 position.
     unsafe { SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(point(0.9))); }
-    let saved = crate::config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap().taskbar.height_set();
+    let saved_text = std::fs::read_to_string(&path).unwrap();
+    let saved = crate::config::parse(&saved_text).unwrap().taskbar.height_set();
     let expected = slider_value(0.9, crate::config::DOCK_MIN, crate::config::DOCK_MAX, 2.0);
     assert_eq!(saved, expected, "mouse-up coordinate, not last preview, is persisted");
-    assert_eq!(dock_preview::take(), Some(Request::End { reload: true }));
-    received(Request::End { reload: true });
+    let raw: toml::Table = toml::from_str(&saved_text).unwrap();
+    assert_eq!(raw["taskbar"]["height"].as_float().or_else(|| raw["taskbar"]["height"].as_integer().map(|n| n as f64)), Some(original_height as f64));
+    let saved_profile = &raw["theme_profiles"][owner.as_str()]["taskbar"]["height"];
+    assert_eq!(saved_profile.as_float().or_else(|| saved_profile.as_integer().map(|n| n as f64)), Some(expected as f64));
+    let committed = Request::End { reload: true, theme: owner.clone() };
+    assert_eq!(dock_preview::take(), Some(committed.clone()));
+    received(committed);
     assert!(unsafe { GetCapture() } != hwnd);
+
+    // A same-height theme switch during a live slider drag cancels it.
+    // Only this private test's owned adjacent config is changed.
+    unsafe { SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_LBUTTON)), Some(point(0.25))); }
+    assert!(state(hwnd).unwrap().view.drag.is_some());
+    let preview = dock_preview::take().expect("third gesture preview");
+    assert!(matches!(&preview, Request::Preview(s) if s.theme == owner));
+    // This gesture tests Settings and its actual latest-only queue. The
+    // host fixture independently tests theme switching on its own baseline;
+    // it has not adopted our disposable file's just-saved height.
+    let other = if owner == "light" { "black" } else { "light" };
+    let switched = format!("theme = {}\n[taskbar]\nheight = {saved}\n", toml_string(other));
+    std::fs::write(&path, &switched).unwrap();
+    reread();
+    assert!(state(hwnd).unwrap().view.drag.is_none());
+    assert!(unsafe { GetCapture() } != hwnd);
+    let canceled = Request::End { reload: false, theme: owner };
+    assert_eq!(dock_preview::take(), Some(canceled));
+    unsafe { SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(point(0.75))); }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), switched);
+    assert!(dock_preview::take().is_none(), "stale mouse-up must not resume a canceled preview");
 }
 
 fn read_config() -> Config {

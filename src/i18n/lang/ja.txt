@@ -93,7 +93,7 @@ Closing…	閉じています…
 Cloudy	くもり
 Color filters	カラー フィルター
 Colors	色
-Colours of the island	アイランドの色
+Design, palette and animation per theme	テーマごとのデザイン、配色、アニメーション
 Connect	接続
 Connected	接続済み
 Connected, secured	接続済み、セキュリティ保護あり
@@ -205,7 +205,7 @@ Hide the dock	ドックを隠す
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	オンの間は Windows のタスクバーを隠します。ドックを右クリックすると [Windows タスクバーを表示] を選べます。
 Hold it down and drag	押したままドラッグ
 Hotspot	テザリング
-How fast the Dock and Notch animate	Dock と Notch のアニメーション速度
+Animation speed for this theme	このテーマのアニメーション速度
 How long the pointer rests before it opens	開くまでポインターを置いておく時間
 How long volume, caps lock… popups stay	音量や Caps Lock などのポップアップの表示時間
 How quickly the island opens and closes	アイランドが開閉する速さ

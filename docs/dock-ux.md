@@ -172,9 +172,9 @@ brightens while its choices show. The colours live in `taskbar/gold.rs`.
 
 ### Arcade Ace on the Notch
 
-When Casino icon style is selected alongside stock Glass, Graphite or Black,
-only the compact Notch derives its original cream, indigo and wine print look,
-with restrained matte-gold detail. Plain, Light, other coloured and custom
+When Casino icon style is selected alongside stock Balatro,
+the compact Notch derives its original cream, indigo and wine print look,
+with restrained matte-gold detail. Other themes retain their independently saved visual configuration. Plain, Light, other coloured and custom
 themes retain their original Notch palette. The selected system accent, shell
 opacity and music tint remain respected. The same hit targets and controls work
 as before, including Quick Controls, notifications and Todo. The native Notch

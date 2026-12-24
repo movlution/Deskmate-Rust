@@ -93,7 +93,7 @@ Closing…	Fermeture…
 Cloudy	Nuageux
 Color filters	Filtres de couleur
 Colors	Couleurs
-Colours of the island	Couleurs de l'îlot
+Design, palette and animation per theme	Design, palette et animations par thème
 Connect	Se connecter
 Connected	Connecté
 Connected, secured	Connecté, sécurisé
@@ -205,7 +205,7 @@ Hide the dock	Masquer le dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Masque la barre des tâches Windows quand activé. Clic droit sur le dock pour Afficher la barre des tâches Windows.
 Hold it down and drag	Maintenez enfoncé et faites glisser
 Hotspot	Point d’accès
-How fast the Dock and Notch animate	Vitesse des animations du Dock et du Notch
+Animation speed for this theme	Vitesse d'animation de ce thème
 How long the pointer rests before it opens	Durée de survol avant l'ouverture
 How long volume, caps lock… popups stay	Durée d'affichage des popups (volume, Verr. Maj…)
 How quickly the island opens and closes	Vitesse d'ouverture et de fermeture de l'îlot

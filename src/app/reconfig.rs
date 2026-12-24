@@ -274,6 +274,10 @@ impl App {
         if crate::i18n::apply(&self.cfg.current.general.language) {
             // Changed in the file: an open Settings window follows too.
             crate::settings::window::reread();
+        } else {
+            // Use the config we actually accepted. An external theme switch
+            // must retire stale visual gestures even when dimensions match.
+            crate::settings::window::sync_accepted_config(&self.cfg.current);
         }
         self.set_island_theme();
         crate::calendar::feeds::set_notes(self.cfg.current.calendar.notes);

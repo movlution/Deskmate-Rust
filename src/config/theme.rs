@@ -20,16 +20,30 @@ impl Default for Theme {
     }
 }
 
-/// Reserved tokens for the derived Notch palette. They never replace the
-/// selected/global theme or its accent on the Dock, Start, detached windows
-/// or Settings. Artwork uses its own local, original cherry/indigo inks.
+/// Approved Arcade Ace palette shared by the new stock Balatro theme and
+/// the already-shipped local Notch treatment of neutral Casino surfaces.
+/// Only Balatro changes the selected/global base palette.
 const NOTCH_NAVY: Rgba = Rgba(0x17, 0x1A, 0x29, 0xFF);
 const NOTCH_CREAM: Rgba = Rgba(0xF4, 0xE8, 0xCC, 0xFF);
 const NOTCH_STEEL: Rgba = Rgba(0xB0, 0xBA, 0xCB, 0xFF);
 const NOTCH_GOLD: Rgba = Rgba(0xD2, 0xAB, 0x6A, 0xFF);
 
+/// Canonical built-in key replacing the old stock Graphite slot.
+pub const BALATRO_THEME: &str = "balatro";
+
+/// Kept only for an old stock Graphite selection which cannot migrate
+/// without stealing a pre-existing, explicitly custom Balatro name.
+pub(super) fn legacy_graphite_theme() -> Theme {
+    Theme { backdrop: Backdrop::Solid, tint: Rgba(0x2B,0x2B,0x2E,255), ..Theme::default() }
+}
+
+pub(super) fn balatro_theme() -> Theme {
+    Theme { backdrop: Backdrop::Solid, tint: NOTCH_NAVY, text: NOTCH_CREAM,
+        subtext: NOTCH_STEEL, accent: NOTCH_GOLD }
+}
+
 impl Theme {
-    /// A colour signature for the derived palette, **not** an opt-in.
+    /// A colour signature for the Balatro/derived palette, **not** an opt-in.
     /// The real scope gate is Config::notch_arcade_ace; a custom theme
     /// could intentionally define the same colours.
     pub(crate) fn is_arcade_notch(&self) -> bool {
@@ -98,7 +112,7 @@ mod contrast_tests {
     #[test]
     fn small_semantic_inks_are_readable_on_light_and_dark_surfaces() {
         let themes = builtin_themes();
-        for name in ["light", "glass", "graphite", "black"] {
+        for name in ["light", "glass", BALATRO_THEME, "black"] {
             let (_, theme) = themes.iter().find(|(key, _)| *key == name).expect("theme");
             let surface = theme.ink_surface();
             assert!(contrast_ratio(theme.accent_ink(), surface) >= 4.5, "{name}");
@@ -149,7 +163,7 @@ pub(super) fn builtin_themes() -> [(&'static str, Theme); 10] {
         (WALLPAPER_THEME, wallpaper_theme()),
         ("glass", Theme::default()),
         ("black", solid(Rgba(0x00, 0x00, 0x00, 0xFF))),
-        ("graphite", solid(Rgba(0x2B, 0x2B, 0x2E, 0xFF))),
+        (BALATRO_THEME, balatro_theme()),
         ("light", Theme { backdrop: Backdrop::Glass, tint: Rgba(0xF2, 0xF2, 0xF7, 0xB3), text: INK, subtext: INK_DIM, accent: ACCENT }),
         ("ocean", glass((0x0B, 0x25, 0x3B), Rgba(0x66, 0xCC, 0xFF, 0xFF))),
         ("forest", glass((0x0F, 0x29, 0x1C), Rgba(0x83, 0xE3, 0xA2, 0xFF))),

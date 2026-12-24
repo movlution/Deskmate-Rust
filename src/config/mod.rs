@@ -10,7 +10,7 @@ mod theme;
 pub mod watch;
 
 pub use taskbar::{BarApps, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, BatteryOpens, HoverLook, IconStyle, RunningMarks, TaskbarCfg, VerticalAlign, WindowEffect};
-pub use theme::{Theme, WALLPAPER_THEME, set_wallpaper_theme};
+pub use theme::{BALATRO_THEME, Theme, WALLPAPER_THEME, set_wallpaper_theme};
 pub(crate) use theme::{over, readable_ink};
 use theme::builtin_themes;
 
@@ -199,6 +199,110 @@ impl Default for IslandCfg {
             opacity: None,
             music_line: false,
         }
+    }
+}
+
+/// Sparse, typed theme-owned visual profile. Missing values inherit the
+/// original global settings, never the previous theme's effective settings.
+/// The schema cannot include shell ownership, input, pins, data or other
+/// functional fields: serde rejects those along with any unknown keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ThemeProfile {
+    pub taskbar: TaskbarThemeProfile,
+    pub island: IslandThemeProfile,
+    pub music: MusicThemeProfile,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TaskbarThemeProfile {
+    pub shape: Option<BarShape>,
+    pub vertical_align: Option<VerticalAlign>,
+    pub zoom: Option<bool>,
+    pub zoom_size: Option<f32>,
+    pub height: Option<f32>,
+    pub gap: Option<f32>,
+    pub speed: Option<BarSpeed>,
+    pub window_effect: Option<WindowEffect>,
+    pub icon_style: Option<IconStyle>,
+    pub hover: Option<HoverLook>,
+    pub marks: Option<RunningMarks>,
+    pub desktop_line: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct IslandThemeProfile {
+    pub shape: Option<Shape>,
+    pub collapsed_w: Option<f32>,
+    pub collapsed_h: Option<f32>,
+    pub expanded_w: Option<f32>,
+    pub expanded_h: Option<f32>,
+    pub radius_collapsed: Option<f32>,
+    pub radius_expanded: Option<f32>,
+    pub top_offset: Option<f32>,
+    pub slim_w: Option<f32>,
+    pub slim_h: Option<f32>,
+    pub solid: Option<bool>,
+    pub opacity: Option<f32>,
+    pub idle: Option<Idle>,
+    pub music_line: Option<bool>,
+}
+
+/// Tint follows the selected visual profile; lyrics, providers and other
+/// playback behavior are deliberately left in the global MusicCfg.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MusicThemeProfile {
+    pub tint: Option<bool>,
+}
+
+// Each section has one explicit key set used for capture, merge and
+// Settings routing. All fields are Copy and share the base config's types.
+macro_rules! visual_section {
+    ($profile:ident, $base:ident, [$($field:ident),* $(,)?], [$($optional:ident),* $(,)?]) => {
+        impl $profile {
+            fn accepts(key: &str) -> bool {
+                matches!(key, $(stringify!($field))|* $(| stringify!($optional))*)
+            }
+
+            fn capture(base: &$base) -> Self {
+                Self { $($field: Some(base.$field),)* $($optional: base.$optional,)* }
+            }
+
+            fn apply(&self, base: &mut $base) {
+                $(if let Some(v) = self.$field { base.$field = v; })*
+                $(if let Some(v) = self.$optional { base.$optional = Some(v); })*
+            }
+        }
+    };
+}
+visual_section!(TaskbarThemeProfile, TaskbarCfg,
+    [shape, vertical_align, zoom, zoom_size, height, gap, speed, window_effect,
+        icon_style, hover, marks, desktop_line], []);
+visual_section!(IslandThemeProfile, IslandCfg,
+    [shape, collapsed_w, collapsed_h, expanded_w, expanded_h, radius_collapsed,
+        radius_expanded, top_offset, slim_w, slim_h, solid, idle, music_line], [opacity]);
+visual_section!(MusicThemeProfile, MusicCfg, [tint], []);
+
+impl ThemeProfile {
+    fn capture(taskbar: &TaskbarCfg, island: &IslandCfg, music: &MusicCfg) -> Self {
+        Self { taskbar: TaskbarThemeProfile::capture(taskbar), island: IslandThemeProfile::capture(island),
+            music: MusicThemeProfile::capture(music) }
+    }
+
+    fn apply(&self, taskbar: &mut TaskbarCfg, island: &mut IslandCfg, music: &mut MusicCfg) {
+        self.taskbar.apply(taskbar);
+        self.island.apply(island);
+        self.music.apply(music);
+    }
+
+    /// A baseline snapshot is complete, except optional opacity can itself
+    /// be absent. Reset it before applying the captured values.
+    fn restore_baseline(&self, taskbar: &mut TaskbarCfg, island: &mut IslandCfg, music: &mut MusicCfg) {
+        island.opacity = None;
+        self.apply(taskbar, island, music);
     }
 }
 
@@ -471,6 +575,14 @@ pub struct Config {
     pub island: IslandCfg,
     pub theme: String,
     pub themes: BTreeMap<String, Theme>,
+    /// Per-theme visual settings. Raw sparse values remain intact when
+    /// inactive, even when a previous profile is fully resolved at runtime.
+    pub theme_profiles: BTreeMap<String, ThemeProfile>,
+    /// Captured only when there is a profile to resolve. Never serialized or
+    /// used for shell/functional keys. A preview theme switch reuses this
+    /// baseline rather than inheriting the previous theme's appearance.
+    #[serde(skip)]
+    theme_baseline: Option<ThemeProfile>,
     /// A stock theme may be replaced by a user table with the same name.
     /// Keep its provenance across live reloads; never reinterpret it as
     /// Arcade Ace even when it happens to use neutral stock colours.
@@ -502,6 +614,8 @@ impl Default for Config {
             island: IslandCfg::default(),
             theme: "glass".into(),
             themes: BTreeMap::new(),
+            theme_profiles: BTreeMap::new(),
+            theme_baseline: None,
             explicit_theme_names: BTreeSet::new(),
             panels: default_panels(),
             panels_version: 0,
@@ -539,6 +653,90 @@ impl Config {
         built_in.into_iter().chain(own).collect()
     }
 
+    /// Stable allowlist for settings routing and validation. No dotted key
+    /// or unexpected section is treated as a theme-owned visual setting.
+    pub(crate) fn is_theme_visual_key(table: &str, key: &str) -> bool {
+        match table {
+            "taskbar" => TaskbarThemeProfile::accepts(key),
+            "island" => IslandThemeProfile::accepts(key),
+            "music" => MusicThemeProfile::accepts(key),
+            _ => false,
+        }
+    }
+
+    /// Scope profile edits to this exact, canonical selection. Unknown
+    /// names may display Glass as their fallback palette, but their writes
+    /// stay isolated under their own name instead of modifying Glass.
+    pub(crate) fn theme_profile_id(&self) -> &str {
+        self.selected_theme_name()
+    }
+
+    fn resolve_theme_profile(&mut self) {
+        if self.theme_profiles.is_empty() {
+            if let Some(base) = self.theme_baseline.take() {
+                base.restore_baseline(&mut self.taskbar, &mut self.island, &mut self.music);
+            }
+            return;
+        }
+        let base = self.theme_baseline.unwrap_or_else(|| ThemeProfile::capture(&self.taskbar, &self.island, &self.music));
+        self.theme_baseline = Some(base);
+        base.restore_baseline(&mut self.taskbar, &mut self.island, &mut self.music);
+
+        let name = self.theme_profile_id().to_owned();
+        // A hand-authored old stock Graphite profile follows its migrated
+        // name, but never consumes a real custom Graphite/Balatro profile.
+        // Canonical sparse overrides win field-by-field. Both tables stay
+        // untouched in the raw map and TOML.
+        if name == BALATRO_THEME && !self.explicit_theme_names.contains("graphite")
+            && !self.explicit_theme_names.contains(BALATRO_THEME) && !self.themes.contains_key("graphite") {
+            if let Some(profile) = self.theme_profiles.get("graphite") {
+                profile.apply(&mut self.taskbar, &mut self.island, &mut self.music);
+            }
+        }
+        if let Some(profile) = self.theme_profiles.get(&name) {
+            profile.apply(&mut self.taskbar, &mut self.island, &mut self.music);
+        }
+    }
+
+    /// For an isolated Settings preview or programmatic test: select a
+    /// different theme and resolve it from the raw baseline. Does not save
+    /// anything or change the user-selected theme on another Config.
+    pub(crate) fn select_preview_theme(&mut self, name: &str) {
+        self.theme = name.to_owned();
+        self.theme = self.selected_theme_name().to_owned();
+        self.resolve_theme_profile();
+    }
+
+    /// For visual save receipts: a new sparse override equal to the current
+    /// inherited value may be stored, but is not an effective visual change.
+    /// Ignore only the profile storage and baseline, not active/global state.
+    pub(crate) fn same_effective_settings(&self, other: &Self) -> bool {
+        let mut a = self.clone();
+        let mut b = other.clone();
+        a.theme_profiles.clear();
+        b.theme_profiles.clear();
+        a.theme_baseline = None;
+        b.theme_baseline = None;
+        a == b
+    }
+
+    /// Settings' stock Balatro thumbnail advertises its design-default gold,
+    /// while the live preview and actual surfaces use active_theme() and
+    /// thus honour an opted-in Windows accent. Custom themes, including a
+    /// custom table with the canonical name, keep their literal swatches.
+    pub(crate) fn theme_swatch(&self, name: &str) -> Option<Theme> {
+        let actual = self.themes.get(name)?;
+        if name == BALATRO_THEME && !self.explicit_theme_names.contains(name) {
+            let stock = theme::balatro_theme();
+            if actual.backdrop == stock.backdrop && actual.tint == stock.tint
+                && actual.text == stock.text && actual.subtext == stock.subtext
+                && (self.general.windows_accent || actual.accent == stock.accent) {
+                return Some(stock);
+            }
+        }
+        Some(actual.clone())
+    }
+
     /// Adds the tabs that are newer than the user's list of them.
     fn add_later_panels(&mut self) {
         if self.panels.is_empty() {
@@ -561,19 +759,16 @@ impl Config {
         t
     }
 
-    /// Casino's shared design language on the Notch is opt-out with Plain
-    /// or a different theme. Only unmodified stock neutral themes qualify;
-    /// unknown, custom, wallpaper, light and coloured themes stay literal.
+    /// Balatro's local decorative language belongs to stock Balatro alone,
+    /// and follows the selected profile's independent Casino/Plain choice.
+    /// Other themes retain their own palette and independent icon/window
+    /// effects until deliberately designed, never Balatro's decoration.
     pub(crate) fn notch_arcade_ace(&self) -> bool {
-        if self.taskbar.icon_style != IconStyle::Casino || self.explicit_theme_names.contains(&self.theme) {
+        let name = self.selected_theme_name();
+        if name != BALATRO_THEME || self.taskbar.icon_style != IconStyle::Casino || self.explicit_theme_names.contains(name) {
             return false;
         }
-        let stock = match self.theme.as_str() {
-            "glass" => Theme::default(),
-            "graphite" => Theme { backdrop: Backdrop::Solid, tint: Rgba(0x2B, 0x2B, 0x2E, 0xFF), ..Theme::default() },
-            "black" => Theme { backdrop: Backdrop::Solid, tint: Rgba(0, 0, 0, 0xFF), ..Theme::default() },
-            _ => return false,
-        };
+        let stock = theme::balatro_theme();
         let active = self.active_theme();
         // Also protect a colour override made programmatically, outside the
         // config-file parse path. The only stock variation is Windows accent.
@@ -598,9 +793,21 @@ impl Config {
         if self.notch_arcade_ace() { base.into_arcade_notch(self.general.windows_accent) } else { base }
     }
 
+    /// A legacy name without a corresponding custom table denotes the
+    /// replacement built-in. Also covers programmatically chosen old
+    /// stock Graphite, without creating a duplicate theme/swatches row.
+    fn selected_theme_name(&self) -> &str {
+        if self.theme == "graphite" && !self.themes.contains_key("graphite")
+            && !self.explicit_theme_names.contains(BALATRO_THEME) {
+            BALATRO_THEME
+        } else {
+            &self.theme
+        }
+    }
+
     pub fn active_theme(&self) -> &Theme {
         self.themes
-            .get(&self.theme)
+            .get(self.selected_theme_name())
             .or_else(|| self.themes.get("glass"))
             // `add_builtin_themes` always inserts "glass", so this cannot fail.
             .expect("built-in glass theme is always present")
@@ -627,8 +834,25 @@ pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let mut cfg: Config =
         toml::from_str(text).map_err(|e| ConfigError { line: e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1), message: e.message().to_string() })?;
     cfg.explicit_theme_names = accent::named_in(text).0;
+    // Parse old built-in Graphite as a canonical Balatro selection in
+    // memory. ConfigHolder retains the original text; Settings writes a
+    // new key only on a deliberate theme edit. A custom Graphite is not
+    // a legacy built-in and must still own its name and colours.
+    if cfg.theme == "graphite" && !cfg.explicit_theme_names.contains("graphite") {
+        if cfg.explicit_theme_names.contains(BALATRO_THEME) {
+            // A custom Balatro predating this release is unrelated to
+            // stock Graphite. Keep the old selection/appearance and one
+            // compatibility row until the user chooses another theme.
+            // Do not overwrite either user's table or create a default
+            // Graphite duplicate in ordinary (non-collision) configs.
+            cfg.themes.entry("graphite".to_string()).or_insert_with(theme::legacy_graphite_theme);
+        } else {
+            cfg.theme = BALATRO_THEME.to_string();
+        }
+    }
     cfg.add_builtin_themes();
     accent::apply(&mut cfg, text);
+    cfg.resolve_theme_profile();
     cfg.add_later_panels();
     Ok(cfg)
 }
@@ -732,8 +956,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stock_neutral_casino_derives_only_notch_palettes() {
-        for name in ["glass", "graphite", "black"] {
+    fn only_stock_balatro_casino_derives_its_notch_palette() {
+        for name in [BALATRO_THEME, "graphite"] {
             let cfg = parse(&format!("theme = \"{name}\"")).unwrap();
             let original = cfg.active_theme().clone();
             let content = cfg.notch_content_theme();
@@ -755,6 +979,8 @@ mod tests {
     fn arcade_notch_gate_preserves_plain_light_coloured_and_custom_themes() {
         let variations = [
             "[taskbar]\nicon_style = \"plain\"",
+            "theme = \"glass\"",
+            "theme = \"black\"",
             "theme = \"light\"",
             "theme = \"ocean\"",
             "theme = \"wallpaper\"",
@@ -763,6 +989,8 @@ mod tests {
             "[themes.glass]\naccent = \"#2BE4EA\"",
             "[themes.glass]\ntint = \"#1C1C1E80\"",
             "theme = \"graphite\"\n[themes.graphite]\nbackdrop = \"solid\"\ntint = \"#2B2B2E\"",
+            "theme = \"balatro\"\n[taskbar]\nicon_style = \"plain\"",
+            "theme = \"balatro\"\n[themes.balatro]\nbackdrop = \"solid\"\ntint = \"#171A29\"\ntext = \"#F4E8CC\"\nsubtext = \"#B0BACB\"\naccent = \"#D2AB6A\"",
             "theme = \"black\"\n[themes.black]\nbackdrop = \"solid\"\ntint = \"#000000\"",
         ];
         for source in variations {
@@ -772,10 +1000,12 @@ mod tests {
             assert_eq!(cfg.notch_theme(), cfg.island_dock_theme(), "{source}");
         }
         let mut custom = Config::default();
-        custom.themes.get_mut("glass").unwrap().tint = Rgba(1, 2, 3, 128);
+        custom.theme=BALATRO_THEME.into();
+        custom.themes.get_mut(BALATRO_THEME).unwrap().tint = Rgba(1, 2, 3, 128);
         assert!(!custom.notch_arcade_ace());
         let mut known = Config::default();
-        known.themes.get_mut("glass").unwrap().accent = Rgba(1, 2, 3, 255);
+        known.theme=BALATRO_THEME.into();
+        known.themes.get_mut(BALATRO_THEME).unwrap().accent = Rgba(1, 2, 3, 255);
         assert!(!known.notch_arcade_ace());
     }
 
@@ -788,18 +1018,333 @@ mod tests {
             assert_eq!(shell.tint.3, a);
             assert_eq!(shell.backdrop, if glass { Backdrop::Glass } else { Backdrop::Solid });
             assert_eq!(cfg.notch_content_theme().tint.3, 255);
-            assert_eq!(cfg.island_dock_theme().tint, Rgba(0x2B, 0x2B, 0x2E, a));
+            assert_eq!(cfg.island_dock_theme().tint, Rgba(0x17, 0x1A, 0x29, a));
         }
         // Supply a representatively resolved accent without competing with
         // Windows/Wallpaper globals in parallel tests.
         let mut cfg = Config::default();
-        cfg.theme = "graphite".into();
+        cfg.theme = BALATRO_THEME.into();
         cfg.general.windows_accent = true;
         let c = Rgba(0x50, 0x82, 0xF0, 255);
-        cfg.themes.get_mut("graphite").unwrap().accent = c;
+        cfg.themes.get_mut(BALATRO_THEME).unwrap().accent = c;
         assert!(cfg.notch_arcade_ace());
         assert_eq!(cfg.notch_theme().accent, c);
         assert_eq!(cfg.notch_content_theme().accent, c);
+        assert_eq!(cfg.theme_swatch(BALATRO_THEME).unwrap().accent,Rgba(0xD2,0xAB,0x6A,255));
+        assert_eq!(cfg.active_theme().accent,c,"only the thumbnail uses the stock design accent");
+        assert_eq!(cfg.theme_swatch("light").unwrap(),cfg.themes["light"]);
+    }
+
+    #[test]
+    fn stock_graphite_becomes_one_balatro_slot_and_canonical_selection() {
+        let canonical=parse("theme = \"balatro\"").unwrap();
+        let old=parse("theme = \"graphite\"").unwrap();
+        let expected=Theme{backdrop:Backdrop::Solid,tint:Rgba(0x17,0x1A,0x29,255),
+            text:Rgba(0xF4,0xE8,0xCC,255),subtext:Rgba(0xB0,0xBA,0xCB,255),accent:Rgba(0xD2,0xAB,0x6A,255)};
+        assert_eq!(old.theme,BALATRO_THEME);
+        assert_eq!(canonical.theme,BALATRO_THEME);
+        assert_eq!(old.active_theme(),&expected);
+        assert_eq!(canonical.active_theme(),&expected);
+        assert_eq!(old.theme_names(),["wallpaper","glass","black",BALATRO_THEME,"light","ocean","forest","sunset","rose","violet"]);
+        assert!(!old.themes.contains_key("graphite"));
+        let mut programmatic=Config::default();
+        programmatic.theme="graphite".into();
+        assert_eq!(programmatic.active_theme(),&expected);
+        assert!(programmatic.notch_arcade_ace());
+
+        let plain=parse("theme = \"balatro\"\n[taskbar]\nicon_style = \"plain\"\nwindow_effect = \"off\"").unwrap();
+        assert_eq!(plain.active_theme(),&expected);
+        assert_eq!(plain.notch_content_theme(),expected);
+        assert!(!plain.notch_arcade_ace());
+        assert_eq!(plain.taskbar.icon_style,IconStyle::Plain);
+        assert_eq!(plain.taskbar.window_effect,WindowEffect::Off);
+    }
+
+    #[test]
+    fn custom_graphite_and_balatro_keep_name_and_literal_values() {
+        let body="[themes.graphite]\nbackdrop = \"solid\"\ntint = \"#231D2EFF\"\ntext = \"#FFFFFF\"\nsubtext = \"#B0B0B0\"\naccent = \"#FF8270\"\n[themes.balatro]\nbackdrop = \"glass\"\ntint = \"#31425AA0\"\naccent = \"#CCAA99\"\n";
+        let source=format!("theme = \"graphite\"\n{body}");
+        let graphite=parse(&source).unwrap();
+        assert_eq!(graphite.theme,"graphite");
+        assert_eq!(graphite.theme_names().len(),11);
+        assert_eq!(graphite.theme_names().iter().filter(|&&n|n=="graphite").count(),1);
+        assert_eq!(graphite.active_theme().tint,Rgba(0x23,0x1D,0x2E,255));
+        assert_eq!(graphite.active_theme().accent,Rgba(255,130,112,255));
+        assert!(!graphite.notch_arcade_ace());
+        let balatro=parse(&format!("theme = \"balatro\"\n{body}")).unwrap();
+        assert_eq!(balatro.theme,BALATRO_THEME);
+        assert_eq!(balatro.active_theme().backdrop,Backdrop::Glass);
+        assert_eq!(balatro.active_theme().tint,Rgba(0x31,0x42,0x5A,0xA0));
+        assert_eq!(balatro.active_theme().accent,Rgba(0xCC,0xAA,0x99,255));
+        assert_eq!(balatro.theme_swatch(BALATRO_THEME).as_ref(),Some(balatro.active_theme()));
+        assert_eq!(balatro.notch_theme(),balatro.island_dock_theme());
+        assert!(!balatro.notch_arcade_ace());
+        // Collision: never turn an old, unrelated stock Graphite
+        // selection into an existing custom Balatro theme.
+        let old=parse("theme = \"graphite\"\n[themes.balatro]\ntint = \"#31425AA0\"").unwrap();
+        assert_eq!(old.theme,"graphite");
+        assert_eq!(old.active_theme(),&theme::legacy_graphite_theme());
+        assert_eq!(old.themes[BALATRO_THEME].tint,Rgba(0x31,0x42,0x5A,0xA0));
+        assert_eq!(old.theme_names().len(),11);
+        assert!(!old.notch_arcade_ace(),"collision Graphite is not stock Balatro");
+        assert_eq!(old.theme_swatch(BALATRO_THEME).unwrap(),old.themes[BALATRO_THEME]);
+        // Once deliberately selecting another theme, the temporary
+        // compatibility row is no longer needed.
+        let chose=parse("theme = \"balatro\"\n[themes.balatro]\ntint = \"#31425AA0\"").unwrap();
+        assert_eq!(chose.theme,BALATRO_THEME);
+        assert_eq!(chose.active_theme().tint,Rgba(0x31,0x42,0x5A,0xA0));
+        assert!(!chose.themes.contains_key("graphite"));
+        assert!(!chose.notch_arcade_ace());
+    }
+
+    #[test]
+    fn legacy_theme_reload_keeps_exact_receipt_until_explicit_selection() {
+        let source="theme = \"graphite\"\n[taskbar]\nicon_style = \"plain\"\n";
+        let (mut h,error)=ConfigHolder::startup(Ok(source.into()));
+        assert!(error.is_none());
+        assert_eq!(h.current.theme,BALATRO_THEME);
+        assert_eq!(h.text.as_deref(),Some(source));
+        assert!(!h.reload_file(Ok(source.into())).unwrap());
+        assert!(matches!(h.reload_file(Ok("theme = ".into())),Err(ReloadError::Parse(_))));
+        assert_eq!(h.text.as_deref(),Some(source));
+        let explicit="theme = \"balatro\"\n[taskbar]\nicon_style = \"plain\"\n";
+        assert!(h.reload_file(Ok(explicit.into())).unwrap());
+        assert_eq!(h.current.theme,BALATRO_THEME);
+        assert_eq!(h.text.as_deref(),Some(explicit));
+        assert_eq!(h.current.taskbar.icon_style,IconStyle::Plain);
+        let custom="theme = \"graphite\"\n[themes.graphite]\ntint = \"#101010\"";
+        assert!(h.reload_file(Ok(custom.into())).unwrap());
+        assert_eq!(h.current.theme,"graphite");
+        assert_eq!(h.current.active_theme().tint,Rgba(0x10,0x10,0x10,255));
+    }
+
+    #[test]
+    fn every_other_builtin_and_unknown_fallback_retains_its_palette() {
+        for (name,tint,accent) in [
+            ("glass",Rgba(0x1C,0x1C,0x1E,0x80),theme::ACCENT),
+            ("black",Rgba(0,0,0,255),theme::ACCENT),
+            ("light",Rgba(0xF2,0xF2,0xF7,0xB3),theme::ACCENT),
+            ("ocean",Rgba(0x0B,0x25,0x3B,0xB8),Rgba(0x66,0xCC,0xFF,255)),
+            ("forest",Rgba(0x0F,0x29,0x1C,0xB8),Rgba(0x83,0xE3,0xA2,255)),
+            ("sunset",Rgba(0x35,0x18,0x14,0xB8),Rgba(0xFF,0xA5,0x6E,255)),
+            ("rose",Rgba(0x34,0x13,0x28,0xB8),Rgba(0xFF,0x98,0xC8,255)),
+            ("violet",Rgba(0x22,0x18,0x3A,0xB8),Rgba(0xBE,0xA6,0xFF,255)),
+        ] {
+            let cfg=parse(&format!("theme = \"{name}\"")).unwrap();
+            assert_eq!(cfg.theme,name);
+            assert_eq!(cfg.active_theme().tint,tint,"{name}");
+            assert_eq!(cfg.active_theme().accent,accent,"{name}");
+        }
+        let unknown=parse("theme = \"unknown\"").unwrap();
+        assert_eq!(unknown.theme,"unknown");
+        assert_eq!(unknown.active_theme(),&Theme::default());
+        assert!(!unknown.notch_arcade_ace());
+    }
+
+    #[test]
+    fn profile_switch_restores_raw_baseline_and_keeps_functional_settings_global() {
+        let text=r##"
+theme = "graphite"
+[taskbar]
+height = 36
+gap = 7
+speed = "calm"
+icon_style = "casino"
+enabled = true
+autohide = false
+under = true
+edge = "left"
+monitors = "primary"
+pinned = ["C:\\Synthetic\\app.exe"]
+[island]
+expanded_w = 550
+opacity = 70
+open_on = "click"
+hide_in_fullscreen = false
+dodge = "off"
+hover_delay_ms = 77
+[music]
+tint = true
+lyrics = true
+lyrics_backup = true
+[theme_profiles.balatro.music]
+tint = false
+[theme_profiles.balatro.taskbar]
+shape = "island"
+vertical_align = "top"
+zoom = false
+zoom_size = 175
+height = 54
+gap = 11
+speed = "quick"
+window_effect = "glide"
+icon_style = "plain"
+hover = "zoom"
+marks = "lines"
+desktop_line = false
+[theme_profiles.balatro.island]
+shape = "floating"
+collapsed_w = 210
+collapsed_h = 30
+expanded_w = 660
+expanded_h = 350
+radius_collapsed = 12
+radius_expanded = 25
+top_offset = 12
+slim_w = 85
+slim_h = 8
+solid = true
+opacity = 55
+idle = "line"
+music_line = true
+[theme_profiles.light.taskbar]
+height = 28
+speed = "normal"
+icon_style = "casino"
+[theme_profiles.light.island]
+opacity = 85
+[theme_profiles."custom.name".taskbar]
+height = 62
+window_effect = "off"
+[themes."custom.name"]
+tint = "#123456"
+"##;
+        let cfg=parse(text).unwrap();
+        assert_eq!(cfg.theme_profile_id(),BALATRO_THEME);
+        let (t,i)=(&cfg.taskbar,&cfg.island);
+        assert_eq!((t.shape,t.vertical_align,t.zoom,t.zoom_size,t.height,t.gap,t.speed,t.window_effect,t.icon_style,t.hover,t.marks,t.desktop_line),
+            (BarShape::Island,VerticalAlign::Top,false,175.0,54.0,11.0,BarSpeed::Quick,WindowEffect::Glide,IconStyle::Plain,HoverLook::Zoom,RunningMarks::Lines,false));
+        assert_eq!((i.shape,i.collapsed_w,i.collapsed_h,i.expanded_w,i.expanded_h,i.radius_collapsed,i.radius_expanded,i.top_offset,i.slim_w,i.slim_h),
+            (Shape::Floating,210.0,30.0,660.0,350.0,12.0,25.0,12.0,85.0,8.0));
+        assert_eq!((i.solid,i.opacity,i.idle,i.music_line),(true,Some(55.0),Idle::Line,true));
+        assert_eq!((t.enabled,t.autohide,t.under,t.edge,t.monitors),(true,false,true,BarEdge::Left,BarMonitors::Primary));
+        assert_eq!(t.pinned.as_ref().unwrap(),&[String::from(r"C:\Synthetic\app.exe")]);
+        assert_eq!((i.open_on,i.hide_in_fullscreen,i.dodge,i.hover_delay_ms),(OpenOn::Click,false,Dodge::Off,77));
+        assert!(!cfg.notch_arcade_ace(),"Plain in this profile disables decoration");
+        assert_eq!((cfg.music.tint,cfg.music.lyrics,cfg.music.lyrics_backup),(false,true,true));
+
+        let mut preview=cfg.clone();
+        preview.select_preview_theme("light");
+        assert_eq!(preview.theme_profile_id(),"light");
+        assert_eq!((preview.taskbar.height,preview.taskbar.speed,preview.taskbar.gap,preview.taskbar.shape,preview.taskbar.icon_style),
+            (28.0,BarSpeed::Normal,7.0,BarShape::Notch,IconStyle::Casino));
+        assert_eq!((preview.island.expanded_w,preview.island.opacity,preview.island.shape),(550.0,Some(85.0),Shape::Hanging));
+        assert_eq!(preview.taskbar.window_effect,WindowEffect::Casino,"not inherited from Balatro");
+        assert!(!preview.notch_arcade_ace());
+        assert_eq!((preview.music.tint,preview.music.lyrics,preview.music.lyrics_backup),(true,true,true));
+        preview.select_preview_theme("custom.name");
+        assert_eq!(preview.theme_profile_id(),"custom.name");
+        assert_eq!((preview.taskbar.height,preview.taskbar.speed,preview.taskbar.window_effect),(62.0,BarSpeed::Calm,WindowEffect::Off));
+        assert_eq!(preview.island.opacity,Some(70.0));
+        preview.select_preview_theme("ocean");
+        assert_eq!((preview.taskbar.height,preview.taskbar.speed,preview.taskbar.zoom),(36.0,BarSpeed::Calm,true));
+        assert_eq!((preview.island.expanded_w,preview.island.opacity),(550.0,Some(70.0)));
+        preview.select_preview_theme("graphite");
+        assert_eq!(preview,cfg,"round trip exactly restores the chosen profile");
+    }
+
+    #[test]
+    fn profiles_do_not_change_absent_optional_defaults_or_unknown_fallback_scope() {
+        let cfg=parse("theme = \"balatro\"\n[theme_profiles.balatro.island]\nopacity = 35\n[theme_profiles.unknown.taskbar]\nheight = 68").unwrap();
+        assert_eq!(cfg.island.opacity,Some(35.0));
+        assert!(cfg.notch_arcade_ace());
+        let mut switch=cfg.clone();
+        switch.select_preview_theme("glass");
+        assert_eq!(switch.island.opacity,None,"unrelated theme restores absent global opacity");
+        assert_eq!(switch.taskbar.height,48.0);
+        assert!(!switch.notch_arcade_ace());
+        switch.select_preview_theme("unknown");
+        assert_eq!(switch.theme_profile_id(),"unknown");
+        assert_eq!(switch.active_theme(),&Theme::default());
+        assert_eq!(switch.taskbar.height,68.0);
+        switch.select_preview_theme("glass");
+        assert_eq!(switch.taskbar.height,48.0);
+        // A plain default without a profile need not install a baseline
+        // snapshot, and temporary programmatic fixture state stays intact.
+        let mut direct=Config::default();
+        direct.island.collapsed_w=101.0;
+        direct.select_preview_theme("light");
+        assert_eq!(direct.island.collapsed_w,101.0);
+        assert!(direct.theme_baseline.is_none());
+        assert!(parse("").unwrap().theme_baseline.is_none());
+        let base=parse("").unwrap();
+        let mut no_op=base.clone();
+        no_op.theme_profiles.insert("glass".into(),ThemeProfile{
+            taskbar:TaskbarThemeProfile{height:Some(48.0),..TaskbarThemeProfile::default()},
+            ..ThemeProfile::default()
+        });
+        no_op.resolve_theme_profile();
+        assert!(base.same_effective_settings(&no_op));
+        no_op.theme_profiles.get_mut("glass").unwrap().taskbar.height=Some(52.0);
+        no_op.resolve_theme_profile();
+        assert!(!base.same_effective_settings(&no_op));
+    }
+
+    #[test]
+    fn legacy_profile_fallback_is_sparse_and_never_steals_custom_names() {
+        let old=r#"
+theme = "graphite"
+[theme_profiles.graphite.taskbar]
+height = 31
+window_effect = "glide"
+[theme_profiles.graphite.island]
+expanded_w = 620
+[theme_profiles.balatro.taskbar]
+height = 51
+"#;
+        let cfg=parse(old).unwrap();
+        assert_eq!(cfg.theme_profile_id(),BALATRO_THEME);
+        assert_eq!((cfg.taskbar.height,cfg.taskbar.window_effect,cfg.island.expanded_w),(51.0,WindowEffect::Glide,620.0));
+        assert_eq!(cfg.theme_profiles["graphite"].taskbar.height,Some(31.0));
+        let mut off=cfg.clone();
+        off.select_preview_theme("light");
+        assert_eq!((off.taskbar.height,off.taskbar.window_effect,off.island.expanded_w),(48.0,WindowEffect::Casino,560.0));
+        let custom=parse(&format!("{old}\n[themes.graphite]\ntint = \"#101010\"")).unwrap();
+        assert_eq!(custom.theme_profile_id(),"graphite");
+        assert_eq!(custom.taskbar.height,31.0);
+        let mut profile=custom.clone();
+        profile.select_preview_theme(BALATRO_THEME);
+        assert_eq!((profile.taskbar.height,profile.taskbar.window_effect,profile.island.expanded_w),(51.0,WindowEffect::Casino,560.0));
+        let collision=parse(&format!("{old}\n[themes.balatro]\ntint = \"#223355\"")).unwrap();
+        assert_eq!(collision.theme_profile_id(),"graphite");
+        assert_eq!(collision.taskbar.height,31.0);
+        assert!(!collision.notch_arcade_ace());
+        let mut chose=collision.clone();
+        chose.select_preview_theme(BALATRO_THEME);
+        assert_eq!((chose.taskbar.height,chose.taskbar.window_effect,chose.island.expanded_w),(51.0,WindowEffect::Casino,560.0));
+    }
+
+    #[test]
+    fn typed_profiles_reject_functional_unknown_invalid_or_dotted_keys() {
+        let taskbar=["shape","vertical_align","zoom","zoom_size","height","gap","speed","window_effect","icon_style","hover","marks","desktop_line"];
+        let island=["shape","collapsed_w","collapsed_h","expanded_w","expanded_h","radius_collapsed","radius_expanded","top_offset","slim_w","slim_h","solid","opacity","idle","music_line"];
+        assert!(taskbar.into_iter().all(|key|Config::is_theme_visual_key("taskbar",key)));
+        assert!(island.into_iter().all(|key|Config::is_theme_visual_key("island",key)));
+        assert!(Config::is_theme_visual_key("music","tint"));
+        for (section,key,raw) in [
+            ("taskbar","enabled","true"),("taskbar","autohide","true"),("taskbar","under","true"),
+            ("taskbar","hide","\"off\""),("taskbar","edge","\"top\""),("taskbar","monitors","\"all\""),
+            ("taskbar","pinned","[]"),("taskbar","sound","false"),("taskbar","start_menu","false"),
+            ("island","open_on","\"click\""),("island","hide_in_fullscreen","false"),("island","dodge","\"off\""),
+            ("island","hover_delay_ms","100"),("island","collapse_delay_ms","100"),("island","unknown","true"),
+            ("music","lyrics","true"),("music","lyrics_backup","true"),
+        ] {
+            assert!(!Config::is_theme_visual_key(section,key));
+            // Reject even a dormant profile, before applying any values.
+            let bad=format!("[theme_profiles.light.{section}]\n{key} = {raw}");
+            assert!(parse(&bad).is_err(),"{bad}");
+        }
+        assert!(!Config::is_theme_visual_key("general","windows_accent"));
+        assert!(!Config::is_theme_visual_key("theme_profiles.balatro.taskbar","height"));
+        for malformed in [
+            "[theme_profiles.balatro.taskbar]\nspeed = \"fastest\"",
+            "[theme_profiles.balatro.taskbar]\nheight = \"large\"",
+            "[theme_profiles.light.island]\nshape = \"triangle\"",
+            "[theme_profiles.light.island]\nopacity = true",
+            "[theme_profiles.light.music]\ntint = \"blue\"",
+            "[theme_profiles.light]\nextra = true",
+            "[theme_profiles.light.taskbar]\nheight.other = 12",
+        ] { assert!(parse(malformed).is_err(),"{malformed}"); }
     }
 
     #[test]

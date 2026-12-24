@@ -211,7 +211,7 @@ fn same_layout(a: &TaskbarCfg, b: &TaskbarCfg) -> bool {
 enum Deferred {
     Palette(Theme),
     Sync(Box<Config>, RenderDevice, EventSender),
-    PreviewMetric(Option<crate::settings::dock_preview::Sample>),
+    PreviewMetric(crate::settings::dock_preview::Request),
     Foreground,
     NotesIcon,
     OwnedDetachedSample(isize, u64),
@@ -333,6 +333,8 @@ struct Host {
     /// Resolved once per start, before Windows' bar is hidden.
     side: Side,
     cfg: TaskbarCfg,
+    /// Canonical selected visual profile. Numeric equality is not identity.
+    theme_profile: String,
     /// Explicit full-config opt-in: only neutral stock Casino Start art.
     arcade_start: bool,
     notes_entry: bool,
@@ -449,7 +451,7 @@ fn run(job: Deferred) {
     }
     enter(|slot| match job {
         Deferred::Sync(cfg, dev, tx) => sync_slot(slot, &cfg, &dev, &tx),
-        Deferred::PreviewMetric(sample) => slot.iter_mut().for_each(|h| h.preview_metric(sample)),
+        Deferred::PreviewMetric(request) => if let Some(h)=slot.as_mut(){h.preview_metric(request);},
         Deferred::Foreground => slot.iter_mut().for_each(Host::on_foreground),
         Deferred::Palette(t) => {
             if let Some(h) = slot.as_mut() {
@@ -542,8 +544,8 @@ pub(crate) fn todo_dock_keyboard_origin(source: isize, window: HWND) -> bool {
 
 pub(crate) fn update_palette(theme: Theme) { run(Deferred::Palette(theme)); }
 
-pub(crate) fn preview_metric(sample: Option<crate::settings::dock_preview::Sample>) {
-    run(Deferred::PreviewMetric(sample));
+pub(crate) fn preview_metric(request: crate::settings::dock_preview::Request) {
+    run(Deferred::PreviewMetric(request));
 }
 
 pub fn sync(cfg: &Config, dev: &RenderDevice, tx: &EventSender) {
@@ -559,6 +561,7 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
         && Some(h.mode) == want
         && same_bars(&h.cfg, &cfg.taskbar)
     {
+        let profile_changed=h.theme_profile!=cfg.theme_profile_id();
         let metrics_previewed = h.bars.iter().any(|b| b.previewing);
         let layout_changed = !same_layout(&h.cfg, &cfg.taskbar);
         let geometry_changed = layout_changed || metrics_previewed;
@@ -580,6 +583,7 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
         }
         let (was_sound, was_mic) = (h.cfg.sound, h.cfg.mic);
         let effect_changed=h.cfg.window_effect!=cfg.taskbar.window_effect;
+        h.theme_profile=cfg.theme_profile_id().to_owned();
         h.cfg = cfg.taskbar.clone();
         h.arcade_start = cfg.notch_arcade_ace();
         h.notes_entry = notes_entry;
@@ -589,7 +593,7 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
             h.cancel_pending_start();
         }
         PACE.with(|p| p.set(h.cfg.speed.pace()));
-        if effect_changed {h.cancel_card();}
+        if effect_changed || profile_changed {h.cancel_card();}
         h.sync_popup_motion();
         if geometry_changed {
             h.cancel_layout_interaction();
@@ -809,6 +813,7 @@ impl Host {
             mode,
             side: geometry::resolve_side(cfg.taskbar.edge, explorer::windows_side()),
             cfg: cfg.taskbar.clone(),
+            theme_profile: cfg.theme_profile_id().to_owned(),
             arcade_start: cfg.notch_arcade_ace(),
             notes_entry: crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Notes),
             todo_entry: crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Todo),
@@ -1181,9 +1186,16 @@ impl Host {
         }
     }
 
-    fn preview_metric(&mut self, sample: Option<crate::settings::dock_preview::Sample>) {
+    fn preview_metric(&mut self, request: crate::settings::dock_preview::Request) {
+        use crate::settings::dock_preview::Request;
+        // Deferred dock commands may outlive the App's config check.
+        // In particular, a stale End must never restore/cancel a new drag.
+        if request.theme()!=self.theme_profile.as_str(){return;}
         let active = self.bars.iter().any(|b| b.previewing);
-        let preview = sample.and_then(|s| s.apply(&self.cfg));
+        let preview = match request {
+            Request::Preview(s)=>s.apply(&self.cfg,&self.theme_profile),
+            Request::End{..}=>None,
+        };
         if preview.is_none() && !active { return; }
         if !active { self.cancel_layout_interaction(); }
         self.refresh_hiding();

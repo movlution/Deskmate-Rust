@@ -25,6 +25,7 @@ Alt+Space
 Always
 An earlier update backup is still present. Deskmate did not overwrite it.
 Animation speed
+Animation speed for this theme
 Anime
 Another copy of Deskmate is running from a different folder. Setup did not close it.
 App
@@ -106,7 +107,6 @@ Closing…
 Cloudy
 Color filters
 Colors
-Colours of the island
 Completed
 Connect
 Connected
@@ -154,6 +154,7 @@ Delete it?
 Delete note
 Delete settings and history too
 Deleted
+Design, palette and animation per theme
 Deskmate Settings
 Deskmate Setup
 Deskmate Setup is already running
@@ -255,7 +256,6 @@ Hotspot
 Hover
 Hover look
 Hover rests the pointer on it; a click lets it pass over
-How fast the Dock and Notch animate
 How large an icon grows under the pointer
 How long the line is over maximised windows
 How long the pointer rests before it opens

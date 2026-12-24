@@ -1102,15 +1102,19 @@ impl App {
             AppEvent::ConfigChanged => self.reload_config(),
             AppEvent::DockMetricPreview => {
                 use crate::settings::dock_preview::Request;
-                match crate::settings::dock_preview::take() {
+                let request=crate::settings::dock_preview::take_for_theme(self.cfg.current.theme_profile_id());
+                match request {
                     Some(Request::Preview(sample)) => {
-                        if !self.taskbar_released { taskbar::preview_metric(Some(sample)); }
+                        if !self.taskbar_released { taskbar::preview_metric(Request::Preview(sample)); }
                     }
-                    Some(Request::End { reload }) => {
+                    Some(Request::End { reload,theme }) => {
                         // The final saved value goes straight to normal config sync.
-                        // A failed/no-op save instead restores the confirmed geometry.
+                        // Reload itself may select a different theme. The old
+                        // gesture then has no authority to clear the new preview.
                         if reload { self.reload_config(); }
-                        taskbar::preview_metric(None);
+                        if self.cfg.current.theme_profile_id()==theme.as_str() && !self.taskbar_released {
+                            taskbar::preview_metric(Request::End{reload,theme});
+                        }
                     }
                     None => {}
                 }

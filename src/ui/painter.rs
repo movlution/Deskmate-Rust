@@ -87,6 +87,7 @@ pub struct Painter<'a> {
     dwrite: &'a IDWriteFactory,
     cache: &'a TextCache,
     brush: ID2D1SolidColorBrush,
+    notch_arcade: bool,
 }
 
 /// Sets `ctx` up for DIPs at `scale`. The surface may be an atlas: `offset`
@@ -146,7 +147,7 @@ fn draw<F: FnOnce(&mut Painter)>(
         place(&ctx, scale, offset);
         ctx.Clear(Some(&D2D1_COLOR_F::default()));
         let painted = ctx.CreateSolidColorBrush(&d2d_color(theme.text), None).map(|brush| {
-            let mut p = Painter { ctx: ctx.clone(), theme, dwrite, cache, brush };
+            let mut p = Painter { ctx: ctx.clone(), theme, dwrite, cache, brush, notch_arcade: false };
             f(&mut p);
         });
         if part.is_some() {
@@ -183,6 +184,11 @@ fn installed(dwrite: &IDWriteFactory, names: &'static [&'static str; 2]) -> &'st
 }
 
 impl Painter<'_> {
+    /// Explicit scope, set only by the compact Notch's draw entry points.
+    /// Shared panels use the default false in detached apps and Dock flyouts.
+    pub(crate) fn set_notch_arcade(&mut self, enabled: bool) { self.notch_arcade = enabled; }
+
+    pub(crate) fn notch_arcade(&self) -> bool { self.notch_arcade }
     fn set(&self, c: Rgba) {
         unsafe { self.brush.SetColor(&d2d_color(c)) }
     }
@@ -607,7 +613,7 @@ pub mod shot {
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap();
             let cache = TextCache::default();
             let brush = ctx.CreateSolidColorBrush(&d2d_color(theme.text), None).unwrap();
-            f(&mut Painter { ctx: ctx.clone(), theme, dwrite: &dwrite, cache: &cache, brush });
+            f(&mut Painter { ctx: ctx.clone(), theme, dwrite: &dwrite, cache: &cache, brush, notch_arcade: false });
             ctx.EndDraw(None, None).unwrap();
             read.CopyFromBitmap(None, &target, None).unwrap();
             let map = read.Map(D2D1_MAP_OPTIONS_READ).unwrap();

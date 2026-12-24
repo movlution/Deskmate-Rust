@@ -7,7 +7,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use super::calc::{AppRow, ProcId};
-use super::endtask::{self, EndEvent, EndState, FORCE_AFTER_MS, end_step};
+use super::endtask::{self, EndEvent, EndState, FORCE_AFTER_MS, Liveness, end_step};
 use super::sampler::{Sampler, SystemSample};
 use crate::config::{Rgba, SortBy};
 use crate::events::AppEvent;
@@ -22,10 +22,10 @@ use crate::i18n::tr;
 #[derive(Clone, Debug, PartialEq)]
 pub enum TaskAction {
     SortBy(SortBy),
-    End(String),
-    ConfirmEnd,
-    ForceEnd,
-    Cancel,
+    End(String, Vec<ProcId>),
+    ConfirmEnd(u64),
+    ForceEnd(u64),
+    Cancel(u64),
     OpenTaskManager,
 }
 
@@ -119,6 +119,11 @@ pub struct TaskPanel {
     icons_pending: HashSet<String>,
     end: EndState,
     end_procs: Vec<ProcId>,
+    end_row: Option<AppRow>,
+    end_ticket: u64,
+    list: RectF,
+    list_offset: usize,
+    over_list: bool,
 }
 
 impl TaskPanel {
@@ -133,6 +138,11 @@ impl TaskPanel {
             icons_pending: HashSet::new(),
             end: EndState::Idle,
             end_procs: Vec::new(),
+            end_row: None,
+            end_ticket: 0,
+            list: RectF::default(),
+            list_offset:0,
+            over_list:false,
         }
     }
 
@@ -169,11 +179,21 @@ impl TaskPanel {
 
     /// Moves End task along once per sample: finished, or time to offer force.
     fn advance_end(&mut self) {
-        let ev = match &self.end {
-            EndState::Closing { .. } | EndState::OfferForce { .. } if !endtask::any_alive(&self.end_procs) => EndEvent::AllExited,
-            _ => EndEvent::Tick,
-        };
+        let ev = if endtask::target(&self.end).is_some() {
+            match endtask::liveness(&self.end_procs) {
+                Liveness::Exited=>EndEvent::AllExited,
+                Liveness::Unknown=>EndEvent::CannotVerify,
+                Liveness::Alive=>EndEvent::Tick,
+            }
+        } else { EndEvent::Tick };
         self.end = end_step(&self.end, ev, now_ms());
+        if endtask::target(&self.end).is_none() { self.end_row=None; self.end_procs.clear(); }
+    }
+
+    fn cancel_end(&mut self) {
+        self.end=EndState::Idle;
+        self.end_row=None;
+        self.end_procs.clear();
     }
 
     fn row(&self, key: &str) -> Option<&AppRow> {
@@ -185,29 +205,66 @@ impl TaskPanel {
         match a {
             TaskAction::SortBy(s) => {
                 self.sort = Some(*s);
+                self.list_offset=0;
                 if let Some(smp) = &self.sampler {
                     smp.set_sort(*s);
                 }
             }
-            TaskAction::End(key) => {
-                self.end_procs = self.row(key).map(|r| r.procs.clone()).unwrap_or_default();
-                self.end = end_step(&self.end, EndEvent::Request(key.clone()), now);
+            TaskAction::End(key, expected) => {
+                if endtask::target(&self.end).is_some() { return; }
+                let Some(row)=self.row(key).filter(|r| eligible_end(r,expected)).cloned() else { return; };
+                self.end_procs=row.procs.clone();
+                self.end_row=Some(row);
+                self.end_ticket=self.end_ticket.wrapping_add(1).max(1);
+                self.end=end_step(&self.end,EndEvent::Request(key.clone()),now);
+                self.advance_end();
             }
-            TaskAction::ConfirmEnd => {
-                self.end = end_step(&self.end, EndEvent::Confirm, now);
-                if endtask::polite_close(&self.end_procs) == 0 {
-                    // No window to ask: offer Force end straight away.
-                    self.end = end_step(&self.end, EndEvent::Tick, now + FORCE_AFTER_MS);
+            TaskAction::ConfirmEnd(ticket) if ticket_action(&self.end,self.end_ticket,*ticket,EndEvent::Confirm) => {
+                self.end=end_step(&self.end,EndEvent::Confirm,now);
+                match endtask::polite_close(&self.end_procs) {
+                    Ok(0)=>self.end=end_step(&self.end,EndEvent::Tick,now+FORCE_AFTER_MS),
+                    Ok(_)=>{},
+                    Err(_)=>self.end=end_step(&self.end,EndEvent::CannotVerify,now),
                 }
+                self.advance_end();
             }
-            TaskAction::ForceEnd => {
-                endtask::force_end(&self.end_procs);
-                self.end = end_step(&self.end, EndEvent::Force, now);
+            TaskAction::ForceEnd(ticket) if ticket_action(&self.end,self.end_ticket,*ticket,EndEvent::Force) => {
+                if endtask::force_end(&self.end_procs).is_ok() {
+                    self.end=end_step(&self.end,EndEvent::Force,now);
+                } else {
+                    self.end=end_step(&self.end,EndEvent::CannotVerify,now);
+                }
+                self.advance_end();
             }
-            TaskAction::Cancel => self.end = end_step(&self.end, EndEvent::Cancel, now),
+            TaskAction::Cancel(ticket) if ticket_action(&self.end,self.end_ticket,*ticket,EndEvent::Cancel) => self.cancel_end(),
+            TaskAction::ConfirmEnd(_) | TaskAction::ForceEnd(_) | TaskAction::Cancel(_) => {},
             TaskAction::OpenTaskManager => endtask::open_task_manager(),
         }
     }
+}
+
+/// The published row and initial press/click must still refer to the exact
+/// snapshot. Unverified paths, admin and protected processes never get End.
+fn eligible_end(row:&AppRow,expected:&[ProcId])->bool {
+    !row.protected && !row.admin && row.exe_path.is_some() && !expected.is_empty() && row.procs==expected
+}
+
+/// A stale or wrong-phase confirmation is a no-op, including when the user
+/// canceled and a newly selected group uses the same on-screen rectangle.
+fn ticket_action(state:&EndState,current:u64,asked:u64,event:EndEvent)->bool {
+    current!=0 && asked==current && match event {
+        EndEvent::Confirm=>matches!(state,EndState::Confirm {..}),
+        EndEvent::Force=>matches!(state,EndState::OfferForce {..}),
+        EndEvent::Cancel=>endtask::target(state).is_some(),
+        _=>false,
+    }
+}
+
+fn scroll_offset(total:usize,visible:usize,current:usize,delta:i32)->usize {
+    let maximum=total.saturating_sub(visible);
+    let rows=(delta/120).clamp(-12,12);
+    if rows>0 { current.saturating_sub(rows as usize).min(maximum) }
+    else { current.saturating_add(rows.unsigned_abs() as usize).min(maximum) }
 }
 
 struct Tile<'a> {
@@ -339,10 +396,10 @@ impl TaskPanel {
         if row.admin {
             let st = TextStyle { size: 9.5, weight: 600, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
             p.text(tr("admin"), end, &st);
-        } else if !row.protected {
+        } else if !row.protected && row.exe_path.is_some() && endtask::target(&self.end).is_none() {
             p.round_rect(end, 7.0, faint(theme.text, 0x10));
             p.icon(GLYPH_CLOSE, end, 9.0, theme.subtext);
-            hits.push(HitRegion { rect: end, action: Action::Task(TaskAction::End(row.key.clone())), drag: false });
+            hits.push(HitRegion { rect: end, action: Action::Task(TaskAction::End(row.key.clone(),row.procs.clone())), drag: false });
         }
     }
 
@@ -360,22 +417,22 @@ impl TaskPanel {
             p.text(label, rect, &st);
         };
         pill(p, cancel, tr("Cancel"), faint(theme.text, 0x1A), theme.text);
-        hits.push(HitRegion { rect: cancel, action: Action::Task(TaskAction::Cancel), drag: false });
+        hits.push(HitRegion { rect: cancel, action: Action::Task(TaskAction::Cancel(self.end_ticket)), drag: false });
         let main = |w: f32| RectF { x: cancel.x - 6.0 - w, w, ..cancel };
         match &self.end {
             EndState::Confirm { .. } => {
                 let b = main(fit(p, tr("End"), 48.0));
                 pill(p, b, tr("End"), C_DANGER, crate::config::readable_ink(Rgba(255, 255, 255, 255), C_DANGER));
-                hits.push(HitRegion { rect: b, action: Action::Task(TaskAction::ConfirmEnd), drag: false });
+                hits.push(HitRegion { rect: b, action: Action::Task(TaskAction::ConfirmEnd(self.end_ticket)), drag: false });
             }
             EndState::OfferForce { .. } => {
                 let b = main(fit(p, tr("Force end"), 78.0));
                 pill(p, b, tr("Force end"), C_DANGER, crate::config::readable_ink(Rgba(255, 255, 255, 255), C_DANGER));
-                hits.push(HitRegion { rect: b, action: Action::Task(TaskAction::ForceEnd), drag: false });
+                hits.push(HitRegion { rect: b, action: Action::Task(TaskAction::ForceEnd(self.end_ticket)), drag: false });
             }
             _ => {
                 let st = TextStyle { size: 11.0, color: theme.subtext, align: Align::Right, ..TextStyle::default() };
-                p.text(tr("Closing…"), main(78.0), &st);
+                p.text(if matches!(self.end,EndState::Unavailable{..}) { tr("Not available") } else { tr("Closing…") }, main(91.0), &st);
             }
         }
     }
@@ -391,7 +448,9 @@ impl Panel for TaskPanel {
         let sort = *self.sort.get_or_insert(cfg.sort);
         if self.sampler.is_none() {
             self.sample = None;
-            self.sampler = Some(Sampler::start(ctx.tx.clone(), cfg.rows.max(1), sort));
+            self.hist=Histories::default();
+            self.list_offset=0;
+            self.sampler = Some(Sampler::start(ctx.tx.clone(), cfg.rows.clamp(1,12), sort));
         }
     }
 
@@ -399,9 +458,12 @@ impl Panel for TaskPanel {
         if let Some(s) = self.sampler.take() {
             s.stop();
         }
-        if !matches!(self.end, EndState::Closing { .. }) {
-            self.end = EndState::Idle;
-        }
+        // A polite request already posted may still complete, but returning to
+        // Task Manager must never present a stale confirmation/Force action.
+        self.cancel_end();
+        self.icons_worker=None;
+        self.icons_pending.clear();
+        self.over_list=false;
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
@@ -421,11 +483,30 @@ impl Panel for TaskPanel {
         let head = RectF { x: area.x, y: area.y + TILE_H + GAP, w: area.w, h: LIST_HEAD_H };
         self.draw_list_head(p, head, hits);
         let top = head.y + LIST_HEAD_H + 2.0;
-        let n = rows_that_fit(area.y + area.h - top, s.apps.len());
-        for (i, row) in s.apps.iter().take(n).enumerate() {
+        self.list=RectF { x:area.x, y:top, w:area.w, h:(area.y+area.h-top).max(0.0) };
+        let active=self.end_row.as_ref().filter(|r|endtask::target(&self.end)==Some(r.key.as_str()));
+        let regular:Vec<&AppRow>=s.apps.iter().filter(|r| active.is_none_or(|ending|ending.key!=r.key)).collect();
+        let n=rows_that_fit(self.list.h,regular.len()+usize::from(active.is_some()));
+        let room=n.saturating_sub(usize::from(active.is_some()));
+        self.list_offset=self.list_offset.min(regular.len().saturating_sub(room));
+        let rows=active.into_iter().chain(regular.into_iter().skip(self.list_offset).take(room));
+        for (i,row) in rows.take(n).enumerate() {
             let r = RectF { x: area.x - 4.0, y: top + i as f32 * ROW_H, w: area.w + 8.0, h: ROW_H };
             self.draw_row(p, r, row, hits);
         }
+    }
+
+    fn on_hover(&mut self,x:f32,y:f32) { self.over_list=self.list.contains(x,y); }
+
+    fn on_wheel(&mut self,delta:i32)->bool {
+        let Some(s)=self.sample.as_ref().filter(|_|self.over_list) else { return false; };
+        let active=self.end_row.as_ref().filter(|r|endtask::target(&self.end)==Some(r.key.as_str()));
+        let total=s.apps.iter().filter(|r|active.is_none_or(|a|a.key!=r.key)).count();
+        let room=rows_that_fit(self.list.h,total+usize::from(active.is_some())).saturating_sub(usize::from(active.is_some()));
+        let next=scroll_offset(total,room,self.list_offset,delta);
+        let changed=next!=self.list_offset;
+        self.list_offset=next;
+        changed
     }
 
     fn on_action(&mut self, a: &Action, _ctx: &mut Ctx) -> bool {
@@ -464,6 +545,43 @@ impl Panel for TaskPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_wrong_phase_or_replaced_ticket_cannot_run_the_destructive_operation() {
+        let c=EndState::Confirm {key:"qa".into()};
+        let f=EndState::OfferForce {key:"qa".into()};
+        let mut fake_calls=0;
+        for (state,expected,asked,event) in [
+            (&EndState::Idle,1,1,EndEvent::Confirm), (&c,4,3,EndEvent::Confirm),
+            (&c,4,4,EndEvent::Force), (&f,4,4,EndEvent::Confirm),
+            (&EndState::Unavailable{key:"qa".into()},4,4,EndEvent::Force),
+            (&f,5,4,EndEvent::Force), (&c,4,4,EndEvent::Confirm), (&f,4,4,EndEvent::Force),
+        ] { if ticket_action(state,expected,asked,event) { fake_calls+=1; } }
+        assert_eq!(fake_calls,2);
+        assert!(ticket_action(&f,5,5,EndEvent::Cancel));
+        assert!(!ticket_action(&EndState::Idle,5,5,EndEvent::Cancel));
+    }
+
+    #[test]
+    fn end_snapshot_never_accepts_an_unverified_or_replaced_process() {
+        let id=ProcId{pid:100,create_time:1000};
+        let mut r=AppRow {key:"path:qa".into(),display:"Synthetic".into(),exe_path:Some("qa.exe".into()),
+            procs:vec![id],cpu:0.0,mem:0,protected:false,admin:false};
+        assert!(eligible_end(&r,&[id]));
+        assert!(!eligible_end(&r,&[ProcId{pid:100,create_time:1001}]));
+        assert!(!eligible_end(&r,&[]));
+        r.admin=true; assert!(!eligible_end(&r,&[id]));
+        r.admin=false; r.protected=true; assert!(!eligible_end(&r,&[id]));
+        r.protected=false; r.exe_path=None; assert!(!eligible_end(&r,&[id]));
+    }
+
+    #[test]
+    fn task_list_can_scroll_all_configured_rows_without_overrun() {
+        assert_eq!(scroll_offset(12,4,0,-120),1);
+        assert_eq!(scroll_offset(12,4,8,-120),8);
+        assert_eq!(scroll_offset(12,4,1,360),0);
+        assert_eq!(scroll_offset(3,4,7,-120),0);
+    }
 
     #[test]
     fn npu_tile_is_stable_across_missing_and_idle_samples_without_moving_non_npu_layout() {
@@ -632,11 +750,13 @@ mod tests {
         t.icons.clear();
         t.sample.as_mut().unwrap().apps[0].cpu = 68.2;
         t.end = EndState::Confirm { key: "photo editor".into() };
+        t.end_row=t.sample.as_ref().unwrap().apps.iter().find(|r|r.key=="photo editor").cloned();
+        t.end_ticket=1;
         let cfg = crate::config::Config::default();
         let mut hits = Vec::new();
         shot::themed("taskmgr-light-semantics", 560, 260, &cfg.themes["light"], |p| {
             t.draw(p, RectF { x: 16.0, y: 20.0, w: 528.0, h: 220.0 }, &mut hits);
         });
-        assert!(hits.iter().any(|h| matches!(h.action, Action::Task(TaskAction::ConfirmEnd))));
+        assert!(hits.iter().any(|h| matches!(h.action, Action::Task(TaskAction::ConfirmEnd(_)))));
     }
 }

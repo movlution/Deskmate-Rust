@@ -110,7 +110,8 @@ impl Host {
         let mut moved = Vec::new();
         for (i, b) in self.bars.iter_mut().enumerate() {
             let held = b.appbar.held();
-            if !appbar::apply(b.hwnd, b.side, b.monitor.rect, &mut b.appbar, stays.then_some(b.area), shell_changed) {
+            let want = stays.then(|| b.reservation_area(&self.cfg));
+            if !appbar::apply(b.hwnd, b.side, b.monitor.rect, &mut b.appbar, want, shell_changed) {
                 log::debug("taskbar: no usable appbar space; restoring Explorer");
                 shutdown();
                 return;
@@ -120,11 +121,22 @@ impl Host {
             }
         }
         let ours: Vec<RectI> = self.bars.iter().filter_map(|b| b.appbar.held().map(|r| appbar::protected_area(r, b.monitor.rect, b.side))).collect();
-        let here: Vec<RectI> = self.bars.iter().filter(|b| stays && b.appbar.held().is_none()).map(|b| b.area).collect();
+        // ABM_SETPOS acknowledges a shell reservation, not the actual
+        // per-monitor rcWork. Hidden Explorer or a tray proxy can leave rcWork
+        // unchanged. Enforce only the missing depth via the existing guarded
+        // fallback, preserving any larger independent reservation.
+        let here: Vec<RectI> = self.bars.iter().filter(|_| stays).map(|b| {
+            b.appbar.held().map(|r| appbar::protected_area(r, b.monitor.rect, b.side)).unwrap_or_else(|| b.reservation_area(&self.cfg))
+        }).collect();
         let mut gone = explorer::hidden_tray_rects();
         gone.extend_from_slice(&self.held);
         let now = buttons::now_ms();
-        let result = workarea::keep(&gone, &here, &ours, &mut self.held, &mut self.work_guard, now);
+        let grace = self.work_guard.wait_for_shell(!moved.is_empty(), stays, now);
+        let result = if grace > 0 {
+            workarea::Keep::Deferred(grace)
+        } else {
+            workarea::keep(&gone, &here, &ours, &mut self.held, &mut self.work_guard, now)
+        };
         self.finish_work_transition();
         for i in moved {
             self.redraw(i);

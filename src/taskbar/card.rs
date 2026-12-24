@@ -1,4 +1,4 @@
-//! Click-through dock feedback. Window outlines follow confirmed native state only.
+//! Click-through dock feedback. Native minimize remains the single window motion owner.
 
 use std::sync::Once;
 use windows::Foundation::{
@@ -19,8 +19,6 @@ use windows::core::{BOOL, HSTRING, Interface, Result, w};
 mod casino;
 mod deck;
 mod glide;
-#[cfg(test)]
-mod grow;
 mod open_motion;
 mod title_motion;
 pub(super) const TIMER_OPEN: usize = open_motion::TIMER;
@@ -49,6 +47,18 @@ const WINDOW_INK: Color = Color { A: 230, R: 79, G: 80, B: 83 };
 const HINT_MS: u32 = 850;
 /// Decks that may play at once, one per icon.
 const MAX_DECKS: usize = 4;
+
+/// Shared visual duration, rounded up so native hide never cuts short a
+/// compositor's last fractional millisecond. Safety/OS deadlines are not
+/// animation time and should not call this.
+fn visual_ms(base: f32, pace: f32) -> u32 {
+    let pace = if pace.is_finite() { pace.clamp(0.25,2.0) } else { 1.0 };
+    let ms=base * pace;
+    // 0.6 cannot be represented exactly as f32; avoid turning an
+    // integral 432ms preset into 433ms solely through floating error.
+    let nearest=ms.round();
+    (if (ms-nearest).abs()<0.001 { nearest } else { ms.ceil() }).max(1.0) as u32
+}
 const CLASS: windows::core::PCWSTR = w!("DeskmateDockCard");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,13 +77,16 @@ pub(super) struct Feedback {
     glide_impact: Option<(HWND, String)>,
     native: Option<title_motion::TitleMotion>,
     native_during_open: Option<title_motion::TitleMotion>,
+    native_owner: Option<isize>,
+    parallel_owner: Option<isize>,
     local_open: Option<title_motion::TitleMotion>,
-    // Actual layer that currently belongs to the Notes presentation. Any later user of the
-    // same layer clears the tag; reopening Notes must never hide a different application's card.
-    notes_lane: Option<HWND>,
-    notes_local: bool,
-    notes_glide: bool,
-    open: Option<open_motion::Pending>,
+    // A short local acknowledgement only; never a deferred native action.
+    local_reveal: Option<open_motion::LocalReveal>,
+    // Track each owner, not a shared Boolean: closing Todo cannot hide
+    // a Notes card and neither can cancel an unrelated external window cue.
+    detached_lanes: std::collections::HashMap<isize, HWND>,
+    detached_glide: Option<isize>,
+    restore_receipts: Vec<open_motion::RestoreReceipt>,
     decks: Vec<deck::Deck>,
     /// Clicks still waiting for Windows' answer, at most one per app.
     pending: Vec<Request>,
@@ -84,6 +97,7 @@ struct Request {
     anchor: RectI,
     bar: HWND,
     key: String,
+    pin: Option<String>,
     previous: Vec<isize>,
     previous_front: Option<isize>,
     closing: Vec<isize>,
@@ -104,6 +118,18 @@ enum ConfirmationLane {
     BelowWarm,
 }
 
+// A moved/removed cell cannot authorize even local feedback. Small lens
+// motion is allowed only within the same semantic cell, then draw at its
+// current rectangle, never at the stale clicked coordinates.
+fn minimize_settle_anchor(clicked:RectI,current:RectI,screen:RectI)->Option<RectI> {
+    let centre=|r:RectI|(r.left+r.width()/2,r.top+r.height()/2);
+    let a=centre(clicked);let b=centre(current);
+    (clicked.width()>=3&&clicked.height()>=3&&current.width()>=3&&current.height()>=3
+        &&current.contains(a.0,a.1)&&clicked.contains(b.0,b.1)
+        &&current.left>=screen.left&&current.top>=screen.top
+        &&current.right<=screen.right&&current.bottom<=screen.bottom).then_some(current)
+}
+
 fn confirmation_lane(warm_window: Option<isize>, window: isize) -> ConfirmationLane {
     match warm_window {
         Some(target) if target == window => ConfirmationLane::WarmTarget,
@@ -119,21 +145,32 @@ impl Host {
 
     fn start_card_at(&mut self, bar: usize, group: &Group, action: Action, closing: Vec<isize>, exact: Option<RectI>) {
         if self.cfg.window_effect == WindowEffect::Casino {
+            if matches!(action,Action::Minimize(_) | Action::Close)
+                && let Some(b)=self.bars.get(bar) {
+                let owner=deck::Owner::External{bar:b.hwnd.0 as isize,key:group.key.clone(),pin:self.pin_entry(group)};
+                self.retire_open_deck(&owner);
+            }
             match action {
-                Action::Minimize(w) => self.note_native_minimize_request(w, MinimizeOrigin::Observed),
+                Action::Minimize(w) => {self.cancel_owned_open(w);self.note_native_minimize_request(w, MinimizeOrigin::Observed);},
                 Action::Close => {
-                    self.cancel_open_motion();
-                    closing.iter().for_each(|w| self.note_native_close_request(*w));
+                    closing.iter().for_each(|w| {self.cancel_owned_open(*w);self.note_native_close_request(*w);});
                 }
                 _ => {}
             }
         }
         // A newer click on the same app replaces its older one; clicks on
         // other apps keep waiting for their own answer and animation.
-        self.card.pending.retain(|p| p.key != group.key);
+        let pin = self.pin_entry(group);
+        self.card.pending.retain(|p| p.key != group.key || p.pin != pin);
         let Some(b) = self.bars.get(bar) else { return };
-        let Some(index) = self.bar_groups(bar).iter().position(|g| g.key == group.key) else { return };
-        let Some(anchor) = exact.or_else(|| b.part_on_screen(BarHit::Task(index)).or_else(|| b.part_on_screen(BarHit::More))) else { return };
+        let Some(index) = self.bar_groups(bar).iter().position(|g| g.same_slot(group)) else { return };
+        let actual = b.part_on_screen(BarHit::Task(index));
+        if actual.is_some() && b.identity_of(index) != Some((group.key.as_str(), pin.as_deref())) { return; }
+        let anchor = match exact {
+            Some(clicked) => actual.and_then(|cell| open_motion::click_origin(Some(clicked), cell, b.monitor.rect)),
+            None => actual.or_else(|| b.part_on_screen(BarHit::More)),
+        };
+        let Some(anchor) = anchor else { return };
         let frame = match action {
             Action::Minimize(h) => frame_of(h),
             Action::Close => closing.iter().find_map(|h| frame_of(*h)),
@@ -146,6 +183,7 @@ impl Host {
             anchor,
             bar: hwnd,
             key: group.key.clone(),
+            pin,
             previous: group.windows.clone(),
             closing,
             frame,
@@ -177,6 +215,10 @@ impl Host {
     pub(super) fn cancel_card(&mut self) {
         self.release_open_motion();
         self.hide_title_motion();
+        self.hide_feedback();
+    }
+
+    fn hide_feedback(&mut self) {
         for p in self.card.pending.drain(..) {
             unsafe {
                 let _ = KillTimer(Some(p.bar), TIMER);
@@ -188,6 +230,7 @@ impl Host {
         if let Some(glide) = &self.card.glide {
             glide.hide();
         }
+        self.card.detached_glide=None;
         self.cancel_glide_impact();
         for deck in &mut self.card.decks {
             deck.hide();
@@ -244,7 +287,7 @@ impl Host {
             Action::Minimize(h) if winwatch::is_minimized(h) => Resolution::Confirmed(p.frame, false),
             Action::Close if !p.closing.is_empty() && p.closing.iter().all(|h| !unsafe { IsWindow(Some(HWND(*h as *mut _))) }.as_bool()) => Resolution::Confirmed(p.frame, false),
             Action::Launch => {
-                let group = self.tasks.groups().iter().find(|g| g.key == p.key);
+                let group = self.tasks.groups().iter().find(|g| g.key == p.key && self.pin_entry(g) == p.pin);
                 match group.and_then(|g| g.windows.iter().copied().find(|h| (Some(*h) == front && front != p.previous_front) || !p.previous.contains(h))) {
                     Some(h) => Resolution::Confirmed(frame_of(h), true),
                     None => Resolution::Waiting,
@@ -259,9 +302,22 @@ impl Host {
     /// still playing on that icon turns round from where it is; other
     /// icons' decks play on beside it.
     fn play_deck(&mut self, bar: usize, anchor: RectI, opening: bool) {
+        self.play_deck_owned(bar,anchor,opening,None);
+    }
+
+    /// One cold-launch cue per current semantic owner. Never borrow the
+    /// preceding icon's animation even if a redraw reused its old pixels.
+    fn play_deck_owned(&mut self, bar: usize, anchor: RectI, opening: bool, owner:Option<deck::Owner>) -> bool {
+        if !self.motion || !crate::window::motion::enabled() || self.effect_suppressed(anchor) { return false; }
         let now = unsafe { GetTickCount64() };
+        let pace=self.cfg.speed.pace();
         let decks = &mut self.card.decks;
-        let slot = decks.iter().position(|d| d.busy_on(anchor, now)).or_else(|| decks.iter().position(|d| !d.busy(now)));
+        if let Some(owner)=owner.as_ref() {
+            for d in &mut *decks {
+                if (d.owner()==Some(owner) && !d.busy_on(anchor,Some(owner),now)) || d.obsolete_at(anchor,owner,now) { d.hide(); }
+            }
+        }
+        let slot = decks.iter().position(|d| d.busy_on(anchor, owner.as_ref(), now)).or_else(|| decks.iter().position(|d| !d.busy(now)));
         let slot = match slot {
             Some(i) => i,
             None if decks.len() < MAX_DECKS => match deck::Deck::new(&self.dev) {
@@ -271,32 +327,89 @@ impl Host {
                 }
                 Err(e) => {
                     crate::log::debug(&format!("dock deck creation failed: {e}"));
-                    return;
+                    return false;
                 }
             },
             // All busy: the one nearest its end makes way.
             None => (0..decks.len()).min_by_key(|&i| decks[i].until()).unwrap_or(0),
         };
         let b = &self.bars[bar];
-        if let Err(e) = decks[slot].play(&self.dev, &self.text, &self.theme, anchor, b.monitor.rect, b.monitor.scale, deck::card_size(self.cfg.height_set()), b.side, opening, now)
+        if let Err(e) = decks[slot].play(&self.dev, &self.text, &self.theme, anchor, b.monitor.rect, b.monitor.scale, deck::card_size(self.cfg.height_set()), b.side, opening, now, owner, pace)
         {
+            decks[slot].hide();
             crate::log::debug(&format!("dock deck rendering failed: {e}"));
+            return false;
+        }
+        decks[slot].busy(now) && unsafe { IsWindowVisible(decks[slot].hwnd()) }.as_bool()
+    }
+
+    fn retire_open_deck(&mut self, owner:&deck::Owner) {
+        for deck in &mut self.card.decks {
+            if deck.owner()==Some(owner) { deck.hide(); }
         }
     }
 
     #[cfg(test)]
-    pub(super) fn fixture_notes_lane(&self)->Option<HWND> { self.card.notes_lane }
+    pub(super) fn fixture_open_decks(&self)->Vec<(HWND, RectI, Option<(isize,u64)>,u32,u64,RectI)> {
+        let now=unsafe{GetTickCount64()};
+        self.card.decks.iter().filter_map(|d|d.visible_open(now)).collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture_morphs(&self)->Vec<(HWND,RectI,Option<RectI>,bool,u32,u64)> {
+        [&self.card.native,&self.card.native_during_open,&self.card.local_open].into_iter().flatten()
+            .filter_map(|v|v.fixture_morph().map(|(anchor,frame,opening,groups,remaining)|(v.overlay_hwnd(),anchor,frame,opening,groups,remaining))).collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture_pending_restore_window(&self)->Option<isize> {
+        None // Snap Reveal never stages a native restore or proxy.
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture_local_open_active(&self)->bool {
+        self.card.local_open.as_ref().is_some_and(|v|unsafe{IsWindowVisible(v.overlay_hwnd())}.as_bool())
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture_notes_lane(&self)->Option<HWND> {
+        self.card.detached_lanes.get(&(crate::window::notes::DetachedApp::Notes.owned_hwnd().0 as isize)).copied()
+    }
     #[cfg(test)]
     pub(super) fn fixture_notes_glide(&self)->Option<HWND> {
-        self.card.glide.as_ref().filter(|_| self.card.notes_glide).map(glide::Glide::hwnd)
+        self.fixture_detached_glide(crate::window::notes::DetachedApp::Notes.owned_hwnd().0 as isize)
     }
-    pub(super) fn retire_notes_effects(&mut self) {
-        self.retire_notes_flight();
-        if std::mem::take(&mut self.card.notes_local) && let Some(local)=&self.card.local_open { local.hide(); }
+    #[cfg(test)]
+    fn fixture_detached_glide(&self,w:isize)->Option<HWND> {
+        self.card.glide.as_ref().filter(|_| self.card.detached_glide==Some(w)).map(glide::Glide::hwnd)
     }
-    pub(super) fn retire_notes_flight(&mut self) {
-        if std::mem::take(&mut self.card.notes_glide) && let Some(glide)=&self.card.glide { glide.hide(); }
-        if let Some(owned) = self.card.notes_lane.take() {
+    pub(super) fn retire_detached_effects(&mut self,w:isize) {
+        self.retire_detached_flight(w);
+        for deck in &mut self.card.decks {
+            if deck.owner().and_then(deck::Owner::detached).is_some_and(|(window,_)|window==w) { deck.hide(); }
+        }
+        self.cancel_owned_open(w);
+    }
+    pub(super) fn retire_window_flight(&mut self,w:isize) {
+        if self.card.native_owner==Some(w) {
+            self.card.native_owner=None;
+            if let Some(v)=&self.card.native {v.hide();let layer=v.overlay_hwnd();self.card.detached_lanes.retain(|_,h|*h!=layer);}
+        }
+        if self.card.parallel_owner==Some(w) {
+            self.card.parallel_owner=None;
+            if let Some(v)=&self.card.native_during_open {v.hide();let layer=v.overlay_hwnd();self.card.detached_lanes.retain(|_,h|*h!=layer);}
+        }
+    }
+    pub(super) fn retire_detached_flight(&mut self,w:isize) {
+        self.retire_window_flight(w);
+        if self.card.detached_glide==Some(w) {
+            self.card.detached_glide=None;
+            if let Some(glide)=&self.card.glide { glide.hide(); }
+        }
+        if let Some(owned) = self.card.detached_lanes.remove(&w) {
+            // Warm restore art deliberately lives outside this detached
+            // observer lane, so its own successful native restoration
+            // cannot erase the acknowledgment as an incidental side effect.
             for native in [self.card.native.as_ref(),self.card.native_during_open.as_ref()].into_iter().flatten() {
                 if native.overlay_hwnd()==owned { native.hide(); }
             }
@@ -304,11 +417,16 @@ impl Host {
     }
 
     pub(super) fn hide_title_motion(&mut self) {
+        if !self.motion || !crate::window::motion::enabled() { self.hide_feedback(); }
         if self.cfg.window_effect != WindowEffect::Glide || !self.motion || !crate::window::motion::enabled() {
-            self.retire_notes_flight();
+            if self.card.detached_glide.take().is_some() && let Some(glide)=&self.card.glide { glide.hide(); }
         }
-        self.card.notes_lane=None;
-        self.card.notes_local=false;
+        self.card.detached_lanes.clear();
+        self.card.native_owner=None;self.card.parallel_owner=None;
+        self.card.local_reveal=None;
+        for deck in &mut self.card.decks {
+            if deck.owner().is_some() { deck.hide(); }
+        }
         if let Some(native) = &self.card.native {
             native.hide();
         }
@@ -337,53 +455,77 @@ impl Host {
         if self.cfg.window_effect != WindowEffect::Casino || !self.motion || !crate::window::motion::enabled() {
             return;
         }
-        let lane = confirmation_lane(self.card.open.as_ref().map(|p| p.window), window);
-        if lane == ConfirmationLane::WarmTarget {
-            // A late minimize event for the app being reopened must not
-            // make a second card or invalidate that app's prepared reveal.
-            return;
+        // A native/keyboard restore never produces a second visual. The
+        // independent warm local acknowledgment, if any, remains intact.
+        if kind == Kind::Restore { self.retire_window_flight(window); return; }
+        // A confirmed new minimize/resize/close supersedes the matching
+        // window's previous click ack; never retire a sibling application's.
+        self.cancel_owned_open(window);
+        self.validate_local_reveal();
+        let lane=confirmation_lane(self.card.local_reveal.as_ref().map(|p|p.window),window);
+        if crate::window::notes::detached_app(HWND(window as *mut _)).is_some() {
+            self.retire_detached_effects(window);
+        } else if kind==Kind::Minimize && let Some(a)=anchor
+            && let Some(group)=self.tasks.group_of(window).map(|i| &self.tasks.groups()[i]) {
+            // A confirmed minimize with an exact existing launcher replaces
+            // the matching cold cue, never a guessed/recycled app's deck.
+            let owner=deck::Owner::External{bar:a.bar,key:group.key.clone(),pin:self.pin_entry(group)};
+            self.retire_open_deck(&owner);
         }
-        if crate::window::notes::owns(HWND(window as *mut _)) { self.retire_notes_effects(); }
-        let mut wave_target = None;
+        let mut render_output = None;
         let action = match kind {
             Kind::Resize => {
                 let Some(to) = to else { return };
                 Motion::Resize { from, to }
             }
+            Kind::Restore => return,
             Kind::Minimize => {
-                let Some(anchor) = anchor else { return };
-                let Some(bar) =
-                    self.bars.iter().find(|b| b.hwnd.0 as isize == anchor.bar && b.hiding.place() == super::hide::Place::Out && b.current_dock().overlaps(&anchor.rect))
-                else {
-                    return;
+                let Some(anchor)=anchor else {return};
+                let Some(i)=self.bar_index(HWND(anchor.bar as *mut _)) else {return};
+                let bar=&self.bars[i];
+                if bar.hiding.place()!=super::hide::Place::Out {return;}
+                // Check the precise semantic cell at playback, not More or
+                // an old sibling with the same executable.
+                let current=if let Some(app)=crate::window::notes::detached_app(HWND(window as *mut _)) {
+                    bar.part_on_screen(super::bar::detached_hit(app))
+                } else {
+                    self.tasks.group_of(window).and_then(|g|{
+                        let group=&self.tasks.groups()[g];
+                        let pin=self.pin_entry(group);
+                        let n=self.bar_groups(i).iter().position(|s|s.same_slot(group))?;
+                        if bar.identity_of(n)!=Some((group.key.as_str(),pin.as_deref())){return None;}
+                        bar.part_on_screen(BarHit::Task(n))
+                    })
                 };
-                if bar.can_zoom() && let Some(sample) = super::window_motion::snapshot(window)
-                    && sample.state == super::window_motion::State::Minimized {
-                    let target = if crate::window::notes::owns(HWND(window as *mut _)) {
-                        bar.wave_target_for_notes(window,anchor.rect)
-                    } else {
-                        self.tasks.group_of(window).and_then(|g| bar.wave_target_for_task(&self.tasks.groups()[g].key,anchor.rect))
-                    };
-                    wave_target = target.map(|t| (bar.hwnd,anchor.rect,t,sample.identity));
+                let Some(current)=current.filter(|r|r.overlaps(&anchor.rect)) else{return;};
+                let Some(sample)=super::window_motion::snapshot(window) else {return};
+                match kind {
+                    Kind::Minimize if sample.state==super::window_motion::State::Minimized => {
+                        screens=union(screens,bar.monitor.rect);
+                        // Windows moves the actual source HWND. Only the
+                        // tiny, confirmed launcher settle uses custom art.
+                        let Some(dock)=minimize_settle_anchor(anchor.rect,current,bar.monitor.rect)else{return;};
+                        render_output=Some((bar.monitor.rect,bar.monitor.scale));
+                        Motion::Minimize{dock,side:bar.side}
+                    }
+                    _=>return
                 }
-                screens = union(screens, bar.monitor.rect);
-                Motion::Minimize { from, dock: anchor.rect, side: bar.side }
             }
             // Closing never flies toward a launcher and never changes the
             // state of another window grouped under the same icon.
             Kind::Close => Motion::Close { from },
         };
-        // Keep at most one unrelated visual while the warm reopen owns
-        // its slot. Place the independent cue behind that prepared plate,
-        // never replay a queued effect after its real transition is stale.
-        let (slot, upper) = if lane == ConfirmationLane::BelowWarm {
-            let Some(warm) = &self.card.native else { return };
-            (&mut self.card.native_during_open, Some(warm.overlay_hwnd()))
+        if self.effect_suppressed(screens) { return; }
+        let (screens,scale)=render_output.unwrap_or((screens,scale));
+        // Keep at most one unrelated confirmed cue below a playing warm
+        // card layer. Both are transparent supplements to native state.
+        let (slot, owner_slot, upper) = if lane == ConfirmationLane::BelowWarm {
+            let Some(warm) = &self.card.local_open else { return };
+            (&mut self.card.native_during_open, &mut self.card.parallel_owner, Some(warm.overlay_hwnd()))
         } else {
-            if let Some(other) = &self.card.native_during_open {
-                other.hide();
-            }
-            (&mut self.card.native, None)
+            if let Some(other) = &self.card.native_during_open { other.hide(); }
+            self.card.parallel_owner=None;
+            (&mut self.card.native, &mut self.card.native_owner, None)
         };
         if slot.is_none() {
             match title_motion::TitleMotion::new(&self.dev) {
@@ -395,28 +537,57 @@ impl Host {
             }
         }
         if let Some(native) = slot {
-            if self.card.notes_lane == Some(native.overlay_hwnd()) { self.card.notes_lane = None; }
+            self.card.detached_lanes.retain(|_,layer| *layer != native.overlay_hwnd());
             let result = if let Some(upper) = upper {
-                native.play_ranked(&self.dev, &self.text, &self.theme, action, screens, scale, super::pace(), Some(upper))
+                native.play_ranked(&self.dev, &self.text, &self.theme, action, screens, scale, self.cfg.speed.pace(), Some(upper))
             } else {
-                native.play(&self.dev, &self.text, &self.theme, action, screens, scale, super::pace())
+                native.play(&self.dev, &self.text, &self.theme, action, screens, scale, self.cfg.speed.pace())
             };
-            if result.is_ok() && crate::window::notes::owns(HWND(window as *mut _))
-                && unsafe { IsWindowVisible(native.overlay_hwnd()) }.as_bool() { self.card.notes_lane = Some(native.overlay_hwnd()); }
+            *owner_slot=(result.is_ok() && unsafe { IsWindowVisible(native.overlay_hwnd()) }.as_bool()).then_some(window);
+            if result.is_ok() && crate::window::notes::detached_app(HWND(window as *mut _)).is_some()
+                && unsafe { IsWindowVisible(native.overlay_hwnd()) }.as_bool() { self.card.detached_lanes.insert(window,native.overlay_hwnd()); }
             #[cfg(test)]
             if result.is_ok() && unsafe { IsWindowVisible(native.overlay_hwnd()) }.as_bool() {
-                let (label, rect) = match kind { Kind::Minimize => ("minimize",anchor.unwrap().rect), Kind::Close => ("close",from), Kind::Resize => ("resize",from) };
+                let (label, rect) = match action { Motion::Minimize{dock,..} => ("minimize",dock), Motion::Open{dock,..} => ("restore",dock), Motion::Close{from} => ("close",from), Motion::Resize{from,..} => ("resize",from) };
                 super::notes_dock_fixture::record(label,window,rect);
             }
             if let Err(e) = result {
                 native.hide();
                 crate::log::debug(&format!("native window effect failed: {e}"));
-            } else if let (Some((hwnd,anchor,target,identity)),Some(signal)) = (wave_target,native.landing())
-                && let Some(b) = self.bars.iter_mut().find(|b| b.hwnd == hwnd)
-                && unsafe { SetTimer(Some(hwnd), super::TIMER_MOTION, super::motion::FRAME_MS, None) } != 0 {
-                let pace = super::pace().clamp(0.25,2.0);
-                let expires = unsafe { GetTickCount64() } + title_motion::landing_timeout(pace);
-                b.arm_wave(super::ripple::Wave { window,overlay:native.overlay_hwnd(),identity,anchor,target,pace,signal,expires,landed:None });
+            }
+            // Local minimize feedback has no legacy coins, flight or ripple.
+        }
+    }
+
+    fn effect_suppressed(&self, extent: RectI) -> bool {
+        self.bars.iter().any(|b| suppress_effect(b.hiding.place(), b.monitor.rect, extent))
+    }
+
+    pub(super) fn suppress_effects_on(&mut self, owner: HWND, screen: RectI) {
+        self.suppress_open_on(screen);
+        self.card.pending.retain(|p| p.bar != owner);
+        let _ = unsafe { KillTimer(Some(owner), TIMER) };
+        // Owned decorative HWNDs only. Inspect actual geometry because
+        // one window-sized effect can span a source and a destination screen.
+        let intersects = |hwnd| {
+            let mut r = RECT::default();
+            (unsafe { IsWindowVisible(hwnd).as_bool() && GetWindowRect(hwnd, &mut r).is_ok() })
+                && (RectI { left:r.left, top:r.top, right:r.right, bottom:r.bottom }).overlaps(&screen)
+        };
+        if let Some(v) = &self.card.outline && intersects(v.hwnd) { v.hide(); }
+        if let Some(g) = &self.card.glide && intersects(g.hwnd()) {
+            g.hide();
+            self.card.detached_glide = None;
+            self.cancel_glide_impact();
+        }
+        for d in &mut self.card.decks {
+            if intersects(d.hwnd()) { d.hide(); }
+        }
+        for native in [&self.card.native, &self.card.native_during_open, &self.card.local_open].into_iter().flatten() {
+            let layer = native.overlay_hwnd();
+            if intersects(layer) {
+                native.hide();
+                self.card.detached_lanes.retain(|_,h| *h != layer);
             }
         }
     }
@@ -441,7 +612,17 @@ impl Host {
     /// The light out of the icon onto `frame` (`opening`), or back into it,
     /// in the app's own colour; the icon swallows it at the end.
     fn play_glide(&mut self, frame: RectI, p: &Request, bar: usize, opening: bool) {
-        self.glide_between(frame,p.anchor,Some(&p.key),bar,opening);
+        // A shell ACK may arrive after the pin list changed. Never send the
+        // outline to a different launcher merely because it shares this EXE.
+        let b = &self.bars[bar];
+        let exact = b.slot_for(&p.key, p.anchor)
+            .is_some_and(|n| b.identity_of(n) == Some((p.key.as_str(), p.pin.as_deref())));
+        let overflow = b.part_on_screen(BarHit::More) == Some(p.anchor)
+            && self.bar_groups(bar).iter().skip(b.shown_tasks())
+                .any(|g| g.key == p.key && self.pin_entry(g) == p.pin);
+        if exact || overflow {
+            self.glide_between(frame,p.anchor,Some(&p.key),None,bar,opening);
+        }
     }
 
     pub(in crate::taskbar) fn owned_glide(&mut self,w:isize, bar:usize, anchor:RectI, frame:Option<RectI>,opening:bool) {
@@ -452,18 +633,20 @@ impl Host {
         // second Notes window. Confirm at the launcher instead. The return
         // flight may still use the disappearing frame after minimize.
         if opening {
-            self.glide_between(anchor,anchor,None,bar,true);
+            self.glide_between(anchor,anchor,None,Some(w),bar,true);
         } else if let Some(frame) = frame.or_else(||frame_of(w)) {
-            self.retire_notes_flight();
-            self.glide_between(frame,anchor,None,bar,false);
+            self.retire_detached_flight(w);
+            self.glide_between(frame,anchor,None,Some(w),bar,false);
         }
         #[cfg(test)]
-        if self.fixture_notes_glide().is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd) }.as_bool()) {
+        if self.fixture_detached_glide(w).is_some_and(|hwnd| unsafe { IsWindowVisible(hwnd) }.as_bool()) {
             super::notes_dock_fixture::record(if opening { "glide-open" } else { "glide-minimize" },w,anchor);
         }
     }
 
-    fn glide_between(&mut self, frame:RectI, anchor:RectI, key:Option<&str>, bar:usize, opening:bool) {
+    fn glide_between(&mut self, frame:RectI, anchor:RectI, key:Option<&str>, detached:Option<isize>, bar:usize, opening:bool) {
+        if !self.motion || !crate::window::motion::enabled() { return; }
+        if self.effect_suppressed(self.effect_screens(frame, bar)) { return; }
         let b = &self.bars[bar];
         if b.hiding.place() != super::hide::Place::Out {
             return;
@@ -483,26 +666,33 @@ impl Host {
         let screens = self.effect_screens(frame, bar);
         let b = &self.bars[bar];
         let accent = key.and_then(|k| self.icons.accent(k)).unwrap_or(self.theme.accent);
-        let (scale, side, pace) = (b.monitor.scale, b.side, super::pace());
+        let (scale, side, pace) = (b.monitor.scale, b.side, self.cfg.speed.pace());
         let Some(g) = &mut self.card.glide else { return };
-        let played = g.play(&self.dev, frame, anchor, screens, scale, side, accent, opening, pace);
+        let played = g.play_for(&self.dev,frame,anchor,screens,scale,side,accent,opening,pace,key);
         if matches!(played, Ok(glide::Played::KeptPrevious)) {
             return;
         }
-        self.card.notes_glide = key.is_none() && matches!(played, Ok(glide::Played::Shown));
+        self.card.detached_glide = if matches!(played, Ok(glide::Played::Shown)) { detached } else { None };
         self.cancel_glide_impact();
         match played {
             Err(e) => crate::log::debug(&format!("dock glide failed: {e}")),
             Ok(glide::Played::Shown) if !opening && key.is_some() => {
                 let key = key.unwrap();
-                self.card.glide_impact = Some((self.bars[bar].hwnd, key.to_owned()));
-                self.move_icon_later(bar, Some(key.to_owned()), super::motion::Kind::Gulp, (glide::SUCK_MS * pace) as u64);
+                let b = &self.bars[bar];
+                if let Some(cell) = b.slot_for(key, anchor).and_then(|n| b.click_motion_cell(BarHit::Task(n))) {
+                    self.card.glide_impact = Some((b.hwnd, key.to_owned()));
+                    let at = unsafe { GetTickCount64() } + (glide::SUCK_MS * pace) as u64;
+                    self.bars[bar].start_cell_motion(cell, super::motion::Kind::Gulp, at);
+                    self.arm_icon_motion(bar);
+                }
             }
             _ => {}
         }
     }
 
     fn play_card(&mut self, frame: RectI, anchor: RectI, bar: usize, opening: bool, cue: Cue) {
+        if !self.motion || !crate::window::motion::enabled() { return; }
+        if self.effect_suppressed(self.effect_screens(frame, bar)) { return; }
         let b = &self.bars[bar];
         if !allows_cue(b.hiding.place() == super::hide::Place::Out, cue) {
             return;
@@ -529,7 +719,7 @@ impl Host {
             (frame, monitor, cue)
         };
         if let Some(card) = &mut self.card.outline {
-            if let Err(e) = card.play(&self.dev, frame, anchor, monitor.rect, monitor.scale, self.theme.accent, opening, cue) {
+            if let Err(e) = card.play(&self.dev, frame, anchor, monitor.rect, monitor.scale, self.theme.accent, opening, cue, self.cfg.speed.pace()) {
                 crate::log::debug(&format!("dock card rendering failed: {e}"));
             }
         }
@@ -539,25 +729,31 @@ impl Host {
         if self.cfg.window_effect == WindowEffect::Casino {
             self.focus_with_casino(h, source, click);
         } else {
-            self.card_for_window(h, Action::Focus(h), Vec::new());
+            if winwatch::is_minimized(h)
+                && let Some(group) = self.tasks.group_of(h).map(|n| self.tasks.groups()[n].clone()) {
+                self.start_card_at(source, &group, Action::Focus(h), Vec::new(), click);
+            }
             winwatch::activate(h);
         }
     }
 
     pub(super) fn minimize_with_card(&mut self, h: isize, source: usize, clicked: Option<RectI>) {
-        self.cancel_open_motion();
+        self.cancel_owned_open(h);
+        if !winwatch::is_minimized(h){self.retire_restore_receipt(h);}
         let clicked_dock = self.tasks.group_of(h).and_then(|g| {
             let group = &self.tasks.groups()[g];
             let bar = self.bars.get(source).filter(|b| b.hiding.place() == super::hide::Place::Out)?;
-            let i = match clicked {
-                Some(rect) => bar.slot_for(&group.key, rect)?,
-                None => self.bar_groups(source).iter().position(|g| g.key == group.key)?,
-            };
+            let i = self.bar_groups(source).iter().position(|g| g.same_slot(group))?;
+            let pin = self.pin_entry(group);
+            if bar.identity_of(i) != Some((group.key.as_str(),pin.as_deref())) { return None; }
             let actual = bar.part_on_screen(BarHit::Task(i))?;
             let rect = open_motion::click_origin(clicked, actual, bar.monitor.rect)?;
             Some((group.clone(), Anchor { bar: bar.hwnd.0 as isize, rect }, bar.identity_of(i)?.1.map(str::to_owned)))
         });
         if self.cfg.window_effect == WindowEffect::Casino {
+            if let Some((group,a,pin))=clicked_dock.as_ref() {
+                self.retire_open_deck(&deck::Owner::External{bar:a.bar,key:group.key.clone(),pin:pin.clone()});
+            }
             let (anchor,pin) = clicked_dock.map_or((None,None),|(_,anchor,pin)|(Some(anchor),pin));
             self.note_native_minimize_request(h, MinimizeOrigin::DockClick(anchor,pin));
         } else if let Some((group, anchor,_)) = clicked_dock {
@@ -569,7 +765,7 @@ impl Host {
 
     pub(super) fn card_for_window(&mut self, h: isize, action: Action, closing: Vec<isize>) {
         let Some(group) = self.tasks.group_of(h).map(|i| self.tasks.groups()[i].clone()) else { return };
-        let bar = self.bars.iter().enumerate().find(|(i, b)| b.hiding.place() == super::hide::Place::Out && self.bar_groups(*i).iter().any(|g| g.key == group.key)).map(|(i, _)| i);
+        let bar = self.bars.iter().enumerate().find(|(i, b)| b.hiding.place() == super::hide::Place::Out && self.bar_groups(*i).iter().any(|g| g.same_slot(&group))).map(|(i, _)| i);
         if let Some(i) = bar {
             self.start_card(i, &group, action, closing);
         }
@@ -601,6 +797,10 @@ enum Cue {
     Confirmed,
     Unconfirmed,
     Window,
+}
+
+fn suppress_effect(place: super::hide::Place, screen: RectI, extent: RectI) -> bool {
+    place == super::hide::Place::Gone && extent.overlaps(&screen)
 }
 
 fn allows_cue(dock_visible: bool, cue: Cue) -> bool {
@@ -753,7 +953,7 @@ impl Outline {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn play(&mut self, dev: &RenderDevice, frame: RectI, anchor: RectI, mon: RectI, dpi: f32, ink: Rgba, opening: bool, cue: Cue) -> Result<()> {
+    fn play(&mut self, dev: &RenderDevice, frame: RectI, anchor: RectI, mon: RectI, dpi: f32, ink: Rgba, opening: bool, cue: Cue, pace:f32) -> Result<()> {
         self.hide();
         let bounds = viewport(frame, mon, dpi);
         if bounds.width() <= 0 || bounds.height() <= 0 {
@@ -780,12 +980,7 @@ impl Outline {
         self.color.SetColor(color)?;
         self.cross.SetOpacity(if cue == Cue::Unconfirmed { 1.0 } else { 0.0 })?;
         self.cross.SetOffset(Vector3 { x: origin.x + w0 - 17.0, y: origin.y, z: 0.0 })?;
-        let ms = match cue {
-            Cue::Window if opening => OPEN_MS,
-            Cue::Window => CLOSE_MOTION_MS,
-            Cue::Unconfirmed => HINT_MS,
-            Cue::Confirmed => 180,
-        };
+        let ms = outline_ms(cue,opening,pace);
         let opacity = HSTRING::from("Opacity");
         let scale_key = HSTRING::from("Scale");
         let offset = HSTRING::from("Offset");
@@ -843,13 +1038,26 @@ impl Outline {
         }
         unsafe {
             self.timer = self.timer.wrapping_add(1).max(1);
-            if SetTimer(Some(self.hwnd), self.timer, ms + 20, None) != 0 {
+            if SetTimer(Some(self.hwnd), self.timer, ms.saturating_add(20), None) != 0 {
                 let _ = SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, self.timer as isize);
-                SetWindowPos(self.hwnd, Some(HWND_TOPMOST), bounds.left, bounds.top, bounds.width(), bounds.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
+                if let Err(e)=SetWindowPos(self.hwnd, Some(HWND_TOPMOST), bounds.left, bounds.top, bounds.width(), bounds.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW) {
+                    self.hide();
+                    return Err(e);
+                }
             }
         }
         Ok(())
     }
+}
+
+fn outline_ms(cue:Cue,opening:bool,pace:f32)->u32 {
+    let base=match cue {
+        Cue::Window if opening => OPEN_MS,
+        Cue::Window => CLOSE_MOTION_MS,
+        Cue::Unconfirmed => HINT_MS,
+        Cue::Confirmed => 180,
+    };
+    visual_ms(base as f32,pace)
 }
 
 impl Drop for Outline {
@@ -876,9 +1084,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn outline_and_decorative_durations_follow_the_same_setting() {
+        use crate::config::BarSpeed;
+        let p=[BarSpeed::Calm,BarSpeed::Normal,BarSpeed::Quick].map(BarSpeed::pace);
+        assert_eq!(p.map(|p|outline_ms(Cue::Window,true,p)),[480,320,192]);
+        assert_eq!(p.map(|p|outline_ms(Cue::Window,false,p)),[420,280,168]);
+        assert_eq!(p.map(|p|outline_ms(Cue::Confirmed,true,p)),[270,180,108]);
+        assert_eq!(p.map(|p|outline_ms(Cue::Unconfirmed,false,p)),[1275,850,510]);
+    }
+
+    #[test]
+    fn effects_yield_to_presentation_pixels_but_not_the_neighbor_monitor() {
+        use crate::taskbar::hide::Place;
+        let a = RectI { left:0, top:0, right:1920, bottom:1080 };
+        let b = RectI { left:1920, top:0, right:3840, bottom:1080 };
+        let path = RectI { left:1800, top:10, right:2100, bottom:120 };
+        assert!(!suppress_effect(Place::Gone, b, a));
+        assert!(suppress_effect(Place::Gone, b, path));
+        assert!(!suppress_effect(Place::Out, b, path));
+        assert!(!suppress_effect(Place::Tucked, b, path));
+    }
+
+    #[test]
     #[ignore = "Owned synthetic Windows app and dock on an isolated, non-input test desktop only"]
     fn owned_casino_return_drives_only_its_actual_dock_cell() {
-        use crate::taskbar::{bar::{Bar,BarScene,TaskCell}, ripple::Wave,window_motion::{snapshot,State}};
+        use crate::taskbar::{bar::{Bar,BarScene,TaskCell},window_motion::{snapshot,State}};
         use crate::{config::{TaskbarCfg,Theme},monitors::MonitorInfo,ui::painter::TextCache};
         use std::ffi::c_void;
         #[link(name="user32")]
@@ -918,27 +1148,27 @@ mod tests {
             assert!(b.draw(&dev,&text,&theme,scene)); b.finish_reveal_without_notification().unwrap();
             let slots:Vec<_>=(0..5).map(|n|b.part_on_screen(BarHit::Task(n)).unwrap()).collect();
             assert_eq!(b.slot_for("twins",slots[2]),Some(2));assert_eq!(b.slot_for("twins",slots[4]),None);
-            let action=title_motion::Motion::Minimize{from:frame,dock:slots[2],side};
+            let action=title_motion::Motion::Minimize{dock:slots[2],side};
             let now=||unsafe{GetTickCount64()};
-            let arm=|b:&mut Bar,real:&title_motion::TitleMotion| b.arm_wave(Wave{window:hwnd,overlay:real.overlay_hwnd(),identity:sample.identity,anchor:slots[2],target:crate::taskbar::ripple::Target::Task{key:"twins".into(),pin:Some("pin2".into())},pace,signal:real.landing().expect("only a presented minimize owns a receipt"),
-                expires:now()+title_motion::landing_timeout(pace),landed:None});
-            real.play(&dev,&text,&theme,action,screen,dpi,0.0).unwrap();assert!(real.landing().is_none());
-            real.play(&dev,&text,&theme,action,screen,dpi,pace).unwrap();arm(&mut b,&real);
-            assert!(b.tick_wave(now()) && !b.wave_active());real.hide();assert!(!b.tick_wave(now()) && !b.wave_active());
-            real.play(&dev,&text,&theme,action,screen,dpi,pace).unwrap();arm(&mut b,&real);
-            let start=now();let mut first=None; let mut visible_frames=0;
-            while now()-start < (1100.0*pace) as u64 {
-                pump();let t=now();let live=b.tick_wave(t);
-                if b.wave_active() {
-                    first.get_or_insert(t-start);visible_frames+=1;
-                    assert!(b.repaint(&dev,&text,&theme));
-                    assert_eq!(slots,(0..5).map(|n|b.part_on_screen(BarHit::Task(n)).unwrap()).collect::<Vec<_>>());
-                }
-                if !live{break} std::thread::sleep(std::time::Duration::from_millis(12));
+            real.play(&dev,&text,&theme,action,screen,dpi,0.0).unwrap();
+            assert!(!unsafe{IsWindowVisible(real.overlay_hwnd())}.as_bool());
+            real.play(&dev,&text,&theme,action,screen,dpi,pace).unwrap();
+            assert!(real.fixture_morph().is_some_and(|(a,f,opening,n,left)|a==slots[2]&&f.is_none()&&!opening&&n==3&&left<=(530.0*pace).ceil() as u64+30));
+            let mut overlay=RECT::default();
+            unsafe{GetWindowRect(real.overlay_hwnd(),&mut overlay).unwrap();}
+            let expected_view=title_motion::snap_local_view(slots[2],screen,side,dpi,false).unwrap();
+            assert_eq!(RectI{left:overlay.left,top:overlay.top,right:overlay.right,bottom:overlay.bottom},expected_view);
+            assert!(snapshot(hwnd).is_some_and(|s|s.state==State::Minimized));
+            assert!(!b.wave_active());
+            let start=now();
+            while now()-start < (1200.0*pace) as u64 && unsafe{IsWindowVisible(real.overlay_hwnd())}.as_bool() {
+                pump();
+                assert!(!b.tick_wave(now()) && !b.wave_active());
+                assert_eq!(slots,(0..5).map(|n|b.part_on_screen(BarHit::Task(n)).unwrap()).collect::<Vec<_>>());
+                std::thread::sleep(std::time::Duration::from_millis(12));
             }
-            assert!(first.is_some_and(|t|t >= (480.0*pace) as u64),"missing or early real composer receipt: first={first:?} frames={visible_frames} side={side:?}");
-            assert!(visible_frames>=4 && !b.wave_active());
-            println!("owned {side:?} dpi={dpi} pace={pace}: first contact {first:?} ms, {visible_frames} native paint frames");
+            assert!(!unsafe{IsWindowVisible(real.overlay_hwnd())}.as_bool());
+            println!("owned {side:?} dpi={dpi} pace={pace}: local three-card settle at exact cell; native state and slots unchanged");
         }
         // No Explorer takeover, shell enumeration, clipboard, audio, user
         // config or global hooks. Drive the same dock click, debounce, native
@@ -948,7 +1178,7 @@ mod tests {
         let key="twins";
         let side=Side::Bottom;
         let mon=MonitorInfo{id:"synthetic".into(),rect:screen,scale:1.0,primary:true};
-        let cfg=TaskbarCfg{window_effect:WindowEffect::Casino,..Default::default()};
+        let cfg=TaskbarCfg{window_effect:WindowEffect::Casino,pinned:Some((0..5).map(|n|format!("pin{n}")).collect()),..Default::default()};
         let mut b=Bar::new(&dev,&mon,&cfg,side).unwrap();b.set_theme(&theme).unwrap();
         let scene=BarScene{clock:None,accent:theme.accent,hover:None,start_open:false,notes:None,notes_icon:None,todo:None,todo_icon:None,mic:None,wifi:None,volume:None,battery:None,
             tasks:(0..5).map(|n|TaskCell{key:if n==1||n==2{key.into()}else{format!("other{n}")},pin_entry:Some(format!("pin{n}")),icon:None,badge:None,
@@ -957,7 +1187,7 @@ mod tests {
         let slot=b.part_on_screen(BarHit::Task(2)).unwrap();let bar=b.hwnd;
         let (tx,_rx)=crate::events::EventSender::new(bar);
         let mut host=Host{
-            mode:crate::taskbar::Mode::Preview,side,cfg,notes_entry:false,todo_entry:false,notes_icon:None,todo_icon:None,theme:theme.clone(),dev:dev.clone(),tx,text:TextCache::default(),
+            mode:crate::taskbar::Mode::Preview,side,cfg,arcade_start:false,notes_entry:false,todo_entry:false,notes_icon:None,todo_icon:None,theme:theme.clone(),dev:dev.clone(),tx,text:TextCache::default(),
             bars:vec![b],takeover:None,pending_takeover:None,explorer:None,explorer_looks:0,appbar_timer:None,next_layer_check:0,blur_available:false,dead_looks:0,
             work_guard:Default::default(),held:vec![],hover:None,motion:true,mic:None,audio:None,volume:None,output_name:None,wheel_vol:0,net_watch:None,
             net_status:Default::default(),battery:None,quick_was_open:false,quick_brightness:None,power:vec![],tasks:crate::taskbar::tasks::TaskList::new(),front:Some(hwnd),
@@ -965,47 +1195,80 @@ mod tests {
             flyout:None,last_close:None,fading:vec![],tray:None,tray_view:Default::default(),tip:Default::default(),peek:None,aim:None,aim_wait:None,badges:Default::default(),
             screens:Default::default(),press:None,armed:Default::default(),middle:Default::default(),over:Default::default(),number_keys:None,pending_start:None,catalog:Default::default()
         };
+        // Match the five painted slots with real grouping and pin config.
+        // Slot 1 has the same group key via its executable; slot 2 via its
+        // AppUserModelID, so the synthetic window belongs only to slot 2.
+        host.tasks.set_pins((0..5).map(|n|crate::taskbar::tasks::PinKeys{
+            aumid:(n==2).then(||key.into()),
+            exe:Some(if n==1{key.into()}else if n==2{"synthetic.exe".into()}else{format!("other{n}")}),
+        }).collect());
         host.tasks.upsert(crate::taskbar::tasks::TaskWindow{hwnd,title:"owned".into(),aumid:Some(key.into()),exe:"synthetic.exe".into()});
+        assert_eq!(host.tasks.group_of(hwnd),Some(2));
+        for (n,g) in host.bar_groups(0).iter().enumerate(){
+            let pin=host.pin_entry(g);
+            assert_eq!(host.bars[0].identity_of(n),Some((g.key.as_str(),pin.as_deref())));
+        }
+        let wrong=host.bars[0].part_on_screen(BarHit::Task(1)).unwrap();
+        assert_eq!(host.bars[0].slot_for(key,wrong),Some(1));
+        assert_eq!(host.bars[0].slot_for(key,slot),Some(2));
+        // Wrong twin must still perform the requested native minimize but
+        // must not produce a cue at that other launcher's anchor.
+        assert!(snapshot(hwnd).is_some_and(|s|s.state==State::Normal&&s.frame.is_some()));
+        host.minimize_with_card(hwnd,0,Some(wrong));
+        let rejected_at=unsafe{GetTickCount64()};
+        while unsafe{GetTickCount64()}-rejected_at<600 {
+            pump();host.on_native_motion_timer(bar);host.on_motion_timer(0);
+            assert!(host.fixture_morphs().is_empty());
+            assert!(!host.bars[0].wave_active(),"wrong twin must not receive a landing");
+            std::thread::sleep(std::time::Duration::from_millis(12));
+        }
+        assert!(winwatch::is_minimized(hwnd));
+        unsafe{let _=ShowWindow(app,SW_RESTORE);}
+        for _ in 0..30 {pump();if snapshot(hwnd).is_some_and(|s|s.state==State::Normal){break}std::thread::sleep(std::time::Duration::from_millis(8));}
         assert!(snapshot(hwnd).is_some_and(|s|s.state==State::Normal&&s.frame.is_some()));
         host.minimize_with_card(hwnd,0,Some(slot));
         let now=||unsafe{GetTickCount64()};let start=now();
         let app2=unsafe{CreateWindowExW(WINDOW_EX_STYLE(0),w!("STATIC"),w!("Owned return two"),WS_OVERLAPPEDWINDOW,115,90,320,210,None,None,None,None)}.unwrap();
         let hwnd2=app2.0 as isize;unsafe{let _=ShowWindow(app2,SW_SHOWNOACTIVATE);}
         host.tasks.upsert(crate::taskbar::tasks::TaskWindow{hwnd:hwnd2,title:"two".into(),aumid:Some(key.into()),exe:"synthetic.exe".into()});
-        let mut ranked=0u32;let mut contact=None;let mut last_state=false;let mut second=false;let mut neutral_gap=false;let mut contacts=0;
-        let mut expiry_injected=None;let mut ordinary_clean=false;
-        while now()-start<2500 {
+        assert_eq!(host.tasks.group_of(hwnd2),Some(2));
+        let mut first=None;let mut second=false;let mut second_after=None;
+        while now()-start<2600 {
             pump();host.on_native_motion_timer(bar);host.on_motion_timer(0);
-            let active=host.bars[0].wave_active();let marked=host.bars[0].last_motion_frame();
-            if host.card.native.as_ref().and_then(|n|n.landing()).is_some() && contact.is_none() {
-                if expiry_injected.is_none() {
-                    host.bars[0].start_motion(None,crate::taskbar::motion::Kind::Bounce,now().saturating_sub(346));
-                    host.bars[0].repaint(&host.dev,&host.text,&host.theme);
-                    assert!(host.bars[0].last_motion_frame());
-                    expiry_injected=Some(now());
-                } else if now().saturating_sub(expiry_injected.unwrap())>50 && !marked { ordinary_clean=true; }
-            }
-            if active {
-                if !last_state{contacts+=1;}
-                contact.get_or_insert(now()-start);
-                let overlay=host.card.native.as_ref().unwrap().overlay_hwnd();
-                // In a cold start the lifted window must be *below* the
-                // already-present card/coin overlay, not above its flash.
-                if unsafe{IsWindowVisible(overlay)}.as_bool(){ assert_eq!(host.bars[0].owned_pop_above(),Some(overlay)); } assert!(marked);
-                ranked+=1;
-                if !second && now()-start-contact.unwrap()>58 {
+            assert!(!host.bars[0].wave_active(),"no legacy coin/slam wave for three-card gather");
+            if let Some(m)=host.fixture_morphs().into_iter().find(|(_,a,_,opening,n,_)|*a==slot&& !*opening && *n==3) {
+                assert_eq!(m.1,slot);assert!(m.2.is_none(),"native minimize cue must remain dock-local");
+                first.get_or_insert(now()-start);
+                if !second {
                     host.minimize_with_card(hwnd2,0,Some(slot));second=true;
-                }
+                } else if winwatch::is_minimized(hwnd2) {second_after.get_or_insert(now()-start);}
             }
-            if last_state && !active { assert!(!marked);if contacts==2{break}neutral_gap=true; }
-            last_state=active;
+            if second_after.is_some() && host.fixture_morphs().is_empty(){break}
             std::thread::sleep(std::time::Duration::from_millis(12));
         }
-        assert!(winwatch::is_minimized(hwnd));assert!(ranked>=4 && ordinary_clean && neutral_gap && contacts==2 && winwatch::is_minimized(hwnd2),
-            "dock route did not settle and replace correctly: first={contact:?} frames={ranked} ordinary clean={ordinary_clean} neutral gap={neutral_gap}, contacts={contacts}");
-        assert!(host.bars[0].wave_active()==false && host.bars[0].last_motion_frame()==false);
-        println!("owned dock click -> real Win32 minimize -> observer -> casino flight -> ranked Pop -> rest: first={contact:?} ms, ranked frames={ranked}");
+        assert!(winwatch::is_minimized(hwnd)&&winwatch::is_minimized(hwnd2)&&first.is_some()&&second_after.is_some());
+        assert!(!host.bars[0].wave_active());
+        assert!(host.fixture_morphs().is_empty());
+        println!("owned Dock click -> real Win32 minimize -> local three-card settle, first={first:?} second={second_after:?}");
         unsafe{DestroyWindow(app2).unwrap();DestroyWindow(app).unwrap();}
+    }
+
+    #[test]
+    fn local_minimize_settle_uses_current_semantic_cell_not_stale_overlap() {
+        let screen=RectI{left:0,top:0,right:1000,bottom:600};
+        let click=RectI{left:300,top:540,right:340,bottom:580};
+        let nudged=RectI{left:304,top:538,right:346,bottom:582};
+        assert_eq!(minimize_settle_anchor(click,click,screen),Some(click));
+        assert_eq!(minimize_settle_anchor(click,nudged,screen),Some(nudged));
+        let moved=RectI{left:335,right:375,..click};
+        assert!(moved.overlaps(&click));
+        assert_eq!(minimize_settle_anchor(click,moved,screen),None);
+        let too_wide=RectI{left:0,right:330,..click};
+        assert!(too_wide.overlaps(&click));
+        assert_eq!(minimize_settle_anchor(click,too_wide,screen),None);
+        let offscreen=RectI{left:0,top:570,right:40,bottom:610};
+        let edge=RectI{top:560,bottom:600,..offscreen};
+        assert_eq!(minimize_settle_anchor(edge,offscreen,screen),None);
     }
 
     #[test]
@@ -1126,83 +1389,8 @@ mod tests {
         pump(900);
     }
 
-    #[test]
-    #[ignore = "draws a non-activating card and a picture of its own window over its own test-only surface"]
-    fn live_window_grows_out_of_the_ace() {
-        use crate::config::{Backdrop, Theme};
-        use crate::taskbar::flyout::{Flyout, FlyoutKind};
-        use crate::ui::painter::TextCache;
-        use std::time::{Duration, Instant};
-
-        let _queue = crate::ui_thread().unwrap();
-        let dev = RenderDevice::new().unwrap();
-        let monitor = crate::monitors::cursor_monitor().unwrap();
-        let x = (monitor.rect.left + monitor.rect.right) / 2;
-        let y = (monitor.rect.top + monitor.rect.bottom) / 2;
-        let anchor = RectI { left: x, top: y, right: x + 32, bottom: y + 24 };
-        let pump = |ms: u64| {
-            let end = Instant::now() + Duration::from_millis(ms);
-            while Instant::now() < end {
-                unsafe {
-                    let mut msg = MSG::default();
-                    while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                        DispatchMessageW(&msg);
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        };
-        // The "app": a light window of our own, covered by a dark one.
-        let light = Theme { backdrop: Backdrop::Solid, tint: Rgba(214, 226, 240, 255), ..Theme::default() };
-        let app = Flyout::open(&dev, &light, FlyoutKind::QuickSettings, anchor, &monitor, Side::Bottom, (420.0, 300.0)).unwrap();
-        app.draw(&dev, &TextCache::default(), &light, |_| {}).unwrap();
-        let dark = Theme { backdrop: Backdrop::Solid, tint: Rgba(22, 25, 31, 255), ..Theme::default() };
-        let cover = Flyout::open(&dev, &dark, FlyoutKind::QuickSettings, anchor, &monitor, Side::Bottom, (620.0, 420.0)).unwrap();
-        cover.draw(&dev, &TextCache::default(), &dark, |_| {}).unwrap();
-        unsafe {
-            SetWindowPos(app.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE).unwrap();
-            SetWindowPos(cover.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE).unwrap();
-        }
-        pump(400);
-        let mut raw = RECT::default();
-        unsafe {
-            GetWindowRect(cover.hwnd, &mut raw).unwrap();
-        }
-        let owned = RectI { left: raw.left + 22, top: raw.top + 22, right: raw.right - 22, bottom: raw.bottom - 22 };
-        let frame = frame_of(app.hwnd.0 as isize).expect("the app window has a frame");
-        let cx = (owned.left + owned.right) / 2;
-        let cell = RectI { left: cx - 20, top: owned.bottom - 70, right: cx + 20, bottom: owned.bottom - 30 };
-        let theme = dark;
-        let mut casino = casino::Casino::new(&dev).unwrap();
-        casino
-            .play(&dev, &TextCache::default(), &theme, frame, cell, None, monitor.rect, monitor.scale, 1.0, Side::Bottom, Rgba(24, 143, 70, 255), true, casino::Part::Throw, 1.0)
-            .unwrap();
-        pump(320);
-        casino
-            .play(&dev, &TextCache::default(), &theme, frame, cell, None, monitor.rect, monitor.scale, 1.0, Side::Bottom, Rgba(24, 143, 70, 255), true, casino::Part::Reveal, 1.0)
-            .unwrap();
-        pump(casino::GROW_AT as u64 - casino::FLY_MS as u64);
-        let (card, above) = casino.landing().expect("the ace landed");
-        let growth = grow::Growth::start(app.hwnd.0 as isize, card, frame, above).expect("a picture of our window");
-        let start = Instant::now();
-        let shots = std::env::var("NP_SHOTS").ok();
-        let mut light_px = Vec::new();
-        for (n, at) in [40u64, 110, 180, 300].into_iter().enumerate() {
-            while start.elapsed() < Duration::from_millis(at) {
-                growth.step(start.elapsed().as_millis() as f32);
-                pump(12);
-            }
-            let shot = crate::tools::capture::grab(owned).unwrap().px;
-            light_px.push(shot.chunks_exact(4).filter(|p| p[0] > 180 && p[1] > 180 && p[2] > 180).count());
-            if let Some(dir) = &shots {
-                let mut px = shot.clone();
-                px.chunks_exact_mut(4).for_each(|p| p[3] = 255);
-                std::fs::write(format!("{dir}/grow-{n}-{}x{}.raw", owned.width(), owned.height()), px).unwrap();
-            }
-        }
-        println!("light pixels as it grows: {light_px:?}");
-        assert!(light_px[3] > light_px[0] * 3, "the window's picture grows: {light_px:?}");
-    }
+    // The old Ace Growth fixture sampled the entire active-screen DC. It
+    // has been replaced by isolated exact-source live-projection fixtures.
 
     #[test]
     #[ignore = "draws a non-activating card over its own test-only surface"]
@@ -1324,7 +1512,7 @@ mod tests {
         println!("Windows client animations enabled: {}", crate::window::motion::enabled());
         let mut card = Outline::new(&dev).expect("create card compositor window");
         for opening in [true, false] {
-            card.play(&dev, bracket, anchor, monitor.rect, monitor.scale, Rgba(96, 204, 255, 255), opening, Cue::Window).expect("play animated card");
+            card.play(&dev, bracket, anchor, monitor.rect, monitor.scale, Rgba(96, 204, 255, 255), opening, Cue::Window, 1.0).expect("play animated card");
             pump(132);
             assert_ne!(winwatch::foreground(), Some(card.hwnd.0 as isize), "card must not take focus");
             assert!(unsafe { IsWindowVisible(card.hwnd).as_bool() }, "card window must be visible");
@@ -1342,7 +1530,7 @@ mod tests {
         let a = RectI { left: bracket.left + 92, top: bracket.bottom - 18, right: bracket.left + 124, bottom: bracket.bottom + 6 };
         let mut mini = deck::Deck::new(&dev).expect("create the miniature card deck");
         for opening in [true, false] {
-            mini.play(&dev, &TextCache::default(), &theme, a, monitor.rect, monitor.scale, 1.0, Side::Bottom, opening, 0).expect("show the deck");
+            mini.play(&dev, &TextCache::default(), &theme, a, monitor.rect, monitor.scale, 1.0, Side::Bottom, opening, 0, None, 1.0).expect("show the deck");
             if opening {
                 pump(105);
                 let early = crate::tools::capture::grab(owned).unwrap().px;

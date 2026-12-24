@@ -205,7 +205,7 @@ Hide the dock	Ocultar o dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Oculta a barra de tarefas do Windows enquanto ativado. Clique com o botão direito no dock para Mostrar barra de tarefas do Windows.
 Hold it down and drag	Mantenha pressionado e arraste
 Hotspot	Roteador
-How fast the dock moves	A rapidez com que o dock se move
+How fast the Dock and Notch animate	Velocidade das animações do Dock e do Notch
 How long the pointer rests before it opens	Quanto tempo o ponteiro fica parado antes de abrir
 How long volume, caps lock… popups stay	Quanto tempo ficam os pop-ups de volume, caps lock…
 How quickly the island opens and closes	A rapidez com que a ilha abre e fecha
@@ -224,7 +224,6 @@ Install update	Instalar atualização
 Installed apps	Aplicativos instalados
 Installing. Windows asks for your permission for notifications…	Instalando. O Windows pede sua permissão para notificações…
 Installing…	Instalando…
-Into Word it needs Office or LibreOffice	Para Word, precisa do Office ou LibreOffice
 Into another format	Para outro formato
 Island	Ilha
 Island in the music's colour	Ilha na cor da música
@@ -457,8 +456,6 @@ Deskmate Settings	Configurações do Deskmate
 Deskmate Setup	Instalação do Deskmate
 Deskmate is removed	O Deskmate foi removido
 Deskmate is running	O Deskmate está em execução
-Deskmate is still in use: {}	O Deskmate ainda está em uso: {}
-Deskmate is still running and couldn't be closed: {}	O Deskmate ainda está em execução e não pôde ser fechado: {}
 Deskmate isn't in that folder any more	O Deskmate não está mais nessa pasta
 Deskmate needs Windows 10 version 2004 or later.	O Deskmate requer o Windows 10 versão 2004 ou posterior.
 Deskmate's own dock	O dock do próprio Deskmate
@@ -854,3 +851,26 @@ Overdue	Atrasadas
 Upcoming	Próximas
 Todo has an unsaved draft. Save or cancel it first.	Há um rascunho não salvo. Salve-o ou cancele primeiro.
 Discard the unsaved Todo draft and continue?	Descartar o rascunho de tarefa não salvo e continuar?
+Checking file formats...	Verificando formatos de arquivo...
+Choose files of the same type	Escolha arquivos do mesmo tipo
+Only single-frame pictures are supported	Apenas imagens de um quadro são compatíveis
+This picture is too large	Esta imagem é grande demais
+This batch is too large	Este lote é grande demais
+No compatible output format	Nenhum formato de saída compatível
+PDF to Word may change layout	PDF para Word pode alterar o layout
+Stopping...	Parando...
+Merge PDFs	Unir PDFs
+Split PDF	Dividir PDF
+Text (no OCR)	Texto (sem OCR)
+MP4 Low bitrate	MP4 taxa baixa
+Protected or signed PDF cannot be rewritten	PDF protegido ou assinado não pode ser reescrito
+No embedded text found	Nenhum texto incorporado encontrado
+Advanced converter	Conversor avançado
+Merge uses selected order	A união segue a ordem selecionada
+More options	Mais opções
+This notification has no direct target.	Esta notificação não tem um destino direto.
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	O instalador não pode fechar esta versão com segurança. Encerre o Deskmate pelo menu do ícone na área de notificação e tente novamente.
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	O Deskmate ainda está salvando as alterações ou um editor precisa da sua atenção. Aguarde o fim do salvamento ou feche o rascunho e tente novamente.
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	Não foi possível verificar o Deskmate em execução ou ele está reiniciando. O instalador não o substituiu.
+Another copy of Deskmate is running from a different folder. Setup did not close it.	Outra cópia do Deskmate está em execução a partir de outra pasta. O instalador não a fechou.
+The previous Deskmate process closed safely. No replacement was installed.	O processo anterior do Deskmate foi encerrado com segurança. Nenhuma nova versão foi instalada.

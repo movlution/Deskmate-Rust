@@ -121,6 +121,12 @@ const STATUS_ICON: f32 = 18.0;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum NotesMark { Closed, Background, Active }
 
+/// Built-in launcher mapping used by the same motion adapter as task cells.
+pub(super) fn detached_hit(app: crate::window::notes::DetachedApp) -> BarHit {
+    use crate::window::notes::DetachedApp;
+    match app { DetachedApp::Notes=>BarHit::Notes, DetachedApp::Todo=>BarHit::Todo }
+}
+
 impl NotesMark {
     pub(super) fn sample_todo() -> Self {
         use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, IsWindowVisible};
@@ -223,6 +229,26 @@ pub struct TaskCell {
     pub flashing: bool,
 }
 
+/// Action animations resolve against the current rendered cell, not a
+/// synthetic application key or a position that can be reused after a redraw.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum MotionCell {
+    Start, Notes, Todo, Group(String), Exact { key: String, pin: Option<String> },
+}
+
+impl MotionCell {
+    fn resolve(&self, parts: &DockParts, tasks: &[TaskCell]) -> Option<RectF> {
+        let slot = match self {
+            Self::Start => return Some(parts.start),
+            Self::Notes => return parts.notes,
+            Self::Todo => return parts.todo,
+            Self::Group(key) => tasks.iter().position(|t| &t.key == key),
+            Self::Exact { key, pin } => tasks.iter().position(|t| &t.key == key && &t.pin_entry == pin),
+        }?;
+        parts.tasks.get(slot).copied()
+    }
+}
+
 /// What the dock shows of each app, to tell what changed.
 pub fn seen(tasks: &[TaskCell]) -> Vec<Seen> {
     tasks.iter().map(|t| Seen { key: t.key.clone(), badge: motion::badge_count(t.badge.as_deref()), flashing: t.flashing }).collect()
@@ -252,7 +278,7 @@ impl Style {
 struct Ghost {
     at: RectI,
     icon: Option<ID2D1Bitmap1>,
-    since: u64,
+    timing: motion::Timing,
 }
 
 /// Room beside the dock for cards dealt in and taken out (DIP).
@@ -322,10 +348,13 @@ pub struct Bar {
     pub(super) keyboard: Option<super::access::Navigation>,
     /// The icons' growth under the pointer.
     pub lens: Lens,
+    pub(super) lens_tick: Option<u64>,
     /// What was last drawn, to draw again as the icons grow.
     scene: Option<BarScene>,
     /// The strip the dock has along its edge (physical px).
     pub area: RectI,
+    /// During a Settings scrub, only the painted bounds are provisional.
+    pub(super) previewing: bool,
     /// The strip Windows holds for this dock as an app bar, if any.
     pub(super) appbar: super::appbar::Reservation,
     /// Where the window is (physical px); longer than `dock` while it shrinks.
@@ -373,7 +402,8 @@ pub struct Bar {
     full: bool,
     align_top: bool,
     /// Icons in motion: Start (`None`) or an app, how, and since when (tick ms).
-    motions: Vec<(Option<String>, Kind, u64)>,
+    motions: Vec<(MotionCell, Kind, motion::Timing)>,
+    motion_pace: f32,
     wave: Option<super::ripple::Wave>,
     last_motion_frame: bool,
     /// Unpinned apps' cards leaving.
@@ -548,9 +578,11 @@ impl Bar {
             parts: DockParts::default(),
             hits: Vec::new(),
             lens: Lens::default(),
+            lens_tick: None,
             scene: None,
             keyboard: None,
             area,
+            previewing: false,
             appbar: super::appbar::Reservation::default(),
             rect: first,
             laid: first,
@@ -577,6 +609,7 @@ impl Bar {
             full: cfg.shape == BarShape::Full,
             align_top,
             motions: Vec::new(),
+            motion_pace: cfg.speed.pace(),
             wave: None,
             last_motion_frame: false,
             pop: None,
@@ -626,7 +659,7 @@ impl Bar {
         }
         self.visual.resize_content(dev, self.area.width() as f32 + mw, self.area.height() as f32 + mh)?;
         if self.dock.is_some() {
-            self.lens = Lens::default();
+            self.lens = Lens::default(); self.lens_tick=None;
             let dock = self.dock_for(self.parts.len, rest_swell());
             self.rest = Some(dock);
             self.jump_to(dock)?;
@@ -638,13 +671,14 @@ impl Bar {
     /// the old interaction geometry and any visual in flight before the
     /// next layout publishes its hits. A covered bar stays covered.
     pub fn reconfigure(&mut self, dev: &RenderDevice, cfg: &TaskbarCfg) -> Result<()> {
+        self.previewing = false;
         self.zoom = cfg.dock_zoom();
         self.thick = cfg.height_dip();
         self.gap = cfg.gap_dip() / self.zoom;
         self.hang = (cfg.shape == BarShape::Notch).then(|| edge_of(self.side));
         self.full = cfg.shape == BarShape::Full;
         self.align_top = self.side.is_vertical() && cfg.vertical_align == crate::config::VerticalAlign::Top;
-        self.lens = Lens::default();
+        self.lens = Lens::default(); self.lens_tick=None;
         self.motions.clear();
         self.ghosts.clear();
         self.edge_touched = false;
@@ -656,8 +690,56 @@ impl Bar {
         self.place(dev)
     }
 
+    pub(super) fn reservation_area(&self, cfg: &TaskbarCfg) -> RectI {
+        let zoom = cfg.dock_zoom();
+        geometry::reserve_rect(self.monitor.rect, self.monitor.scale * zoom,
+            cfg.height_dip() + rest_swell(), cfg.gap_dip() / zoom, self.side)
+    }
+
+    /// Fast scrub path: reserve one maximum-size texture for the gesture,
+    /// retain the visible HWND and redraw/replace its hit map in the same turn.
+    /// Shell reservations continue to use the committed config.
+    pub(super) fn preview_geometry(&mut self, dev: &RenderDevice, cfg: &TaskbarCfg, previewing: bool) -> Result<()> {
+        self.previewing = previewing;
+        self.zoom = cfg.dock_zoom();
+        self.thick = cfg.height_dip();
+        self.gap = cfg.gap_dip() / self.zoom;
+        self.hang = (cfg.shape == BarShape::Notch).then(|| edge_of(self.side));
+        self.full = cfg.shape == BarShape::Full;
+        self.align_top = self.side.is_vertical() && cfg.vertical_align == crate::config::VerticalAlign::Top;
+        self.lens = Lens::default(); self.lens_tick=None;
+        self.motions.clear();
+        self.ghosts.clear();
+        self.wave = None;
+        self.edge_touched = false;
+        self.hits.clear();
+        self.reveal = Reveal::Idle;
+        self.tucking = false;
+        self.opening = true;
+        self.area = self.reservation_area(cfg);
+        let mut largest = cfg.clone();
+        largest.height = crate::config::DOCK_MAX;
+        largest.gap = 24.0;
+        let capacity = self.reservation_area(&largest);
+        let more = (Lens::full(0.0).swell() * self.monitor.scale * largest.dock_zoom()).ceil();
+        let (mw, mh) = if self.side.is_vertical() { (more, 0.0) } else { (0.0, more) };
+        self.visual.ensure_content_capacity(dev, capacity.width() as f32 + mw, capacity.height() as f32 + mh)?;
+        self.visual.dock_presence(self.hiding.place() == Place::Out, false)?;
+        if self.dock.is_some() && self.hiding.place() != Place::Out {
+            let dock = self.dock_for(self.parts.len, rest_swell());
+            self.rest = Some(dock);
+            self.jump_to(dock)?;
+        }
+        Ok(())
+    }
+
     fn draw_area(&self) -> RectI {
         let screen = self.monitor.rect;
+        if self.previewing {
+            // Keep the shell-adjusted outside edge (other appbars), while
+            // allowing the provisional thickness to move its inner edge.
+            return self.appbar.held().and_then(|held| super::appbar::fit_offer(self.area, held, screen, self.side)).unwrap_or(self.area);
+        }
         // Display hotplug can invalidate the former shell reservation
         // before there has been time to re-query it on the new output.
         self.appbar.held().filter(|r| contains(screen, *r)).unwrap_or(self.area)
@@ -866,7 +948,7 @@ impl Bar {
         self.wave = None;
         self.unpresent();
         self.tucking = false;
-        self.lens = Lens::default();
+        self.lens = Lens::default(); self.lens_tick=None;
         self.opening = true;
         self.reveal = Reveal::Preparing;
     }
@@ -903,12 +985,35 @@ impl Bar {
         self.set_window(self.current_dock())
     }
 
+    /// Fullscreen is a native visibility boundary, not a compositor animation.
+    /// Hide first, even when composition is unavailable, and leave no wake strip.
+    pub(super) fn enforce_fullscreen_hidden(&mut self) -> Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible, SW_HIDE, SWP_NOZORDER, ShowWindow};
+        if self.hiding.place() != Place::Gone { return Ok(()); }
+        self.wave = None;
+        self.opening = false;
+        self.reveal = Reveal::Idle;
+        self.tucking = false;
+        self.shrinking = false;
+        self.resizing = false;
+        self.presented = false;
+        self.hide_pop();
+        let native = unsafe { SetWindowPos(self.hwnd, None, 0, 0, 0, 0,
+            SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW) };
+        if native.is_err() { let _ = unsafe { ShowWindow(self.hwnd, SW_HIDE) }; }
+        let _ = self.visual.set_visible(false);
+        let _ = self.visual.dock_presence(false, false);
+        if unsafe { IsWindowVisible(self.hwnd) }.as_bool() { return native.and(Err(windows::core::Error::from_thread())); }
+        Ok(())
+    }
+
     /// Off to where `hiding` says, coming from `was`.
     pub fn put_away(&mut self, was: Place, motion: bool, deadline: u64, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<()> {
         self.wave = None;
         self.opening = false;
         self.reveal = Reveal::Idle;
-        self.lens = Lens::default();
+        self.lens = Lens::default(); self.lens_tick=None;
+        if self.hiding.place() == Place::Gone { return self.enforce_fullscreen_hidden(); }
         // Paint the icon pixels back into the clipped main surface before
         // removing the lifted layer and starting the grouped tuck slide.
         self.repaint(dev, text, theme);
@@ -1128,11 +1233,8 @@ impl Bar {
             .motions
             .iter()
             .filter_map(|(who, kind, at)| {
-                let cell = match who {
-                    None => Some(self.parts.start),
-                    Some(key) => scene.tasks.iter().position(|t| &t.key == key).and_then(|g| self.parts.tasks.get(g).copied()),
-                }?;
-                Some((cell, motion::pose(*kind, now.saturating_sub(*at))?))
+                let cell = who.resolve(&self.parts, &scene.tasks)?;
+                Some((cell, at.pose(*kind,now)?))
             })
             .collect();
         if lifted.is_some() && let Some(wave) = &self.wave && let Some(t) = wave.time(now)
@@ -1164,7 +1266,7 @@ impl Bar {
                 let res = draw_on(pop.surface(), &dev.dwrite, text, theme, s, |p| {
                     p.moved(at.x / s, at.y / s, |p| paint_lifted(p, &self.parts, scene, &look));
                     for g in &self.ghosts {
-                        let Some(pose) = motion::pose(Kind::Leave, now.saturating_sub(g.since)) else { continue };
+                        let Some(pose) = g.timing.pose(Kind::Leave,now) else { continue };
                         let cell =
                             RectF { x: (g.at.left - origin.left) as f32 / s, y: (g.at.top - origin.top) as f32 / s, w: g.at.width() as f32 / s, h: g.at.height() as f32 / s };
                         paint::leaving(p, cell, g.icon.as_ref(), &pose, &look);
@@ -1243,20 +1345,29 @@ impl Bar {
         Some(offset_in(self.rect, pop.rect()))
     }
 
+    pub(super) fn set_motion_pace(&mut self,pace:f32) {self.motion_pace=pace;self.visual.set_pace(pace);}
+
     /// Starts `kind` on Start (`None`) or app `key`.
     pub fn start_motion(&mut self, who: Option<String>, kind: Kind, now: u64) {
+        self.start_cell_motion(who.map_or(MotionCell::Start, MotionCell::Group), kind, now);
+    }
+
+    pub(super) fn start_cell_motion(&mut self, who: MotionCell, kind: Kind, now: u64) {
         self.motions.retain(|(w, k, _)| !(w == &who && *k == kind));
-        self.motions.push((who, kind, now));
+        self.motions.push((who, kind, motion::Timing::new(now,self.motion_pace)));
     }
 
     pub(super) fn cancel_pending_gulp(&mut self, key: &str, now: u64) {
-        self.motions.retain(|(who, kind, at)| !motion::is_obsolete_gulp(who.as_deref(), *kind, *at, key, now));
+        self.motions.retain(|(who, kind, at)| {
+            let name = match who { MotionCell::Group(k) | MotionCell::Exact { key: k, .. } => Some(k.as_str()), _ => None };
+            !motion::is_obsolete_gulp(name, *kind, at.at, key, now)
+        });
     }
 
     /// Drops the motions that are over; whether any still runs.
     pub fn moving(&mut self, now: u64) -> bool {
-        self.motions.retain(|(_, kind, at)| motion::pose(*kind, now.saturating_sub(*at)).is_some());
-        self.ghosts.retain(|g| motion::pose(Kind::Leave, now.saturating_sub(g.since)).is_some());
+        self.motions.retain(|(_, kind, at)| at.active(*kind,now));
+        self.ghosts.retain(|g| g.timing.active(Kind::Leave,now));
         !self.motions.is_empty() || !self.ghosts.is_empty()
     }
 
@@ -1273,7 +1384,7 @@ impl Bar {
         let Some(g) = scene.tasks.iter().position(|t| t.key == key) else { return false };
         let Some(cell) = self.parts.tasks.get(g) else { return false };
         let at = cell_on_screen(self.laid, *cell, self.scale());
-        self.ghosts.push(Ghost { at, icon: scene.tasks[g].icon.clone(), since: now });
+        self.ghosts.push(Ghost { at, icon: scene.tasks[g].icon.clone(), timing: motion::Timing::new(now,self.motion_pace) });
         true
     }
 
@@ -1301,13 +1412,15 @@ impl Bar {
         Some(super::ripple::Target::Task { key: key.to_owned(), pin: pin.map(str::to_owned) })
     }
 
-    pub(super) fn wave_target_for_notes(&self, window: isize, anchor: RectI) -> Option<super::ripple::Target> {
-        let generation = crate::window::notes::open_generation(HWND(window as *mut _))?;
-        self.notes_slot_at(anchor).then_some(super::ripple::Target::Notes { generation })
+    pub(super) fn wave_target_for_detached(&self, window: isize, anchor: RectI) -> Option<super::ripple::Target> {
+        let hwnd=HWND(window as *mut _);
+        let app=crate::window::notes::detached_app(hwnd)?;
+        let generation=crate::window::notes::open_generation(hwnd)?;
+        self.detached_slot_at(app,anchor).then_some(super::ripple::Target::Detached { app, generation })
     }
 
-    fn notes_slot_at(&self, anchor: RectI) -> bool {
-        self.parts.notes.is_some() && self.part_on_screen(BarHit::Notes).is_some_and(|slot|
+    fn detached_slot_at(&self, app: crate::window::notes::DetachedApp, anchor: RectI) -> bool {
+        self.part_on_screen(detached_hit(app)).is_some_and(|slot|
             slot.contains(anchor.left + anchor.width()/2, anchor.top + anchor.height()/2))
     }
 
@@ -1317,8 +1430,12 @@ impl Bar {
                 let n = self.slot_for(key, w.anchor)?;
                 (self.identity_of(n)?.1 == pin.as_deref()).then_some(n + usize::from(self.parts.notes.is_some()) + usize::from(self.parts.todo.is_some()))
             }
-            super::ripple::Target::Notes { generation } => super::ripple::notes_index(*generation,
-                crate::window::notes::open_generation(HWND(w.window as *mut _)), self.notes_slot_at(w.anchor)),
+            super::ripple::Target::Detached { app, generation } => {
+                let hwnd=HWND(w.window as *mut _);
+                let matching=crate::window::notes::detached_app(hwnd)==Some(*app);
+                super::ripple::detached_index(*app,*generation,
+                    crate::window::notes::open_generation(hwnd), matching && self.detached_slot_at(*app,w.anchor), self.parts.notes.is_some())
+            }
         }
     }
 
@@ -1351,8 +1468,17 @@ impl Bar {
     }
 
     /// The app under a task button.
-    pub fn key_of(&self, g: usize) -> Option<String> {
-        Some(self.scene.as_ref()?.tasks.get(g)?.key.clone())
+    pub(super) fn click_motion_cell(&self, hit: BarHit) -> Option<MotionCell> {
+        self.part_on_screen(hit)?;
+        match hit {
+            BarHit::Start => Some(MotionCell::Start),
+            BarHit::Notes => Some(MotionCell::Notes),
+            BarHit::Todo => Some(MotionCell::Todo),
+            BarHit::Task(i) => self.identity_of(i).map(|(key, pin)| MotionCell::Exact {
+                key: key.to_owned(), pin: pin.map(str::to_owned),
+            }),
+            _ => None,
+        }
     }
 
     /// Lights up the part under the pointer at once (or fades the light out).
@@ -1390,6 +1516,7 @@ impl Bar {
 
     /// Where a part is on screen (physical px).
     pub fn part_on_screen(&self, part: BarHit) -> Option<RectI> {
+        if self.hiding.place() == Place::Gone { return None; }
         let (r, _) = self.hits.iter().find(|(_, h)| *h == part)?;
         Some(cell_on_screen(self.laid, *r, self.scale()))
     }
@@ -1547,6 +1674,25 @@ impl Bar {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn click_pose_tracks_exact_twin_and_builtins_without_aliasing() {
+        use super::{DockParts, MotionCell, RectF, TaskCell};
+        let cell = |x| RectF { x, y: 0.0, w: 20.0, h: 20.0 };
+        let parts = DockParts { start: cell(0.0), notes: Some(cell(20.0)), todo: Some(cell(40.0)),
+            tasks: vec![cell(60.0), cell(80.0), cell(100.0)], ..Default::default() };
+        let task = |pin: Option<&str>| TaskCell { key: "twins".into(), pin_entry: pin.map(str::to_owned),
+            icon: None, badge: None, running: true, grouped: false, active: false, flashing: false };
+        let tasks = [task(Some("A.lnk")), task(Some("B.lnk")), task(None)];
+        let b = MotionCell::Exact { key: "twins".into(), pin: Some("B.lnk".into()) };
+        assert_eq!(b.resolve(&parts, &tasks), Some(cell(80.0)));
+        assert_eq!(b.resolve(&parts, &tasks[..1]), None);
+        assert_eq!(MotionCell::Exact { key: "twins".into(), pin: None }.resolve(&parts, &tasks), Some(cell(100.0)));
+        assert_eq!(MotionCell::Notes.resolve(&parts, &tasks), Some(cell(20.0)));
+        assert_eq!(MotionCell::Todo.resolve(&parts, &tasks), Some(cell(40.0)));
+        assert_eq!(MotionCell::Todo.resolve(&DockParts::default(), &tasks), None);
+        assert_eq!(MotionCell::Start.resolve(&parts, &tasks), Some(cell(0.0)));
+    }
+
     #[test]
     fn rejected_hwnd_move_keeps_actual_rect_and_accepts_identical_retry() {
         let mut actual = 24;
@@ -2388,3 +2534,129 @@ mod paint_health_tests {
         assert!(health.failed(Missing));
     }
 }
+
+// Offscreen visual fixture only: use the same layout, task painting, fallback
+// art, Casino card treatment and running chips as the real resting Dock.
+#[cfg(test)]
+pub(super) fn deck_visual_baseline(dev:&windows::Win32::Graphics::Direct2D::ID2D1Device,side:Side,dpi:f32)->(Vec<u8>,RectI,RectI){
+    use crate::ui::painter::shot;
+    let vertical=side.is_vertical();
+    let (w,h)=if vertical {(220.0_f32,330.0_f32)} else {(330.0_f32,220.0_f32)};
+    let thick=48.0;
+    let span=if vertical {h}else{w};
+    let parts=layout_dock(thick,span,vertical,Contents{tasks:3,..Contents::default()},BUTTON_W);
+    let len=parts.len;
+    let (x,y)=match side{
+        Side::Bottom=>((w-len)*0.5,h-thick),
+        Side::Top=>((w-len)*0.5,0.0),
+        Side::Left=>(0.0,(h-len)*0.5),
+        Side::Right=>(w-thick,(h-len)*0.5),
+    };
+    let body=RectF{x,y,w:if vertical{thick}else{len},h:if vertical{len}else{thick}};
+    let parts=parts.moved(x,y);
+    let target=parts.tasks[1];
+    let screen=RectI{left:0,top:0,right:(w*dpi).round() as i32,bottom:(h*dpi).round() as i32};
+    let anchor=RectI{left:(target.x*dpi).round() as i32,top:(target.y*dpi).round() as i32,right:((target.x+target.w)*dpi).round() as i32,bottom:((target.y+target.h)*dpi).round() as i32};
+    let theme=Theme::default();
+    let px=shot::drawn(dev,(screen.width() as u32,screen.height() as u32),dpi,(0,0),Rgba(0x26,0x2a,0x2e,255),|p|{
+        let tasks=[('\u{E8B7}',Rgba(0xea,0xb3,0x08,255)),('\u{E774}',Rgba(0x3b,0x82,0xf6,255)),('\u{E715}',Rgba(0x0e,0xa5,0xa5,255))]
+            .into_iter().enumerate().map(|(i,(glyph,c))|TaskCell{key:format!("deck-fixture-{i}"),pin_entry:None,icon:Some(shot::app_icon(p,40,glyph,c)),badge:None,running:i!=1,grouped:false,active:false,flashing:false}).collect();
+        let scene=BarScene{notes:None,notes_icon:None,todo:None,todo_icon:None,clock:None,accent:theme.accent,hover:None,start_open:false,mic:None,wifi:None,volume:None,battery:None,tasks,tray:vec![],chevron:None,desktop:false,desktop_line:false};
+        let look=Look{theme:&theme,side,lens:Lens::default(),hair:1.0/dpi,poses:Vec::new(),lifted:false,style:Style{casino:true,cards:true,chips:true}};
+        paint(p,&parts,body,&scene,&look);
+    });
+    (px,screen,anchor)
+}
+// Test entry point only: exercise the same painter and style-of-config path as
+// the visible bar; never creates a window, opens an app, or reads user icons.
+#[cfg(test)]
+mod arcade_palette_qa {
+    use super::*;
+    use crate::config::{Config, HoverLook, IconStyle, RunningMarks};
+    use crate::ui::painter::shot;
+
+    #[test]
+    #[ignore = "serial WARP; NP_SHOTS must name an isolated output directory"]
+    fn picture_arcade_dock_style_matrix() {
+        let out = std::path::PathBuf::from(std::env::var_os("NP_SHOTS").expect("fixture output"));
+        assert!(out.is_dir());
+        let config = Config::default();
+        for (theme_name, side, thick, dpi, label) in [
+            ("glass", Side::Bottom, 28.0_f32, 1.0_f32, "bottom28-100"),
+            ("light", Side::Right, 28.0, 1.5, "right28-150"),
+            ("light", Side::Top, 48.0, 1.25, "top48-125"),
+            ("glass", Side::Left, 48.0, 1.5, "left48-150"),
+        ] {
+            let theme = &config.themes[theme_name];
+            let vertical = side.is_vertical();
+            let (w,h) = if vertical { (96_u32,384_u32) } else { (384,96) };
+            let (pw,ph) = ((w as f32*dpi).round() as usize, (h as f32*dpi).round() as usize);
+            let (x,y) = match side {
+                Side::Bottom => (0.0, h as f32 - thick),
+                Side::Right => (w as f32 - thick, 0.0),
+                _ => (0.0, 0.0)
+            };
+            let body = RectF {x,y,w:if vertical {thick} else {384.0},h:if vertical {384.0} else {thick}};
+            let parts = layout_dock(thick,384.0,vertical,Contents{notes:true,todo:true,tasks:3,..Default::default()},BUTTON_W)
+                .stretched(384.0,vertical,false).moved(x,y);
+            assert_eq!(parts.tasks.len(),3);
+            let center = |r:RectF|(r.x+r.w*0.5,r.y+r.h*0.5);
+            let fixed = center(parts.tasks[2]);
+            let hovered = center(parts.tasks[1]);
+            let index = |x:f32,y:f32| {
+                let (x,y)=((x*dpi).floor() as usize,(y*dpi).floor() as usize);
+                assert!(x<pw && y<ph); (y*pw+x)*4
+            };
+            // Empty gutter halfway through the dock body, outside all cells and trim.
+            let gutter = if vertical {index(body.x+thick*0.5,12.0)} else {index(12.0,body.y+thick*0.5)};
+            let mut frames = Vec::<Vec<u8>>::new();
+            for hover in [false,true] {
+                for mask in 0..8 {
+                    let mut cfg=config.taskbar.clone();
+                    cfg.icon_style=if mask&1!=0 {IconStyle::Casino} else {IconStyle::Plain};
+                    cfg.hover=if mask&2!=0 {HoverLook::Cards} else {HoverLook::Zoom};
+                    cfg.marks=if mask&4!=0 {RunningMarks::Chips} else {RunningMarks::Lines};
+                    let style=Style::of(&cfg);
+                    assert_eq!((style.casino,style.cards,style.chips),(mask&1!=0,mask&2!=0,mask&4!=0));
+                    let state=if hover {"hover"} else {"rest"};
+                    let name=format!("arcade-dock-{theme_name}-{label}-{state}-{mask}");
+                    let img=shot::themed_at(&name,w,h,dpi,theme,|p|{
+                        let icon=|px:[u8;4]|shot::synthetic_pbgra(p,8,8,&px.repeat(64));
+                        let tasks=[[213u8,131,37,255],[73,129,207,255],[183,114,49,255]].into_iter()
+                            .enumerate().map(|(i,px)|TaskCell{
+                                key:format!("fixture-{i}"),pin_entry:(i==0).then(||"fixture-pin".to_string()),icon:Some(icon(px)),
+                                badge:(i==0).then(||"3".to_string()),running:i<2,grouped:i==0,active:i==1,flashing:false,
+                            }).collect();
+                        let scene=BarScene{
+                            notes:Some(NotesMark::Background),todo:Some(NotesMark::Closed),notes_icon:Some(icon([131,159,74,255])),todo_icon:Some(icon([71,94,181,255])),
+                            clock:None,accent:theme.accent,hover:hover.then_some(BarHit::Task(1)),start_open:false,
+                            mic:None,wifi:None,volume:None,battery:None,tasks,tray:vec![],chevron:None,desktop:false,desktop_line:false,
+                        };
+                        let lens=if hover {Lens::full(if vertical {hovered.1}else{hovered.0})}else{Lens::default()};
+                        let look=Look{theme,side,lens,hair:1.0/dpi,poses:vec![],lifted:false,style};
+                        paint(p,&parts,body,&scene,&look);
+                    });
+                    assert_eq!(img.len(),pw*ph*4);
+                    if !hover {
+                        let o=index(fixed.0,fixed.1);
+                        for (c,v) in [183u8,114,49,255].into_iter().enumerate(){
+                            assert!(img[o+c].abs_diff(v)<=2,"existing application icon not legible: {name} {:?}",&img[o..o+4]);
+                        }
+                    }
+                    frames.push(img);
+                }
+            }
+            for i in 0..16_usize {
+                // Hover/marks never change the rail, even when selected independently.
+                assert_eq!(&frames[i][gutter..gutter+4],&frames[i&1][gutter..gutter+4],"{label}: rail linked to hover or mark");
+            }
+            assert_ne!(&frames[0][gutter..gutter+4],&frames[1][gutter..gutter+4],"{label}: casino rail absent");
+            for base in [0usize,1,4,5] {
+                assert!(frames[base]==frames[base|2],"{label}: hover-only cards changed resting paint");
+                assert!(frames[base|8]!=frames[base|10],"{label}: cards preference had no effect under pointer");
+            }
+            for base in 0..4 {assert!(frames[base]!=frames[base|4],"{label}: chips and lines indistinguishable");}
+        }
+    }
+}
+

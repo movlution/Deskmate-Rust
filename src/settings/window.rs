@@ -171,6 +171,8 @@ mod keyboard_tests {
 const TIMER_CHECK: usize = 1;
 const CHECK_MS: u32 = 250;
 const TIMER_CONTACT: usize = 2;
+const TIMER_DOCK_PREVIEW: usize = 3;
+const DOCK_PREVIEW_MS: u32 = 33;
 const SETTLE_MS: u64 = 176;
 
 fn released_action(start: Option<Hit>, end: Option<Hit>) -> Option<Hit> {
@@ -178,9 +180,46 @@ fn released_action(start: Option<Hit>, end: Option<Hit>) -> Option<Hit> {
     start.filter(|h| Some(h) == end.as_ref())
 }
 
-fn settle_alpha(elapsed: Duration) -> u8 {
-    let remaining = (1.0 - elapsed.as_secs_f32() * 1000.0 / SETTLE_MS as f32).clamp(0.0, 1.0);
+fn contact_duration(speed: crate::config::BarSpeed) -> u64 {
+    (SETTLE_MS as f32 * speed.pace()).round().max(1.0) as u64
+}
+
+fn settle_alpha(elapsed: Duration, duration_ms: u64) -> u8 {
+    let remaining = (1.0 - elapsed.as_secs_f32() * 1000.0 / duration_ms.max(1) as f32).clamp(0.0, 1.0);
     (164.0 * remaining * remaining).round() as u8
+}
+
+/// Three restrained print marks share the existing control bounds. The
+/// central stroke compresses while pressed, then expands/settles for the
+/// confirmed save. No extra geometry, input target or independent timer.
+fn arcade_contact(r: RectF, progress: Option<f32>) -> [Option<RectF>; 3] {
+    if r.w < 12.0 || r.h < 8.0 { return [None; 3]; }
+    let cx = r.x + r.w * 0.5;
+    let cap = (r.w - 8.0).max(4.0);
+    let base = (r.w * 0.28).clamp(5.0, 19.0).min(cap);
+    let p = progress.map(|v| v.clamp(0.0, 1.0));
+    let scale = p.map_or(0.72, |t| {
+        if t < 0.32 { 0.72 + 0.40 * (t / 0.32) } else { 1.12 - 0.12 * ((t - 0.32) / 0.68) }
+    });
+    let w = (base * scale).min(cap);
+    let y = r.y + r.h - 3.5;
+    let center = Some(RectF { x: cx - w * 0.5, y, w, h: 2.0 });
+    if p.is_none() || r.w < 26.0 { return [center, None, None]; }
+    let wing = 2.0_f32.min(((r.w - w) * 0.5 - 3.0).max(0.0));
+    if wing < 1.0 { return [center, None, None]; }
+    let gap = 2.0 + p.unwrap_or(0.0) * 1.0;
+    [center, Some(RectF { x: cx - w * 0.5 - gap - wing, y: y + 0.5, w: wing, h: 1.0 }),
+     Some(RectF { x: cx + w * 0.5 + gap, y: y + 0.5, w: wing, h: 1.0 })]
+}
+
+fn paint_arcade_contact(p: &mut Painter, r: RectF, progress: Option<f32>, ink: Rgba, alpha: u8) {
+    let parts = arcade_contact(r, progress);
+    if let Some(center) = parts[0] {
+        p.round_rect(center, 0.0, Rgba(ink.0, ink.1, ink.2, alpha));
+    }
+    for wing in parts[1..].iter().flatten() {
+        p.round_rect(*wing, 0.0, Rgba(210, 171, 106, alpha.saturating_sub(42)));
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,11 +255,61 @@ mod impact_tests {
     }
 
     #[test]
+    fn arcade_contact_stays_inside_hit_for_all_poses() {
+        for w in [12.0, 26.0, 28.0, 60.0, 240.0] {
+            for h in [8.0, 26.0, 44.0] {
+                let r = RectF { x: 13.0, y: 9.0, w, h };
+                assert_eq!(arcade_contact(r, None).iter().flatten().count(), 1);
+                for i in 0..=40 {
+                    let marks = arcade_contact(r, Some(i as f32 / 40.0));
+                    assert!(marks[0].is_some());
+                    for m in marks.iter().flatten() {
+                        assert!(m.x >= r.x && m.y >= r.y && m.x + m.w <= r.x+r.w && m.y+m.h <= r.y+r.h);
+                    }
+                }
+            }
+        }
+        assert!(arcade_contact(RectF { x: 0.0, y: 0.0, w: 7.0, h: 5.0 }, Some(0.5)).iter().all(Option::is_none));
+    }
+
+    #[test]
+    #[ignore="isolated WARP Settings impact samples; NP_SHOTS output"]
+    fn picture_arcade_settings_contact() {
+        use crate::ui::painter::shot;
+        let cfg=Config::default();
+        let theme = Theme { accent: Rgba(210,171,106,255), ..cfg.active_theme().clone() };
+        for (name, progress, elapsed, value) in [
+            ("press", None, 0_u64, 0.42_f32),
+            ("confirm", Some(0.0_f32), 0, 0.78),
+            ("impact", Some(0.32), 56, 0.78),
+            ("settled", Some(1.0), SETTLE_MS, 0.78)
+        ] {
+            shot::themed(&format!("settings-impact-{name}"), 400, 100, &theme, |p| {
+                let card=RectF { x: 14.0, y: 14.0, w: 372.0, h: 72.0 };
+                p.round_rect(card, 12.0, Rgba(35,39,58,255));
+                p.text("Dock size", RectF { x: 27.0, y: 19.0, w: 150.0, h: 24.0 },
+                    &TextStyle { color: p.theme.text, size: 13.0, weight: 600, ..TextStyle::default() });
+                let track=RectF { x: 152.0, y: 43.0, w: 208.0, h: 32.0 };
+                widgets::slider(p, track, value, if progress.is_none() { Look::Pressed } else { Look::Idle });
+                let alpha=if progress.is_none() {188} else {settle_alpha(Duration::from_millis(elapsed), SETTLE_MS)};
+                if alpha>0 {paint_arcade_contact(p, track, progress, theme.accent, alpha);}
+            });
+        }
+    }
+
+    #[test]
     fn settings_confirmation_settles_once_without_overshooting() {
-        assert_eq!(settle_alpha(Duration::ZERO), 164);
-        assert!(settle_alpha(Duration::from_millis(80)) > settle_alpha(Duration::from_millis(128)));
-        assert_eq!(settle_alpha(Duration::from_millis(SETTLE_MS)), 0);
-        assert_eq!(settle_alpha(Duration::from_secs(5)), 0);
+        assert_eq!(settle_alpha(Duration::ZERO, SETTLE_MS), 164);
+        assert!(settle_alpha(Duration::from_millis(80), SETTLE_MS) > settle_alpha(Duration::from_millis(128), SETTLE_MS));
+        assert_eq!(settle_alpha(Duration::from_millis(SETTLE_MS), SETTLE_MS), 0);
+        assert_eq!(settle_alpha(Duration::from_secs(5), SETTLE_MS), 0);
+        use crate::config::BarSpeed::*;
+        assert_eq!([Calm, Normal, Quick].map(contact_duration), [264, 176, 106]);
+        for pace in [Calm, Normal, Quick] {
+            let duration = contact_duration(pace);
+            assert!(settle_alpha(Duration::from_millis(duration / 2), duration) > 0);
+            assert_eq!(settle_alpha(Duration::from_millis(duration), duration), 0);
+        }
     }
 }
 
@@ -237,7 +326,8 @@ struct Win {
     focus: Option<Hit>,
     access: access::Access,
     pressed: Option<Hit>,
-    settle: Option<(Hit, Instant)>,
+    settle: Option<(Hit, Instant, u64)>,
+    last_dock_preview: Option<super::dock_preview::Sample>,
     /// A finger down: where, its last height, and whether it has dragged.
     finger: Option<((f32, f32), f32, bool)>,
     /// Windows will say when the mouse leaves.
@@ -273,7 +363,17 @@ pub fn refresh() {
 /// The settings themselves mean something else now.
 pub fn reread() {
     if let Some(w) = state(HWND(OPEN.get() as *mut _)) {
-        w.view.set_cfg(read_config());
+        let cfg = read_config();
+        let changed = w.last_dock_preview.is_some_and(|s|
+            s.metric.current(&cfg.taskbar) != s.base
+                || cfg.taskbar.shape != w.view.cfg.taskbar.shape
+                || cfg.taskbar.edge != w.view.cfg.taskbar.edge
+                || cfg.taskbar.monitors != w.view.cfg.taskbar.monitors
+                || cfg.taskbar.enabled != w.view.cfg.taskbar.enabled
+                || cfg.taskbar.preview != w.view.cfg.taskbar.preview);
+        if changed { w.cancel_press(true); }
+        if w.view.cfg != cfg { w.settle = None; }
+        w.view.set_cfg(cfg);
         w.retitle();
         w.redraw();
     }
@@ -401,7 +501,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     if msg == WM_NCDESTROY {
         let p = unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0) } as *mut Win;
         if !p.is_null() {
-            drop(unsafe { Box::from_raw(p) });
+            let mut w = unsafe { Box::from_raw(p) };
+            w.end_dock_preview(false);
+            drop(w);
         }
         OPEN.with(|o| o.set(0));
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
@@ -510,6 +612,7 @@ impl Win {
             access: access::Access::new(hwnd),
             pressed: None,
             settle: None,
+            last_dock_preview: None,
             finger: None,
             tracking: false,
             scale,
@@ -521,13 +624,16 @@ impl Win {
             WM_SIZE => self.layout(),
             WM_ACTIVATE => {
                 // Pick up edits made in the file or the island meanwhile.
-                self.view.set_cfg(read_config());
+                let cfg = read_config();
+                if self.view.cfg != cfg { self.settle = None; }
+                self.view.set_cfg(cfg);
                 self.redraw();
                 return None;
             }
             WM_KEYDOWN if self.on_key(VIRTUAL_KEY(wparam.0 as u16), lparam) => {}
             WM_SETFOCUS => self.redraw(),
             WM_KILLFOCUS | WM_CANCELMODE => {
+                self.settle = None;
                 self.cancel_press(true);
                 self.redraw();
             }
@@ -566,7 +672,7 @@ impl Win {
                 if self.cancel_press(false) { self.redraw(); }
             }
             WM_MOUSEMOVE if self.view.drag.is_some() => self.on_drag(self.dip(lparam).0),
-            WM_LBUTTONUP if self.view.drag.is_some() => self.on_drag_end(),
+            WM_LBUTTONUP if self.view.drag.is_some() => self.on_drag_end(self.dip(lparam).0),
             WM_MOUSEMOVE => self.on_hover(self.dip(lparam), wparam.0 & MK_LBUTTON != 0),
             WM_LBUTTONUP => {
                 let at = self.dip(lparam);
@@ -584,8 +690,15 @@ impl Win {
                 self.view.scroll_wheel(delta / 120.0 * WHEEL_STEP);
                 self.redraw();
             }
+            WM_TIMER if wparam.0 == TIMER_DOCK_PREVIEW => {
+                if unsafe { GetCapture() } == self.hwnd && self.view.drag.is_some() {
+                    self.publish_dock_preview();
+                } else {
+                    self.end_dock_preview(false);
+                }
+            }
             WM_TIMER if wparam.0 == TIMER_CONTACT => {
-                if self.settle.as_ref().is_none_or(|(_, t)| settle_alpha(t.elapsed()) == 0) || !crate::window::motion::enabled() {
+                if self.settle.as_ref().is_none_or(|(_, t, duration)| settle_alpha(t.elapsed(), *duration) == 0) || !crate::window::motion::enabled() {
                     self.settle = None;
                     unsafe { let _ = KillTimer(Some(self.hwnd), TIMER_CONTACT); }
                 }
@@ -650,6 +763,7 @@ impl Win {
         }
         let (pw, ph) = ((r.right - r.left).max(1) as f32, (r.bottom - r.top).max(1) as f32);
         if (pw, ph) != (self.view.size.0 * self.scale, self.view.size.1 * self.scale) || self.view.size.0 == 0.0 {
+            if self.last_dock_preview.is_some() { self.cancel_press(true); }
             if let Err(e) = self.resize(pw, ph) {
                 log::debug(&format!("settings resize failed: {e}"));
                 return;
@@ -683,15 +797,22 @@ impl Win {
         let res = draw_on(&surface, &dwrite, &self.text, &theme, self.scale, |p| {
             view.draw_controls(p, !blur, &mut hits);
             // Inset static contact and a short edge-settle after a confirmed action.
-            let local = self.pressed.as_ref().filter(|_| view.ptr.down).map(|h| (h, 188u8))
-                .or_else(|| self.settle.as_ref().map(|(h, t)| (h, settle_alpha(t.elapsed()))));
-            if let Some((h, alpha)) = local.filter(|(_, alpha)| *alpha > 0)
+            let local = self.pressed.as_ref().filter(|_| view.ptr.down).map(|h| (h, 188u8, None))
+                .or_else(|| self.settle.as_ref().filter(|_| crate::window::motion::enabled()).map(|(h, t, duration)| {
+                    let elapsed = t.elapsed();
+                    (h, settle_alpha(elapsed, *duration), Some((elapsed.as_secs_f32()*1000.0 / (*duration).max(1) as f32).clamp(0.0, 1.0)))
+                }));
+            if let Some((h, alpha, progress)) = local.filter(|(_, alpha, _)| *alpha > 0)
                 && let Some((r, actual)) = hits.iter().rev().find(|(_, a)| h.same_control(a))
                 && let Some(r) = view.clip_hit(*r, actual).filter(|r| r.w >= 12.0 && r.h >= 8.0)
             {
-                let w = (r.w * 0.36).clamp(8.0, 24.0);
                 let c = theme.accent;
-                p.round_rect(RectF { x: r.x + (r.w - w) * 0.5, y: r.y + r.h - 3.5, w, h: 2.0 }, 1.0, Rgba(c.0, c.1, c.2, alpha));
+                if view.cfg.notch_arcade_ace() {
+                    paint_arcade_contact(p, r, progress, c, alpha);
+                } else {
+                    let w = (r.w * 0.36).clamp(8.0, 24.0);
+                    p.round_rect(RectF { x: r.x + (r.w - w) * 0.5, y: r.y + r.h - 3.5, w, h: 2.0 }, 1.0, Rgba(c.0,c.1,c.2,alpha));
+                }
             }
             if let Some((r, hit)) = focus.and_then(|f| hits.iter().find(|(_, h)| f.same_control(h)))
                 && let Some(r) = view.clip_hit(*r, hit)
@@ -784,9 +905,14 @@ impl Win {
     }
 
     fn set_slider(&mut self, i: usize, value: f32) {
-        if let Some((t, k, min, max, step, _)) = self.view.slider_info(i) {
+        if let Some((t, k, min, max, step, base)) = self.view.slider_info(i) {
             let value = slider_value((value - min) / (max - min), min, max, step);
-            self.write(t, k, &slider_toml(value, step));
+            let cue = self.controls.iter().find(|(_, h)| matches!(h, Hit::Slider(n, _) if *n == i)).map(|(_, h)| h.clone());
+            self.settle = None;
+            let accepted = self.write(t, k, &slider_toml(value, step));
+            if self.view.cfg.notch_arcade_ace() && value != base && accepted {
+                self.confirm_contact(cue);
+            }
             self.redraw();
         }
     }
@@ -800,14 +926,20 @@ impl Win {
         // No commit on capture loss. Restore the last confirmed slider value.
         let had = self.pressed.take().is_some() | self.finger.take().is_some() | self.view.drag.take().is_some() | self.view.ptr.down;
         self.view.ptr.down = false;
+        self.end_dock_preview(false);
         if release { release_owned_capture(self.hwnd); }
         had
     }
 
     fn activate(&mut self, hit: Hit, pointer_x: Option<f32>) {
+        let previous_page = self.view.page;
+        let mut accepted = false;
+        self.settle = None;
         let cue = match &hit {
             Hit::Nav(i) if *i != self.view.page => Some(hit.clone()),
             Hit::Toggle(..) | Hit::Panel(..) | Hit::MoveTab(..) => Some(hit.clone()),
+            Hit::Choice(..) | Hit::Theme(..) | Hit::Language(..) | Hit::Unmute(..)
+                if self.view.cfg.notch_arcade_ace() => Some(hit.clone()),
             _ => None,
         };
         match hit {
@@ -816,8 +948,9 @@ impl Win {
                 self.view.page = i;
                 self.view.scroll = 0.0;
             }
-            Hit::Toggle(t, k, on) => self.write(t, k, &on.to_string()),
-            Hit::Choice(t, k, v) => self.write(t, k, &toml_string(v)),
+            Hit::Toggle("taskbar", "autohide", on) => accepted = self.write_all("taskbar", super::edit::dock_autohide_keys(on)),
+            Hit::Toggle(t, k, on) => accepted = self.write(t, k, &on.to_string()),
+            Hit::Choice(t, k, v) => accepted = self.write(t, k, &toml_string(v)),
             Hit::Panel(name, on) => {
                 let list = toggle_panel(&self.view.cfg.panels, name, on);
                 if list.is_empty() {
@@ -826,17 +959,19 @@ impl Win {
                     self.redraw();
                     return;
                 }
-                self.write_all("", &[("panels", &toml_array(&list)), ("panels_version", &config::PANELS_VERSION.to_string())]);
+                let panel_changed = list != self.view.cfg.panels;
+                accepted = self.write_all("", &[("panels", &toml_array(&list)), ("panels_version", &config::PANELS_VERSION.to_string())]) && panel_changed;
             }
             Hit::MoveTab(name, by) => {
                 let list = move_panel(&self.view.cfg.panels, name, by);
-                self.write_all("", &[("panels", &toml_array(&list)), ("panels_version", &config::PANELS_VERSION.to_string())]);
+                let panel_changed = list != self.view.cfg.panels;
+                accepted = self.write_all("", &[("panels", &toml_array(&list)), ("panels_version", &config::PANELS_VERSION.to_string())]) && panel_changed;
             }
-            Hit::Theme(name) => self.write("", "theme", &toml_string(&name)),
-            Hit::Language(code) => self.write("general", "language", &toml_string(code)),
+            Hit::Theme(name) => accepted = self.write("", "theme", &toml_string(&name)),
+            Hit::Language(code) => accepted = self.write("general", "language", &toml_string(code)),
             Hit::Unmute(app) => {
                 let list: Vec<String> = self.view.cfg.notifications.muted_apps.iter().filter(|a| **a != app).cloned().collect();
-                self.write("notifications", "muted_apps", &toml_array(&list));
+                accepted = self.write("notifications", "muted_apps", &toml_array(&list));
             }
             Hit::OpenData => shell_open(&config::data_dir().to_string_lossy()),
             Hit::OpenConfig => shell_open(&config::config_path().to_string_lossy()),
@@ -853,10 +988,23 @@ impl Win {
             }
             Hit::Cal(h) => self.on_calendar(h),
         }
-        if let Some(h) = cue.filter(|_| self.view.notice.is_none() && crate::window::motion::enabled()) {
-            if unsafe { SetTimer(Some(self.hwnd), TIMER_CONTACT, 24, None) } != 0 { self.settle = Some((h, Instant::now())); }
+        if previous_page != self.view.page || accepted {
+            let cue=cue.filter(|h| !matches!(h, Hit::Choice(..)|Hit::Theme(..)|Hit::Language(..)|Hit::Unmute(..))
+                || self.view.cfg.notch_arcade_ace());
+            self.confirm_contact(cue);
         }
         self.redraw();
+    }
+
+    /// Only called after an accepted state change, never for a failed save
+    /// or unchanged selection. The persistent value/focus remains sufficient
+    /// when Windows motion effects are off.
+    fn confirm_contact(&mut self, cue: Option<Hit>) {
+        if let Some(h) = cue.filter(|_| self.view.notice.is_none() && crate::window::motion::enabled()) {
+            if unsafe { SetTimer(Some(self.hwnd), TIMER_CONTACT, 24, None) } != 0 {
+                self.settle = Some((h, Instant::now(), contact_duration(self.view.cfg.taskbar.speed)));
+            }
+        }
     }
 
     fn on_calendar(&mut self, h: CalHit) {
@@ -882,26 +1030,65 @@ impl Win {
         let Some((i, track, _)) = self.view.drag else { return };
         let Some((_, _, min, max, step)) = self.view.slider_of(i) else { return };
         let v = slider_value((x - track.x) / track.w, min, max, step);
+        let changed = self.view.drag.is_none_or(|(_, _, previous)| previous != v);
         self.view.drag = Some((i, track, v));
-        self.redraw();
+        if self.last_dock_preview.is_none() && self.publish_dock_preview() {
+            if unsafe { SetTimer(Some(self.hwnd), TIMER_DOCK_PREVIEW, DOCK_PREVIEW_MS, None) } == 0 {
+                // Without a timer, the first preview still works; it ends on release.
+                log::debug("settings: dock preview timer unavailable");
+            }
+        }
+        if changed { self.redraw(); }
     }
 
-    fn on_drag_end(&mut self) {
+    fn publish_dock_preview(&mut self) -> bool {
+        use super::dock_preview::{Metric, Request, Sample};
+        let Some((i, _, value)) = self.view.drag else { return false };
+        let Some((table, key, _, _, _, base)) = self.view.slider_info(i) else { return false };
+        let Some(metric) = Metric::from_key(table, key) else { return false };
+        if self.last_dock_preview.is_none() && base == value { return false; }
+        let sample = Sample { metric, value, base };
+        if self.last_dock_preview == Some(sample) { return false; }
+        self.last_dock_preview = Some(sample);
+        super::dock_preview::queue(Request::Preview(sample));
+        true
+    }
+
+    fn end_dock_preview(&mut self, reload: bool) {
+        if self.last_dock_preview.take().is_some() {
+            unsafe { let _ = KillTimer(Some(self.hwnd), TIMER_DOCK_PREVIEW); }
+            super::dock_preview::queue(super::dock_preview::Request::End { reload });
+        }
+    }
+
+    fn on_drag_end(&mut self, x: f32) {
         // Taken before letting go, which runs WM_CAPTURECHANGED at once.
         let drag = self.view.drag.take().filter(|_| unsafe { GetCapture() } == self.hwnd);
         release_owned_capture(self.hwnd);
         // A finger leaves nothing under it to light up.
         self.view.ptr = if touch::from_finger() { Pointer::default() } else { Pointer { down: false, ..self.view.ptr } };
-        let Some((i, _, v)) = drag else { self.redraw(); return };
-        if let Some((t, k, _, _, step)) = self.view.slider_of(i) {
-            self.write(t, k, &slider_toml(v, step));
+        let Some((i, track, _)) = drag else { self.end_dock_preview(false); self.redraw(); return };
+        if let Some((t, k, min, max, step, base)) = self.view.slider_info(i) {
+            self.settle = None;
+            // The mouse-up position is authoritative even if Windows coalesced the last move.
+            let v = slider_value((x - track.x) / track.w, min, max, step);
+            let value = slider_toml(v, step);
+            let accepted = if let Some(metric) = super::dock_preview::Metric::from_key(t, k) {
+                let base = self.last_dock_preview.filter(|s| s.metric == metric).map_or(base, |s| s.base);
+                let result = super::edit::save_metric(t, k, &value, metric, base);
+                self.accept_write(result)
+            } else { self.write(t, k, &value) };
+            if self.view.cfg.notch_arcade_ace() && accepted {
+                self.confirm_contact(Some(Hit::Slider(i, track)));
+            }
         }
+        self.end_dock_preview(true);
         self.redraw();
     }
 
     /// Sets one key in config.toml (the island reloads it by itself).
-    fn write(&mut self, table: &str, key: &str, value: &str) {
-        self.write_all(table, &[(key, value)]);
+    fn write(&mut self, table: &str, key: &str, value: &str) -> bool {
+        self.write_all(table, &[(key, value)])
     }
 
     /// The title bar, in the current language.
@@ -911,23 +1098,117 @@ impl Win {
         }
     }
 
-    fn write_all(&mut self, table: &str, keys: &[(&str, &str)]) {
-        match super::edit::save_keys(table, keys) {
-            Ok(c) => {
+    fn write_all(&mut self, table: &str, keys: &[(&str, &str)]) -> bool {
+        let result = super::edit::save_keys_receipt(table, keys);
+        self.accept_write(result)
+    }
+
+    fn accept_write(&mut self, result: std::result::Result<super::edit::SaveReceipt, String>) -> bool {
+        match result {
+            Ok(receipt) => {
+                let changed=receipt.changed;
+                let c=receipt.config;
                 // The words change at once; the island follows when it reads the file.
                 let lang = crate::i18n::apply(&c.general.language);
                 let recovered = self.view.notice.take().is_some();
                 self.view.set_cfg(c);
                 if lang || recovered { self.retitle(); }
+                changed
             }
             Err(e) => {
                 self.settle = None;
                 self.view.notice = Some(Notice::WriteError);
                 self.retitle();
                 log::debug(&format!("settings: {e}"));
+                false
             }
         }
     }
+}
+
+/// Exercise actual Settings HWND messages on the private desktop only.
+#[cfg(test)]
+pub(crate) fn owned_dock_slider_gesture(dev: &RenderDevice, cfg: &Config,
+    mut received: impl FnMut(super::dock_preview::Request)) {
+    use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
+    use super::dock_preview::{self, Request};
+    assert!(std::env::var("DESKMATE_QA_NONINPUT_DESKTOP").is_ok_and(|s| s.starts_with("DotDeskmateQa-Notes-")));
+    assert_eq!(OPEN.get(), 0);
+    assert!(dock_preview::take().is_none());
+    let before = std::fs::read(config::config_path()).ok();
+    create(dev).unwrap();
+    let hwnd = HWND(OPEN.get() as *mut _);
+    struct Close(HWND);
+    impl Drop for Close { fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.0); } } }
+    let _close = Close(hwnd);
+    let (track, scale) = {
+        let w = state(hwnd).unwrap();
+        w.view.set_cfg(cfg.clone());
+        w.view.page = w.view.pages.iter().position(|page| page.rows.iter().any(|r|
+            matches!(r.control, Control::Slider { table: "taskbar", key: "height", .. }))).unwrap();
+        w.redraw();
+        let pos = w.controls.iter().position(|(_, h)| matches!(h, Hit::Slider(i, _) if
+            w.view.slider_of(*i).is_some_and(|(t,k,..)| t == "taskbar" && k == "height"))).unwrap();
+        w.focus_control(pos);
+        let (_, hit) = w.hits.iter().find(|(_,h)| matches!(h, Hit::Slider(i, _) if
+            w.view.slider_of(*i).is_some_and(|(t,k,..)| t == "taskbar" && k == "height"))).unwrap();
+        let Hit::Slider(_, track) = hit else { unreachable!() };
+        (*track, w.scale)
+    };
+    let point = |f: f32| {
+        let x = ((track.x + f * track.w) * scale).round() as i16;
+        let y = ((track.y + track.h * 0.5) * scale).round() as i16;
+        LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as isize)
+    };
+    unsafe { SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_LBUTTON)), Some(point(0.75))); }
+    assert!(unsafe { GetCapture() } == hwnd, "private Settings captured slider");
+    assert!(state(hwnd).unwrap().view.drag.is_some());
+    let first = dock_preview::take().expect("preview queued on down");
+    assert!(matches!(first, Request::Preview(_))); received(first);
+    unsafe {
+        SendMessageW(hwnd, WM_MOUSEMOVE, Some(WPARAM(MK_LBUTTON)), Some(point(0.25)));
+        SendMessageW(hwnd, WM_TIMER, Some(WPARAM(TIMER_DOCK_PREVIEW)), Some(LPARAM(0)));
+    }
+    let second = dock_preview::take().expect("latest preview on timer");
+    assert_ne!(first, second); received(second);
+    unsafe { SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_ESCAPE.0 as usize)), Some(LPARAM(0))); }
+    assert_eq!(dock_preview::take(), Some(Request::End { reload: false }));
+    received(Request::End { reload: false });
+    assert!(unsafe { GetCapture() } != hwnd);
+    unsafe { SendMessageW(hwnd, WM_TIMER, Some(WPARAM(TIMER_DOCK_PREVIEW)), Some(LPARAM(0))); }
+    assert!(dock_preview::take().is_none(), "stale timer cannot resurrect canceled gesture");
+    assert_eq!(std::fs::read(config::config_path()).ok(), before, "preview and cancel did not write settings");
+
+    // Only the disposable native test executable's adjacent config can be
+    // written. Verify an actual mouse-up without a last move saves UP.x.
+    let path = config::config_path();
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap();
+    assert!(dir.to_string_lossy().contains("DeskmateNotesFormatQA-20261221-202056876"));
+    assert_eq!(path, dir.join("data").join("config.toml"));
+    struct Restore(std::path::PathBuf, Option<Vec<u8>>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(bytes) = &self.1 { std::fs::write(&self.0, bytes).unwrap(); }
+            else if self.0.exists() { std::fs::remove_file(&self.0).unwrap(); }
+        }
+    }
+    let _restore = Restore(path.clone(), before);
+    std::fs::write(&path, format!("[taskbar]\nheight = {}\n", cfg.taskbar.height_set())).unwrap();
+    state(hwnd).unwrap().view.set_cfg(cfg.clone());
+    state(hwnd).unwrap().redraw();
+    unsafe { SendMessageW(hwnd, WM_LBUTTONDOWN, Some(WPARAM(MK_LBUTTON)), Some(point(0.75))); }
+    let first = dock_preview::take().expect("second gesture preview");
+    received(first);
+    assert_eq!(crate::config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap().taskbar.height_set(), cfg.taskbar.height_set());
+    // No MOVE after down; the release itself is at the 0.9 position.
+    unsafe { SendMessageW(hwnd, WM_LBUTTONUP, Some(WPARAM(0)), Some(point(0.9))); }
+    let saved = crate::config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap().taskbar.height_set();
+    let expected = slider_value(0.9, crate::config::DOCK_MIN, crate::config::DOCK_MAX, 2.0);
+    assert_eq!(saved, expected, "mouse-up coordinate, not last preview, is persisted");
+    assert_eq!(dock_preview::take(), Some(Request::End { reload: true }));
+    received(Request::End { reload: true });
+    assert!(unsafe { GetCapture() } != hwnd);
 }
 
 fn read_config() -> Config {

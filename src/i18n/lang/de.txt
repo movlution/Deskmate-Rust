@@ -205,7 +205,7 @@ Hide the dock	Dock ausblenden
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Blendet die Windows-Taskleiste aus, solange aktiv. Rechtsklick auf das Dock für „Windows-Taskleiste anzeigen“.
 Hold it down and drag	Gedrückt halten und ziehen
 Hotspot	Hotspot
-How fast the dock moves	Wie schnell sich das Dock bewegt
+How fast the Dock and Notch animate	Wie schnell Dock und Notch animiert werden
 How long the pointer rests before it opens	Verweildauer des Zeigers vor dem Öffnen
 How long volume, caps lock… popups stay	Anzeigedauer der Popups (Lautstärke, Feststelltaste…)
 How quickly the island opens and closes	Wie schnell die Insel öffnet und schließt
@@ -224,7 +224,6 @@ Install update	Update installieren
 Installed apps	Installierte Apps
 Installing. Windows asks for your permission for notifications…	Installation läuft. Windows fragt nach Ihrer Erlaubnis für Benachrichtigungen…
 Installing…	Wird installiert…
-Into Word it needs Office or LibreOffice	Für Word ist Office oder LibreOffice nötig
 Into another format	In ein anderes Format
 Island	Insel
 Island in the music's colour	Insel in der Farbe der Musik
@@ -457,8 +456,6 @@ Deskmate Settings	Deskmate-Einstellungen
 Deskmate Setup	Deskmate-Setup
 Deskmate is removed	Deskmate wurde entfernt
 Deskmate is running	Deskmate wird ausgeführt
-Deskmate is still in use: {}	Deskmate wird noch verwendet: {}
-Deskmate is still running and couldn't be closed: {}	Deskmate läuft noch und konnte nicht geschlossen werden: {}
 Deskmate isn't in that folder any more	Deskmate ist nicht mehr in diesem Ordner
 Deskmate needs Windows 10 version 2004 or later.	Deskmate erfordert Windows 10 Version 2004 oder neuer.
 Deskmate's own dock	Das eigene Dock von Deskmate
@@ -854,3 +851,26 @@ Overdue	Überfällig
 Upcoming	Demnächst
 Todo has an unsaved draft. Save or cancel it first.	Todo hat einen ungespeicherten Entwurf. Bitte zuerst speichern oder verwerfen.
 Discard the unsaved Todo draft and continue?	Ungespeicherten Aufgabenentwurf verwerfen und fortfahren?
+Checking file formats...	Dateiformate werden geprüft...
+Choose files of the same type	Dateien desselben Typs auswählen
+Only single-frame pictures are supported	Nur Bilder mit einem Einzelbild werden unterstützt
+This picture is too large	Dieses Bild ist zu groß
+This batch is too large	Dieser Stapel ist zu groß
+No compatible output format	Kein kompatibles Ausgabeformat
+PDF to Word may change layout	PDF zu Word kann das Layout verändern
+Stopping...	Wird beendet...
+Merge PDFs	PDFs zusammenführen
+Split PDF	PDF teilen
+Text (no OCR)	Text (keine OCR)
+MP4 Low bitrate	MP4 niedrige Bitrate
+Protected or signed PDF cannot be rewritten	Geschützte oder signierte PDF kann nicht neu geschrieben werden
+No embedded text found	Kein eingebetteter Text gefunden
+Advanced converter	Erweiterter Konverter
+Merge uses selected order	Zusammenführen in Auswahlreihenfolge
+More options	Weitere Optionen
+This notification has no direct target.	Diese Benachrichtigung hat kein direktes Ziel.
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	Das Installationsprogramm kann diese Version nicht sicher beenden. Beenden Sie Deskmate über das Menü des Symbols im Infobereich und versuchen Sie es erneut.
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate speichert noch oder ein Editor benötigt Ihre Aufmerksamkeit. Warten Sie, bis das Speichern abgeschlossen ist, oder schließen Sie den Entwurf. Versuchen Sie es dann erneut.
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	Die laufende Deskmate-Instanz konnte nicht überprüft werden oder wird gerade neu gestartet. Das Installationsprogramm hat sie nicht ersetzt.
+Another copy of Deskmate is running from a different folder. Setup did not close it.	Eine andere Kopie von Deskmate wird aus einem anderen Ordner ausgeführt. Das Installationsprogramm hat sie nicht beendet.
+The previous Deskmate process closed safely. No replacement was installed.	Der vorherige Deskmate-Prozess wurde sicher beendet. Es wurde keine neue Version installiert.

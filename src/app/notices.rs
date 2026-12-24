@@ -38,9 +38,9 @@ impl App {
         if k.doubles_windows() {
             popup::osd::keep_away(dur.max(OSD_AWAY_MS));
         }
-        self.cheer |= k.celebrates();
         let nods = matches!(k, PopupKind::Caps(_) | PopupKind::Mic(_));
         self.popups.push(k, Self::now_ms(), dur);
+        if !windows_animates(){self.popups.discard_celebrations();}
         self.show_current_popup();
         // Caps Lock and the microphone get a nod, as a yes to the switch.
         if nods && windows_animates() {
@@ -63,6 +63,16 @@ impl App {
     pub(super) fn show_current_popup(&mut self) {
         let now = Self::now_ms();
         let current = self.popups.current(now).cloned();
+        let generation=self.popups.generation();
+        if self.popup_visual_generation!=generation {
+            // Covers same-size replacements, expiry, and unrelated queued
+            // arrivals. A success effect must not outlive its owner.
+            let _=self.visual.stop_popup_celebrations();
+            self.popup_visual_generation=generation;
+        }
+        if self.paused || self.presence==Presence::Hidden || !windows_animates(){
+            self.popups.discard_celebrations();
+        }
         let Some(kind) = current else {
             unsafe {
                 let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
@@ -103,7 +113,9 @@ impl App {
         } else {
             self.redraw();
         }
-        if std::mem::take(&mut self.cheer) && kind.celebrates() {
+        if generation.is_some_and(|g|self.popups.take_celebration(g))
+            && kind.celebrates() && self.startup_presented && self.content_shown
+            && !self.paused && self.presence!=Presence::Hidden {
             self.throw_confetti();
         }
         // A click-mode non-notification popup opens the notch; a notification
@@ -117,9 +129,19 @@ impl App {
         }
     }
 
-    /// A little confetti from under the popup, when Windows animates.
+    /// Once per shown confirmed success. Arcade uses the existing bottom
+    /// print belt instead of particles clipped outside a click-mode popup.
     fn throw_confetti(&mut self) {
         if !windows_animates() {
+            return;
+        }
+        if self.cfg.current.notch_arcade_ace(){
+            let body=self.body_rect();
+            let s=self.monitor.scale;
+            let body=RectF{x:body.x*s,y:body.y*s,w:body.w*s,h:body.h*s};
+            if let Err(e)=self.visual.arcade_celebration(body,s,true){
+                log::debug(&format!("arcade earned print unavailable: {e}"));
+            }
             return;
         }
         let (t, w) = (self.target_rect, self.window_rect);

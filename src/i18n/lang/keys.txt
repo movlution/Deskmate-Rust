@@ -15,6 +15,7 @@ Add a custom HTTPS website
 Add a task, e.g. Pay rent friday
 Add a time, like 6pm or tomorrow
 Add website
+Advanced converter
 Airplane mode
 All
 All apps
@@ -25,6 +26,7 @@ Always
 An earlier update backup is still present. Deskmate did not overwrite it.
 Animation speed
 Anime
+Another copy of Deskmate is running from a different folder. Setup did not close it.
 App
 App banners muted
 Appearance
@@ -70,10 +72,12 @@ Change
 Change temperature unit
 Changing…
 Check for updates
+Checking file formats...
 Checking the link…
 Checklist
 Chips
 Choose files
+Choose files of the same type
 City
 Clear
 Clear all
@@ -155,8 +159,7 @@ Deskmate Setup
 Deskmate Setup is already running
 Deskmate is removed
 Deskmate is running
-Deskmate is still in use: {}
-Deskmate is still running and couldn't be closed: {}
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.
 Deskmate isn't in that folder any more
 Deskmate needs Windows 10 version 2004 or later.
 Deskmate stopped replacing the taskbar, but couldn't save the setting.
@@ -252,7 +255,7 @@ Hotspot
 Hover
 Hover look
 Hover rests the pointer on it; a click lets it pass over
-How fast the dock moves
+How fast the Dock and Notch animate
 How large an icon grows under the pointer
 How long the line is over maximised windows
 How long the pointer rests before it opens
@@ -275,7 +278,6 @@ Install update
 Installed apps
 Installing. Windows asks for your permission for notifications…
 Installing…
-Into Word it needs Office or LibreOffice
 Into another format
 Island
 Island in the music's colour
@@ -322,6 +324,7 @@ Looking…
 Looking… Windows may ask for your location first
 Lower shows more of what is behind the island and the dock
 Lyrics and colours while something plays
+MP4 Low bitrate
 Magnifier
 Main screen
 Make it…
@@ -333,6 +336,8 @@ Mark task incomplete
 Master volume
 Measuring…
 Memory
+Merge PDFs
+Merge uses selected order
 Microphone
 Microphone in use
 Microphone is muted
@@ -351,6 +356,7 @@ More accessibility settings
 More apps
 More display settings
 More files
+More options
 Mostly clear
 Mouse
 Move
@@ -391,7 +397,9 @@ No Wi-Fi adapter
 No apps have audio sessions yet.
 No assistants selected
 No cards to deal
+No compatible output format
 No date
+No embedded text found
 No frequent items
 No lyrics for this track
 No matches
@@ -452,6 +460,7 @@ On the island, 10 minutes before each one starts
 On the left, under “Settings for my calendars”, pick a calendar.
 One moment
 Only read: Deskmate never changes your calendar.
+Only single-frame pictures are supported
 Only that screen's
 Opacity
 Open
@@ -477,6 +486,7 @@ Over maximised windows
 Overdue
 Own Start menu
 PC screen only
+PDF to Word may change layout
 Page
 Page {}
 Paired
@@ -515,6 +525,7 @@ Privacy and security
 Programs and Features
 Project
 Project page
+Protected or signed PDF cannot be rewritten
 Push the pointer against the edge to bring the dock back
 Quick
 Quick Controls
@@ -607,6 +618,7 @@ Sound output
 Space
 Space between an island dock and the screen edge
 Speakers
+Split PDF
 Start
 Start at the top and add below, or centred along the side
 Start settings
@@ -617,6 +629,7 @@ Sticky keys
 Sticky keys aren't available
 Stop timer
 Stopped; the rest wasn't converted
+Stopping...
 Storage
 Sunset
 Synced lyrics
@@ -632,6 +645,7 @@ Taskbar
 Taskbar settings
 Temperature
 Text
+Text (no OCR)
 Text size
 That PDF can't be read
 That audio session changed. Select the app again.
@@ -653,6 +667,8 @@ The dock sits in the middle of this edge
 The last ones show here
 The link didn't answer: check the internet connection, or copy it again.
 The picture service didn't answer
+The previous Deskmate process closed safely. No replacement was installed.
+The running Deskmate could not be verified or is restarting. Setup did not replace it.
 The shelf is full
 The update couldn't be put in place. Nothing has changed.
 The update is being fetched again
@@ -672,6 +688,7 @@ Thin line
 Thin line length
 Thin line thickness
 Thin line while music plays
+This batch is too large
 This file can't be made into that format
 This file can't be read: {}
 This file couldn't be converted
@@ -680,6 +697,9 @@ This is Deskmate {}
 This is the newest
 This needs Microsoft Office or LibreOffice
 This note is too long to preview. Select Edit to read all of it.
+This notification has no direct target.
+This picture is too large
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.
 Thunderstorm
 Time's up
 Timer

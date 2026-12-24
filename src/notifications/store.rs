@@ -1,6 +1,7 @@
 //! The notifications Windows currently holds, grouped by app.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, hash_map::DefaultHasher};
+use std::hash::{Hash, Hasher};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NotifItem {
@@ -12,6 +13,21 @@ pub struct NotifItem {
     pub at_ms: i64,
 }
 
+/// Identity of the exact rendered card; a reused numeric ID cannot inherit
+/// an old press, keyboard focus or accessibility action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotifKey {
+    pub id: u32,
+    pub at_ms: i64,
+    fingerprint: u64,
+}
+impl NotifItem {
+    pub fn key(&self) -> NotifKey {
+        let mut h = DefaultHasher::new();
+        (&self.aumid, &self.app, &self.title, &self.body).hash(&mut h);
+        NotifKey { id: self.id, at_ms: self.at_ms, fingerprint: h.finish() }
+    }
+}
 #[derive(Default)]
 pub struct NotifStore {
     pub items: Vec<NotifItem>,

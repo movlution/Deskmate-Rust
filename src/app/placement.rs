@@ -3,6 +3,19 @@
 
 use super::*;
 
+fn remaining_content_wait(due: u64, now: u64) -> Option<u32> {
+    (due > now).then(|| (due - now).min(u32::MAX as u64) as u32)
+}
+
+#[cfg(test)]
+#[test]
+fn old_content_tick_cannot_release_new_fade_before_deadline() {
+    assert_eq!(remaining_content_wait(1120, 1048), Some(72));
+    assert_eq!(remaining_content_wait(1120, 1119), Some(1));
+    assert_eq!(remaining_content_wait(1120, 1120), None);
+    assert_eq!(remaining_content_wait(1120, 1200), None);
+}
+
 impl App {
     /// The size the island takes while closed.
     pub(super) fn rest_size(&self) -> SizeClass {
@@ -25,9 +38,24 @@ impl App {
         self.begin_closed_transition(self.rest_size());
     }
 
-    pub(super) fn kill_content_swap(&self) {
+    pub(super) fn kill_content_swap(&mut self) {
+        self.content_due = None;
         unsafe {
             let _ = KillTimer(Some(self.hwnd()), TIMER_CONTENT);
+        }
+    }
+
+    /// A WM_TIMER can already be queued from an earlier transition. Honor only
+    /// the current deadline, and fall back to a correct reveal if arming fails.
+    pub(super) fn on_content_swap(&mut self) {
+        let Some(due) = self.content_due else { return; };
+        if let Some(wait) = remaining_content_wait(due, Self::now_ms()) {
+            if unsafe { SetTimer(Some(self.hwnd()), TIMER_CONTENT, wait, None) } != 0 { return; }
+        }
+        self.kill_content_swap();
+        if self.size != SizeClass::Expanded && !self.size.is_popup() {
+            let _ = self.visual.set_content_opacity(0.0);
+            self.finish_shrink(false);
         }
     }
 
@@ -43,6 +71,7 @@ impl App {
     }
 
     pub(super) fn restore_failed_placement(&mut self) {
+        self.kill_content_swap();
         self.content_shown = true;
         let _ = self.visual.set_content_opacity(1.0);
         self.redraw();
@@ -54,6 +83,7 @@ impl App {
     /// content to appear once the fade-out finishes.
     pub(super) fn begin_closed_transition(&mut self, size: SizeClass) {
         if !self.preflight_shape_change() { return; }
+        self.kill_content_swap();
         let _ = self.visual.set_bars(None);
         overlay::set_click_through(self.hwnd(), true);
         self.content_shown = false;
@@ -86,8 +116,12 @@ impl App {
             self.restore_failed_placement();
             return;
         }
-        unsafe {
-            SetTimer(Some(self.hwnd()), TIMER_CONTENT, CONTENT_SWAP_MS, None);
+        let delay = self.visual.motion_ms(CONTENT_SWAP_MS as i64) as u32;
+        self.content_due = Some(Self::now_ms().saturating_add(delay as u64));
+        if unsafe { SetTimer(Some(self.hwnd()), TIMER_CONTENT, delay, None) } == 0 {
+            self.kill_content_swap();
+            let _ = self.visual.set_content_opacity(0.0);
+            self.finish_shrink(false);
         }
     }
 
@@ -139,7 +173,9 @@ impl App {
             self.raise();
         }
         let offset = Vector2 { x: (target.left - frame.left) as f32, y: (target.top - frame.top) as f32 };
-        let click_rest = self.cfg.current.island.open_on == OpenOn::Click && size != SizeClass::Expanded && !size.is_popup();
+        // Clickable closed popups (including the post-update message and
+        // volume level) also need their real input rectangle immediately.
+        let click_rest = self.cfg.current.island.open_on == OpenOn::Click && size != SizeClass::Expanded;
         let animated = animate && !moved && !click_rest && windows_animates();
         self.visual.set_shape_holding(tsize, offset, radius, hang, shoulder, animated, hold_content)?;
         self.shape_recovery = animated.then(|| (self.visual.animation_token(), Self::now_ms().saturating_add(2_000)));
@@ -182,17 +218,22 @@ impl App {
             self.shape_at_rest = true; // only a current compositor generation reaches this branch
             self.shape_recovery = None;
             self.sync_rest_input();
-            self.kill_content_swap();
             if let Err(e) = self.visual.settle_content() {
                 log::debug(&format!("content settle failed: {e}"));
             }
         } else if let Err(e) = self.visual.settle_anchor() {
             log::debug(&format!("content anchor settle failed: {e}"));
         }
+        // A valid shape completion may precede the content fade. The current
+        // timer still owns the publication deadline; never reveal it early.
+        if self.content_due.is_some_and(|due| Self::now_ms() < due) && windows_animates() { return; }
+        self.kill_content_swap();
         if self.size != SizeClass::Expanded && !self.size.is_popup() && !self.content_shown {
             self.content_shown = true;
             self.redraw();
-            let _ = self.visual.fade_content(1.0, FADE_IN_MS, 0);
+            if !windows_animates() || self.visual.fade_content(1.0, FADE_IN_MS, 0).is_err() {
+                let _ = self.visual.set_content_opacity(1.0);
+            }
         }
         self.update_bars();
     }

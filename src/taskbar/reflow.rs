@@ -40,7 +40,7 @@ fn sample(hwnd: HWND, monitor: HMONITOR, screen: RectI) -> Option<Sample> {
         GetWindowRect(hwnd, &mut r).ok()?;
         let rect = pixels(r);
         let (framed, game_popup) = foreground::frame_flags(hwnd);
-        if monitors::presents_fullscreen(foreground::visible_bounds(hwnd, rect), screen, &facts.class, max, framed, game_popup) { return None; }
+        if monitors::client_presents_fullscreen(foreground::visible_bounds(hwnd, rect), Some(rect), foreground::physical_client_bounds(hwnd), screen, monitors::physical_workarea(monitor), &facts.class, max, framed, game_popup) { return None; }
         let mut pid = 0;
         let thread = GetWindowThreadProcessId(hwnd, Some(&mut pid));
         (pid != 0 && thread != 0).then_some(Sample { hwnd, thread, pid, class: facts.class, rect, max })

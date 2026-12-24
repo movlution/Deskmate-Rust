@@ -99,6 +99,14 @@ pub struct Group {
     pub flashing: bool,
 }
 
+impl Group {
+    /// A shortcut slot is part of the Dock identity. Two profile shortcuts
+    /// may intentionally have the same executable/group key.
+    pub(super) fn same_slot(&self, other: &Group) -> bool {
+        self.key == other.key && self.pin == other.pin
+    }
+}
+
 /// The running windows and pins, grouped into buttons.
 #[derive(Default)]
 pub struct TaskList {
@@ -414,6 +422,17 @@ mod tests {
         t.set_order([r"c:\a.exe", r"c:\q.exe", r"c:\p.exe"].map(String::from).to_vec());
         let keys: Vec<_> = t.groups().iter().map(|g| (g.key.as_str(), g.pin.is_some())).collect();
         assert_eq!(keys, vec![(r"c:\a.exe", false), (r"c:\p.exe", true), (r"c:\q.exe", true)], "pins among themselves keep pin order");
+    }
+
+    #[test]
+    fn exact_origin_accepts_only_the_clicked_twin_or_unpinned_group() {
+        let g = |pin| Group { key: "browser".into(), pin, windows: Vec::new(), flashing: false };
+        let slots = [g(Some(0)), g(Some(1)), g(None)];
+        for (expected, reflected) in slots.iter().enumerate() {
+            assert_eq!(slots.iter().position(|g| g.same_slot(reflected)), Some(expected));
+        }
+        assert!(!g(Some(0)).same_slot(&g(Some(1))));
+        assert!(!g(None).same_slot(&g(Some(0))));
     }
 
     #[test]

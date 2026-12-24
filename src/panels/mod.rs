@@ -152,8 +152,12 @@ pub struct StripIndicator {
 /// One tab of the expanded island. Bool returns mean "needs redraw".
 pub trait Panel {
     fn id(&self) -> PanelId;
+    /// Decorative motion only, not data polling or model time.
+    fn set_motion_pace(&mut self, _pace: f32) {}
     fn on_open(&mut self, ctx: &mut Ctx);
     fn on_close(&mut self, ctx: &mut Ctx);
+    /// Incomplete input which an unattended installer must never discard.
+    fn setup_blocks_close(&self) -> bool { false }
     /// Whether Deskmate may discard this panel on its own quit/restart or configuration change.
     fn prepare_remove(&mut self) -> bool {
         true

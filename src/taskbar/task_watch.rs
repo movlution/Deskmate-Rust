@@ -102,8 +102,11 @@ impl Host {
                 let badges_changed = self.saw_active();
                 if inserted || active_changed {
                     self.redraw_tasks();
-                } else if badges_changed {
-                    self.redraw_all();
+                } else {
+                    if badges_changed { self.redraw_all(); }
+                    // A shell activation can be a presentation transition on
+                    // the same HWND with identical task-group identity.
+                    self.refresh_hiding();
                 }
                 self.look_again();
             }
@@ -131,6 +134,13 @@ impl Host {
         if just_arrived {
             self.seed_native_window(w);
         }
+        // Style/geometry can change independently of task button identity.
+        // A presentation on another monitor may not own global foreground;
+        // while hidden, a non-task owner-associated surface can also exit.
+        if winwatch::foreground() == Some(w) || self.tasks.window(w).is_some()
+            || self.bars.iter().any(|b| b.hiding.place() == Place::Gone) {
+            self.refresh_hiding();
+        }
     }
 
     /// Some apps (Discord, when opened from the tray) show a window first and
@@ -151,6 +161,7 @@ impl Host {
         for w in come.into_iter().chain(gone) {
             self.on_window(w);
         }
+        self.refresh_hiding();
     }
 
     /// The window follows a dock that finished shrinking.

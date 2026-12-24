@@ -123,6 +123,8 @@ fn owned_todo_dock_notch_native_single_model() {
     assert_eq!(unsafe{WindowFromPoint(POINT{x:frame.left+1,y:frame.bottom-1})},bg);
     let dev=app.dev.clone();overlay::attach(island,Box::new(app));
     notes_dock_fixture::with(&dev,&tx,|dock|{
+        // This fixture tests storage and handoff; native motion parity has its own fixture.
+        dock.set_effect(crate::config::WindowEffect::Off);
         assert!(dock.todo_cell().width()>0 && dock.todo_cell().height()>0);
         assert_ne!(dock.todo_cell(),dock.cell());
         assert!(!notes::todo_running());
@@ -150,10 +152,18 @@ fn owned_todo_dock_notch_native_single_model() {
         assert_eq!(fs::read(&file).unwrap(),sealed,"mismatched up/down changed the file");
         full_click(island,TodoAction::Search);
         type_text(hwnd,"beta");
-        assert!(full_hit(island,TodoAction::Toggle(beta,false)).is_some());
-        assert!(full_hit(island,TodoAction::Toggle(dated,false)).is_none());
+        // The detached input mailbox is intentionally time-budgeted. Its
+        // 10ms continuation timer may outlive an otherwise empty native
+        // PeekMessage loop; even one typed letter could match just beta.
+        wait("search filter applied and mailbox continuation drained",||
+            state(island,|a|!a.event_retry_armed&&a.deferred_event.is_none())&&
+            full_hit(island,TodoAction::Toggle(beta,false)).is_some()&&
+            full_hit(island,TodoAction::Toggle(dated,false)).is_none());
         type_text(hwnd,"\u{8}\u{8}\u{8}\u{8}");
-        assert!(full_hit(island,TodoAction::Toggle(dated,false)).is_some());
+        wait("all search backspaces applied and both rows restored",||
+            state(island,|a|!a.event_retry_armed&&a.deferred_event.is_none())&&
+            full_hit(island,TodoAction::Toggle(beta,false)).is_some()&&
+            full_hit(island,TodoAction::Toggle(dated,false)).is_some());
         full_click(island,TodoAction::Edit(beta,false));
         type_text(hwnd,"!");
         full_click(island,TodoAction::CancelEdit);
@@ -170,6 +180,8 @@ fn owned_todo_dock_notch_native_single_model() {
         let bytes=fs::read(&file).unwrap();
         full_click(island,TodoAction::ClearDone);
         assert_eq!(fs::read(&file).unwrap(),bytes,"clear must require confirmation");
+        let native_frame=super::detached_parity::actual_frame(hwnd);
+        let epoch=notes::open_generation(hwnd);
         // On a private desktop foreground can be denied. Don't spoof it.
         unsafe{let _=win::SetForegroundWindow(hwnd);}
         let foreground=unsafe{win::GetForegroundWindow()}==hwnd;
@@ -182,7 +194,13 @@ fn owned_todo_dock_notch_native_single_model() {
         wait("minimized Todo stays owned",||iconic(hwnd));
         assert!(notes::todo_running()&&state(island,|a|a.todo_window_open()));
         dock.click_todo();
-        wait("Dock restores same Todo HWND",||visible(hwnd)&&!iconic(hwnd)&&state(island,|a|a.todo_window.as_ref().unwrap().hwnd==hwnd));
+        wait("Dock restores same Todo HWND without custom effect",||{
+            assert!(dock.live_proxy().is_none()&&dock.live_projection().is_none()&&dock.morphs().is_empty());
+            visible(hwnd)&&!iconic(hwnd)&&state(island,|a|a.todo_window.as_ref().unwrap().hwnd==hwnd)
+        });
+        assert_eq!(super::detached_parity::actual_frame(hwnd),native_frame);
+        assert_eq!(notes::open_generation(hwnd),epoch);
+        assert!(dock.open_decks().is_empty(),"Off mode creates no warm/cold cards");
         msg(hwnd,win::WM_CLOSE,0,LPARAM(0));
         wait("caption close hides without discarding model",||!visible(hwnd)&&!notes::todo_running());
         wait("Notch is at rest before compact input",||state(island,|a|a.size==SizeClass::Collapsed&&a.shape_at_rest));
@@ -205,10 +223,11 @@ fn owned_todo_dock_notch_native_single_model() {
         assert!(records(&file).is_empty());
         assert_eq!(fs::read(&file).unwrap(),b"[ ]","Retry must not replay a stale write");
         msg(hwnd,win::WM_CLOSE,0,LPARAM(0));wait("final close",||!visible(hwnd));
-        assert!(dock.effects().iter().all(|(_,h,_)|*h!=hwnd.0 as isize),"Todo native DWM should not enter Notes Casino lane");
+        assert!(dock.effects().iter().all(|(_,h,_)|*h!=hwnd.0 as isize),"Todo Off native behavior should not enter Notes Casino lane");
         assert!(state(island,|a|a.notes_window.is_none()));
     });
     let input=unsafe{OpenInputDesktop(0,0,1)};
     assert_eq!(desktop_name(input),original);unsafe{CloseDesktop(input);}
     eprintln!("private Dock/Notch/Todo single model: cold launch, two sealed writes, canceled click and edit, search, stable-id edit, completion, clear confirmation, minimize/restore, compact re-open, stale-save refusal and retry");
 }
+

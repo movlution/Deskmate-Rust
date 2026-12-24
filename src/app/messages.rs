@@ -73,7 +73,7 @@ impl App {
         let (px, radius, ink) = mark.map_or((None, 0.0, Rgba(0, 0, 0, 0)), |mark| {
             let r = mark.rect;
             let rect = RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s };
-            (Some(rect), mark.radius * s, mark.ink(self.cfg.current.active_theme()))
+            (Some(rect), mark.radius * s, mark.ink(&self.cfg.current.notch_content_theme()))
         });
         let _ = self.visual.set_notch_highlight(px, radius, ink, windows_animates());
     }
@@ -119,7 +119,7 @@ impl App {
         let Some(r) = acknowledgement_mark(&self.hits, h) else {return};
         let s = self.monitor.scale;
         let r = RectF {x:r.x*s, y:r.y*s, w:r.w*s, h:r.h*s};
-        let c = self.cfg.current.active_theme().accent_ink();
+        let c = self.cfg.current.notch_content_theme().accent_ink();
         let ink = Rgba(c.0,c.1,c.2,0xe8);
         if self.visual.notch_ack(r, ink, windows_animates()).is_ok() { self.ack_hit = Some(i); }
     }
@@ -139,18 +139,53 @@ impl App {
         self.show_notch_mark(mark);
     }
 
+    fn arm_event_continuation(&mut self) {
+        // WM_TIMER is lower priority than queued hardware input; keeping the
+        // wake latch claimed prevents producers posting another WM_APP_EVENT.
+        self.event_retry_armed = unsafe { SetTimer(Some(self.hwnd()), TIMER_EVENT_RETRY, 10, None) } != 0;
+        if !self.event_retry_armed {
+            self.tx.begin_drain();
+            self.tx.wake_ui();
+        }
+    }
+
+    pub(super) fn cancel_click_open(&mut self) {
+        if self.pending_click_open.take().is_some() {
+            unsafe { let _ = KillTimer(Some(self.hwnd()), TIMER_CLICK_OPEN_RETRY); }
+        }
+    }
+
+    fn retry_click_open(&mut self) {
+        let Some((deadline, tries)) = self.pending_click_open else { return };
+        if Self::now_ms() > deadline || tries == 0 || self.paused || self.presence == Presence::Hidden
+            || self.picker.is_some() || self.size == SizeClass::Expanded
+            || self.cfg.current.island.open_on != OpenOn::Click {
+            self.cancel_click_open();
+            return;
+        }
+        let notif = self.size == SizeClass::Popup && matches!(self.popups.peek(), Some(PopupKind::Notification { .. }));
+        if notif { self.cancel_click_open(); return; }
+        self.pending_click_open = Some((deadline, tries - 1));
+        self.open_from_pointer(Self::now_ms());
+        if self.size == SizeClass::Expanded { self.cancel_click_open(); }
+    }
+
     /// Returns `Some` when the message was fully handled.
     pub fn handle_message(&mut self, msg: u32, wparam: WPARAM, lparam: LPARAM) -> Option<LRESULT> {
         match msg {
             overlay::PRESENT => {
                 if !self.startup_presented {
+                    // Initialization may have pumped native messages for a
+                    // while. Revalidate while the HWND is still unpublished.
+                    if self.cfg.current.island.hide_in_fullscreen && !self.paused { self.on_foreground(); }
                     self.startup_presented = true;
                     self.present_visibility();
                     self.sync_notch_access();
                     // A nested native loop during initialization may have consumed
                     // a queued wake before our handler existed. Drain after attach.
-                    self.tx.begin_drain();
-                    self.tx.wake_ui();
+                    self.tx.urgent_delivered();
+                    self.tx.claim_wake();
+                    self.arm_event_continuation();
                 }
                 Some(LRESULT(0))
             }
@@ -171,15 +206,19 @@ impl App {
                 }
             }
             WM_APP_EVENT | WM_TIMER if msg == WM_APP_EVENT || wparam.0 == TIMER_EVENT_RETRY => {
-                if msg == WM_TIMER {
+                let urgent = msg == WM_APP_EVENT && wparam.0 == 1;
+                if urgent { self.tx.urgent_delivered(); }
+                if msg == WM_APP_EVENT && self.event_retry_armed && !urgent { return Some(LRESULT(0)); }
+                if msg == WM_TIMER || urgent {
                     let _ = unsafe { KillTimer(Some(self.hwnd()), TIMER_EVENT_RETRY) };
+                    self.event_retry_armed = false;
                 }
-                self.tx.begin_drain();
+                self.tx.claim_wake();
                 self.batch_paint = Some(false);
                 let began = std::time::Instant::now();
                 let may_have_more = crate::events::drain_turn(
                     || {
-                        let Ok(event) = self.rx.try_recv() else { return false };
+                        let Some(event) = self.deferred_event.take().or_else(|| self.rx.try_recv().ok()) else { return false };
                         self.on_event(event);
                         true
                     },
@@ -188,8 +227,16 @@ impl App {
                 if self.batch_paint.take() == Some(true) && should_redraw_surface(self.content_shown, self.rest_changed()) {
                     self.redraw();
                 }
-                if may_have_more && !self.tx.wake_ui() {
-                    let _ = unsafe { SetTimer(Some(self.hwnd()), TIMER_EVENT_RETRY, 1, None) };
+                if may_have_more {
+                    self.arm_event_continuation();
+                } else {
+                    self.tx.begin_drain();
+                    // Close the empty→unclaimed race: a producer may have queued
+                    // its event just before the latch was released.
+                    if let Ok(event) = self.rx.try_recv() {
+                        self.deferred_event = Some(event);
+                        if self.tx.claim_wake() { self.arm_event_continuation(); }
+                    }
                 }
                 Some(LRESULT(0))
             }
@@ -201,6 +248,19 @@ impl App {
                 self.refresh_windows_accent();
                 // Transparency effects switched on/off: glass or dense tint.
                 self.set_island_theme();
+                if !windows_animates() {
+                    let _ = self.visual.finish_notch_decorations();
+                    self.popups.discard_celebrations();
+                    self.finish_switch();
+                    if !self.shape_at_rest && !self.paused && self.place(self.size, false).is_ok() {
+                        self.finish_shrink(true);
+                    }
+                    if self.content_shown {
+                        let _ = self.visual.set_content_opacity(1.0);
+                    }
+                    self.redraw();
+                    self.update_bars();
+                }
                 if wparam.0 == SPI_SETDESKWALLPAPER.0 as usize {
                     self.look_at_wallpaper(true);
                 }
@@ -220,10 +280,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_CONTENT => {
-                self.kill_content_swap();
-                if self.size != SizeClass::Expanded && !self.size.is_popup() {
-                    self.finish_shrink(false);
-                }
+                self.on_content_swap();
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_CONFIG_RETRY => {
@@ -232,6 +289,10 @@ impl App {
             }
             WM_TIMER if wparam.0 == TIMER_SWITCH => {
                 self.on_switch();
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wparam.0 == TIMER_CLICK_OPEN_RETRY => {
+                self.retry_click_open();
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_DWELL => {
@@ -249,6 +310,7 @@ impl App {
                 None
             }
             WM_APP_FOREGROUND => {
+                foreground::received();
                 // Once more in a moment: some change after they have said so.
                 unsafe {
                     SetTimer(Some(self.hwnd()), TIMER_SETTLE, SETTLE_MS, None);
@@ -258,6 +320,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_LBUTTONDOWN => {
+                self.cancel_click_open();
                 // A previous release might have landed in another window.
                 self.opening_press = false;
                 self.click_press = None;
@@ -267,7 +330,15 @@ impl App {
                     let notification = self.size == SizeClass::Popup && matches!(self.popups.peek(), Some(PopupKind::Notification { .. }));
                     if press_opens(self.cfg.current.island.open_on, self.size, notification) {
                         self.open_from_pointer(unsafe { GetTickCount64() });
-                        self.opening_press = self.size == SizeClass::Expanded;
+                        self.opening_press = true;
+                        // A transient native region rejection must not consume a
+                        // genuine click. Retry only its semantic open intent,
+                        // not raw input, with a short bounded lifetime.
+                        if self.size != SizeClass::Expanded && !self.paused && self.presence != Presence::Hidden && self.picker.is_none() {
+                            if unsafe { SetTimer(Some(self.hwnd()), TIMER_CLICK_OPEN_RETRY, 16, None) } != 0 {
+                                self.pending_click_open = Some((Self::now_ms().saturating_add(120), 3));
+                            }
+                        }
                         return Some(LRESULT(0));
                     }
                     // A notification's popup opens its app when clicked.
@@ -360,7 +431,7 @@ impl App {
                 self.route_to_panels(&AppEvent::ClipboardChanged);
                 Some(LRESULT(0))
             }
-            WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION if can_interact_with_panel(self.size, self.content_shown) && self.panels[self.active].id() == PanelId::Notes => {
+            WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION if can_interact_with_panel(self.size, self.content_shown) && matches!(self.panels[self.active].id(), PanelId::Notes | PanelId::Todo) => {
                 if self.with_active(|p, _| p.on_text_composition(msg == WM_IME_STARTCOMPOSITION)) {
                     self.redraw();
                 }
@@ -436,7 +507,7 @@ impl App {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_SHOT);
                 }
-                self.take_shot(self.shot_whole);
+                if let Some(whole) = self.shot_whole.take() { self.take_shot(whole); }
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_PREVIEW => {
@@ -603,6 +674,13 @@ impl App {
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE);
                 }
+                if !self.collapse_pending { return Some(LRESULT(0)); }
+                let now = Self::now_ms();
+                if now < self.collapse_due {
+                    let remaining = self.collapse_due.saturating_sub(now).clamp(1, u64::from(u32::MAX)) as u32;
+                    unsafe { SetTimer(Some(self.hwnd()), TIMER_COLLAPSE, remaining, None); }
+                    return Some(LRESULT(0));
+                }
                 self.collapse_pending = false;
                 let held = held_open(self.held_until, Self::now_ms()) || self.panels[self.active].holds_open() || self.notch_keys.has_keyboard();
                 let busy = self.owns_pointer_sequence() || self.picker.is_some();
@@ -616,7 +694,9 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_POPUP => {
-                self.show_current_popup();
+                if self.presence == Presence::Hidden {
+                    let _ = unsafe { KillTimer(Some(self.hwnd()), TIMER_POPUP) };
+                } else { self.show_current_popup(); }
                 Some(LRESULT(0))
             }
             WM_INPUT => {

@@ -8,8 +8,8 @@ pub(super) const TAIL: f32 = 414.0;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Task { key: String, pin: Option<String> },
-    /// A specific open lifetime of the built-in app, never a pseudo TaskCell.
-    Notes { generation: u64 },
+    /// A specific open lifetime of a built-in app, never a pseudo TaskCell.
+    Detached { app: crate::window::notes::DetachedApp, generation: u64 },
 }
 
 pub(super) struct Wave {
@@ -25,8 +25,11 @@ pub(super) struct Wave {
 }
 
 /// Built-in Notes is the first app cell only when its owner and exact landing cell still match.
-pub(super) fn notes_index(expected: u64, open: Option<u64>, exact_slot: bool) -> Option<usize> {
-    (exact_slot && expected != 0 && open == Some(expected)).then_some(0)
+pub(super) fn detached_index(app: crate::window::notes::DetachedApp, expected: u64, open: Option<u64>, exact_slot: bool, notes_visible: bool) -> Option<usize> {
+    use crate::window::notes::DetachedApp;
+    (exact_slot && expected != 0 && open == Some(expected)).then_some(match app {
+        DetachedApp::Notes=>0, DetachedApp::Todo=>usize::from(notes_visible),
+    })
 }
 
 impl Wave {
@@ -66,11 +69,16 @@ mod tests {
 
     #[test]
     fn notes_wave_cannot_land_on_a_reopened_or_unrepresented_notes_window() {
-        assert_eq!(notes_index(17, Some(17), true), Some(0));
-        for (generation, exact) in [(Some(18), true), (None, true), (Some(17), false)] {
-            assert_eq!(notes_index(17, generation, exact), None);
+        use crate::window::notes::DetachedApp::*;
+        assert_eq!(detached_index(Notes,17,Some(17),true,true),Some(0));
+        assert_eq!(detached_index(Todo,17,Some(17),true,true),Some(1));
+        assert_eq!(detached_index(Todo,17,Some(17),true,false),Some(0));
+        for app in [Notes,Todo] {
+            for (generation,exact) in [(Some(18),true),(None,true),(Some(17),false)] {
+                assert_eq!(detached_index(app,17,generation,exact,true),None);
+            }
+            assert_eq!(detached_index(app,0,Some(0),true,true),None);
         }
-        assert_eq!(notes_index(0, Some(0), true), None);
         // From Notes only its first two app neighbors can respond, progressively later.
         assert!(impulse(0, 96.0) > impulse(1, 96.0));
         assert_eq!(impulse(2, 96.0), 0.0);

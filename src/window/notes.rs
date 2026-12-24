@@ -35,39 +35,56 @@ const WANTED_DIP: (f32, f32) = (920.0, 640.0);
 const MIN_DIP: (f32, f32) = (560.0, 340.0);
 const TIMER_PANEL: usize = 1;
 const NOTES_ICON: PCWSTR = PCWSTR(2 as _);
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind { Notes, Todo }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum DetachedApp { Notes, Todo }
 const TODO_CLASS: PCWSTR = w!("DeskmateTodo");
 const TODO_ICON: PCWSTR = PCWSTR(3 as _);
 static TODO_OWNED: AtomicIsize = AtomicIsize::new(0);
 static TODO_RUNNING: AtomicBool = AtomicBool::new(false);
-impl Kind {
+impl DetachedApp {
     fn class(self) -> PCWSTR { match self { Self::Notes => CLASS, Self::Todo => TODO_CLASS } }
     fn icon(self) -> PCWSTR { match self { Self::Notes => NOTES_ICON, Self::Todo => TODO_ICON } }
     fn title(self) -> &'static str { match self { Self::Notes => tr("Notes"), Self::Todo => tr("Todo") } }
     fn owned(self) -> &'static AtomicIsize { match self { Self::Notes => &OWNED, Self::Todo => &TODO_OWNED } }
     fn running(self) -> &'static AtomicBool { match self { Self::Notes => &RUNNING, Self::Todo => &TODO_RUNNING } }
+    fn presented(self) -> &'static AtomicU64 { match self { Self::Notes => &PRESENTED, Self::Todo => &TODO_PRESENTED } }
+    fn custom_motion(self) -> &'static AtomicBool { match self { Self::Notes => &NOTES_CUSTOM_MOTION, Self::Todo => &TODO_CUSTOM_MOTION } }
+    pub(crate) fn owned_hwnd(self) -> HWND { HWND(self.owned().load(Ordering::Acquire) as *mut _) }
+    pub(crate) fn owns_window(self, hwnd: HWND) -> bool { !hwnd.is_invalid() && self.owned_hwnd() == hwnd }
 }
 pub(crate) fn todo_owns(hwnd: HWND) -> bool { !hwnd.is_invalid() && TODO_OWNED.load(Ordering::Acquire) == hwnd.0 as isize }
 pub(crate) fn todo_running() -> bool { TODO_RUNNING.load(Ordering::Acquire) }
 
 static OWNED: AtomicIsize = AtomicIsize::new(0);
-// Only a confirmed per-HWND DWM opt-out permits custom Notes effects. The
-// Dock enables this on its own policy, and gives Windows motion back on Off.
+// Only a confirmed per-HWND DWM policy permits the detached app's custom cue.
+// Casino is supplemental and keeps native transitions; Glide owns motion.
 static NOTES_CUSTOM_MOTION: AtomicBool = AtomicBool::new(false);
+static TODO_CUSTOM_MOTION: AtomicBool = AtomicBool::new(false);
+static TODO_PRESENTED: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn detached_app(hwnd: HWND) -> Option<DetachedApp> {
+    [DetachedApp::Notes, DetachedApp::Todo].into_iter().find(|app| app.owns_window(hwnd))
+}
 
 pub(crate) fn owns_custom_motion(hwnd: HWND) -> bool {
-    owns(hwnd) && NOTES_CUSTOM_MOTION.load(Ordering::Acquire)
+    detached_app(hwnd).is_some_and(|app| app.custom_motion().load(Ordering::Acquire))
 }
 
 /// Called on the UI thread before presentation and when the Dock changes
-/// its policy. Todo stays independent and has no opt-out.
-pub(crate) fn sync_custom_motion(desired: bool) {
-    let hwnd = HWND(OWNED.load(Ordering::Acquire) as *mut _);
-    if !owns(hwnd) { return; }
-    let confirmed = crate::window::motion::set_native_transitions_disabled(hwnd, desired);
-    NOTES_CUSTOM_MOTION.store(desired && confirmed, Ordering::Release);
-    if !confirmed { crate::log::debug("Notes DWM transition attribute not accepted; custom effect disabled"); }
+/// its policy. Only the exact independently owned HWND is ever touched.
+pub(crate) fn sync_custom_motion(app: DetachedApp, desired: bool) {
+    sync_custom_motion_with_native(app, desired, false);
+}
+
+/// Casino's transparent cards supplement, rather than replace, the real
+/// native transition. Glide still needs an exclusive, confirmed opt-out.
+/// A rejected policy must never permit a speculative custom cue.
+pub(crate) fn sync_custom_motion_with_native(app: DetachedApp, desired: bool, keep_native: bool) {
+    let hwnd = app.owned_hwnd();
+    if !app.owns_window(hwnd) { return; }
+    let confirmed = crate::window::motion::set_native_transitions_disabled(hwnd, desired && !keep_native);
+    app.custom_motion().store(desired && confirmed, Ordering::Release);
+    if !confirmed { crate::log::debug("Detached DWM transition attribute not accepted; custom effect disabled"); }
 }
 
 /// Simulate refusal of the opt-out while keeping the same owned test HWND.
@@ -75,7 +92,7 @@ pub(crate) fn sync_custom_motion(desired: bool) {
 pub(crate) fn qa_revoke_notes_motion_owner(hwnd: HWND) {
     assert!(owns(hwnd));
     assert!(std::env::var("DESKMATE_QA_NONINPUT_DESKTOP").is_ok_and(|x| x.starts_with("DotDeskmateQa-Notes-")));
-    sync_custom_motion(false);
+    sync_custom_motion(DetachedApp::Notes, false);
 }
 static RUNNING: AtomicBool = AtomicBool::new(false);
 // Lifetime is per presentation, not per reusable HWND. A late card from a
@@ -86,8 +103,9 @@ static PRESENTED: AtomicU64 = AtomicU64::new(0);
 fn next_epoch(n: u64) -> u64 { n.wrapping_add(1).max(1) }
 
 pub(crate) fn open_generation(hwnd: HWND) -> Option<u64> {
-    if !owns(hwnd) || !RUNNING.load(Ordering::Acquire) || !unsafe { IsWindowVisible(hwnd) }.as_bool() { return None; }
-    let generation = PRESENTED.load(Ordering::Acquire);
+    let app = detached_app(hwnd)?;
+    if !app.running().load(Ordering::Acquire) || !unsafe { IsWindowVisible(hwnd) }.as_bool() { return None; }
+    let generation = app.presented().load(Ordering::Acquire);
     (generation != 0).then_some(generation)
 }
 
@@ -141,7 +159,7 @@ pub(crate) struct Event {
 
 struct Dispatch {
     tx: EventSender,
-    kind: Kind,
+    kind: DetachedApp,
     generation: Cell<u64>,
     open: Cell<bool>,
     layout_posted: Cell<bool>,
@@ -154,7 +172,7 @@ impl Dispatch {
     fn send(&self, hwnd: HWND, input: Input) {
         if self.open.get() {
             let event = Event { hwnd: hwnd.0 as isize, generation: self.generation.get(), input };
-            self.tx.send(match self.kind { Kind::Notes => AppEvent::NotesWindow(event), Kind::Todo => AppEvent::TodoWindow(event) });
+            self.tx.send(match self.kind { DetachedApp::Notes => AppEvent::NotesWindow(event), DetachedApp::Todo => AppEvent::TodoWindow(event) });
         }
     }
 
@@ -176,10 +194,10 @@ impl Dispatch {
     }
 }
 
-fn register(kind: Kind) {
+fn register(kind: DetachedApp) {
     static ONCE: Once = Once::new();
     static TODO_ONCE: Once = Once::new();
-    let once = match kind { Kind::Notes => &ONCE, Kind::Todo => &TODO_ONCE };
+    let once = match kind { DetachedApp::Notes => &ONCE, DetachedApp::Todo => &TODO_ONCE };
     once.call_once(|| unsafe {
         let Ok(module) = GetModuleHandleW(None) else { return };
         let wc = WNDCLASSEXW {
@@ -416,14 +434,14 @@ pub(crate) struct Window {
 
 impl Window {
     pub(crate) fn create(dev: &RenderDevice, monitor: &MonitorInfo, tx: EventSender) -> Result<Self> {
-        Self::create_kind(dev, monitor, tx, Kind::Notes)
+        Self::create_kind(dev, monitor, tx, DetachedApp::Notes)
     }
 
     pub(crate) fn create_todo(dev: &RenderDevice, monitor: &MonitorInfo, tx: EventSender) -> Result<Self> {
-        Self::create_kind(dev, monitor, tx, Kind::Todo)
+        Self::create_kind(dev, monitor, tx, DetachedApp::Todo)
     }
 
-    fn create_kind(dev: &RenderDevice, monitor: &MonitorInfo, tx: EventSender, kind: Kind) -> Result<Self> {
+    fn create_kind(dev: &RenderDevice, monitor: &MonitorInfo, tx: EventSender, kind: DetachedApp) -> Result<Self> {
         register(kind);
         let dispatch =
             Box::new(Dispatch { tx, kind, generation: Cell::new(0), open: Cell::new(false), layout_posted: Cell::new(false), tracking: Cell::new(false), move_posted: Cell::new(false), move_to: Cell::new(None) });
@@ -458,7 +476,7 @@ impl Window {
         };
         match build() {
             Ok((target, sprite)) => {
-                if kind == Kind::Notes { NOTES_CUSTOM_MOTION.store(false, Ordering::Release); }
+                kind.custom_motion().store(false, Ordering::Release);
                 kind.owned().store(hwnd.0 as isize, Ordering::Release);
                 Ok(Self {
                     hwnd,
@@ -483,6 +501,8 @@ impl Window {
             }
         }
     }
+
+    pub(crate) fn setup_input_pending(&self) -> bool { self.is_open() && self.half.is_some() }
 
     pub(crate) fn is_open(&self) -> bool {
         self.dispatch.open.get()
@@ -533,13 +553,13 @@ impl Window {
             }
             let visible = IsWindowVisible(self.hwnd).as_bool();
             if visible { let _ = SetForegroundWindow(self.hwnd); }
-            if self.dispatch.kind == Kind::Notes { PRESENTED.store(if visible { self.dispatch.generation.get() } else { 0 }, Ordering::Release); }
+            self.dispatch.kind.presented().store(if visible { self.dispatch.generation.get() } else { 0 }, Ordering::Release);
             self.dispatch.kind.running().store(visible, Ordering::Release);
         }
     }
 
     pub(crate) fn hide(&mut self) {
-        if self.dispatch.kind == Kind::Notes { PRESENTED.store(0, Ordering::Release); }
+        self.dispatch.kind.presented().store(0, Ordering::Release);
         self.dispatch.kind.running().store(false, Ordering::Release);
         self.dispatch.open.set(false);
         self.dispatch.tracking.set(false);
@@ -800,10 +820,8 @@ fn focus_index(current: Option<usize>, len: usize, backwards: bool) -> Option<us
 impl Drop for Window {
     fn drop(&mut self) {
         if self.dispatch.kind.owned().compare_exchange(self.hwnd.0 as isize, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
-            if self.dispatch.kind == Kind::Notes {
-                PRESENTED.store(0, Ordering::Release);
-                NOTES_CUSTOM_MOTION.store(false, Ordering::Release);
-            }
+            self.dispatch.kind.presented().store(0, Ordering::Release);
+            self.dispatch.kind.custom_motion().store(false, Ordering::Release);
             self.dispatch.kind.running().store(false, Ordering::Release);
         }
         self.dispatch.open.set(false);

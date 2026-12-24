@@ -135,6 +135,19 @@ pub(super) fn flip_progress(k: usize, ms: f32) -> f32 {
     in_out((ms - k as f32 * FLIP_GAP_MS) / FLIP_MS)
 }
 
+/// Turn a real face-down card through its edge, without artificial scaling
+/// of its layout or hit target. The near-edge hairline remains visible.
+pub(super) fn arcade_width(turn: f32) -> f32 {
+    (std::f32::consts::PI * turn.clamp(0.0, 1.0)).cos().abs().max(0.035)
+}
+
+/// One spring-free reveal tick; color disappears entirely at rest.
+pub(super) fn arcade_reveal(turn: f32) -> f32 {
+    if (0.55..0.97).contains(&turn) {
+        (std::f32::consts::PI * ((turn - 0.55)/0.42)).sin().max(0.0)
+    } else { 0.0 }
+}
+
 /// The row's first card `ms` into sliding from `from` to `to`.
 pub(super) fn slid(from: f32, to: f32, ms: f32) -> f32 {
     from + (to - from) * out_cubic(ms / SLIDE_MS)
@@ -209,6 +222,22 @@ mod tests {
         assert_eq!(flip_progress(4, flip_ms(5)), 1.0);
         assert_eq!(flip_ms(0), 0.0);
         assert!(flip_ms(5) <= 250.0, "a full row turns within a quarter second");
+    }
+
+    #[test]
+    fn arcade_flip_exposes_both_faces_and_one_small_reveal_tick() {
+        assert_eq!(arcade_width(0.0),1.0);
+        assert_eq!(arcade_width(1.0),1.0);
+        assert!(arcade_width(0.5) < 0.05);
+        assert!((arcade_width(0.25)-arcade_width(0.75)).abs()<0.001);
+        for k in 0..=100 {
+            let t=k as f32/100.0;
+            assert!((0.035..=1.0).contains(&arcade_width(t)));
+            let tick=arcade_reveal(t);
+            assert!((0.0..=1.0).contains(&tick));
+            if t<=0.55 || t>=0.97 {assert_eq!(tick,0.0);}
+        }
+        assert!(arcade_reveal(0.76)>0.99);
     }
 
     #[test]

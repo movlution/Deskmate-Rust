@@ -108,6 +108,7 @@ const TIMER_KEYS: usize = 10;
 const TIMER_FRAMES: usize = 15;
 const TIMER_CONFIG_RETRY: usize = 16;
 const TIMER_EVENT_RETRY: usize = 17;
+const TIMER_CLICK_OPEN_RETRY: usize = 34;
 const CONFIG_RETRY_MS: u32 = 350;
 const CONFIG_READ_RETRIES: u8 = 3;
 const DAILY_MS: u32 = 30 * 60_000;
@@ -175,7 +176,7 @@ pub struct App {
     /// Where the island is heading (physical px).
     target_rect: RectI,
     paused: bool,
-    polling: bool,
+    polling_ms: Option<u32>,
     /// The hover delay's timer is set: the pointer check runs often, and
     /// setting or killing a timer each time costs more than the check.
     dwell_armed: bool,
@@ -183,8 +184,11 @@ pub struct App {
     next_top_check: u64,
     tracking_leave: bool,
     collapse_pending: bool,
+    collapse_due: u64,
     /// Whether the closed island's content has been drawn and faded in for the current state.
     content_shown: bool,
+    /// Absolute earliest publication time for the current closed-content transition.
+    content_due: Option<u64>,
     panels: Vec<Box<dyn Panel>>,
     notes_window: Option<crate::window::notes::Window>,
     todo_window: Option<crate::window::notes::Window>,
@@ -221,8 +225,9 @@ pub struct App {
     half_char: Option<u16>,
     /// The closed clock, a level's number and the cover, animated by redrawing.
     frames: frames::Frames,
-    /// A popup about work done well waits to be shown with confetti.
-    cheer: bool,
+    /// Exact currently selected popup visual generation; a redraw cannot
+    /// own an earned result from another popup.
+    popup_visual_generation: Option<u64>,
     popups: PopupQueue,
     /// Popups that wait until the island can show them.
     waiting: Vec<PopupKind>,
@@ -242,7 +247,7 @@ pub struct App {
     preview: Option<Preview>,
     picker: Option<Picker>,
     /// The screenshot waiting for the island to close is of the whole screen.
-    shot_whole: bool,
+    shot_whole: Option<bool>,
     /// The wallpaper section a new picture comes from every day.
     daily_from: Option<crate::wallpaper::sources::Section>,
     /// The calendar was opened for want of music, not picked.
@@ -253,6 +258,9 @@ pub struct App {
     taskbar_released: bool,
     restarting: bool,
     batch_paint: Option<bool>,
+    event_retry_armed: bool,
+    deferred_event: Option<AppEvent>,
+    pending_click_open: Option<(u64, u8)>,
 }
 
 /// Whether an event that changed the panels needs the island redrawn. The slim
@@ -323,7 +331,7 @@ fn draw_notch_keyboard_title(p: &mut Painter, full: RectF, area: RectF, active: 
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ClickTarget {
-    PopupNotif(u32),
+    PopupNotif(crate::notifications::store::NotifKey),
     Panel,
     Ignore,
 }
@@ -434,11 +442,16 @@ impl App {
         let dev = RenderDevice::new()?;
         let mut visual = IslandVisual::new(&dev, hwnd)?;
         visual.content_from_island();
-        visual.set_theme(&cfg.island_dock_theme())?;
+        visual.set_pace(cfg.taskbar.speed.pace());
+        visual.set_theme(&cfg.notch_theme())?;
         let monitor = choose_monitor(cfg).unwrap_or(MonitorInfo { id: String::new(), rect: RectI { left: 0, top: 0, right: 1920, bottom: 1080 }, scale: 1.0, primary: true });
+        if let Err(e) = visual.set_notch_arcade(cfg.notch_arcade_ace(), monitor.scale, crate::config::Rgba(210, 171, 106, 255)) {
+            log::debug(&format!("Notch chrome failed: {e}"));
+        }
         let tray = Tray::add(hwnd, cfg.general.show_tray_icon);
         let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
-        let panels = arrange_panels(&panel_ids(cfg), Vec::new(), &tx);
+        let mut panels = arrange_panels(&panel_ids(cfg), Vec::new(), &tx);
+        for panel in &mut panels { panel.set_motion_pace(cfg.taskbar.speed.pace()); }
         Ok(App {
             cfg: holder,
             config_error: None,
@@ -462,12 +475,14 @@ impl App {
             rest_region: overlay::RestRegion::default(),
             target_rect: RectI::default(),
             paused: false,
-            polling: false,
+            polling_ms: None,
             dwell_armed: false,
             next_top_check: 0,
             tracking_leave: false,
             collapse_pending: false,
+            collapse_due: 0,
             content_shown: true,
+            content_due: None,
             panels,
             notes_window: None,
             todo_window: None,
@@ -489,7 +504,7 @@ impl App {
             ack_hit: None,
             half_char: None,
             frames: frames::Frames::default(),
-            cheer: false,
+            popup_visual_generation: None,
             popups: PopupQueue::default(),
             waiting: Vec::new(),
             audio: None,
@@ -503,7 +518,7 @@ impl App {
             refused: Refused::default(),
             preview: None,
             picker: None,
-            shot_whole: false,
+            shot_whole: None,
             daily_from: None,
             stood_in: false,
             tray,
@@ -511,6 +526,9 @@ impl App {
             taskbar_released: false,
             restarting: false,
             batch_paint: None,
+            event_retry_armed: false,
+            deferred_event: None,
+            pending_click_open: None,
         })
     }
 
@@ -622,7 +640,7 @@ impl App {
                 log::debug(&format!("screenshot not kept: {e}"));
                 self.note(tools::panel::GLYPH_TROUBLE, tr("No screenshot"), tr("It couldn't be saved"));
             }
-            News::Shots(_) | News::Progress { .. } | News::Converted { .. } => {}
+            News::Shots(_) | News::Inspected { .. } | News::Progress { .. } | News::Converted { .. } => {}
         }
     }
 
@@ -688,7 +706,8 @@ impl App {
         {
             return self.redraw_tabs(s.to);
         }
-        let theme = self.cfg.current.active_theme().clone();
+        let theme = self.cfg.current.notch_content_theme();
+        let arcade = self.cfg.current.notch_arcade_ace();
         let (time, turning) = if size == SizeClass::Idle { self.idle_clock() } else { (String::new(), None) };
         let rolling = if size == SizeClass::Level { self.level_roll(self.popups.peek().cloned().as_ref()) } else { None };
         let full = self.body_rect();
@@ -704,6 +723,7 @@ impl App {
         let panels = &mut self.panels;
         let mut hits = Vec::new();
         let res = draw_on(self.visual.content_surface(), &self.dev.dwrite, &self.text, &theme, self.monitor.scale, |p| {
+            p.set_notch_arcade(arcade);
             match size {
                 SizeClass::Expanded => {
                     let area = draw_tab_row(p, full, &order, active, &mut hits);
@@ -728,8 +748,8 @@ impl App {
                 SizeClass::Level | SizeClass::Popup if popup_kind.is_some() => {
                     if let Some(k) = &popup_kind {
                         popup::draw(p, full, k, popup_icon.as_ref(), rolling.as_ref());
-                        if let PopupKind::Notification { id, .. } = k {
-                            hits.push(HitRegion { rect: full, action: Action::Notif(crate::notifications::panel::NotifAction::Open(*id)), drag: false });
+                        if let Some(item) = k.notification_item() {
+                            hits.push(HitRegion { rect: full, action: Action::Notif(crate::notifications::panel::NotifAction::Open(item.key())), drag: false });
                         }
                     }
                 }
@@ -859,6 +879,8 @@ impl App {
             let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
         }
         self.arm_dwell(None);
+        self.collapse_pending = false;
+        unsafe { let _ = KillTimer(Some(self.hwnd()), TIMER_COLLAPSE); }
         overlay::set_click_through(self.hwnd(), false);
         self.clear_hover_highlight();
         let _ = self.visual.set_content_opacity(0.0);
@@ -872,7 +894,8 @@ impl App {
         self.redraw();
         self.look_at_wallpaper(false);
         if windows_animates() {
-            let _ = self.visual.fade_content(1.0, FADE_IN_MS, FADE_IN_DELAY_MS);
+            let (ms, delay) = if self.cfg.current.island.open_on == OpenOn::Click { (90, 0) } else { (FADE_IN_MS, FADE_IN_DELAY_MS) };
+            let _ = self.visual.fade_content(1.0, ms, delay);
         } else {
             let _ = self.visual.set_content_opacity(1.0);
         }
@@ -898,6 +921,7 @@ impl App {
     }
 
     fn collapse_with_notes_handoff(&mut self, handoff: bool) {
+        self.cancel_click_open();
         self.collapse_pending = false;
         self.held_until = None;
         if self.size != SizeClass::Expanded {
@@ -1007,18 +1031,15 @@ impl App {
     fn activate_notch_action_at(&mut self, action: &Action, hit: Option<usize>) {
         match classify_click(self.size, self.content_shown, action) {
             ClickTarget::Ignore => return,
-            ClickTarget::PopupNotif(id) => {
-                let aumid = match self.popups.peek() {
-                    Some(PopupKind::Notification { id: cur, aumid, .. }) if *cur == id => aumid.clone(),
-                    _ => String::new(),
-                };
+            ClickTarget::PopupNotif(key) => {
+                let Some(item) = self.popups.peek().and_then(PopupKind::notification_item).filter(|i| i.key() == key) else { return; };
                 self.waiting.extend(self.popups.clear());
                 unsafe {
                     let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
                 }
                 self.dwell.block_until_leave();
                 self.begin_closed_transition(self.rest_size());
-                crate::notifications::activate::open(id, aumid);
+                crate::notifications::activate::open(item, self.tx.clone());
                 return;
             }
             ClickTarget::Panel => {}
@@ -1079,6 +1100,21 @@ impl App {
         }
         match e {
             AppEvent::ConfigChanged => self.reload_config(),
+            AppEvent::DockMetricPreview => {
+                use crate::settings::dock_preview::Request;
+                match crate::settings::dock_preview::take() {
+                    Some(Request::Preview(sample)) => {
+                        if !self.taskbar_released { taskbar::preview_metric(Some(sample)); }
+                    }
+                    Some(Request::End { reload }) => {
+                        // The final saved value goes straight to normal config sync.
+                        // A failed/no-op save instead restores the confirmed geometry.
+                        if reload { self.reload_config(); }
+                        taskbar::preview_metric(None);
+                    }
+                    None => {}
+                }
+            }
             AppEvent::Run(cmd) => self.run_tray(cmd),
             AppEvent::OpenControls => self.open_controls(),
             AppEvent::ActivateDockNotes { ref display, source } => self.activate_dock_notes(display, source),
@@ -1091,6 +1127,9 @@ impl App {
                 }
             }
             AppEvent::CloseIsland => self.collapse(),
+            AppEvent::NotificationOpenUnavailable => self.push_popup(PopupKind::Error(
+                tr("This notification has no direct target.").into()
+            )),
             AppEvent::Tool(n) => {
                 self.on_tool(&n);
                 self.route_to_panels(&AppEvent::Tool(n));
@@ -1101,10 +1140,7 @@ impl App {
             }
             AppEvent::Screenshot { whole } => {
                 self.collapse();
-                self.shot_whole = whole;
-                unsafe {
-                    SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None);
-                }
+                self.shot_whole = (unsafe { SetTimer(Some(self.hwnd()), TIMER_SHOT, SHOT_WAIT_MS, None) } != 0).then_some(whole);
             }
             AppEvent::Preview(n) => {
                 if let Some(p) = &mut self.preview {
@@ -1139,6 +1175,7 @@ impl App {
             }
             AppEvent::Media { .. }
             | AppEvent::Lyrics { .. }
+            | AppEvent::WidgetDrives { .. }
             | AppEvent::Weather { .. }
             | AppEvent::Places { .. }
             | AppEvent::TimerEnded(_)
@@ -1176,6 +1213,41 @@ impl App {
         crate::settings::window::open(&self.dev);
         // For the card of the theme made from it.
         crate::wallpaper::colours::look(false, self.tx.clone());
+    }
+
+    /// Sent setup messages can overtake posted detached editor input. Never
+    /// consume it out of order or destroy its editor before normal processing.
+    pub(crate) fn setup_idle(&mut self) -> bool {
+        if self.restarting || self.picker.is_some() || self.shot_whole.is_some()
+            || self.dragging.is_some() || self.press.is_some() || self.touch.is_some()
+            || self.pressed_in || self.opening_press || self.click_press.is_some()
+            || capture::setup_busy() || tools::convert::setup_busy() || self.half_char.is_some()
+            || self.notes_window.iter().chain(self.todo_window.iter()).any(|w| w.setup_input_pending())
+            || unsafe { windows::Win32::UI::WindowsAndMessaging::GetQueueStatus(windows::Win32::UI::WindowsAndMessaging::QS_KEY | windows::Win32::UI::WindowsAndMessaging::QS_MOUSEBUTTON) } >> 16 != 0 {
+            return false;
+        }
+        if self.deferred_event.is_none() {
+            self.deferred_event = self.rx.try_recv().ok();
+        }
+        if self.deferred_event.is_some() {
+            self.tx.wake_ui();
+            return false;
+        }
+        true
+    }
+
+    /// Noninteractive: perform both durability checks, no discard path.
+    pub(crate) fn prepare_setup_close(&mut self) -> bool {
+        let mut safe = true;
+        for panel in &mut self.panels {
+            if matches!(panel.id(), PanelId::Notes | PanelId::Todo) {
+                // Do not run the saver through an unfinished composition or
+                // pending pasted image: its ACK can observe a change of focus.
+                if panel.setup_blocks_close() { safe = false; continue; }
+                safe &= panel.prepare_remove() && !panel.setup_blocks_close();
+            }
+        }
+        safe
     }
 
     /// A03: explicit app operations must never discard a live, unprotected draft.
@@ -1378,7 +1450,7 @@ mod tests {
     use crate::config::Rgba;
 
     fn notice(aumid: &str) -> PopupKind {
-        PopupKind::Notification { id: 1, app: "App".into(), title: "Hi".into(), body: String::new(), aumid: aumid.into() }
+        PopupKind::Notification { id: 1, at_ms: 0, app: "App".into(), title: "Hi".into(), body: String::new(), aumid: aumid.into() }
     }
 
     #[test]
@@ -1632,7 +1704,8 @@ mod tests {
     #[test]
     fn clicks_are_gated_by_state_and_closing_transition() {
         use crate::notifications::panel::NotifAction;
-        let notif = Action::Notif(NotifAction::Open(7));
+        let key = crate::notifications::store::NotifItem { id: 7, at_ms: 1, aumid: "QA.App".into(), app: "QA".into(), title: "test".into(), body: "test".into() }.key();
+        let notif = Action::Notif(NotifAction::Open(key));
         let tab_search = Action::SelectTab(PanelId::Search);
         let focus_search = Action::Search(SearchAction::Focus);
         let update = Action::Update;
@@ -1644,7 +1717,7 @@ mod tests {
         assert_eq!(classify_click(SizeClass::Expanded, true, &notif), ClickTarget::Panel);
 
         // Active notification popup: only NotifAction::Open triggers popup activation.
-        assert_eq!(classify_click(SizeClass::Popup, true, &notif), ClickTarget::PopupNotif(7));
+        assert_eq!(classify_click(SizeClass::Popup, true, &notif), ClickTarget::PopupNotif(key));
         assert_eq!(classify_click(SizeClass::Popup, true, &tab_search), ClickTarget::Ignore);
 
         // During closing transition (content_shown == false) or other closed sizes: stale hits are ignored.

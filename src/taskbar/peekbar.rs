@@ -72,6 +72,7 @@ impl Host {
     }
 
     fn open_peek(&mut self, i: usize, key: String, windows: Vec<isize>, anchor: RectI) -> bool {
+        if self.bars[i].hiding.place() == super::hide::Place::Gone { return false; }
         let mon = self.bars[i].monitor.clone();
         let vertical = self.side.is_vertical();
         let room = if vertical { mon.rect.height() } else { mon.rect.width() } as f32 / mon.scale;
@@ -80,7 +81,7 @@ impl Host {
             return false;
         }
         self.tip.hide();
-        let of = PeekOf { key: &key, bar: i, anchor, monitor: &mon, side: self.side, windows, pops: self.peek.is_none() };
+        let of = PeekOf { key: &key, bar: i, anchor, monitor: &mon, side: self.side, windows };
         match Peek::open(&self.dev, &self.theme, of) {
             Ok(p) => {
                 self.draw_peek(&p);

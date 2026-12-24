@@ -12,12 +12,13 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use super::dismiss::{Feedback, Outcome as DismissOutcome};
 use super::listener::{Listener, has_package_identity};
-use super::store::{NotifItem, NotifStore, group_items, is_muted, muted_with};
+use super::store::{NotifItem, NotifKey, NotifStore, group_items, is_muted, muted_with};
 use crate::clipboard::panel::relative_time;
 use crate::config::Rgba;
 use crate::events::AppEvent;
 use crate::i18n::{tr, trf};
 use crate::layout::RectF;
+use crate::ui::tabs::arcade_notch as ace;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::popups::PopupKind;
 use crate::render::image::upload_pbgra;
@@ -41,9 +42,16 @@ const GLYPH_BELL: char = '\u{EA8F}';
 const GLYPH_CLOSE: char = '\u{E711}';
 const GLYPH_MUTE: char = '\u{E7ED}';
 
+/// An earned mark is strictly a confirmed full removal (or a persisted mute).
+/// Partial removal retains the explicit error/remaining state, not a trophy.
+fn complete_result(result: Option<DismissOutcome>) -> bool {
+    matches!(result, Some(DismissOutcome::Removed(n)) if n > 0)
+        || result == Some(DismissOutcome::Muted)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum NotifAction {
-    Open(u32),
+    Open(NotifKey),
     Dismiss(u32),
     DismissAll,
     /// Never pop up this item's app again.
@@ -122,6 +130,46 @@ impl NotifPanel {
         }
     }
 
+    /// Synthetic render input only: no notification store, worker or shell access.
+    #[cfg(test)]
+    pub(crate) fn arcade_fixture() -> Self {
+        let item = |id: u32, app: &str, title: &str, body: &str| NotifItem {
+            id, aumid: format!("fixture.{id}"), app: app.into(), title: title.into(),
+            body: body.into(), at_ms: 1_700_000_000_000 - i64::from(id) * 60_000,
+        };
+        Self {
+            store: NotifStore {items: vec![
+                item(1, "Team Chat", "Build ready", "The review is ready."),
+                item(2, "Studio Mail", "New project update", "Sample message for this preview."),
+            ]},
+            access: Access::Allowed, listener: None, shell: None, open: true,
+            requested_icons: HashSet::new(), app_icons: HashMap::new(), primed: true,
+            scroll: 0.0, clear_armed: None, feedback: Feedback::default(), popups: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn arcade_impact_fixture(mode: u8) -> Self {
+        let mut panel = Self::arcade_fixture();
+        let now = tick_ms();
+        let first = panel.store.items[0].clone();
+        panel.feedback.begin(42, now, vec![first.clone()]);
+        if mode == 1 {
+            let remaining = HashSet::from([panel.store.items[1].id]);
+            panel.feedback.finish(42, Some(&remaining), now, false);
+            panel.store.sync(&remaining);
+        } else if mode == 2 {
+            panel.feedback.finish(42, None, now, false);
+        } else if mode == 3 {
+            let rest = panel.store.items.clone();
+            panel.feedback.begin(43, now, rest);
+            let remaining = HashSet::from([first.id]);
+            panel.feedback.finish(43, Some(&remaining), now, false);
+            panel.store.sync(&remaining);
+        }
+        panel
+    }
+
     fn take_list(&mut self, items: &[NotifItem], ctx: &Ctx) {
         // What was turned off in Windows stays off here too.
         let mut looked: HashMap<String, Allowed> = HashMap::new();
@@ -134,6 +182,7 @@ impl NotifPanel {
         let popup_sources = if ctx.cfg.popups.notifications {
             self.popups.extend(fresh.iter().map(|i| PopupKind::Notification {
                 id: i.id,
+                at_ms: i.at_ms,
                 aumid: i.aumid.clone(),
                 app: i.app.clone(),
                 title: i.title.clone(),
@@ -214,8 +263,22 @@ impl NotifPanel {
         };
         let label = status.map_or(count_label.clone(), |status| format!("{count_label}  ·  {status}"));
         let count_w = if count == 0 { r.w } else { r.w * 0.65 };
+        let earned = self.feedback.pending.is_none() && complete_result(self.feedback.result());
         let count_style = TextStyle { color: if bad { DANGER } else { count_style.color }, ..count_style };
         p.text(&label, RectF { w: count_w, ..r }, &count_style);
+        if p.notch_arcade() && count_w >= 96.0 {
+            let w = p.text_width(&label, &count_style).ceil().min(count_w).max(0.0);
+            if earned && count_w - w >= 23.0 {
+                // Redundant decorative seal, using spare room only. A longer
+                // localized status never loses any of its original text area.
+                let seal = RectF { x: r.x + w + 5.0, y: r.y + 3.0, w: 17.0, h: 18.0 };
+                ace::stock(p, seal, 4.0, ace::CHERRY, ace::GOLD);
+                p.icon(crate::popups::DONE_GLYPH, seal, 10.0, theme.text);
+            } else if earned || self.feedback.pending.is_some() || bad {
+                p.round_rect(RectF { x: r.x, y: r.y + r.h - 1.5, w, h: 1.0 }, 0.5,
+                    if bad { DANGER } else if earned { ace::GOLD } else { ace::EDGE });
+            }
+        }
         if count == 0 {
             return;
         }
@@ -224,11 +287,15 @@ impl NotifPanel {
         let confirm = tr("Clear all?");
         let (label, fg, bg) =
             if armed { (confirm, DANGER, Rgba(DANGER.0, DANGER.1, DANGER.2, 0x33)) } else { (normal, theme.text, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14)) };
-        let st = TextStyle { size: 11.5, weight: 600, color: fg, align: Align::Center, ..TextStyle::default() };
+        let st = TextStyle { size: 11.5, weight: 600, color: if p.notch_arcade() && armed { theme.text } else { fg }, align: Align::Center, ..TextStyle::default() };
         let label_w = p.text_width(normal, &st).max(p.text_width(confirm, &st));
         let w = (label_w.ceil() + 22.0).max(84.0).min((r.w / 2.0 - 8.0).max(0.0));
         let b = RectF { x: r.x + r.w - w, w, ..r };
-        p.round_rect(b, r.h / 2.0, bg);
+        if p.notch_arcade() {
+            ace::stock(p, b, r.h / 2.0, if armed { ace::CHERRY } else { ace::SURFACE }, if armed { DANGER } else { ace::EDGE });
+        } else {
+            p.round_rect(b, r.h / 2.0, bg);
+        }
         p.text(label, b, &st);
         if self.feedback.pending.is_none() {
             hits.push(HitRegion { rect: b, action: Action::Notif(NotifAction::DismissAll), drag: false });
@@ -240,9 +307,22 @@ impl NotifPanel {
         let fade = |c: Rgba| Rgba(c.0, c.1, c.2, (c.3 as f32 * exit.unwrap_or(1.0)).round() as u8);
         let pending = self.feedback.pending.as_ref().is_some_and(|p| p.items.iter().any(|item| item.id == it.id));
         let base = if pending { Rgba(theme.accent.0, theme.accent.1, theme.accent.2, 0x29) } else { Rgba(theme.text.0, theme.text.1, theme.text.2, 0x12) };
-        p.round_rect(r, 12.0, fade(base));
+        if p.notch_arcade() {
+            let ink = fade(if pending { theme.accent_ink() } else { ace::GOLD });
+            // A disappearing ghost carries the receipt only if the whole request
+            // was verified. Use its existing shrinking/fading phase and clip.
+            let earned_exit = exit.is_some() && self.feedback.pending.is_none()
+                && complete_result(self.feedback.result());
+            ace::stock(p, r, 12.0, fade(if pending { ace::SELECTED } else { ace::SURFACE }),
+                fade(if earned_exit { ace::GOLD } else if pending { theme.accent_ink() } else { ace::EDGE }));
+            if r.h > 18.0 {
+                p.round_rect(RectF { x: r.x + 3.0, y: r.y + 9.0, w: 1.5, h: r.h - 18.0 }, 0.7, ink);
+            }
+        } else {
+            p.round_rect(r, 12.0, fade(base));
+        }
         if exit.is_none() {
-            hits.push(HitRegion { rect: r, action: Action::Notif(NotifAction::Open(it.id)), drag: false });
+            hits.push(HitRegion { rect: r, action: Action::Notif(NotifAction::Open(it.key())), drag: false });
         }
         let x = r.x + 12.0;
         let w = r.w - 12.0 - 94.0;
@@ -252,6 +332,11 @@ impl NotifPanel {
         let line = it.body.lines().next().unwrap_or("");
         p.text(line, RectF { x, y: r.y + 28.0, w: r.w - 24.0, h: 18.0 }, &body);
         if exit.is_some() {
+            if p.notch_arcade() && self.feedback.pending.is_none() && complete_result(self.feedback.result()) {
+                let stamp = RectF { x: r.x + r.w - 29.0, y: r.y + 4.0, w: 23.0, h: 24.0 };
+                ace::stock(p, stamp, 5.0, fade(ace::CHERRY), fade(ace::GOLD));
+                p.icon(crate::popups::DONE_GLYPH, stamp, 12.0, fade(theme.text));
+            }
             return;
         }
         let age = TextStyle { size: 11.0, color: theme.subtext, align: Align::Right, ..TextStyle::default() };
@@ -289,7 +374,7 @@ impl Panel for NotifPanel {
             Access::NoIdentity => {
                 self.draw_message(p, RectF { h: area.h - 40.0, ..area }, tr("Notifications need your permission"), tr("Windows asks once; Deskmate then restarts"));
                 let accent = p.theme.accent;
-                let ink = Rgba(0x10, 0x10, 0x12, 0xFF);
+                let ink = if p.notch_arcade() { crate::config::readable_ink(p.theme.text, accent) } else { Rgba(0x10, 0x10, 0x12, 0xFF) };
                 let st = TextStyle { size: 12.5, weight: 700, color: ink, align: Align::Center, ..TextStyle::default() };
                 let label = tr("Set up");
                 let bw = (p.text_width(label, &st).ceil() + 28.0).max(92.0);
@@ -308,6 +393,7 @@ impl Panel for NotifPanel {
             Access::Waiting | Access::Allowed => {}
         }
         let time = tick_ms();
+        if !crate::window::motion::enabled() { self.feedback.stop_motion(); }
         self.feedback.settle(time);
         let (ghosts, exit) = self.feedback.ghosts(time);
         let gone: HashSet<_> = ghosts.iter().map(|i| i.id).collect();
@@ -332,12 +418,13 @@ impl Panel for NotifPanel {
         for (app, items) in &groups {
             let header_h = GROUP_H * group_factor(items);
             p.push_clip(RectF { x: list.x, y, w: list.w, h: header_h });
-            let st = TextStyle { size: 11.5, weight: 600, color: theme.subtext, ..TextStyle::default() };
+            let st = TextStyle { size: 11.5, weight: 600, color: if p.notch_arcade() { theme.accent_ink() } else { theme.subtext }, ..TextStyle::default() };
             let icon = RectF { x: list.x + 4.0, y: y + (GROUP_H - APP_ICON_DIP) / 2.0, w: APP_ICON_DIP, h: APP_ICON_DIP };
             if let Some(bitmap) = self.app_icon(&items[0].aumid) {
                 p.scaled_image(bitmap, icon);
             } else {
-                p.icon(GLYPH_BELL, icon, 12.0, theme.subtext);
+                if p.notch_arcade() { ace::stock(p, icon, 4.0, ace::INDIGO, ace::EDGE); }
+                p.icon(GLYPH_BELL, icon, 12.0, if p.notch_arcade() { theme.text } else { theme.subtext });
             }
             let name_x = 4.0 + APP_ICON_DIP + 8.0;
             p.text(app, RectF { x: list.x + name_x, y, w: list.w - name_x - 4.0, h: GROUP_H }, &st);
@@ -366,10 +453,11 @@ impl Panel for NotifPanel {
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool {
         let Action::Notif(a) = a else { return false };
         match *a {
-            NotifAction::Open(id) => {
-                let aumid = self.store.items.iter().find(|i| i.id == id).map(|i| i.aumid.clone()).unwrap_or_default();
-                super::activate::open(id, aumid);
-                ctx.tx.send(AppEvent::CloseIsland);
+            NotifAction::Open(key) => {
+                if let Some(item) = self.store.items.iter().find(|i| i.key() == key).cloned() {
+                    ctx.tx.send(AppEvent::CloseIsland);
+                    super::activate::open(item, ctx.tx.clone());
+                }
                 return false;
             }
             NotifAction::Dismiss(id) => self.begin_dismiss(Some(id)),
@@ -430,7 +518,7 @@ impl Panel for NotifPanel {
                 true
             }
             AppEvent::NotificationDismissed { request, remaining } => {
-                let matched = self.feedback.finish(*request, remaining.as_ref(), tick_ms(), self.open && crate::window::motion::enabled());
+                let matched = self.feedback.finish_with_pace(*request, remaining.as_ref(), tick_ms(), self.open && crate::window::motion::enabled(), ctx.cfg.taskbar.speed.pace());
                 if matched && let Some(ids) = remaining {
                     self.store.sync(ids);
                 }
@@ -483,6 +571,18 @@ mod tests {
 
     fn n(id: u32, app: &str) -> NotifItem {
         NotifItem { id, aumid: String::new(), app: app.into(), title: "t".into(), body: String::new(), at_ms: id as i64 }
+    }
+
+    #[test]
+    fn earned_stamp_requires_full_acknowledgment() {
+        use DismissOutcome::*;
+        assert!(!complete_result(None));
+        assert!(!complete_result(Some(Removed(0))));
+        assert!(!complete_result(Some(Partial(1))));
+        assert!(!complete_result(Some(Unconfirmed)));
+        assert!(!complete_result(Some(MuteFailed)));
+        assert!(complete_result(Some(Removed(1))));
+        assert!(complete_result(Some(Muted)));
     }
 
     #[test]

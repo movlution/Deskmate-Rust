@@ -19,7 +19,9 @@ use super::{Host, hide::Place, winwatch};
 use crate::{config::WindowEffect, events::WM_APP_DOCK_WINDOW, layout::RectI, monitors};
 
 pub(super) const TIMER: usize = 25;
-const TICK_MS: u32 = 40;
+// Only armed while there are actual native state observations. Keep the
+// two-sample confirmation, but acknowledge a minimized HWND earlier.
+const TICK_MS: u32 = 20;
 const SETTLE_MS: u64 = 320;
 const STALE_MS: u64 = 15_000;
 const REOPEN_FRAME_MS: u64 = 120_000;
@@ -69,6 +71,7 @@ pub(super) struct Anchor {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Kind {
     Minimize,
+    Restore,
     Resize,
     Close,
 }
@@ -81,6 +84,28 @@ struct Cue {
     anchor: Option<Anchor>,
 }
 
+/// Observing a native restore is bookkeeping, not a new animation request.
+/// In particular Alt+Tab/Windows taskbar already moved the source window.
+fn external_observation_draws(kind:Kind)->bool {kind != Kind::Restore}
+
+/// Raw normal placement is kept in Windows' own coordinate space. Never
+/// calculate a visible frame from a minimized HWND's off-screen rectangle.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(super) struct PlacementStamp { normal:RectI, work:RectI, maximized:bool }
+
+fn placement_of(window:isize,state:State) -> Option<PlacementStamp> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetWindowPlacement,WINDOWPLACEMENT,WPF_RESTORETOMAXIMIZED};
+    let hwnd=h(window);
+    let mut p=WINDOWPLACEMENT{length:size_of::<WINDOWPLACEMENT>() as u32,..Default::default()};
+    unsafe{GetWindowPlacement(hwnd,&mut p)}.ok()?;
+    let n=p.rcNormalPosition;
+    let normal=RectI{left:n.left,top:n.top,right:n.right,bottom:n.bottom};
+    if normal.width()<=0 || normal.height()<=0 {return None;}
+    let work=monitors::physical_workarea(unsafe{MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST)})?;
+    let maximized=match state{State::Normal=>false,State::Maximized=>true,State::Minimized=>(p.flags.0&WPF_RESTORETOMAXIMIZED.0)!=0,_=>return None};
+    Some(PlacementStamp{normal,work,maximized})
+}
+
 #[derive(Clone, Copy)]
 struct Record {
     sample: Sample,
@@ -88,13 +113,17 @@ struct Record {
     anchor: Option<Anchor>,
     hidden_since: Option<u64>,
     minimized_since: Option<u64>,
+    // Explicit docking owns the return for this native iconic cycle.
+    // Remains claimed after a visual timeout/cancel: never replay a late cue.
+    restore_claimed: bool,
+    placement: Option<PlacementStamp>,
     seen: u64,
 }
 
 impl Record {
     fn new(sample: Sample, anchor: Option<Anchor>, now: u64) -> Self {
         let eligible = matches!(sample.state, State::Normal | State::Maximized);
-        Self { sample, last_frame: eligible.then_some(sample.frame).flatten(), anchor, hidden_since: None, minimized_since: None, seen: now }
+        Self { sample, last_frame: eligible.then_some(sample.frame).flatten(), anchor, hidden_since: None, minimized_since: None, restore_claimed: false, placement:None, seen: now }
     }
 
     fn update(&mut self, next: Sample, anchor: Option<Anchor>, now: u64) -> Option<Cue> {
@@ -105,6 +134,7 @@ impl Record {
         let from = self.last_frame;
         let kind = match (self.sample.state, next.state) {
             (State::Normal | State::Maximized, State::Minimized) => Some(Kind::Minimize),
+            (State::Minimized, State::Normal | State::Maximized) if !self.restore_claimed => Some(Kind::Restore),
             (State::Normal, State::Maximized) | (State::Maximized, State::Normal) => Some(Kind::Resize),
             _ => None,
         };
@@ -128,10 +158,13 @@ impl Record {
             (State::Minimized, State::Minimized) => self.minimized_since,
             _ => None,
         };
+        if next.state != State::Minimized { self.restore_claimed=false; }
+        if matches!(next.state,State::Hidden|State::Fullscreen) {self.placement=None;}
         self.anchor = anchor.or(previous_anchor);
         self.seen = now;
         match kind {
             Some(Kind::Minimize) => Some(Cue { kind: Kind::Minimize, from: from?, to: None, anchor: previous_anchor }),
+            Some(Kind::Restore) => Some(Cue { kind: Kind::Restore, from: next.frame?, to: None, anchor }),
             Some(Kind::Resize) if from?.rect != next.frame?.rect => Some(Cue { kind: Kind::Resize, from: from?, to: next.frame, anchor: None }),
             _ => None,
         }
@@ -188,6 +221,16 @@ pub(super) fn owned_foreground(window: isize) -> bool {
     !foreground.is_invalid() && foreground.0 as isize != window && unsafe { GetAncestor(foreground, GA_ROOTOWNER) } == h(window)
 }
 
+/// Capture/revalidate the native minimized placement independently of
+/// observer history once the actual pre-minimize geometry was accepted.
+pub(super) fn minimized_placement(window:isize,expected:Identity,frame:Frame)->Option<PlacementStamp>{
+    let live=snapshot(window)?;
+    if live.identity!=expected||live.state!=State::Minimized{return None;}
+    let (screen,scale)=current_output(window)?;
+    if screen!=frame.screen||(scale-frame.scale).abs()>=0.001{return None;}
+    placement_of(window,State::Minimized)
+}
+
 pub(super) fn current_output(window: isize) -> Option<(RectI, f32)> {
     let monitor = monitors::info_for(unsafe { MonitorFromWindow(h(window), MONITOR_DEFAULTTONEAREST) })?;
     Some((monitor.rect, monitor.scale))
@@ -198,6 +241,10 @@ fn identity(hwnd: HWND) -> Option<Identity> {
     let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
     (thread != 0 && process != 0).then_some(Identity { thread, process })
 }
+
+// Exact HWND identity for immediate native actions, independent of any
+// usable visible geometry or DWM thumbnail surface.
+pub(super) fn window_identity(window:isize)->Option<Identity>{identity(h(window))}
 
 pub(super) fn same_identity(window: isize, expected: Identity) -> bool {
     identity(h(window)) == Some(expected)
@@ -218,7 +265,8 @@ pub(super) fn snapshot(window: isize) -> Option<Sample> {
     if !facts.visible || facts.cloaked {
         return Some(sample(State::Hidden, None));
     }
-    let monitor = monitors::info_for(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) })?;
+    let hmonitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
+    let monitor = monitors::info_for(hmonitor)?;
     let mut bounds = RECT::default();
     if unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut bounds).cast(), size_of::<RECT>() as u32) }.is_err() {
         unsafe { GetWindowRect(hwnd, &mut bounds) }.ok()?;
@@ -229,7 +277,9 @@ pub(super) fn snapshot(window: isize) -> Option<Sample> {
     }
     let (framed, game_popup) = crate::window::foreground::frame_flags(hwnd);
     let zoomed = unsafe { IsZoomed(hwnd) }.as_bool();
-    let state = if monitors::presents_fullscreen(rect, monitor.rect, &facts.class, zoomed, framed, game_popup) {
+    let mut native = RECT::default();
+    let outer = unsafe { GetWindowRect(hwnd, &mut native) }.ok().map(|_| RectI {left:native.left,top:native.top,right:native.right,bottom:native.bottom});
+    let state = if monitors::client_presents_fullscreen(rect, outer, crate::window::foreground::physical_client_bounds(hwnd), monitor.rect, monitors::physical_workarea(hmonitor), &facts.class, zoomed, framed, game_popup) {
         State::Fullscreen
     } else if zoomed {
         State::Maximized
@@ -349,15 +399,27 @@ struct Pending {
     minimize: MinimizeOrigin,
 }
 
+use crate::window::notes::{self as detached, DetachedApp};
+
+// The two built-in apps deliberately remain outside TRACKED and the
+// external Shell task list. Their per-presentation histories are independent.
+struct DetachedRecord {
+    window: isize,
+    generation: u64,
+    record: Record,
+    minimize: Option<Option<Anchor>>,
+    restore: Option<Anchor>,
+}
+impl DetachedRecord {
+    fn matches(&self, w: isize, generation: u64) -> bool { self.window == w && self.generation == generation }
+}
+
 #[derive(Default)]
 pub(super) struct Observer {
     target: isize,
     hooks: Option<Hooks>,
-    // Single explicitly owned document; never add this HWND or any other internal window to TRACKED.
-    notes: Option<(isize, u64, Record)>,
-    notes_origin: Option<(isize, u64, Option<Anchor>)>,
-    notes_restore: Option<(isize, u64, Option<Anchor>)>,
-    notes_mark: Option<super::bar::NotesMark>,
+    detached: HashMap<DetachedApp, DetachedRecord>,
+    detached_marks: Option<[super::bar::NotesMark; 2]>,
     active: Option<isize>,
     records: HashMap<isize, Record>,
     pending: HashMap<isize, Pending>,
@@ -415,11 +477,17 @@ impl Observer {
     }
 
     fn record(&mut self, window: isize, sample: Sample, anchor: Option<Anchor>, now: u64) -> Option<Cue> {
+        let visible=matches!(sample.state,State::Normal|State::Maximized);
+        let placement=visible.then(||placement_of(window,sample.state)).flatten();
         if let Some(r) = self.records.get_mut(&window) {
-            return r.update(sample, anchor, now);
+            let cue=r.update(sample, anchor, now);
+            if visible {r.placement=placement;}
+            return cue;
         }
         self.prune(now);
-        self.records.insert(window, Record::new(sample, anchor, now));
+        let mut record=Record::new(sample,anchor,now);
+        record.placement=placement;
+        self.records.insert(window, record);
         TRACKED.with_borrow_mut(|t| {
             t.insert(window);
         });
@@ -445,12 +513,15 @@ impl Observer {
 }
 
 impl Host {
-    pub(super) fn notes_custom_motion_enabled(&self) -> bool {
-        self.notes_entry && !self.bars.is_empty() && self.motion && self.cfg.window_effect != WindowEffect::Off && crate::window::motion::enabled()
+    pub(super) fn detached_custom_motion_enabled(&self, app: DetachedApp) -> bool {
+        let entry = match app { DetachedApp::Notes => self.notes_entry, DetachedApp::Todo => self.todo_entry };
+        entry && !self.bars.is_empty() && self.motion && self.cfg.window_effect != WindowEffect::Off && crate::window::motion::enabled()
     }
 
     pub(super) fn sync_notes_motion(&self) {
-        crate::window::notes::sync_custom_motion(self.notes_custom_motion_enabled());
+        for app in [DetachedApp::Notes, DetachedApp::Todo] {
+            detached::sync_custom_motion_with_native(app,self.detached_custom_motion_enabled(app),self.cfg.window_effect==WindowEffect::Casino);
+        }
     }
 
     pub(super) fn sync_native_motion(&mut self) {
@@ -474,77 +545,118 @@ impl Host {
         self.sync_notes_motion();
     }
 
-    pub(super) fn trusted_minimized_frame(&self, w: isize) -> Option<(Identity, Frame)> {
-        let live = snapshot(w)?;
-        let previous = if let Some(epoch) = crate::window::notes::open_generation(h(w)) {
-            let (window, generation, record) = self.native_motion.notes.as_ref()?;
-            if (*window, *generation) != (w, epoch) { return None }
-            record
+    /// Reuse only recent, actual visible geometry with the same native
+    /// normal placement, restore-to-maximized flag, monitor work area / DPI
+    /// and HWND identity. A rejected prediction never delays native restore.
+    pub(super) fn trusted_minimized_frame(&self,w:isize)->Option<(Identity,Frame)> {
+        let live=snapshot(w)?;
+        let r=if let Some(app)=detached::detached_app(h(w)) {
+            let generation=detached::open_generation(h(w))?;
+            &self.native_motion.detached.get(&app).filter(|o|o.matches(w,generation))?.record
         } else { self.native_motion.records.get(&w)? };
-        Some((live.identity, previous.trusted_reopen(live, current_output(w)?, now())?))
+        if r.placement?!=placement_of(w,State::Minimized)? {return None;}
+        Some((live.identity,r.trusted_reopen(live,current_output(w)?,now())?))
     }
 
-    pub(super) fn note_owned_restore_source(&mut self, w:isize, generation:u64, anchor:Option<Anchor>) {
-        self.native_motion.notes_restore=Some((w,generation,anchor));
+    /// Explicit docking claims this native iconic cycle before dispatch. A
+    /// late MINIMIZEEND observation updates history but cannot start a second
+    /// morph, including after the explicit observer was cancelled.
+    pub(super) fn claim_explicit_restore(&mut self, w:isize, sample:Sample) {
+        if sample.state != State::Minimized { return; }
+        let at=now();
+        if let Some(app)=detached::detached_app(h(w)) {
+            let Some(generation)=detached::open_generation(h(w)) else { return };
+            let book=&mut self.native_motion.detached;
+            if !book.get(&app).is_some_and(|r|r.matches(w,generation)) {
+                book.insert(app,DetachedRecord{window:w,generation,record:Record::new(sample,None,at),minimize:None,restore:None});
+            }
+            if let Some(owned)=book.get_mut(&app) {
+                let _=owned.record.update(sample,None,at);
+                owned.record.restore_claimed=true;
+                owned.minimize=None;
+                owned.restore=None;
+            }
+        } else if self.native_motion.hooks.is_some() && self.tasks.window(w).is_some() {
+            let _=self.native_motion.record(w,sample,None,at);
+            if let Some(r)=self.native_motion.records.get_mut(&w) {r.restore_claimed=true;}
+            self.native_motion.pending.remove(&w);
+            self.native_window_changed(w,Signal::Geometry);
+        }
     }
 
-    pub(super) fn owned_notes_minimize_intent(&mut self, w: isize, generation: u64, anchor: Option<Anchor>) {
-        self.sample_owned_notes(w, generation);
-        self.native_motion.notes_origin = Some((w, generation, anchor));
+    pub(super) fn note_detached_restore_source(&mut self, w: isize, generation: u64, anchor: Option<Anchor>) {
+        let Some(app) = detached::detached_app(h(w)) else { return };
+        if let Some(owned) = self.native_motion.detached.get_mut(&app).filter(|o| o.matches(w, generation)) {
+            owned.restore = anchor;
+        }
     }
 
-    pub(super) fn sample_owned_notes(&mut self, w: isize, generation: u64) {
-        if crate::window::notes::open_generation(h(w)) != Some(generation) { return }
-        let mark = super::bar::NotesMark::sample();
-        if self.native_motion.notes_mark != Some(mark) {
-            self.native_motion.notes_mark = Some(mark);
+    pub(super) fn owned_detached_minimize_intent(&mut self, w: isize, generation: u64, anchor: Option<Anchor>) {
+        self.sample_owned_detached(w, generation);
+        let Some(app) = detached::detached_app(h(w)) else { return };
+        if let Some(owned) = self.native_motion.detached.get_mut(&app).filter(|o| o.matches(w, generation)) {
+            owned.minimize = Some(anchor);
+        }
+    }
+
+    pub(super) fn sample_owned_detached(&mut self, w: isize, generation: u64) {
+        if detached::open_generation(h(w)) != Some(generation) { return }
+        let Some(app) = detached::detached_app(h(w)) else { return };
+        let hit = super::bar::detached_hit(app);
+        let marks = [super::bar::NotesMark::sample(), super::bar::NotesMark::sample_todo()];
+        if self.native_motion.detached_marks != Some(marks) {
+            self.native_motion.detached_marks = Some(marks);
             self.redraw_all();
         }
         let Some(sample) = snapshot(w) else { return };
+        if matches!(sample.state,State::Normal|State::Maximized){self.retire_restore_receipt(w);}
         let anchor = sample.frame.and_then(|f| self.title_motion_anchor(w, f.rect));
-        let at = now();
-        let book = &mut self.native_motion;
-        let Some((_, _, r)) = book.notes.as_mut().filter(|(window, e, _)| *window == w && *e == generation) else {
-            book.notes = Some((w, generation, Record::new(sample, anchor, at)));
-            book.notes_origin = None;
-            book.notes_restore = None;
+        let at=now();
+        let visible=matches!(sample.state,State::Normal|State::Maximized);
+        let placement=visible.then(||placement_of(w,sample.state)).flatten();
+        let book=&mut self.native_motion.detached;
+        let Some(owned)=book.get_mut(&app).filter(|o|o.matches(w,generation)) else {
+            let mut record=Record::new(sample,anchor,at);
+            record.placement=placement;
+            book.insert(app,DetachedRecord{window:w,generation,record,minimize:None,restore:None});
             return;
         };
-        let was = r.sample.state;
-        // Dock commands here are synchronous; never attribute a later titlebar transition
-        // to a click which Windows did not take.
-        if sample.state != State::Minimized { book.notes_origin = None; }
-        if sample.state == State::Minimized { book.notes_restore = None; }
-        let cue = r.update(sample, anchor, at);
-        let custom = crate::window::notes::owns_custom_motion(h(w));
-        if !custom {
-            book.notes_origin = None;
-            book.notes_restore = None;
-            self.retire_notes_effects();
+        let was = owned.record.sample.state;
+        if sample.state != State::Minimized { owned.minimize = None; }
+        if sample.state == State::Minimized { owned.restore = None; }
+        let cue = owned.record.update(sample, anchor, at);
+        if visible {owned.record.placement=placement;}
+        if !detached::owns_custom_motion(h(w)) {
+            owned.minimize = None;
+            owned.restore = None;
+            self.retire_detached_effects(w);
             return;
         }
-        if was == State::Minimized && matches!(sample.state,State::Normal|State::Maximized) {
-            let restore = book.notes_restore.take().filter(|(window,epoch,_)| (*window,*epoch)==(w,generation));
-            // Retire the outgoing frame before starting any new local cue.
-            self.retire_notes_flight();
-            if let Some((_,_,Some(a))) = restore
-                && let Some(i)=self.bars.iter().position(|b| b.hwnd.0 as isize==a.bar && b.hiding.place()==Place::Out && b.part_on_screen(super::bar::BarHit::Notes)==Some(a.rect)) {
+        let restored = was == State::Minimized && matches!(sample.state, State::Normal | State::Maximized);
+        let restore = if restored { owned.restore.take() } else { None };
+        let intent = if cue.as_ref().is_some_and(|c| c.kind == Kind::Minimize) { owned.minimize.take() }
+            else { owned.minimize = None; None };
+        if restored {
+            if !self.owns_open_observation(w) { self.retire_detached_flight(w); }
+            if let Some(a) = restore
+                && let Some(i)=self.bars.iter().position(|b| b.hwnd.0 as isize==a.bar && b.hiding.place()==Place::Out && b.part_on_screen(hit)==Some(a.rect)) {
                 self.owned_glide(w,i,a.rect,sample.frame.map(|f|f.rect),true);
             }
         }
         let Some(cue) = cue else { return };
+        // Detached direct Notch/native restore has no clicked Dock anchor.
+        // The real native transition remains available; never invent a cue.
+        if cue.kind == Kind::Restore { return; }
         let anchor = if cue.kind == Kind::Minimize {
-            match self.native_motion.notes_origin.take().filter(|(window, e, _)| *window == w && *e == generation) {
-                Some((_, _, requested)) => requested.and_then(|a| {
+            match intent {
+                Some(requested) => requested.and_then(|a| {
                     let bar = self.bars.iter().find(|b| b.hwnd.0 as isize == a.bar && b.hiding.place() == Place::Out)?;
-                    let rect = bar.part_on_screen(super::bar::BarHit::Notes)?;
+                    let rect = bar.part_on_screen(hit)?;
                     (rect == a.rect).then_some(a)
                 }),
                 None => self.title_motion_anchor(w, cue.from.rect),
             }
-        } else { self.native_motion.notes_origin = None; None };
-        // A new native maximize/unmaximize after a confirmed restore owns the frame,
-        // even if the preceding handoff is still waiting for its second stable sample.
+        } else { None };
         if cue.kind == Kind::Resize { self.cancel_owned_open(w); }
         if cue.kind == Kind::Minimize && self.cfg.window_effect == WindowEffect::Glide
             && let Some(a) = anchor && let Some(i)=self.bar_index(h(a.bar)) {
@@ -555,18 +667,17 @@ impl Host {
         self.play_confirmed_title_motion(w, cue.kind, cue.from.rect, cue.to.map(|f| f.rect), screen, cue.to.map_or(cue.from.scale, |f| f.scale), anchor);
     }
 
-    pub(super) fn close_owned_notes(&mut self, w: isize, generation: u64) {
-        // hide() retires the epoch before sending this event. Reject deferred events after reopening the same HWND.
-        if !crate::window::notes::owns(h(w)) || crate::window::notes::open_generation(h(w)).is_some() { return }
-        if !self.native_motion.notes.as_ref().is_some_and(|(window,e,_)| (*window,*e) == (w,generation)) { return }
-        let (_, _, record) = self.native_motion.notes.take().unwrap();
-        self.native_motion.notes_origin = None;
-        self.native_motion.notes_restore = None;
+    pub(super) fn close_owned_detached(&mut self, w: isize, generation: u64) {
+        // hide() retires this epoch; never act on either new app presentation.
+        let Some(app) = detached::detached_app(h(w)) else { return };
+        if detached::open_generation(h(w)).is_some() { return }
+        if !self.native_motion.detached.get(&app).is_some_and(|o| o.matches(w, generation)) { return }
+        let owned = self.native_motion.detached.remove(&app).unwrap();
         self.cancel_owned_open(w);
-        self.retire_notes_effects();
-        if crate::window::notes::owns_custom_motion(h(w))
-            && matches!(record.sample.state, State::Normal | State::Maximized)
-            && let Some(f) = record.last_frame {
+        self.retire_detached_effects(w);
+        if detached::owns_custom_motion(h(w))
+            && matches!(owned.record.sample.state, State::Normal | State::Maximized)
+            && let Some(f) = owned.record.last_frame {
             self.play_confirmed_title_motion(w, Kind::Close, f.rect, None, f.screen, f.scale, None);
         }
     }
@@ -624,6 +735,7 @@ impl Host {
     }
 
     pub(super) fn native_window_changed(&mut self, w: isize, signal: Signal) {
+        if signal==Signal::Destroy {self.cancel_owned_open(w);}
         self.native_motion.signal(w, signal, now());
     }
 
@@ -659,8 +771,16 @@ impl Host {
                 continue;
             }
             if let Some(sample) = snap {
+                if matches!(sample.state,State::Normal|State::Maximized){self.retire_restore_receipt(w);}
                 let anchor = sample.frame.and_then(|f| self.title_motion_anchor(w, f.rect));
                 if let Some(cue) = self.native_motion.record(w, sample, anchor, at) {
+                    if !external_observation_draws(cue.kind) {
+                        // No second flying outline over a real, already
+                        // restored HWND. A pending explicit Dock gesture
+                        // keeps its independently validated handoff lane.
+                        if !self.owns_open_observation(w){self.retire_window_flight(w);}
+                        continue;
+                    }
                     let anchor = if cue.kind == Kind::Minimize {
                         match &p.minimize {
                             MinimizeOrigin::Observed => p.minimize.anchor(self.title_motion_anchor(w, cue.from.rect), cue.anchor),
@@ -671,9 +791,7 @@ impl Host {
                                 bar.identity_of(i).is_some_and(|(_,p)|p==pin.as_deref())
                             }),
                         }
-                    } else {
-                        None
-                    };
+                    } else { None };
                     let screen = cue.to.map_or(cue.from.screen, |f| union(cue.from.screen, f.screen));
                     let scale = cue.to.map_or(cue.from.scale, |f| f.scale);
                     self.play_confirmed_title_motion(w, cue.kind, cue.from.rect, cue.to.map(|f| f.rect), screen, scale, anchor);
@@ -686,18 +804,23 @@ impl Host {
     }
 
     pub(super) fn title_motion_anchor(&self, window: isize, frame: RectI) -> Option<Anchor> {
-        if crate::window::notes::open_generation(h(window)).is_some() {
+        if let Some(app) = detached::detached_app(h(window)) {
+            detached::open_generation(h(window))?;
             let centre = (frame.left + frame.width() / 2, frame.top + frame.height() / 2);
-            let bar = self.bars.iter().find(|b| b.hiding.place() == Place::Out && b.monitor.rect.contains(centre.0,centre.1))?;
-            return Some(Anchor { bar: bar.hwnd.0 as isize, rect: bar.part_on_screen(super::bar::BarHit::Notes)? });
+            let hit=super::bar::detached_hit(app);
+            let mut anchors=self.bars.iter().filter(|b| b.hiding.place()==Place::Out)
+                .filter_map(|b| Some((b.monitor.rect.contains(centre.0,centre.1), Anchor{bar:b.hwnd.0 as isize, rect:b.part_on_screen(hit)?})));
+            return anchors.clone().find(|(same,_)|*same).or_else(||anchors.next()).map(|(_,a)|a);
         }
-        let key = &self.tasks.groups()[self.tasks.group_of(window)?].key;
+        let group = &self.tasks.groups()[self.tasks.group_of(window)?];
         let centre = (frame.left + frame.width() / 2, frame.top + frame.height() / 2);
         let mut same = None;
         let mut fallback = None;
         for (i, bar) in self.bars.iter().enumerate().filter(|(_, b)| b.hiding.place() == Place::Out) {
-            let Some(index) = self.bar_groups(i).iter().position(|g| &g.key == key) else { continue };
-            let Some(rect) = bar.part_on_screen(super::bar::BarHit::Task(index)).or_else(|| bar.part_on_screen(super::bar::BarHit::More)) else { continue };
+            let Some(index) = self.bar_groups(i).iter().position(|g| g.same_slot(group)) else { continue };
+            let pin=self.pin_entry(group);
+            if bar.identity_of(index)!=Some((group.key.as_str(),pin.as_deref())) {continue;}
+            let Some(rect) = bar.part_on_screen(super::bar::BarHit::Task(index)) else { continue };
             let anchor = Anchor { bar: bar.hwnd.0 as isize, rect };
             if bar.monitor.rect.contains(centre.0, centre.1) {
                 same = Some(anchor);
@@ -708,6 +831,9 @@ impl Host {
         same.or(fallback)
     }
 }
+
+#[cfg(test)]
+pub(super) fn fixture_identity(process:u32,thread:u32)->Identity {Identity{process,thread}}
 
 #[cfg(test)]
 pub(super) fn fixture_quick_reopen(visible: Sample, live: Sample, output: (RectI, f32)) -> Option<Frame> {
@@ -766,14 +892,25 @@ mod tests {
     }
 
     #[test]
-    fn minimize_retains_the_last_real_frame_but_unminimize_is_not_restore() {
+    fn minimize_retains_last_frame_and_native_restore_uses_the_actual_destination_once() {
+        // Native restoration still updates identity/frame and clears the
+        // old minimize lane, but only an explicit Dock click may animate
+        // the actual content growing. Never replay after native activation.
+        assert!(!external_observation_draws(Kind::Restore));
+        for kind in [Kind::Minimize,Kind::Resize,Kind::Close] {assert!(external_observation_draws(kind));}
         let max = sample(State::Maximized, Some(WORK));
         let mut r = Record::new(max, None, 10);
         let min = sample(State::Minimized, None);
         let cue = r.update(min, None, 11).unwrap();
         assert_eq!((cue.kind, cue.from.rect), (Kind::Minimize, WORK));
         assert!(r.update(min, None, 12).is_none());
-        assert!(r.update(max, None, 13).is_none());
+        assert_eq!(r.update(max,None,13).map(|c|(c.kind,c.from.rect)),Some((Kind::Restore,WORK)));
+        assert!(r.update(max,None,14).is_none());
+        r.update(min,None,15);
+        r.restore_claimed=true;
+        assert!(r.update(max,None,16).is_none(),"explicit restore already owns this iconic cycle");
+        r.update(min,None,17);
+        assert_eq!(r.update(max,None,18).map(|c|c.kind),Some(Kind::Restore));
     }
 
     #[test]

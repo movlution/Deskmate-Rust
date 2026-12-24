@@ -129,6 +129,11 @@ impl Host {
             self.on_shell(wp.0, lp.0);
             return Some(LRESULT(0));
         }
+        if is_appbar_fullscreen(msg, wp) {
+            crate::window::foreground::request_recheck();
+            self.refresh_hiding();
+            return Some(LRESULT(0));
+        }
         if is_appbar_position(msg, wp) {
             self.schedule_appbar_position();
             return Some(LRESULT(0));
@@ -152,6 +157,7 @@ impl Host {
                     self.cancel_card();
                     self.cancel_dock_motion_for_accessibility();
                 }
+                self.sync_popup_motion();
                 self.sync_native_motion();
                 self.refresh_system_backdrop();
             }
@@ -264,7 +270,7 @@ impl Host {
                 self.context_dock_hit(i, hit, Some((x, y)));
             }
             WM_TIMER if wp.0 == TIMER_CLOCK => self.tick(),
-            WM_TIMER if wp.0 == TIMER_FADE => self.drop_faded(),
+            WM_TIMER if wp.0 == TIMER_FADE => self.on_fade_timer(hwnd),
             WM_APP_ANIM_DONE => self.on_anim_done(hwnd.0 as isize, wp.0),
             WM_APP_TASKS => self.on_window(wp.0 as isize),
             WM_APP_DOCK_WINDOW => {
@@ -286,7 +292,7 @@ impl Host {
         if !matches!(hit, BarHit::Task(_)) || shift {
             self.close_peek();
         }
-        if matches!(hit, BarHit::Task(_) | BarHit::Start) {
+        if matches!(hit, BarHit::Task(_) | BarHit::Notes | BarHit::Todo | BarHit::Start) {
             self.bounce(i, hit);
         }
         match hit {

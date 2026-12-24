@@ -7,14 +7,14 @@ use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
 use windows::Storage::StorageFile;
 use windows::Storage::Streams::{DataReader, InMemoryRandomAccessStream};
 use windows::Win32::Foundation::ERROR_WRONG_PASSWORD;
-use windows::Win32::Graphics::Imaging::{CLSID_WICJpegEncoder, CLSID_WICPngEncoder};
+use windows::Win32::Graphics::Imaging::{CLSID_WICBmpEncoder, CLSID_WICJpegEncoder, CLSID_WICPngEncoder};
 use windows::core::{Error, HSTRING, Result};
 
 use super::convert::To;
+use super::wait;
 use crate::log;
 
 /// A page is measured at 96 dots per inch and drawn at 200.
-const SCALE: f32 = 200.0 / 96.0;
 /// The longest side of a picture: posters would fill the memory.
 const LONGEST: f32 = 6000.0;
 
@@ -22,39 +22,55 @@ pub const LOCKED: &str = k!("That file has a password");
 
 fn why(e: &Error) -> String {
     log::debug(&format!("pdf: {e}"));
+    #[cfg(test)] eprintln!("pdf native HRESULT: {e}");
     crate::i18n::tr(if e.code() == ERROR_WRONG_PASSWORD.to_hresult() { LOCKED } else { k!("That PDF can't be read") }).into()
 }
 
-fn open(file: &Path) -> std::result::Result<PdfDocument, String> {
-    let load = || PdfDocument::LoadFromFileAsync(&StorageFile::GetFileFromPathAsync(&HSTRING::from(file))?.join()?)?.join();
-    load().map_err(|e| why(&e))
+fn open(file: &Path,stop:&AtomicBool) -> Result<PdfDocument> {
+    let source=wait::op(StorageFile::GetFileFromPathAsync(&HSTRING::from(file))?,stop)?;
+    wait::op(PdfDocument::LoadFromFileAsync(&source)?,stop)
 }
+
+fn unavailable(e:&Error)->bool{e.code()==windows::core::HRESULT(0x80040154u32 as i32)}
 
 /// Says why `file` can't be opened, if it can't.
 pub fn check(file: &Path) -> std::result::Result<(), String> {
-    open(file).map(|_| ())
+    check_with_stop(file,&AtomicBool::new(false))
+}
+
+pub fn check_with_stop(file:&Path,stop:&AtomicBool)->std::result::Result<(),String>{
+    let doc=match open(file,stop){
+        Ok(doc)=>doc,
+        Err(e) if unavailable(&e)=>return super::pdfium::check(file,stop),
+        Err(e)=>return Err(if stop.load(Ordering::Acquire){String::new()}else{why(&e)}),
+    };
+    let count=doc.PageCount().map_err(|e|why(&e))?;
+    if count==0 {Err(crate::i18n::tr("That PDF can't be read").into())}else if count>1000{Err(crate::i18n::tr("This batch is too large").into())}else{Ok(())}
 }
 
 /// The picture's size for a page of `w` × `h`.
-fn size(w: f32, h: f32) -> (u32, u32) {
-    let k = SCALE.min(LONGEST / w.max(h).max(1.0));
+fn size(w: f32, h: f32) -> (u32, u32) {size_at(w,h,200)}
+fn size_at(w:f32,h:f32,dpi:u32)->(u32,u32){
+    let k=(dpi as f32/96.0).min(LONGEST / w.max(h).max(1.0)).min((24_000_000.0/(w*h).max(1.0)).sqrt());
     let px = |v: f32| (v * k).round().max(1.0) as u32;
     (px(w), px(h))
 }
 
-fn page(pdf: &PdfDocument, i: u32, to: To) -> Result<Vec<u8>> {
+fn page(pdf: &PdfDocument, i: u32, to: To, stop:&AtomicBool) -> Result<Vec<u8>> {
     let page = pdf.GetPage(i)?;
     let s = page.Size()?;
-    let (w, h) = size(s.Width, s.Height);
+    let (w,h)=size_at(s.Width,s.Height,to.pdf_dpi());
     let how = PdfPageRenderOptions::new()?;
     how.SetDestinationWidth(w)?;
     how.SetDestinationHeight(h)?;
-    how.SetBitmapEncoderId(if to == To::Jpg { CLSID_WICJpegEncoder } else { CLSID_WICPngEncoder })?;
+    how.SetBitmapEncoderId(match to.picture_format(){crate::render::picture::Format::Jpeg=>CLSID_WICJpegEncoder,crate::render::picture::Format::Bmp=>CLSID_WICBmpEncoder,_=>CLSID_WICPngEncoder})?;
     let stream = InMemoryRandomAccessStream::new()?;
-    page.RenderWithOptionsToStreamAsync(&stream, &how)?.join()?;
-    let len = stream.Size()? as u32;
+    wait::action(page.RenderWithOptionsToStreamAsync(&stream, &how)?,stop)?;
+    let len = stream.Size()?;
+    if len==0 || len>160*1024*1024 {return Err(Error::from_hresult(windows::Win32::Foundation::E_INVALIDARG))}
+    let len=len as u32;
     let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
-    reader.LoadAsync(len)?.join()?;
+    if wait::op(reader.LoadAsync(len)?,stop)? != len{return Err(Error::from_hresult(windows::Win32::Foundation::E_FAIL))}
     let mut out = vec![0u8; len as usize];
     reader.ReadBytes(&mut out)?;
     Ok(out)
@@ -63,15 +79,24 @@ fn page(pdf: &PdfDocument, i: u32, to: To) -> Result<Vec<u8>> {
 /// Draws every page of `file` into the folder `out`. An empty error means it
 /// was stopped.
 pub fn draw(file: &Path, to: To, out: &Path, stop: &AtomicBool, progress: &dyn Fn(f32)) -> std::result::Result<Vec<PathBuf>, String> {
-    let pdf = open(file)?;
-    let n = pdf.PageCount().map_err(|e| why(&e))?;
+    // Explicit print-resolution presets also write physical DPI metadata.
+    if matches!(to,To::PdfJpg150|To::PdfPng300){return super::pdfium::draw(file,to,out,stop,progress)}
+    let pdf=match open(file,stop){
+        Ok(doc)=>doc,
+        Err(e) if unavailable(&e)=>return super::pdfium::draw(file,to,out,stop,progress),
+        Err(e)=>return Err(if stop.load(Ordering::Acquire){String::new()}else{why(&e)}),
+    };
+    let n=pdf.PageCount().map_err(|e|why(&e))?;
+    if n==0||n>1000{return Err(crate::i18n::tr("This batch is too large").into())}
+    let mut total=0usize;
     (0..n)
         .map(|i| {
             if stop.load(Ordering::Relaxed) {
                 return Err(String::new());
             }
             let path = out.join(format!("page{i}.{}", to.ending()));
-            let bytes = page(&pdf, i, to).map_err(|e| why(&e))?;
+            let bytes = page(&pdf, i, to, stop).map_err(|e| if stop.load(Ordering::Acquire){String::new()}else{why(&e)})?;
+            total=total.saturating_add(bytes.len());if total>256*1024*1024{return Err(crate::i18n::tr("This batch is too large").into())}
             std::fs::write(&path, bytes).map_err(|e| {
                 log::debug(&format!("pdf page: {e}"));
                 crate::i18n::tr("There is no room for the pictures").to_string()

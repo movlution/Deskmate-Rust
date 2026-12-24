@@ -28,20 +28,20 @@ When extending a feature, use the narrowest existing seam:
   when feasible; otherwise drop late results before applying them. Send plain
   data back via typed events and create graphics resources on the UI thread.
 - **Notch input:** the HWND stays hidden until its guarded handler is installed. In click mode the closed shell snaps to its final physical rectangle with its native hit region; the new content fades in without delaying input. Opening and hover-mode geometry still animate. Late compositor callbacks are generation-checked, and a lost callback can be recovered by the existing pointer poll. Hover dismissal requires a fresh leave only when the pointer is still over the closed target. No second hit window, global hook or mouse replay.
-- **Detached Todo:** one `TodoPanel` owns the protected snapshot, tasks and drafts. The full native window reuses the detached compositor/input host with a distinct HWND, event route and icon; the Notch hands off instead of attaching a second model. Todo uses Windows' own window transitions, never overlapping a Casino overlay.
+- **Detached Todo:** one `TodoPanel` owns the protected snapshot, tasks and drafts. The full native window reuses the detached compositor/input host with a distinct HWND, event route and icon; the Notch hands off instead of attaching a second model. Todo and Notes share the same validated motion adapter, independent presentation generations, and per-window DWM opt-outs; neither changes another app's transition policy.
 - **Dock cold start:** first-frame app artwork is a nonblocking request for the
   visible slots only. The bounded Shell worker returns pixels; the UI uploads
   those and repaints the same slots. Built-in Notes does not depend on that
   worker: its icon or vector fallback and its hit target share the first frame.
   Private Notes documents are still read only on demand.
-- **Notes window motion:** the Dock enables DWM opt-out on the owned Notes
-  HWND before its first show and updates it when the effect or accessibility
-  setting changes; Off and Dock retirement give native motion back. Deskmate
-  plays custom effects only when the per-window opt-out succeeded. Cold open
-  and confirmed Glide reopens use launcher-local feedback, not a second
-  window-sized visual. Casino warm restores retain the guarded native
-  handoff, with cancellation and a single native fallback. Reduced motion
-  snaps the real window and preserves its running/active marker.
+- **Notes window motion:** Notes and Todo keep native Windows transitions for
+  Casino; Glide retains its validated owned-HWND opt-out. Casino warm restore
+  dispatches native immediately and displays only an exact-launcher Snap Reveal
+  three-card local cue with original Arcade Ace pixel-print card art. Native minimize is confirmed before displaying the
+  reverse card cue; both are nonactivating, local, and independent of source
+  window geometry. No app-sized DWM projection or deferred native restore is
+  required. Off and reduced motion preserve native actions and markers;
+  cancellation or invalid identity retires the decorative layer.
 - **Sharing:** share the capability, not the feature. For example, Shell
   returns BGRA pixels, `render::image` uploads them, and the dock keeps its own
   icon cache. A new consumer of Shell pixels does not import `taskbar::icons`.
@@ -105,3 +105,15 @@ not a whole-crate dependency analyzer.
 
 Prefer a small, verified migration over a rewrite. The current code has legacy
 cross-feature links; do not expand them merely to avoid touching an interface.
+
+- **Notch Arcade Ace:** stock neutral dark themes with Casino icon style derive
+  a dedicated Notch paint/compositing palette. The compact Notch entry points
+  explicitly tag their painter and renderer; shared panels, detached windows,
+  Dock and Start stay on their own settings. Custom, light and coloured themes
+  keep their existing behavior. The optional chrome is decorative, leaving
+  native size, input, popup routing, pacing and accessibility ownership intact.
+- **Earned impact:** popup celebration ownership is a one-shot receipt on the
+  generation actually presented. Settings uses the atomic write's old/new
+  semantic state receipt, not a stale view comparison. Todo binds acknowledgements
+  to a persisted task identity; notifications and converter require confirmed
+  outcomes. All feedback remains decorative and cannot own input or native action.

@@ -205,7 +205,7 @@ Hide the dock	Скрывать док
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Скрывает панель задач Windows. Вернуть: правый щелчок по доку › «Показать панель задач Windows».
 Hold it down and drag	Зажмите и перетащите
 Hotspot	Точка Wi‑Fi
-How fast the dock moves	Как быстро движется док
+How fast the Dock and Notch animate	Скорость анимации Dock и Notch
 How long the pointer rests before it opens	Сколько держать указатель до открытия
 How long volume, caps lock… popups stay	Сколько видны окна громкости, Caps Lock…
 How quickly the island opens and closes	Как быстро остров открывается и закрывается
@@ -224,7 +224,6 @@ Install update	Установить обновление
 Installed apps	Установленные приложения
 Installing. Windows asks for your permission for notifications…	Установка. Windows запросит разрешение на уведомления…
 Installing…	Установка…
-Into Word it needs Office or LibreOffice	Для Word нужен Office или LibreOffice
 Into another format	В другой формат
 Island	Остров
 Island in the music's colour	Остров в цвет музыки
@@ -457,8 +456,6 @@ Deskmate Settings	Параметры Deskmate
 Deskmate Setup	Установка Deskmate
 Deskmate is removed	Deskmate удален
 Deskmate is running	Deskmate запущен
-Deskmate is still in use: {}	Deskmate все еще используется: {}
-Deskmate is still running and couldn't be closed: {}	Deskmate все еще работает, и его не удалось закрыть: {}
 Deskmate isn't in that folder any more	Deskmate больше нет в этой папке
 Deskmate needs Windows 10 version 2004 or later.	Для Deskmate нужна Windows 10 версии 2004 или новее.
 Deskmate's own dock	Собственный док Deskmate
@@ -854,3 +851,26 @@ Overdue	Просроченные
 Upcoming	Предстоящие
 Todo has an unsaved draft. Save or cancel it first.	Есть несохранённый черновик. Сначала сохраните или отмените его.
 Discard the unsaved Todo draft and continue?	Отбросить несохранённый черновик задачи и продолжить?
+Checking file formats...	Проверка форматов файлов...
+Choose files of the same type	Выберите файлы одного типа
+Only single-frame pictures are supported	Поддерживаются только однокадровые изображения
+This picture is too large	Это изображение слишком большое
+This batch is too large	Этот пакет слишком большой
+No compatible output format	Нет совместимого выходного формата
+PDF to Word may change layout	При преобразовании PDF в Word макет может измениться
+Stopping...	Остановка...
+Merge PDFs	Объединить PDF
+Split PDF	Разделить PDF
+Text (no OCR)	Текст (без OCR)
+MP4 Low bitrate	MP4 низкий битрейт
+Protected or signed PDF cannot be rewritten	Защищённый или подписанный PDF нельзя пересоздать
+No embedded text found	Встроенный текст не найден
+Advanced converter	Расширенный конвертер
+Merge uses selected order	Объединение в порядке выбора
+More options	Другие параметры
+This notification has no direct target.	У этого уведомления нет прямой цели.
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	Программа установки не может безопасно закрыть эту версию. Выйдите из Deskmate через меню значка в области уведомлений и повторите попытку.
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate ещё сохраняет изменения или один из редакторов требует вашего внимания. Дождитесь окончания сохранения или закройте черновик и повторите попытку.
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	Не удалось проверить запущенный экземпляр Deskmate, либо он перезапускается. Программа установки не стала его заменять.
+Another copy of Deskmate is running from a different folder. Setup did not close it.	Из другой папки запущена ещё одна копия Deskmate. Программа установки не стала её закрывать.
+The previous Deskmate process closed safely. No replacement was installed.	Предыдущий процесс Deskmate безопасно завершён. Новая версия не установлена.

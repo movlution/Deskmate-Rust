@@ -1,4 +1,4 @@
-//! Exercises the shipped Dock → App mailbox → single Notes window/model route.
+//! Exercises the shipped Dock  App mailbox  single Notes window/model route.
 //! No hooks, global input, real tray, or live Notes store.
 use super::*;
 use crate::notes::{Note, panel::{NoteAction, NotesPanel}};
@@ -135,12 +135,13 @@ fn owned_dock_notes_clicks_save_and_follow_the_window_effects() {
         unsafe {win::SendMessageW(hwnd,win::WM_CHAR,Some(WPARAM(0x13)),None);}
         let stored=||crate::kept::Snapshot::load::<Vec<Note>>(&file).is_ok_and(|(_,v)|v.len()==1 && v[0].text.as_ref()==TEXT);
         wait(&mut app,&mut seen,"Ctrl+S writer ACK and exact reopened bytes",|_,s|s.ready>saved_before && stored());
-        eprintln!("native Dock cold click → first painted Notes → actual New hit → typing → Ctrl+S worker acknowledgment; verified one synthetic note");
+        eprintln!("native Dock cold click  first painted Notes  actual New hit  typing  Ctrl+S worker acknowledgment; verified one synthetic note");
 
         // Private desktops may deny foreground designation even to a real,
         // visible HWND. Exercise the actual OS foreground rule, never spoof it.
         let _=unsafe{win::SetForegroundWindow(hwnd)};
         let us=unsafe{win::GetForegroundWindow()}==hwnd;
+        let prior_frame=native_frame(hwnd);
         let activate=seen.opens;
         dock.click_notes();
         wait(&mut app,&mut seen,"second private Dock activation",|_,s|s.opens==activate+1);
@@ -152,13 +153,26 @@ fn owned_dock_notes_clicks_save_and_follow_the_window_effects() {
         }
         wait(&mut app,&mut seen,"native iconic state + minimize effect",|_,_|unsafe{win::IsIconic(hwnd)}.as_bool() && !get("minimize").is_empty());
         assert_eq!(get("minimize"),vec![cell],"only one landing at Notes, not a generic task");
-        wait(&mut app,&mut seen,"confirmed compositor landing at the Notes cell",|_,_|dock.wave_active());
+        wait(&mut app,&mut seen,"confirmed local three-card settle at Notes cell",|_,_|dock.morphs().iter().any(|(_,anchor,frame,opening,cards,_)|*anchor==cell&&frame.is_none()&&!*opening&&*cards==3));
+        assert!(!dock.wave_active()&&dock.live_proxy().is_none(),"native minimize has only Dock-local feedback, no proxy or old coin wave");
         assert!(app.notes_window.as_ref().unwrap().is_open());
         assert_eq!(crate::window::notes::open_generation(hwnd),Some(epoch));
         dock.click_notes();
-        wait(&mut app,&mut seen,"Dock restore of the same model + card",|a,_|a.notes_window.as_ref().unwrap().hwnd==hwnd && !unsafe{win::IsIconic(hwnd)}.as_bool() && !get("restore").is_empty());
-        assert_eq!(get("restore"),vec![cell]);
-
+        wait(&mut app,&mut seen,"same Notes model restored at native size before Snap art ends",|a,_|{
+            assert!(dock.live_proxy().is_none()&&dock.live_projection().is_none());
+            a.notes_window.as_ref().unwrap().hwnd==hwnd&&!unsafe{win::IsIconic(hwnd)}.as_bool()&&!get("restore").is_empty()
+        });
+        let accepted_restores=get("restore");
+        assert_eq!(accepted_restores,vec![cell]);
+        assert_eq!(native_frame(hwnd),prior_frame);
+        let warm=super::detached_parity::local_snap_for(dock,cell,true);
+        wait(&mut app,&mut seen,"local Notes Snap settles without ever projecting its contents",|_,_|{
+            assert!(dock.live_proxy().is_none()&&dock.live_projection().is_none());
+            assert_eq!(get("restore"),accepted_restores);
+            assert_eq!(native_frame(hwnd),prior_frame);
+            dock.morphs().is_empty()&&!unsafe{win::IsWindowVisible(warm)}.as_bool()
+        });
+        eprintln!("Notes native frame preserved before, during and after Snap; restored same model/epoch without projection");
         // An ordinary fixture window may be focused without touching the input desktop.
         let other=unsafe{win::CreateWindowExW(win::WS_EX_TOOLWINDOW,windows::core::w!("STATIC"),windows::core::w!("Owned QA peer"),win::WS_OVERLAPPEDWINDOW,8,8,140,100,None,None,None,None)}.unwrap();
         unsafe {let _=win::ShowWindow(other,win::SW_SHOW);let _=win::SetForegroundWindow(other);}
@@ -181,7 +195,7 @@ fn owned_dock_notes_clicks_save_and_follow_the_window_effects() {
         command(hwnd,win::SC_RESTORE);
         wait(&mut app,&mut seen,"native return to windowed + resize",|_,_|!unsafe{win::IsZoomed(hwnd)}.as_bool() && get("resize").len()>=2);
         assert_eq!(get("resize"),vec![normal,maximized]);
-        assert_eq!(get("restore"),vec![cell],"caption unmaximize is not Dock restore");
+        assert_eq!(get("restore"),accepted_restores,"caption unmaximize is not another Dock restore");
 
         let previous=native_frame(hwnd);
         unsafe {win::SendMessageW(hwnd,win::WM_CLOSE,None,None);}
@@ -322,3 +336,5 @@ fn owned_dock_notes_clicks_save_and_follow_the_window_effects() {
     unsafe{CloseDesktop(input);}
     fs::remove_file(&file).unwrap();
 }
+
+

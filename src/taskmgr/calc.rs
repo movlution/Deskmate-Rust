@@ -14,13 +14,15 @@ pub struct ProcId {
 pub struct ProcRaw {
     pub id: ProcId,
     pub image: String,
+    /// Verified full image path from the same process creation identity.
+    pub path: Option<String>,
     pub cpu_100ns: u64,
     pub private_ws: u64,
 }
 
 #[derive(Clone, Debug)]
 pub struct AppRow {
-    /// Lowercase image name; the grouping key.
+    /// Verified executable path (case-folded), or a unique unverified process key.
     pub key: String,
     pub display: String,
     pub exe_path: Option<String>,
@@ -42,18 +44,20 @@ pub fn cpu_percent(prev: u64, cur: u64, elapsed_100ns: u64, cpus: u32) -> f32 {
     pct.min(100.0) as f32
 }
 
-/// Groups processes by lowercase image name; CPU from the previous sample's
-/// counters (a process absent from `prev` contributes 0 on its first sample).
+/// Groups by verified executable path, not merely the filename. A process whose
+/// path could not be proved remains isolated and never offers End task.
 pub fn group(prev: &HashMap<ProcId, u64>, cur: &[ProcRaw], elapsed_100ns: u64, cpus: u32) -> Vec<AppRow> {
     let mut by_key: HashMap<String, AppRow> = HashMap::new();
     for p in cur {
-        let key = p.image.to_lowercase();
+        let key = p.path.as_ref().map(|p| format!("path:{}", p.to_lowercase()))
+            .unwrap_or_else(|| format!("unverified:{}:{}", p.id.pid, p.id.create_time));
         let cpu = prev.get(&p.id).map_or(0.0, |&before| cpu_percent(before, p.cpu_100ns, elapsed_100ns, cpus));
-        let protected = is_protected(&key) || p.id.pid == 0 || p.id.pid == 4;
+        let protected = p.path.is_none() || is_protected(&p.image) || p.id.pid == 0 || p.id.pid == 4
+            || p.id.pid == std::process::id();
         let row = by_key.entry(key.clone()).or_insert_with(|| AppRow {
             display: display_fallback(&p.image),
             key,
-            exe_path: None,
+            exe_path: p.path.clone(),
             procs: Vec::new(),
             cpu: 0.0,
             mem: 0,
@@ -62,10 +66,10 @@ pub fn group(prev: &HashMap<ProcId, u64>, cur: &[ProcRaw], elapsed_100ns: u64, c
         });
         row.procs.push(p.id);
         row.cpu = (row.cpu + cpu).min(100.0);
-        row.mem += p.private_ws;
+        row.mem = row.mem.saturating_add(p.private_ws);
         row.protected |= protected;
     }
-    by_key.into_values().collect()
+    by_key.into_values().map(|mut row| { row.procs.sort_by_key(|id| (id.pid,id.create_time)); row }).collect()
 }
 
 /// The image name without a trailing `.exe`, used until a FileDescription is known.
@@ -165,7 +169,7 @@ mod tests {
     use super::*;
 
     fn raw(pid: u32, ct: u64, image: &str, cpu: u64, mem: u64) -> ProcRaw {
-        ProcRaw { id: ProcId { pid, create_time: ct }, image: image.into(), cpu_100ns: cpu, private_ws: mem }
+        ProcRaw { id: ProcId { pid, create_time: ct }, image: image.into(), path: Some(format!(r"C:\Fixture\{}", image.to_ascii_lowercase())), cpu_100ns: cpu, private_ws: mem }
     }
 
     #[test]
@@ -186,8 +190,20 @@ mod tests {
         let cur = [raw(1, 1, "chrome.exe", 5_000_000, 100), raw(2, 1, "Chrome.exe", 5_000_000, 50)];
         let rows = group(&prev, &cur, 10_000_000, 2);
         assert_eq!(rows.len(), 1);
-        assert_eq!((rows[0].key.as_str(), rows[0].mem, rows[0].procs.len()), ("chrome.exe", 150, 2));
+        assert_eq!((rows[0].key.as_str(), rows[0].mem, rows[0].procs.len()), (r"path:c:\fixture\chrome.exe", 150, 2));
         assert_eq!(rows[0].cpu, 50.0);
+    }
+
+    #[test]
+    fn same_basename_different_paths_are_never_grouped_for_end_task() {
+        let a=raw(100,1,"helper.exe",0,10);
+        let mut b=raw(101,1,"helper.exe",0,20); b.path=Some(r"D:\Other\helper.exe".into());
+        let mut c=raw(102,1,"helper.exe",0,30); c.path=None;
+        let mut d=raw(103,1,"helper.exe",0,40); d.path=None;
+        let rows=group(&HashMap::new(),&[a,b,c,d],1,1);
+        assert_eq!(rows.len(),4);
+        assert!(rows.iter().filter(|r| r.exe_path.is_none()).all(|r| r.protected && r.procs.len()==1));
+        assert_eq!(rows.iter().filter(|r| r.exe_path.is_some()).count(),2);
     }
 
     #[test]

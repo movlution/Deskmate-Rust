@@ -12,32 +12,44 @@ References: [Fluent content transitions](https://learn.microsoft.com/en-us/windo
 
 Right-click an app in Recent, All apps or search, or use the keyboard context-menu key on a selected app. The menu comes from the Windows AppsFolder item; commands vary by app and Windows version. The dock has its own pins, separate from the Windows Start pin list. Existing dock pins are recognized by app identity or a matching desktop program. If the Shell cannot supply commands, the fallback has Open and the dock pin action. File results and Settings results do not get app-only commands.
 
+## Animation speed
+The existing Animation speed setting applies to visual motion in the Dock and
+Notch. Normal is the reference timing (1.0x duration), Calm uses 1.5x and Quick
+uses 0.6x. Animation clocks and completion timers use the same duration; do
+not scale actual click/hover intent, popup visibility deadlines, native state
+confirmation windows, or timer sampling intervals. The Windows animation
+accessibility setting still suppresses decorative motion. A change affects
+new visual gestures; ongoing transitions retain their captured timing or settle
+safely, rather than jumping to a different point in the animation.
+
 ## Window card feedback
 
 `[taskbar] window_effect` (Settings: Window effect) chooses `casino` (the
 default), `glide`, or `off`. Casino also gives feedback for native window
 controls, without taking over the action from Windows.
 
-**Casino**: a click-through overlay adds feedback after Windows confirms the
-action (`taskbar/card/title_motion.rs` and `title_motion/window_morph.rs`). The
-overlay draws an ace and gold outlines, not a capture or thumbnail of the
-app. It never delays activation or launch, moves or hides the real window,
-takes focus, overrides Windows' own minimize/restore animation, or catches
-input.
+**Casino**: a click-through overlay adds feedback to actual native window
+actions (`taskbar/card/title_motion.rs`). It never moves, hides, resizes or
+takes focus from the real window. Restore and minimize dispatch natively,
+without a window-sized projection or a custom resize animation. The overlay
+never catches input.
 
-- **Minimize:** The window's outline contracts into a face-up ace, then the
-  ace travels to its actual dock icon. The window stays open and its
-  running indicator remains. If the icon isn't visible, Windows minimizes
-  normally without the extra effect.
-- **Open / reopen from the dock:** The ace travels from the clicked icon and
-  expands into the confirmed, visible window bounds. The card-to-window
-  morph reverses the same shape, corner and opacity progression used by
-  minimize. Reopening a minimized window requires the same window identity.
-  A launch requires a successful shell request and a newly observed foreground
-  window in the clicked app's group. The overlay starts only after the
-  destination settles and plays once. A failed or late launch, a different
-  foreground app, a missing icon, opening outside the dock, and switching
-  to an already-visible window leave the action to Windows alone.
+- **Minimize (Snap Reveal reverse):** Windows minimizes the actual window once.
+  After iconic state is confirmed, three small face-up suited cards reverse
+  flip right to left, fold into a face-down stack, and tuck into the exact
+  visible Dock cell (530 ms at Normal pace). It does not replay a window flight.
+  The running indicator remains; a hidden or invalid anchor has no extra cue.
+- **Open a new window from the dock:** The Arcade Ace three-card dealer fan
+  acknowledges the exact visible app icon, including a new Notes or Todo
+  window. Windows receives the launch normally; no destination is invented.
+- **Reopen a minimized window (Snap Reveal):** Dispatch native restore once
+  immediately. At the exact visible launcher, a small face-down stack opens
+  into a fan, each Ace flips with squash, staggered reveal pop and restrained wobble, then the stack closes
+  and tucks into the icon (750 ms at Normal pace). A local overlay is optional
+  and never delays or changes the actual native window. Windows controls its
+  own animation and focus. Non-Dock native restore does not replay a cue.
+  Reduced motion, hidden or invalid anchor, or renderer failure leave native
+  window behavior unchanged.
 - **Maximize / Restore:** Gold corners move between the actual window bounds.
   The dock follows its existing hide setting. Ordinary moves, true
   fullscreen and reopening a minimized window are not caption restores.
@@ -76,15 +88,15 @@ icon first, by its press; no outline waits on the icon. A timeout is
 unconfirmed, not a successful close, so the native running marker stays
 truthful. With Windows animation effects off, the dock uses static cues.
 
-With Glide or Off selected, while an app is starting, the dock can still deal
+While an app is starting, the dock can deal
 its three-card deck at the icon. This separate press feedback is based on
 the `DockWindowMotion` effect in Deskmate .NET: the cards rise as a face-down
-stack, then spin out like a dealer's
-flourish, each turning over three times in a small arc, the middle one
+stack, then fan out like a dealer's
+flourish, each turning once from face down to face up, the middle one
 first, and land face up in a fan with a slight pop. A close or minimise
 whose window can't be measured gathers the cards back instead of the light.
-The fronts show ace ranks and suits, not app logos. The deck works on all
-four dock edges, a deal takes 720 ms and a gather 440 ms, and different
+Original cream pixel-print fronts show ace ranks and wine or indigo suits, not app logos; matte gold and geometric deck backs avoid a bright full-screen flash. The deck works on all
+four dock edges; at Normal speed, a deal takes 720 ms and a gather 440 ms. Different
 icons play at once (up to four decks). A click on another app never drops
 an earlier app's answer.
 
@@ -116,10 +128,10 @@ with a gleam (460 ms). The dock compares what it drew last with what it
 draws now (`motion::news`), so nothing is polled. None of it plays with
 animations off or while the dock is tucked.
 
-### The casino's icons
+### The casino's icons: Arcade Ace
 
 `[taskbar] icon_style = "casino"` (the default; `"plain"` gives what is
-described above) plays the casino's motions instead: a clicked app icon turns
+described above) plays the Arcade Ace casino motions instead: a clicked app icon turns
 over like a card and back (`Kind::Flip`, 460 ms; Start still bounces), an app
 asking for attention gets a gold highlight and ring while it asks and a glint
 of gold runs over it twice (`Kind::Glint`, 1.3 s), a badge is a gold coin
@@ -136,8 +148,12 @@ anything moves the icons are drawn in the click-through window over the dock
 animations off only the still parts show: chips, coins and gold.
 
 The Start menu follows the same key (`StartMenu::casino`, `start/hand.rs`,
-`start/draw.rs`). It lies on green felt in a thin gold edge, and its top is a
-row of upright cards. Above it, one bar holds three sets, each with how many
+`start/draw.rs`). Stock neutral-dark Casino uses the Arcade Ace print theme:
+navy card stock, restrained matte-gold selection, a local pressed cue, and
+back-to-edge-to-face card reveal. Other Casino theme choices retain their
+existing felt treatment; Plain stays Plain. Theme/style reloads preserve the
+menu HWND, selected app identity, list/search state and input semantics.
+Its top is a row of upright cards. Above it, one bar holds three sets, each with how many
 cards it has: **Recent** (what was opened from Start; while that is empty
 the pins stand in, and the line below says so), **Pinned** (the dock's pins)
 and **All apps**. A click on a set, or Tab, turns the shown cards face down
@@ -153,3 +169,15 @@ it with "Enter to open". Only while cards turn or the row slides does
 Letters, lines, the focus and the selected row's chip are gold
 (`gold::on_glass`, deeper on light glass), and power is a gold coin that
 brightens while its choices show. The colours live in `taskbar/gold.rs`.
+
+### Arcade Ace on the Notch
+
+When Casino icon style is selected alongside stock Glass, Graphite or Black,
+only the compact Notch derives its original cream, indigo and wine print look,
+with restrained matte-gold detail. Plain, Light, other coloured and custom
+themes retain their original Notch palette. The selected system accent, shell
+opacity and music tint remain respected. The same hit targets and controls work
+as before, including Quick Controls, notifications and Todo. The native Notch
+geometry and its existing Settings speed and reduced-motion behavior are kept;
+its chrome is only a small local cue. Full Notes and Todo windows, Start,
+Settings and Dock flyouts keep their own themes.

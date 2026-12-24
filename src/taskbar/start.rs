@@ -331,6 +331,11 @@ impl Laid {
     }
 }
 
+/// Elapsed visual time, with a pace captured once per gesture.
+fn paced_elapsed(now: u64, start: u64, pace: f32) -> f32 {
+    now.saturating_sub(start) as f32 / pace.max(0.1)
+}
+
 /// The open menu.
 pub struct StartMenu {
     pub field: Field,
@@ -340,12 +345,18 @@ pub struct StartMenu {
     /// Drawn as the casino: recent apps as cards, gold marks, a coin for
     /// power. It follows the dock's `icon_style`.
     pub casino: bool,
+    /// Opt-in from the actual Config: art only, never changes menu layout.
+    pub(super) arcade_impact: bool,
     /// Windows' animations are on: cards turn over and the row slides.
     pub moving: bool,
     /// The dock's pins, for the hand's Pinned set.
     pub pins: Vec<String>,
     /// The time for what moves (ms), set before the menu is drawn or asked.
     pub now: u64,
+    /// New animations read this pace. Active ones keep their original tempo.
+    pace: f32,
+    flip_pace: f32,
+    slide_pace: f32,
     hand_set: HandSet,
     /// The card the row keeps to while the list has the selection.
     hand_focus: usize,
@@ -373,6 +384,9 @@ pub struct StartMenu {
     power: Option<(Vec<Power>, Option<usize>)>,
     hits: Vec<StartHit>,
     pressed: Option<StartAction>,
+    /// Exact published hit, not an app id shared with another row.
+    pressed_rect: Option<RectF>,
+    press_inside: bool,
     picked_result: bool,
 }
 
@@ -382,9 +396,13 @@ impl StartMenu {
             field: Field::default(),
             win_held: false,
             casino: false,
+            arcade_impact: false,
             moving: false,
             pins: Vec::new(),
             now: 0,
+            pace: 1.0,
+            flip_pace: 1.0,
+            slide_pace: 1.0,
             hand_set: HandSet::Recent,
             hand_focus: 0,
             hover_card: None,
@@ -404,6 +422,8 @@ impl StartMenu {
             power: None,
             hits: Vec::new(),
             pressed: None,
+            pressed_rect: None,
+            press_inside: false,
             picked_result: false,
         }
     }
@@ -610,17 +630,107 @@ impl StartMenu {
         }
     }
 
-    pub fn press(&mut self, x: f32, y: f32) {
-        self.pressed = self.hit_at(x, y).map(|h| h.action.clone());
+    fn arcade_feedback(&self) -> bool { self.casino && self.arcade_impact }
+
+    /// Immediate, static feedback also works with reduced motion enabled.
+    pub(super) fn pressed_at(&self) -> Option<RectF> {
+        if !self.arcade_feedback() || !self.press_inside { return None; }
+        let rect = self.pressed_rect?;
+        let action = self.pressed.as_ref()?;
+        if matches!(action, StartAction::Dismiss) { return None; }
+        self.hit_at(rect.x+rect.w*0.5, rect.y+rect.h*0.5)
+            .filter(|h| h.rect == rect && &h.action == action).map(|h| h.rect)
+    }
+
+    pub fn press(&mut self, x: f32, y: f32) -> bool {
+        let was = self.pressed_at();
+        let hit = self.hit_at(x, y).map(|h| (h.rect, h.action.clone()));
+        self.pressed_rect = hit.as_ref().map(|(r, _)| *r);
+        self.pressed = hit.map(|(_, a)| a);
+        self.press_inside = self.pressed_rect.is_some();
+        self.pressed_at() != was
+    }
+
+    pub(super) fn point_press(&mut self, x: f32, y: f32) -> bool {
+        let was = self.pressed_at();
+        self.press_inside = self.hit_at(x, y).is_some_and(|h|
+            Some(h.rect) == self.pressed_rect && Some(&h.action) == self.pressed.as_ref());
+        self.pressed_at() != was
     }
 
     pub fn release(&mut self, x: f32, y: f32) -> Option<StartAction> {
-        let pressed = self.pressed.take()?;
+        let pressed = self.pressed.take();
+        self.pressed_rect = None;
+        self.press_inside = false;
+        let pressed = pressed?;
         self.hit_at(x, y).filter(|h| h.action == pressed).map(|_| pressed)
     }
 
-    pub fn cancel_press(&mut self) {
+    pub fn cancel_press(&mut self) -> bool {
+        let was = self.pressed_at().is_some();
         self.pressed = None;
+        self.pressed_rect = None;
+        self.press_inside = false;
+        was
+    }
+
+    pub(super) fn set_arcade_impact(&mut self, enable: bool) -> bool {
+        let changed = self.arcade_impact != enable;
+        self.arcade_impact = enable;
+        // An ink-only change does not disturb the action or its exact hit.
+        changed
+    }
+
+    /// Switch the open menu's logical style in place. Its layout can
+    /// change (cards vs tiles), so retire the old press and animation;
+    /// preserve the same executable/search result rather than an index.
+    pub(super) fn set_style(&mut self, casino: bool, arcade: bool, cat: &Catalog) -> bool {
+        let ink_changed=self.set_arcade_impact(arcade);
+        if self.casino==casino { return ink_changed; }
+
+        let typed=self.typed();
+        let old_tiles=if typed { 0 } else { self.tiles(cat).len() };
+        let old_list=self.sel.filter(|i| !typed && *i>=old_tiles).map(|i| i-old_tiles);
+        let old=self.sel.and_then(|i| self.item(i,cat));
+        self.cancel_press();
+        self.casino=casino;
+        self.going.clear();
+        self.going_first=0.0;
+        self.flip_at=None;
+        self.hover_card=None;
+        self.hand_rect=None;
+        self.card_hits.clear();
+        self.hits.clear();
+
+        if !typed {
+            let tiles=self.tiles(cat);
+            let n=tiles.len();
+            self.sel=old.and_then(|f| {
+                let same_list=old_list.filter(|i| cat.apps.get(*i).is_some_and(|a|app_found(a).target==f.target));
+                same_list.map(|i|n+i)
+                    .or_else(||tiles.iter().position(|item|item.target==f.target))
+                    .or_else(||cat.apps.iter().position(|a|app_found(a).target==f.target).map(|i|n+i))
+            });
+            if self.sel.is_none() { self.failed=false; }
+            if self.casino {
+                self.hand_focus=self.sel.filter(|i|*i<n).unwrap_or(self.hand_focus).min(n.saturating_sub(1));
+                let first=hand::first_shown(self.hand_focus,n,self.list_rect().w-2.0*INDENT) as f32;
+                self.slide=(first,first,self.now);
+            } else {
+                self.slide=(0.0,0.0,self.now);
+            }
+            let laid=self.lay(n,cat);
+            let view=self.list_rect().h;
+            if let Some((r,top))=self.sel.and_then(|i|laid.items.get(i)) {
+                self.scroll=into_view(self.scroll,*top,r.y+r.h,view);
+            }
+            self.scroll=self.scroll.clamp(0.0,(laid.height()-view).max(0.0));
+        } else {
+            // Typed results and their scroll/focus are independent of
+            // hand/list layout. Leave them exactly as they were.
+            self.slide=(0.0,0.0,self.now);
+        }
+        true
     }
 
     pub fn show_all_apps(&mut self, cat: &Catalog) {
@@ -659,6 +769,7 @@ impl StartMenu {
         self.slide = (0.0, 0.0, self.now);
         if self.moving {
             (self.going, self.going_first, self.flip_at) = (old, first, Some(self.now));
+            self.flip_pace = self.pace;
         }
     }
 
@@ -682,7 +793,14 @@ impl StartMenu {
     pub fn flip_in(&mut self) {
         if self.casino && self.moving {
             self.flip_at = Some(self.now);
+            self.flip_pace = self.pace;
         }
+    }
+
+    pub(super) fn set_motion(&mut self, enabled: bool, pace: f32) {
+        if !enabled { self.snap_motion(); }
+        self.moving = enabled;
+        self.pace = pace;
     }
 
     pub(super) fn snap_motion(&mut self) {
@@ -694,8 +812,7 @@ impl StartMenu {
 
     /// Whether cards are still turning or the row sliding (at `now`).
     pub fn animating(&self) -> bool {
-        let since = |t: u64| self.now.saturating_sub(t) as f32;
-        let sliding = self.moving && self.slide.0 != self.slide.1 && since(self.slide.2) < hand::SLIDE_MS;
+        let sliding = self.moving && self.slide.0 != self.slide.1 && paced_elapsed(self.now, self.slide.2, self.slide_pace) < hand::SLIDE_MS;
         self.flip_at.is_some() || sliding
     }
 
@@ -794,6 +911,28 @@ mod tests {
         assert!(!menu.animating());
         assert_eq!(menu.slide, (2.0, 2.0, 249));
         assert_eq!(menu.hand_focus, 3);
+    }
+    #[test]
+    fn start_hand_tempo_is_captured_and_next_transition_uses_new_pace() {
+        let mut menu = StartMenu::new(560.0);
+        menu.casino = true;
+        menu.set_motion(true, 1.5);
+        menu.now = 20;
+        menu.slide = (0.0, 2.0, 20);
+        menu.slide_pace = menu.pace;
+        menu.flip_in();
+        menu.now = 170;
+        menu.set_motion(true, 0.6);
+        assert_eq!(paced_elapsed(menu.now, menu.flip_at.unwrap(), menu.flip_pace), 100.0);
+        assert_eq!(paced_elapsed(menu.now, menu.slide.2, menu.slide_pace), 100.0);
+        assert!(menu.animating());
+        menu.flip_in();
+        assert_eq!(menu.flip_pace, 0.6);
+        menu.set_motion(false, 1.0);
+        assert!(!menu.animating());
+        menu.set_motion(true, 1.0);
+        menu.flip_in();
+        assert!(menu.animating());
     }
     use crate::ui::painter::shot;
 
@@ -1137,6 +1276,134 @@ mod tests {
         m.now = 9000;
         drawn(&mut m, &mut cat);
         assert!(!m.animating());
+    }
+
+    #[test]
+    fn arcade_press_uses_the_exact_hit_and_cancels_without_an_action_or_motion() {
+        let mut cat = catalog(&NAMES, &["Paint", "Notepad"]);
+        let mut m = StartMenu::new(560.0);
+        m.casino = true;
+        m.set_arcade_impact(true);
+        let draw = |menu: &mut StartMenu, cat: &mut Catalog| {
+            shot::drawn(&shot::device(), (WIDTH as u32, 560), 1.0, (0, 0),
+                Rgba(0, 0, 0, 0), |p| menu.draw(p, cat))
+        };
+        let original = draw(&mut m, &mut cat);
+        let hit = m.hits.iter().find(|h| h.action == StartAction::Open(app_found(&app("Paint")))).expect("paint").clone();
+        let (x,y) = (hit.rect.x+hit.rect.w/2.0, hit.rect.y+hit.rect.h/2.0);
+        let before: Vec<_> = m.hits.iter().map(|h|(h.rect,h.action.clone())).collect();
+        assert!(m.press(x,y));
+        assert_eq!(m.pressed_at(),Some(hit.rect));
+        let pressed = draw(&mut m, &mut cat);
+        assert_ne!(pressed,original,"the press is visible without animation");
+        assert_eq!(before,m.hits.iter().map(|h|(h.rect,h.action.clone())).collect::<Vec<_>>());
+        assert!(m.point_press(-1.0,-1.0));
+        assert_eq!(m.pressed_at(),None);
+        assert!(m.point_press(x,y));
+        assert!(m.cancel_press());
+        assert_eq!(m.release(x,y),None);
+        assert_eq!(draw(&mut m,&mut cat),original);
+        assert!(m.press(x,y));
+        assert_eq!(m.release(x,y),Some(hit.action));
+        assert_eq!(draw(&mut m,&mut cat),original);
+        assert!(!m.animating());
+        m.set_arcade_impact(false);
+        assert!(!m.press(x,y) && m.pressed_at().is_none(),"legacy visual is untouched");
+        m.cancel_press();
+    }
+
+    #[test]
+    fn live_start_style_change_remaps_selection_and_retires_old_hits_in_place() {
+        let mut cat=catalog(&NAMES,&["Paint","Notepad"]);
+        let mut m=StartMenu::new(560.0);
+        m.set_style(true,true,&cat);
+        m.set_motion(true,1.0);
+        m.pick_set(HandSet::All,&cat);
+        // A list selection may have the same app in the hand. Preserve the
+        // actual selected list occurrence (not the hand's index).
+        let i=cat.apps.iter().position(|a|a.name=="Clock").unwrap();
+        m.sel=Some(m.tiles(&cat).len()+i);
+        let selected=m.item(m.sel.unwrap(),&cat).unwrap();
+        m.snap_motion();
+        drawn(&mut m,&mut cat);
+        let old_hit=m.hits.iter().find(|h|h.action==StartAction::AllApps).unwrap().rect;
+        assert!(m.press(old_hit.x+2.0,old_hit.y+2.0));
+        assert!(m.set_style(false,false,&cat));
+        assert!(!m.casino && !m.arcade_impact && m.hits.is_empty());
+        assert_eq!(m.sel,Some(m.tiles(&cat).len()+i));
+        assert_eq!(m.item(m.sel.unwrap(),&cat),Some(selected.clone()));
+        drawn(&mut m,&mut cat);
+        assert_eq!(m.release(old_hit.x+2.0,old_hit.y+2.0),None);
+        assert!(!m.animating());
+        assert!(m.set_style(true,true,&cat));
+        assert!(m.casino && m.arcade_impact);
+        assert_eq!(m.item(m.sel.unwrap(),&cat),Some(selected));
+
+        m.field=Field::typed("pa");
+        m.refresh(&cat);
+        let old=(m.sel,m.scroll,m.found.clone(),m.field.text.clone());
+        assert!(m.set_style(false,false,&cat));
+        assert_eq!((m.sel,m.scroll,m.found.clone(),m.field.text.clone()),old);
+        assert!(m.set_style(true,true,&cat));
+        assert_eq!((m.sel,m.scroll,m.found.clone(),m.field.text.clone()),old);
+        assert!(!m.set_style(true,true,&cat));
+    }
+
+    #[test]
+    fn an_unavailable_hand_only_selection_does_not_alias_another_app_on_plain() {
+        let cat=catalog(&NAMES,&["Paint"]);
+        let mut m=StartMenu::new(560.0);
+        m.set_style(true,true,&cat);
+        m.pins=vec!["C:\\Synthetic\\not-in-catalog.exe".into()];
+        m.pick_set(HandSet::Pinned,&cat);
+        m.sel=Some(0);
+        m.failed=true;
+        assert!(m.item(0,&cat).is_some());
+        assert!(m.set_style(false,false,&cat));
+        assert_eq!(m.sel,None);
+        assert!(!m.failed);
+    }
+
+    /// Independent paint sequence: back, edge, face, selection and static
+    /// press/cancel/typed search. Existing geometry and actual action hits
+    /// are tested separately; these files are production renderer frames.
+    #[test]
+    #[ignore = "production Arcade Ace Start render sequence"]
+    fn picture_start_arcade_impact() {
+        let mut cat = catalog(&NAMES, &["Paint", "Notepad", "Terminal", "Photos", "Weather", "Mail"]);
+        let mut m = StartMenu::new(560.0);
+        m.casino = true;
+        m.set_arcade_impact(true);
+        m.set_motion(true,1.0);
+        m.now=1000;
+        m.flip_in();
+        let draw = |name:&str, menu:&mut StartMenu, cat:&mut Catalog| {
+            shot::take(name, WIDTH as u32, 560, |p| menu.draw(p, cat));
+        };
+        for (name,ms) in [("ace-start-00-back",0),("ace-start-01-edge",55),
+            ("ace-start-02-reveal",85),("ace-start-03-front",230)] {
+            m.now=1000+ms;
+            draw(name,&mut m,&mut cat);
+            if ms==0 { assert!(m.card_hits.is_empty()); }
+            if ms==230 { assert!(!m.card_hits.is_empty()); }
+        }
+        assert!(!m.animating());
+        m.on_key(VK_RIGHT,&cat);
+        draw("ace-start-04-key-selection",&mut m,&mut cat);
+        let hit=m.card_hits[0].0;
+        let (x,y)=(hit.x+hit.w/2.0,hit.y+hit.h/2.0);
+        assert!(m.press(x,y));
+        draw("ace-start-05-press",&mut m,&mut cat);
+        m.cancel_press();
+        draw("ace-start-06-cancel",&mut m,&mut cat);
+        m.set_motion(false,1.0);
+        m.pick_set(HandSet::All,&cat);
+        draw("ace-start-07-reduced",&mut m,&mut cat);
+        assert!(!m.animating());
+        m.field=Field::typed("pa");
+        m.refresh(&cat);
+        m.sel=Some(0);
+        draw("ace-start-08-search",&mut m,&mut cat);
     }
 
     /// Run with NP_SHOTS set to look at it.

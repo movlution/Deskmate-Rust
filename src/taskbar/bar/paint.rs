@@ -73,7 +73,58 @@ const CARD_RISE: f32 = 4.0;
 /// A card's white edge round a lifted icon (DIP), and the shadow under it.
 const CARD_EDGE: f32 = 1.5;
 const CARD_SHADOW: Rgba = Rgba(0, 0, 0, 0x50);
-use crate::taskbar::gold::{CARD_BACK, CARD_GOLD, COIN_TEXT, GOLD, GOLD_LIGHT};
+use crate::taskbar::gold::{CARD_BACK, CARD_GOLD, GOLD, GOLD_LIGHT};
+// Arcade Ace is Dock ink, not a global theme. Start, Notch, non-Casino icon
+// styles, shell glyphs and app bitmaps keep their existing palette.
+const ACE_NAVY: Rgba = Rgba(24, 28, 44, 255);
+const ACE_BACK: Rgba = Rgba(40, 54, 83, 255);
+const ACE_WINE: Rgba = Rgba(123, 46, 61, 255);
+const ACE_GOLD: Rgba = Rgba(220, 166, 77, 255);
+const ACE_PAPER: Rgba = Rgba(243, 220, 173, 255);
+const ACE_INK: Rgba = Rgba(36, 48, 74, 255);
+const ACE_LIGHT_MARK: Rgba = Rgba(113, 72, 35, 255);
+
+fn ink_alpha(c: Rgba, a: u8) -> Rgba { Rgba(c.0, c.1, c.2, a) }
+
+fn ace_mark(theme: &Theme) -> Rgba {
+    if crate::taskbar::gold::light_text(theme) { ACE_PAPER } else { ACE_LIGHT_MARK }
+}
+
+fn dock_panel(theme: &Theme, casino: bool) -> Rgba {
+    if !casino { return panel_underlay(theme.tint); }
+    // Keep the glass translucent and the clock/quick controls in the
+    // user's text contrast family. A light Dock is warm paper, not navy.
+    let base = if crate::taskbar::gold::light_text(theme) { ACE_NAVY } else { Rgba(244, 235, 223, 255) };
+    let mix = |a: u8, b: u8| ((u16::from(a) * 3 + u16::from(b)) / 4) as u8;
+    Rgba(mix(base.0, theme.tint.0), mix(base.1, theme.tint.1), mix(base.2, theme.tint.2), 0x9C)
+}
+
+/// Two quiet one-physical-pixel ink lines, parallel to the monitor edge.
+/// Stop before both curved corners; never color the desktop outside the bar.
+fn print_trim(p: &mut Painter, body: RectF, side: Side, hair: f32) {
+    let len = if side.is_vertical() { body.h } else { body.w };
+    let pad = DOCK_RADIUS + hair;
+    if len <= 2.0 * pad { return; }
+    let split = pad + (len - 2.0 * pad) * 0.31;
+    for (a, b, c) in [(pad, split, Rgba(139, 76, 92, 160)), (split, len - pad, Rgba(92, 110, 153, 152))] {
+        let p0 = rim_point(body, 2.0 * hair, a, side);
+        let p1 = rim_point(body, 3.0 * hair, b, side);
+        p.round_rect(RectF { x: p0.x.min(p1.x), y: p0.y.min(p1.y), w: (p1.x - p0.x).abs(), h: (p1.y - p0.y).abs() }, 0.0, c);
+    }
+}
+
+/// Exact active hit/zoom geometry is unchanged. Keep selection recognizable
+/// for real app artwork as well as Notes, Todo and the Dock's Start button.
+fn selected_cell(p: &mut Painter, rect: RectF, radius: f32, look: &Look) {
+    if look.style.casino {
+        let dark = crate::taskbar::gold::light_text(look.theme);
+        p.round_rect(rect, radius, ink_alpha(ACE_WINE, if dark { 119 } else { 33 }));
+        p.round_rect_stroke(rect, radius, look.hair, ink_alpha(ace_mark(look.theme), if dark { 130 } else { 112 }));
+    } else {
+        p.round_rect(rect, radius, ink_alpha(look.theme.text, ACTIVE_ALPHA));
+    }
+}
+
 /// A running app's chip (DIP across), and the colours they come in.
 const CHIP: f32 = 6.0;
 const CHIPS: [Rgba; 5] = [Rgba(0xD6, 0x45, 0x45, 0xFF), Rgba(0x2F, 0x7D, 0xE1, 0xFF), Rgba(0x1C, 0x9C, 0x5A, 0xFF), Rgba(0x8B, 0x5C, 0xF6, 0xFF), Rgba(0xE0, 0x7B, 0x1A, 0xFF)];
@@ -117,6 +168,32 @@ fn posed(p: &mut Painter, r: RectF, tilt: f32, pose: &Pose, side: Side, f: impl 
     p.rotated(fx, fy, tilt, |p| p.rotated(cx, cy, pose.turn, |p| p.scaled(cx, cy, pose.width(), 1.0, f)));
 }
 
+// Compact counterpart of the three-card print. Only drawn for the back
+// of an icon in flight, not for resting native artwork. The print uses a
+// fixed number of rectangular stamps and no bitmap generation per frame.
+fn print_back(p: &mut Painter, r: RectF, opacity: f32) {
+    let alpha = |c: Rgba| ink_alpha(c, (255.0 * opacity.clamp(0.0, 1.0)) as u8);
+    let u = r.w.min(r.h) / 16.0;
+    let stamp = |p: &mut Painter, x: f32, y: f32, w: f32, h: f32, c: Rgba| {
+        p.round_rect(RectF { x: r.x + x*u, y: r.y + y*u, w: w*u, h: h*u }, 0.0, alpha(c));
+    };
+    // Step-edged outline and inset. Transparent corners stay transparent.
+    stamp(p, 1., 0., 14., 16., ACE_GOLD);
+    stamp(p, 0., 1., 1., 14., ACE_GOLD);
+    stamp(p, 15., 1., 1., 14., ACE_GOLD);
+    stamp(p, 1., 1., 14., 14., ACE_BACK);
+    for (x, y) in [(2., 2.), (10., 2.), (6., 6.), (2., 10.), (10., 10.)] {
+        stamp(p, x, y, 4., 4., Rgba(60, 52, 79, 255));
+    }
+    // Gold lozenge with a wine centre, readable even at 16 DIP.
+    for (x, y, w) in [(7., 4., 2.), (6., 5., 1.), (9., 5., 1.), (5., 6., 1.), (10., 6., 1.),
+                       (4., 7., 1.), (11., 7., 1.), (4., 8., 1.), (11., 8., 1.), (5., 9., 1.),
+                       (10., 9., 1.), (6., 10., 1.), (9., 10., 1.), (7., 11., 2.)] {
+        stamp(p, x, y, w, 1., ACE_GOLD);
+    }
+    stamp(p, 7., 7., 2., 2., ACE_WINE);
+}
+
 /// A card's back filling `r`, `fade` of it showing.
 fn card_back(p: &mut Painter, r: RectF, fade: f32) {
     let a = |c: Rgba| Rgba(c.0, c.1, c.2, (c.3 as f32 * fade) as u8);
@@ -133,7 +210,8 @@ fn card_back(p: &mut Painter, r: RectF, fade: f32) {
 /// edge and a shadow, `k` of them; its back when `face_down`.
 fn card_mount(p: &mut Painter, icon: RectF, pose: &Pose, k: f32, look: &Look) -> bool {
     if pose.face_down() {
-        card_back(p, grown(icon, icon.w * 0.08), pose.fade);
+        let back = grown(icon, icon.w * 0.08);
+        if look.style.casino { print_back(p, back, pose.fade); } else { card_back(p, back, pose.fade); }
         return false;
     }
     if k > 0.0 {
@@ -143,7 +221,12 @@ fn card_mount(p: &mut Painter, icon: RectF, pose: &Pose, k: f32, look: &Look) ->
         let radius = icon.w * 0.25 + edge;
         let shadow = RectF { x: card.x - ix * 2.0 * k, y: card.y - iy * 2.0 * k, ..card };
         p.round_rect(shadow, radius, Rgba(0, 0, 0, (CARD_SHADOW.3 as f32 * k) as u8));
-        p.round_rect(card, radius, Rgba(0xFB, 0xF7, 0xED, (0xF0 as f32 * k) as u8));
+        if look.style.casino {
+            p.round_rect(card, radius, ink_alpha(ACE_PAPER, (240.0 * k) as u8));
+            p.round_rect_stroke(card, radius, look.hair, ink_alpha(ACE_GOLD, (224.0 * k) as u8));
+        } else {
+            p.round_rect(card, radius, Rgba(0xFB, 0xF7, 0xED, (0xF0 as f32 * k) as u8));
+        }
     }
     true
 }
@@ -152,7 +235,7 @@ fn card_face(p: &mut Painter, icon: RectF, bmp: Option<&ID2D1Bitmap1>, pose: &Po
     if !card_mount(p, icon, pose, k, look) { return; }
     match bmp {
         Some(bmp) => p.scaled_image(bmp, icon),
-        None => p.icon(GLYPH_APP, icon, icon.w * 0.8, look.theme.subtext),
+        None => p.icon(GLYPH_APP, icon, icon.w * 0.8, if look.style.casino && k >= 0.5 { ACE_INK } else { look.theme.subtext }),
     }
 }
 
@@ -162,7 +245,17 @@ fn grown(r: RectF, by: f32) -> RectF {
 }
 
 /// A glint of gold running over `icon`, `at` of the way across.
-fn glint(p: &mut Painter, icon: RectF, at: f32) {
+fn glint(p: &mut Painter, icon: RectF, at: f32, casino: bool) {
+    if casino {
+        // Low-opacity, local edge ticks; the icon itself never flashes white.
+        let q = (icon.w / 16.0).clamp(0.85, 2.5);
+        let x = icon.x + q + (icon.w - 5.0*q) * at.clamp(0.0, 1.0);
+        let y = icon.y + icon.h - 3.0*q;
+        let envelope = (std::f32::consts::PI * at.clamp(0.0, 1.0)).sin().max(0.0);
+        p.round_rect(RectF { x, y, w: q*3.0, h: q }, 0., ink_alpha(ACE_GOLD, (114.*envelope) as u8));
+        p.round_rect(RectF { x: x+q, y: y-q, w: q, h: q }, 0., ink_alpha(ACE_PAPER, (102.*envelope) as u8));
+        return;
+    }
     p.push_clip(icon);
     let w = icon.w * 0.22;
     let x = icon.x - icon.w * 0.4 + at * icon.w * 1.8;
@@ -203,31 +296,48 @@ pub(super) fn chip_spots(cell: RectF, side: Side, grouped: bool) -> Vec<(f32, f3
         .collect()
 }
 
-/// A chip colour of its own for each app.
-fn chip_colour(key: &str) -> Rgba {
+/// Preserve stable, per-app token identities in both chip palettes.
+fn chip_colour(key: &str, casino: bool) -> Rgba {
+    const PRINT: [Rgba; 5] = [ACE_WINE, ACE_BACK, Rgba(92, 67, 107, 255),
+        Rgba(133, 79, 56, 255), Rgba(66, 90, 112, 255)];
     let h = key.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
-    CHIPS[h as usize % CHIPS.len()]
+    if casino { PRINT[h as usize % PRINT.len()] } else { CHIPS[h as usize % CHIPS.len()] }
+}
+
+/// Chips remain chips when selected in Settings. Casino chips are matte
+/// printed tokens; non-Casino chips retain the original rings and glow.
+fn running_chip(p: &mut Painter, x: f32, y: f32, key: &str, active: bool, look: &Look) {
+    if !look.style.casino {
+        chip(p, x, y, CHIP, if active { GOLD } else { chip_colour(key, false) }, active);
+        return;
+    }
+    let r = CHIP * 0.5;
+    let ink = if active { ace_mark(look.theme) } else { chip_colour(key, true) };
+    p.circle(x, y, r, ink_alpha(ace_mark(look.theme), 235));
+    p.circle(x, y, r * 0.71, ink);
+    let edge = if active { ACE_WINE } else { ACE_PAPER };
+    p.round_rect(RectF { x: x - r*0.44, y: y - r*0.17, w: r*0.88, h: r*0.34 }, 0., edge);
 }
 
 pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &BarScene, look: &Look) {
     let (theme, side, hair) = (look.theme, look.side, look.hair);
     // The background shares the painted frame with its icons. Glass blur
     // and themed shoulders can fill in above the same composition target.
-    p.round_rect(body, 0.0, panel_underlay(theme.tint));
+    p.round_rect(body, 0.0, dock_panel(theme, look.style.casino));
     // The glass catches the light on the side facing the middle of the
     // screen; the light follows the corners round and dies away there.
     let (lit, dark) = (rim_point(body, 0.0, 0.0, side), rim_point(body, DOCK_RADIUS, 0.0, side));
     p.fading_stroke(&rim_path(body, DOCK_RADIUS, hair / 2.0, side), hair, RIM, lit, dark);
+    if look.style.casino { print_trim(p, body, side, hair); }
     let start_zoom = look.zoom(parts.start);
     if scene.start_open {
-        let back = Rgba(theme.text.0, theme.text.1, theme.text.2, ACTIVE_ALPHA);
-        p.round_rect(highlight_rect(parts.start, side, start_zoom), HIGHLIGHT_RADIUS, back);
+        selected_cell(p, highlight_rect(parts.start, side, start_zoom), HIGHLIGHT_RADIUS, look);
         if look.style.chips {
             let (x, y) = chip_spots(parts.start, side, false)[0];
-            chip(p, x, y, CHIP, GOLD, true);
+            running_chip(p, x, y, "Deskmate.Start", true, look);
         } else {
             let mark = pill_rect(parts.start, side, true, start_zoom);
-            p.round_rect(mark, PILL_THICK / 2.0, scene.accent);
+            p.round_rect(mark, PILL_THICK / 2.0, if look.style.casino { ace_mark(theme) } else { scene.accent });
         }
     }
     if !look.lifted {
@@ -239,8 +349,7 @@ pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &Bar
         let (centre, len) = look.along(cell);
         let zoom = look.lens.scale(centre, len) * look.pose(cell).scale;
         if active {
-            let back = Rgba(theme.text.0, theme.text.1, theme.text.2, ACTIVE_ALPHA);
-            p.round_rect(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, back);
+            selected_cell(p, highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, look);
         }
         running_mark(p, cell, "Deskmate.Notes", active, false, scene.accent, look, zoom);
     }
@@ -251,7 +360,7 @@ pub(super) fn paint(p: &mut Painter, parts: &DockParts, body: RectF, scene: &Bar
         let active = mark == NotesMark::Active;
         let zoom = look.zoom(cell);
         if active {
-            p.round_rect(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, Rgba(theme.text.0, theme.text.1, theme.text.2, ACTIVE_ALPHA));
+            selected_cell(p, highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, look);
         }
         running_mark(p, cell, "Deskmate.Todo", active, false, scene.accent, look, zoom);
     }
@@ -344,7 +453,8 @@ fn todo_icon(p: &mut Painter, cell: RectF, scene: &BarScene, look: &Look) {
                 p.round_rect(RectF { x: sheet.x + sheet.w * 0.53, y: line.y + line.h * 0.45, w: sheet.w * 0.37, h: sheet.h * 0.055 }, 1.0, Rgba(49, 82, 79, 220));
             }
         }
-        if let Some(at) = pose.sweep { glint(p, r, at); }
+        if let Some(at) = pose.sweep { glint(p, r, at, look.style.casino); }
+        if look.style.casino { impact_print(p, r, pose.gleam); }
     });
 }
 
@@ -357,7 +467,8 @@ fn notes_icon(p: &mut Painter, cell: RectF, scene: &BarScene, look: &Look) {
         if !card_mount(p, r, &pose, k, look) { return; }
         if let Some(bitmap) = &scene.notes_icon { p.scaled_image(bitmap, r); }
         else { notes_paper(p, r, scene.accent); }
-        if let Some(at) = pose.sweep { glint(p, r, at); }
+        if let Some(at) = pose.sweep { glint(p, r, at, look.style.casino); }
+        if look.style.casino { impact_print(p, r, pose.gleam); }
     });
 }
 
@@ -390,23 +501,19 @@ pub(super) fn lifted(cell: RectF, side: Side, size: f32, zoom: f32) -> RectF {
 /// (or a plain app glyph), and the running pill.
 pub(super) fn task(p: &mut Painter, cell: RectF, t: &TaskCell, accent: Rgba, look: &Look) {
     let (theme, side) = (look.theme, look.side);
-    let back = if t.flashing && look.style.casino {
-        Some(Rgba(GOLD.0, GOLD.1, GOLD.2, FLASH_ALPHA))
-    } else if t.flashing {
-        Some(Rgba(accent.0, accent.1, accent.2, FLASH_ALPHA))
-    } else if t.active {
-        Some(Rgba(theme.text.0, theme.text.1, theme.text.2, ACTIVE_ALPHA))
-    } else {
-        None
-    };
+
     // The wave moves artwork, not a selection background or running mark.
     let (centre,len) = look.along(cell);
     let zoom = look.lens.scale(centre,len) * look.pose(cell).scale;
-    if let Some(c) = back {
-        p.round_rect(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, c);
-    }
-    if t.flashing && look.style.casino {
-        p.round_rect_stroke(highlight_rect(cell, side, zoom), HIGHLIGHT_RADIUS * zoom, 1.2, GOLD);
+    if t.flashing || t.active {
+        let rect = highlight_rect(cell, side, zoom);
+        let radius = HIGHLIGHT_RADIUS * zoom;
+        if t.flashing {
+            p.round_rect(rect, radius, ink_alpha(if look.style.casino { ACE_GOLD } else { accent }, FLASH_ALPHA));
+            if look.style.casino { p.round_rect_stroke(rect, radius, 1.2, ace_mark(theme)); }
+        } else {
+            selected_cell(p, rect, radius, look);
+        }
     }
     if !look.lifted {
         task_icon(p, cell, t, look);
@@ -420,15 +527,34 @@ fn running_mark(p: &mut Painter, cell: RectF, key: &str, active: bool, grouped: 
     if look.style.chips {
         // The chips stay put while the icon above them grows.
         for (x, y) in chip_spots(cell, side, grouped) {
-            chip(p, x, y, CHIP, if active { GOLD } else { chip_colour(key) }, active);
+            running_chip(p, x, y, key, active, look);
         }
     } else {
-        let c = if active { accent } else { Rgba(theme.text.0, theme.text.1, theme.text.2, 0xAD) };
+        let c = if look.style.casino { ink_alpha(ace_mark(theme), if active { 255 } else { 175 }) }
+            else if active { accent } else { Rgba(theme.text.0, theme.text.1, theme.text.2, 0xAD) };
         let (first, second) = indicators(cell, side, active, grouped, zoom);
         p.round_rect(first, PILL_THICK / 2.0, c);
         if let Some(second) = second {
             p.round_rect(second, PILL_THICK / 2.0, c);
         }
+    }
+}
+
+/// Matte impact corner stamps. Casino landing/pin feedback no longer
+/// paints even a translucent wash across the entire icon. The native
+/// app bitmap and unread count remain fully readable.
+fn impact_print(p: &mut Painter, icon: RectF, strength: f32) {
+    if strength <= 0.0 { return; }
+    let q = (icon.w / 20.0).clamp(0.8, 2.0);
+    let ink = ink_alpha(ACE_GOLD, (114.0 * strength.clamp(0.0, 1.0)) as u8);
+    for (x,y,sx,sy) in [(icon.x+q, icon.y+q, 1.0, 1.0),
+                         (icon.x+icon.w-q,icon.y+icon.h-q,-1.0,-1.0)] {
+        let x0 = if sx < 0.0 { x-3.0*q } else { x };
+        let y0 = if sy < 0.0 { y-3.0*q } else { y };
+        let x1 = if sx < 0.0 { x-q } else { x };
+        let y1 = if sy < 0.0 { y-q } else { y };
+        p.round_rect(RectF { x:x0, y:y1, w:3.0*q, h:q }, 0.0, ink);
+        p.round_rect(RectF { x:x1, y:y0, w:q, h:3.0*q }, 0.0, ink);
     }
 }
 
@@ -441,19 +567,19 @@ fn task_icon(p: &mut Painter, cell: RectF, t: &TaskCell, look: &Look) {
     posed(p, icon, tilt, &pose, look.side, |p| {
         card_face(p, icon, t.icon.as_ref(), &pose, k, look);
         if let Some(at) = pose.sweep.filter(|_| !pose.face_down()) {
-            glint(p, icon, at);
+            glint(p, icon, at, look.style.casino);
         }
+        if look.style.casino && !pose.face_down() { impact_print(p, icon, pose.gleam); }
     });
-    if pose.gleam > 0.0 {
+    if pose.gleam > 0.0 && !look.style.casino {
         let gleam = Rgba(0xFF, 0xFF, 0xFF, (pose.gleam * GLEAM_ALPHA) as u8);
-        // The highlight's square, round the icon wherever it has grown to.
         let size = highlight_rect(cell, look.side, 1.0).w * zoom;
         p.round_rect(centred(icon, size), HIGHLIGHT_RADIUS * zoom, gleam);
     }
     // A card's badge turns with it, and is hidden while its back shows.
     if let Some(n) = t.badge.as_ref().filter(|_| !pose.face_down()) {
         let coin = look.style.casino;
-        let text = if coin { COIN_TEXT } else { Rgba(0xFF, 0xFF, 0xFF, 0xFF) };
+        let text = if coin { ACE_INK } else { Rgba(0xFF, 0xFF, 0xFF, 0xFF) };
         let st = TextStyle { size: BADGE_TEXT, weight: 700, color: text, align: Align::Center, ..TextStyle::default() };
         let r = badge_rect(icon, p.text_width(n, &st));
         // A new badge drops in from above, larger, and settles; a coin spins as it falls.
@@ -468,8 +594,8 @@ fn task_icon(p: &mut Painter, cell: RectF, t: &TaskCell, look: &Look) {
             p.scaled(cx, cy, pose.width(), 1.0, |p| {
                 p.scaled(bx, cy, spin, 1.0, |p| {
                     if coin {
-                        p.round_rect(r, r.h / 2.0, GOLD_LIGHT);
-                        p.round_rect(grown(r, -1.0), r.h / 2.0 - 1.0, GOLD);
+                        p.round_rect(r, r.h / 2.0, ACE_PAPER);
+                        p.round_rect(grown(r, -1.0), r.h / 2.0 - 1.0, ACE_GOLD);
                     } else {
                         p.round_rect(r, r.h / 2.0, BADGE_COLOR);
                     }

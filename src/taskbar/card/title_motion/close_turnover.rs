@@ -17,7 +17,7 @@ const FACE_SWAP_MS: f32 = 0.8;
 const LOWER_AT: f32 = 288.0;
 const FADE_AT: f32 = 335.0;
 const SHELL_INK: Rgba = Rgba(40, 51, 71, 255);
-const HEADER_INK: Rgba = Rgba(69, 85, 106, 255);
+const HEADER_INK: Rgba = Rgba(44, 51, 85, 255);
 
 pub(super) fn pose(frame: Rect, dpi: f32, t: f32) -> Pose {
     let (x, y) = frame.centre();
@@ -81,8 +81,9 @@ impl Shell {
         let layer = c.CreateShapeVisual()?;
         let frame = c.CreateRoundedRectangleGeometry()?;
         let pane = c.CreateSpriteShapeWithGeometry(&frame)?;
-        pane.SetFillBrush(&c.CreateColorBrushWithColor(color(SHELL_INK, 255))?)?;
-        pane.SetStrokeBrush(&c.CreateColorBrushWithColor(color(GOLD, 201))?)?;
+        // The real app is already closed; an unfilled outline preserves
+        // the local turnover without flashing a full-window surrogate.
+        pane.SetStrokeBrush(&c.CreateColorBrushWithColor(color(GOLD, 64))?)?;
         pane.SetStrokeThickness(1.2)?;
         layer.Shapes()?.Append(&pane)?;
         root.Children()?.InsertAtTop(&layer)?;
@@ -100,7 +101,7 @@ impl Shell {
 
     pub(super) fn set_visible(&self, visible: bool) -> Result<()> {
         self.layer.SetIsVisible(visible)?;
-        self.title.SetIsVisible(visible)
+        self.title.SetIsVisible(false)
     }
 
     pub(super) fn play(&self, k: &Keys, frame: Rect, view: Vector2, dpi: f32) -> Result<()> {
@@ -127,12 +128,9 @@ pub(super) fn paint_shell(p: &mut crate::ui::painter::Painter, frame: Rect, dpi:
     let r = |a: Rect| RectF { x: a.x, y: a.y, w: a.w, h: a.h };
     let alpha = |Rgba(r, g, b, _), opacity: f32| Rgba(r, g, b, (255.0 * opacity).round() as u8);
     if f.shell > 0.0 {
-        p.round_rect(r(f.frame), f.round, alpha(SHELL_INK, f.shell));
-        p.round_rect_stroke(r(f.frame), f.round, 1.2, alpha(GOLD, f.shell * (201.0 / 255.0)));
+        p.round_rect_stroke(r(f.frame), f.round, 1.2, alpha(GOLD, f.shell * (64.0 / 255.0)));
     }
-    if f.title_strip > 0.0 {
-        p.round_rect(r(f.header), f.round * 0.6, alpha(HEADER_INK, f.title_strip * (220.0 / 255.0)));
-    }
+    // No fabricated title bar in the sampled visual either.
 }
 
 #[cfg(test)]

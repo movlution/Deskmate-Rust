@@ -14,7 +14,7 @@ pub use theme::{Theme, WALLPAPER_THEME, set_wallpaper_theme};
 pub(crate) use theme::{over, readable_ink};
 use theme::builtin_themes;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -471,6 +471,11 @@ pub struct Config {
     pub island: IslandCfg,
     pub theme: String,
     pub themes: BTreeMap<String, Theme>,
+    /// A stock theme may be replaced by a user table with the same name.
+    /// Keep its provenance across live reloads; never reinterpret it as
+    /// Arcade Ace even when it happens to use neutral stock colours.
+    #[serde(skip)]
+    explicit_theme_names: BTreeSet<String>,
     pub panels: Vec<String>,
     /// `PANELS_VERSION` when `panels` was written: tabs that came later are
     /// added to it, those left out on purpose aren't.
@@ -497,6 +502,7 @@ impl Default for Config {
             island: IslandCfg::default(),
             theme: "glass".into(),
             themes: BTreeMap::new(),
+            explicit_theme_names: BTreeSet::new(),
             panels: default_panels(),
             panels_version: 0,
             popups: PopupsCfg::default(),
@@ -555,6 +561,43 @@ impl Config {
         t
     }
 
+    /// Casino's shared design language on the Notch is opt-out with Plain
+    /// or a different theme. Only unmodified stock neutral themes qualify;
+    /// unknown, custom, wallpaper, light and coloured themes stay literal.
+    pub(crate) fn notch_arcade_ace(&self) -> bool {
+        if self.taskbar.icon_style != IconStyle::Casino || self.explicit_theme_names.contains(&self.theme) {
+            return false;
+        }
+        let stock = match self.theme.as_str() {
+            "glass" => Theme::default(),
+            "graphite" => Theme { backdrop: Backdrop::Solid, tint: Rgba(0x2B, 0x2B, 0x2E, 0xFF), ..Theme::default() },
+            "black" => Theme { backdrop: Backdrop::Solid, tint: Rgba(0, 0, 0, 0xFF), ..Theme::default() },
+            _ => return false,
+        };
+        let active = self.active_theme();
+        // Also protect a colour override made programmatically, outside the
+        // config-file parse path. The only stock variation is Windows accent.
+        active.backdrop == stock.backdrop && active.tint == stock.tint
+            && active.text == stock.text && active.subtext == stock.subtext
+            && (self.general.windows_accent || active.accent == stock.accent)
+    }
+
+    /// Compositing palette for the Notch's actual shell. Preserve the
+    /// user-selected opacity (including 100% solid), and keep music tints
+    /// and the closed-solid override in App's existing island_theme path.
+    pub(crate) fn notch_theme(&self) -> Theme {
+        let base = self.island_dock_theme();
+        if self.notch_arcade_ace() { base.into_arcade_notch(self.general.windows_accent) } else { base }
+    }
+
+    /// A separate paint palette for content: as before, panel drawing uses
+    /// the selected theme's baseline opacity, not the compositing override.
+    /// Only the Notch entry points use this method.
+    pub(crate) fn notch_content_theme(&self) -> Theme {
+        let base = self.active_theme().clone();
+        if self.notch_arcade_ace() { base.into_arcade_notch(self.general.windows_accent) } else { base }
+    }
+
     pub fn active_theme(&self) -> &Theme {
         self.themes
             .get(&self.theme)
@@ -583,6 +626,7 @@ impl fmt::Display for ConfigError {
 pub fn parse(text: &str) -> Result<Config, ConfigError> {
     let mut cfg: Config =
         toml::from_str(text).map_err(|e| ConfigError { line: e.span().map(|s| text[..s.start.min(text.len())].matches('\n').count() + 1), message: e.message().to_string() })?;
+    cfg.explicit_theme_names = accent::named_in(text).0;
     cfg.add_builtin_themes();
     accent::apply(&mut cfg, text);
     cfg.add_later_panels();
@@ -686,6 +730,77 @@ impl ConfigHolder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stock_neutral_casino_derives_only_notch_palettes() {
+        for name in ["glass", "graphite", "black"] {
+            let cfg = parse(&format!("theme = \"{name}\"")).unwrap();
+            let original = cfg.active_theme().clone();
+            let content = cfg.notch_content_theme();
+            let shell = cfg.notch_theme();
+            assert!(cfg.notch_arcade_ace(), "{name}");
+            assert!(content.is_arcade_notch() && shell.is_arcade_notch(), "{name}");
+            assert_eq!(content.tint.3, original.tint.3, "{name}");
+            assert_eq!(content.backdrop, original.backdrop, "{name}");
+            assert_eq!(content.accent, Rgba(0xD2, 0xAB, 0x6A, 0xFF));
+            assert_eq!(cfg.active_theme(), &original);
+            assert_eq!(cfg.island_dock_theme(), original);
+            assert!(theme::contrast_ratio(content.text, content.tint) >= 4.5);
+            assert!(theme::contrast_ratio(content.subtext, content.tint) >= 4.5);
+            assert!(theme::contrast_ratio(content.accent, content.tint) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn arcade_notch_gate_preserves_plain_light_coloured_and_custom_themes() {
+        let variations = [
+            "[taskbar]\nicon_style = \"plain\"",
+            "theme = \"light\"",
+            "theme = \"ocean\"",
+            "theme = \"wallpaper\"",
+            "theme = \"nonexistent\"",
+            "theme = \"mine\"\n[themes.mine]\ntint = \"#171A29\"\ntext = \"#F4E8CC\"\nsubtext = \"#B0BACB\"",
+            "[themes.glass]\naccent = \"#2BE4EA\"",
+            "[themes.glass]\ntint = \"#1C1C1E80\"",
+            "theme = \"graphite\"\n[themes.graphite]\nbackdrop = \"solid\"\ntint = \"#2B2B2E\"",
+            "theme = \"black\"\n[themes.black]\nbackdrop = \"solid\"\ntint = \"#000000\"",
+        ];
+        for source in variations {
+            let cfg = parse(source).unwrap();
+            assert!(!cfg.notch_arcade_ace(), "{source}");
+            assert_eq!(cfg.notch_content_theme(), *cfg.active_theme(), "{source}");
+            assert_eq!(cfg.notch_theme(), cfg.island_dock_theme(), "{source}");
+        }
+        let mut custom = Config::default();
+        custom.themes.get_mut("glass").unwrap().tint = Rgba(1, 2, 3, 128);
+        assert!(!custom.notch_arcade_ace());
+        let mut known = Config::default();
+        known.themes.get_mut("glass").unwrap().accent = Rgba(1, 2, 3, 255);
+        assert!(!known.notch_arcade_ace());
+    }
+
+    #[test]
+    fn arcade_notch_shell_respects_opacity_and_opted_in_windows_accent() {
+        for (percent, glass, a) in [(20, true, 51), (60, true, 153), (100, false, 255)] {
+            let cfg = parse(&format!("theme = \"graphite\"\n[island]\nopacity = {percent}")).unwrap();
+            let shell = cfg.notch_theme();
+            assert!(shell.is_arcade_notch() && cfg.notch_content_theme().is_arcade_notch());
+            assert_eq!(shell.tint.3, a);
+            assert_eq!(shell.backdrop, if glass { Backdrop::Glass } else { Backdrop::Solid });
+            assert_eq!(cfg.notch_content_theme().tint.3, 255);
+            assert_eq!(cfg.island_dock_theme().tint, Rgba(0x2B, 0x2B, 0x2E, a));
+        }
+        // Supply a representatively resolved accent without competing with
+        // Windows/Wallpaper globals in parallel tests.
+        let mut cfg = Config::default();
+        cfg.theme = "graphite".into();
+        cfg.general.windows_accent = true;
+        let c = Rgba(0x50, 0x82, 0xF0, 255);
+        cfg.themes.get_mut("graphite").unwrap().accent = c;
+        assert!(cfg.notch_arcade_ace());
+        assert_eq!(cfg.notch_theme().accent, c);
+        assert_eq!(cfg.notch_content_theme().accent, c);
+    }
 
     #[test]
     fn island_opacity_is_optional_and_leaves_other_surfaces_and_accents_untouched() {

@@ -148,6 +148,13 @@ fn same_value(a: &toml::Value, b: &toml::Value) -> bool {
     }
 }
 
+// Turning off Auto-hide is the ordinary Always Show mode: keep room for
+// maximized windows. Overlay remains an explicit, separate opt-in.
+pub(crate) fn dock_autohide_keys(on: bool) -> &'static [(&'static str, &'static str)] {
+    if on { &[("autohide", "true")] }
+    else { &[("autohide", "false"), ("under", "false")] }
+}
+
 /// Sets one key in config.toml on disk (the island reloads it by itself).
 /// Refuses a change the config would reject; returns the new config.
 pub fn save_key(table: &str, key: &str, value: &str) -> Result<crate::config::Config, String> {
@@ -156,6 +163,33 @@ pub fn save_key(table: &str, key: &str, value: &str) -> Result<crate::config::Co
 
 /// Sets several keys of one table at once.
 pub fn save_keys(table: &str, keys: &[(&str, &str)]) -> Result<crate::config::Config, String> {
+    save_keys_receipt(table, keys).map(|r| r.config)
+}
+
+/// The visual acknowledgment follows the actual atomic write, compared
+/// against the exact file snapshot used to compute its replacement.
+pub(crate) struct SaveReceipt {
+    pub(crate) config: crate::config::Config,
+    pub(crate) changed: bool,
+}
+
+pub(crate) fn save_keys_receipt(table: &str, keys: &[(&str, &str)]) -> Result<SaveReceipt, String> {
+    save_keys_checked(table, keys, None)
+}
+
+pub(crate) fn save_metric(table: &str, key: &str, value: &str, metric: super::dock_preview::Metric, base: f32)
+    -> Result<SaveReceipt, String> {
+    save_keys_checked(table, &[(key, value)], Some((metric, base)))
+}
+
+fn metric_unchanged(text: &str, metric: super::dock_preview::Metric, base: f32) -> Result<(), String> {
+    let cfg = crate::config::parse(text).map_err(|e| e.to_string())?;
+    if metric.current(&cfg.taskbar) != base { return Err("dock metric changed during drag; ignored stale release".into()); }
+    Ok(())
+}
+
+fn save_keys_checked(table: &str, keys: &[(&str, &str)], expected: Option<(super::dock_preview::Metric, f32)>)
+    -> Result<SaveReceipt, String> {
     let path = crate::config::config_path();
     let old = match std::fs::read_to_string(&path) {
         Ok(t) => t,
@@ -163,12 +197,33 @@ pub fn save_keys(table: &str, keys: &[(&str, &str)]) -> Result<crate::config::Co
         // Locked or damaged: writing now would lose every other setting.
         Err(e) => return Err(format!("can't read the settings: {e}")),
     };
+    if let Some((metric, base)) = expected { metric_unchanged(&old, metric, base)?; }
     let new = checked_values(&old, table, keys)?;
     let cfg = crate::config::parse(&new).map_err(|e| format!("refused {table} {keys:?}: {e}"))?;
+    let changed = exact_semantic_change(&old, &new, &cfg);
     let tmp = path.with_extension("toml.tmp");
+    if expected.is_some() {
+        let latest = match std::fs::read_to_string(&path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(format!("can't reread settings: {e}")),
+        };
+        if latest != old { return Err("settings changed during drag; retry".into()); }
+    }
     std::fs::write(&tmp, &new).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| format!("save failed: {e}"))?;
     crate::config::watch::saved();
-    Ok(cfg)
+    Ok(SaveReceipt { config: cfg, changed })
+}
+
+/// A formatting-only or explicitly-written default is not a new state.
+/// checked_values already disallows any unrelated TOML change. Comparing
+/// typed effective state from that exact read preserves no-op semantics
+/// even if another setting had changed before our click.
+fn exact_semantic_change(old: &str, new: &str, config: &crate::config::Config) -> bool {
+    let old_table = toml::from_str::<toml::Table>(old);
+    let new_table = toml::from_str::<toml::Table>(new);
+    if !matches!((old_table,new_table),(Ok(a),Ok(b)) if !same_table(&a,&b)) { return false; }
+    crate::config::parse(old).is_ok_and(|prior| prior != *config)
 }
 
 /// A TOML basic string.
@@ -198,6 +253,42 @@ pub fn toml_array(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feedback_receipt_compares_exact_file_used_for_write() {
+        // An unrelated edit is already in the current file. Choosing the
+        // current theme again changes neither outcome nor visual receipt.
+        let old = "theme = \"graphite\"\n[taskbar]\nheight = 60\n";
+        let no_op = checked_values(old, "", &[("theme", "\"graphite\"")]).unwrap();
+        assert!(!exact_semantic_change(old,&no_op,&crate::config::parse(&no_op).unwrap()));
+        let change = checked_values(old, "", &[("theme", "\"glass\"")]).unwrap();
+        assert!(exact_semantic_change(old,&change,&crate::config::parse(&change).unwrap()));
+        let default = checked_values("", "", &[("theme", "\"glass\"")]).unwrap();
+        assert!(!exact_semantic_change("",&default,&crate::config::parse(&default).unwrap()));
+    }
+
+    #[test]
+    fn stale_metric_drag_cannot_overwrite_external_size() {
+        use super::super::dock_preview::Metric;
+        assert!(metric_unchanged("[taskbar]\nheight = 48\n", Metric::Height, 48.0).is_ok());
+        assert!(metric_unchanged("[taskbar]\nheight = 60\n", Metric::Height, 48.0).is_err());
+        assert!(metric_unchanged("[taskbar]\ngap = 12\n", Metric::Gap, 8.0).is_err());
+    }
+
+    #[test]
+    fn always_show_clears_stale_overlay_atomically_but_explicit_overlay_remains_available() {
+        let old = "[taskbar]\nautohide = true\nunder = true\nheight = 34\n";
+        let text = checked_values(old, "taskbar", dock_autohide_keys(false)).unwrap();
+        let cfg = crate::config::parse(&text).unwrap();
+        assert!(cfg.taskbar.keeps_room());
+        assert!(!cfg.taskbar.autohide && !cfg.taskbar.under);
+        assert_eq!(cfg.taskbar.height, 34.0);
+        let explicit = checked_values(&text, "taskbar", &[("under", "true")]).unwrap();
+        assert!(!crate::config::parse(&explicit).unwrap().taskbar.keeps_room());
+        let hidden = checked_values(&explicit, "taskbar", dock_autohide_keys(true)).unwrap();
+        let shown = checked_values(&hidden, "taskbar", dock_autohide_keys(false)).unwrap();
+        assert!(crate::config::parse(&shown).unwrap().taskbar.keeps_room());
+    }
 
     #[test]
     fn replaces_a_key_in_its_table_and_keeps_comments() {

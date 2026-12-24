@@ -15,16 +15,21 @@ pub(super) struct Frames {
     /// The closed clock as last drawn, and when (tick ms).
     clock: (String, u64),
     /// The time the clock is turning over from, and since when.
-    flap: Option<(String, u64)>,
+    flap: Option<(String, u64, f32)>,
     /// A level popup's number and level as last drawn.
     level: Option<(String, f32)>,
     /// What its number rolls from, and since when.
-    roll: Option<(String, f32, u64)>,
+    roll: Option<(String, f32, u64, f32)>,
     /// The closed island's cover as last drawn.
     cover: Option<ID2D1Bitmap1>,
     /// The cover it is turning over from (none: the note), and since when.
-    turn: Option<(Option<ID2D1Bitmap1>, u64)>,
+    turn: Option<(Option<ID2D1Bitmap1>, u64, f32)>,
     timer: bool,
+}
+
+// Snapshot pace at each start so changing Settings cannot jump an existing frame.
+fn base_elapsed(elapsed: u64, pace: f32) -> u64 {
+    (elapsed as f64 / pace as f64) as u64
 }
 
 impl App {
@@ -34,9 +39,9 @@ impl App {
         let now = Self::now_ms();
         let (shown, at) = std::mem::replace(&mut self.frames.clock, (time.clone(), now));
         if windows_animates() && flap::turns(&shown, &time, now.saturating_sub(at)) {
-            self.frames.flap = Some((shown, now));
+            self.frames.flap = Some((shown, now, self.visual.motion_pace()));
         }
-        let turning = self.frames.flap.as_ref().and_then(|(old, from)| Some((old.clone(), flap::progress(now.saturating_sub(*from))?)));
+        let turning = self.frames.flap.as_ref().filter(|_| windows_animates()).and_then(|(old, from, pace)| Some((old.clone(), flap::progress(base_elapsed(now.saturating_sub(*from), *pace))?)));
         if turning.is_none() {
             self.frames.flap = None;
         }
@@ -53,13 +58,13 @@ impl App {
         {
             // From what is on screen, even half way through the last roll.
             let level = match &self.frames.roll {
-                Some((_, from, at)) => roll::progress(now - at).map_or(level, |t| from + (level - from) * roll::ease(t)),
+                Some((_, from, at, pace)) => roll::progress(base_elapsed(now.saturating_sub(*at), *pace)).map_or(level, |t| from + (level - from) * roll::ease(t)),
                 None => level,
             };
-            self.frames.roll = Some((was, level, now));
+            self.frames.roll = Some((was, level, now, self.visual.motion_pace()));
         }
         self.frames.level = shown;
-        let rolling = self.frames.roll.as_ref().and_then(|(text, level, at)| Some(Roll { text: text.clone(), level: *level, t: roll::progress(now.saturating_sub(*at))? }));
+        let rolling = self.frames.roll.as_ref().filter(|_| windows_animates()).and_then(|(text, level, at, pace)| Some(Roll { text: text.clone(), level: *level, t: roll::progress(base_elapsed(now.saturating_sub(*at), *pace))? }));
         if rolling.is_none() {
             self.frames.roll = None;
         }
@@ -73,9 +78,9 @@ impl App {
         let was = std::mem::replace(&mut self.frames.cover, art.cloned());
         // A new song's cover, not the first one shown nor one going away.
         if windows_animates() && was.is_some() && art.is_some() && was.as_ref() != art {
-            self.frames.turn = Some((was, now));
+            self.frames.turn = Some((was, now, self.visual.motion_pace()));
         }
-        let turning = self.frames.turn.as_ref().and_then(|(old, at)| Some((old.clone(), crate::ui::turn::progress(now.saturating_sub(*at))?)));
+        let turning = self.frames.turn.as_ref().filter(|_| windows_animates()).and_then(|(old, at, pace)| Some((old.clone(), crate::ui::turn::progress(base_elapsed(now.saturating_sub(*at), *pace))?)));
         if turning.is_none() {
             self.frames.turn = None;
         }
@@ -114,6 +119,19 @@ impl App {
         } else {
             self.keep_frames(SizeClass::Expanded);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn decorative_frames_use_their_starting_pace() {
+    for (pace, roll_end, flap_end, turn_end) in [(1.5,390,510,630),(1.0,260,340,420),(0.6,156,204,252)] {
+        assert!(roll::progress(base_elapsed(roll_end-1,pace)).is_some());
+        assert!(roll::progress(base_elapsed(roll_end+1,pace)).is_none());
+        assert!(flap::progress(base_elapsed(flap_end-1,pace)).is_some());
+        assert!(flap::progress(base_elapsed(flap_end+1,pace)).is_none());
+        assert!(crate::ui::turn::progress(base_elapsed(turn_end-1,pace)).is_some());
+        assert!(crate::ui::turn::progress(base_elapsed(turn_end+1,pace)).is_none());
     }
 }
 

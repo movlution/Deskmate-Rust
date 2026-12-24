@@ -59,8 +59,16 @@ impl Tip {
         }
     }
 
+    pub(super) fn hide_on(&mut self, monitor: &str) {
+        if self.shown.as_ref().is_some_and(|t| t.monitor_id == monitor) { self.hide(); }
+    }
+
     pub fn hide(&mut self) {
         self.shown = None;
+    }
+
+    pub(super) fn set_pace(&mut self, pace: f32) {
+        if let Some(t) = &mut self.shown { t.visual.set_pace(pace); }
     }
 
     pub(super) fn snap(&mut self) {
@@ -84,6 +92,7 @@ pub fn tip_lines(text: &str) -> Vec<String> {
 
 struct TipWindow {
     hwnd: HWND,
+    monitor_id: String,
     visual: IslandVisual,
 }
 
@@ -147,7 +156,7 @@ impl TipWindow {
             Ok(visual)
         })();
         match built {
-            Ok(visual) => Ok(TipWindow { hwnd, visual }),
+            Ok(visual) => Ok(TipWindow { hwnd, visual, monitor_id: mon.id.clone() }),
             Err(e) => {
                 unsafe {
                     let _ = DestroyWindow(hwnd);

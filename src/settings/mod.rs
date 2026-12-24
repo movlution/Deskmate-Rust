@@ -2,6 +2,7 @@
 
 pub mod calendars;
 pub mod edit;
+pub(crate) mod dock_preview;
 pub mod model;
 pub mod widgets;
 pub mod window;

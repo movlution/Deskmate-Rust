@@ -55,13 +55,15 @@ impl App {
     /// lit): below it, the old tab's picture stays as it was, fading out.
     /// Only the tabs can be clicked meanwhile.
     pub(super) fn redraw_tabs(&mut self, selected: usize) {
-        let theme = self.cfg.current.active_theme().clone();
+        let theme = self.cfg.current.notch_content_theme();
+        let arcade = self.cfg.current.notch_arcade_ace();
         let full = self.body_rect();
         let order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
         let s = self.monitor.scale;
         let band = RECT { left: 0, top: 0, right: self.content_px().0 as i32, bottom: tab_split(s) as i32 };
         let mut hits = Vec::new();
         let res = draw_part(self.visual.content_surface(), band, &self.dev.dwrite, &self.text, &theme, s, |p| {
+            p.set_notch_arcade(arcade);
             draw_tab_row(p, full, &order, selected, &mut hits);
         });
         if let Err(e) = res {
@@ -111,7 +113,7 @@ impl App {
                 {
                     log::debug(&format!("tab switch failed: {e}"));
                 }
-                self.switch = Some(Switch { from: self.active, to: idx, gone_at: Self::now_ms() + delay as u64 });
+                self.switch = Some(Switch { from: self.active, to: idx, gone_at: Self::now_ms() + self.visual.motion_ms(delay) as u64 });
             }
             Pick::Instead => {
                 if let Some(s) = &mut self.switch {

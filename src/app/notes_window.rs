@@ -4,7 +4,7 @@ use crate::window::notes::{Event, Input, Window, open_generation};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, IsWindow, IsWindowVisible, SW_MINIMIZE, ShowWindow};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DockAction {
+pub(super) enum DockAction {
     Open,
     Restore,
     Focus,
@@ -13,7 +13,7 @@ enum DockAction {
 
 /// State is sampled at dispatch, not remembered from a previous click.
 /// A minimized editor is still open and owns the only Notes panel.
-fn dock_action(state: Option<(bool, bool)>) -> DockAction {
+pub(super) fn dock_action(state: Option<(bool, bool)>) -> DockAction {
     match state {
         None => DockAction::Open,
         Some((true, _)) => DockAction::Restore,
@@ -40,9 +40,9 @@ impl App {
             DockAction::Open => self.open_notes_from(Some(display), Some(source)),
             DockAction::Restore => {
                 let accepted = self.notes_window.as_ref().is_some_and(|w| open_generation(w.hwnd).is_some_and(|g|
-                    taskbar::notes_dock_motion(w.hwnd, g, source, taskbar::NotesDockMotion::Restore)
+                    taskbar::detached_dock_motion(w.hwnd, g, source, taskbar::DetachedDockMotion::Restore)
                 ));
-                if !accepted { self.focus_notes_window(); }
+                if !accepted { self.focus_notes_window_impl(false); }
             }
             // Focusing an already visible editor is not a launch or a restore.
             DockAction::Focus => { self.focus_notes_window(); }
@@ -52,10 +52,10 @@ impl App {
                     // replace the panel, or start another saver.
                     let hwnd = window.hwnd;
                     if let Some(g) = open_generation(hwnd) {
-                        taskbar::notes_dock_motion(hwnd, g, source, taskbar::NotesDockMotion::Minimize);
+                        taskbar::detached_dock_motion(hwnd, g, source, taskbar::DetachedDockMotion::Minimize);
                     }
                     let _ = unsafe { ShowWindow(hwnd, SW_MINIMIZE) };
-                    if let Some(g) = open_generation(hwnd) { taskbar::notes_sample(hwnd, g); }
+                    if let Some(g) = open_generation(hwnd) { taskbar::detached_sample(hwnd, g); }
                 }
             }
         }
@@ -65,10 +65,13 @@ impl App {
         self.notes_window.as_ref().is_some_and(Window::is_open)
     }
 
-    pub(super) fn focus_notes_window(&self) -> bool {
-        let Some(window) = self.notes_window.as_ref().filter(|w| w.is_open()) else { return false };
+    pub(super) fn focus_notes_window(&self) -> bool { self.focus_notes_window_impl(true) }
+
+    fn focus_notes_window_impl(&self,direct:bool)->bool {
+        let Some(window)=self.notes_window.as_ref().filter(|w|w.is_open()) else{return false};
+        if direct && let Some(g)=open_generation(window.hwnd){taskbar::cancel_detached_open(window.hwnd,g);}
         window.show();
-        if let Some(g) = open_generation(window.hwnd) { taskbar::notes_sample(window.hwnd, g); }
+        if let Some(g) = open_generation(window.hwnd) { taskbar::detached_sample(window.hwnd, g); }
         true
     }
 
@@ -117,12 +120,12 @@ impl App {
         } else {
             let window = self.notes_window.as_ref().unwrap();
             // Apply the per-window policy before the first visible frame.
-            taskbar::notes_prepare_motion();
+            taskbar::detached_prepare_motion(window.hwnd);
             window.show();
             if let Some(g) = open_generation(window.hwnd) {
-                taskbar::notes_sample(window.hwnd, g);
+                taskbar::detached_sample(window.hwnd, g);
                 if let Some(bar) = source {
-                    taskbar::notes_dock_motion(window.hwnd, g, bar, taskbar::NotesDockMotion::Launched);
+                    taskbar::detached_dock_motion(window.hwnd, g, bar, taskbar::DetachedDockMotion::Launched);
                 }
             }
             taskbar::redraw_notes();
@@ -162,15 +165,15 @@ impl App {
             // Only an explicit user close may get a close card. Configuration
             // retirement, failed first paint, or an already-iconic editor must not.
             let g = open_generation(hwnd);
-            if let Some(g) = g { taskbar::notes_sample(hwnd, g); }
+            if let Some(g) = g { taskbar::detached_sample(hwnd, g); }
             self.close_notes_window();
             if let Some(g) = g.filter(|_| !unsafe { IsWindowVisible(hwnd) }.as_bool()) {
-                taskbar::notes_closed(hwnd, g);
+                taskbar::detached_closed(hwnd, g);
             }
             return;
         }
         if matches!(event.input, Input::Observe | Input::Layout) {
-            if let Some(g) = open_generation(hwnd) { taskbar::notes_sample(hwnd, g); }
+            if let Some(g) = open_generation(hwnd) { taskbar::detached_sample(hwnd, g); }
             if event.input == Input::Observe { return; }
         }
         let window = self.notes_window.as_mut().unwrap();

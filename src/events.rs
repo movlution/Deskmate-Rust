@@ -48,9 +48,24 @@ pub const WM_APP_START: u32 = WM_APP + 13;
 /// Native Casino window-action observation; window in wParam, WinEvent in lParam.
 pub const WM_APP_DOCK_WINDOW: u32 = WM_APP + 14;
 
+// Versioned, synchronous installer-only negotiation. Older applications return
+// zero for QUERY. SETUP_CLOSE_READY means "can try", never permission to quit.
+pub const WM_APP_SETUP_CLOSE_QUERY: u32 = WM_APP + 15;
+pub const WM_APP_SETUP_CLOSE_REQUEST: u32 = WM_APP + 16;
+pub const SETUP_CLOSE_READY: usize = 0x4453_0101;
+pub const SETUP_CLOSE_BUSY: usize = 0x4453_0102;
+pub const SETUP_CLOSE_BLOCKED: usize = 0x4453_0103;
+pub const SETUP_CLOSE_ACCEPTED: usize = 0x4453_0104;
+
+pub fn setup_close_gate_name(pid: u32, deadline: usize) -> windows::core::HSTRING {
+    windows::core::HSTRING::from(format!(r"Local\Deskmate.SetupClose.v1.{pid}.{deadline}"))
+}
+
 #[derive(Debug)]
 pub enum AppEvent {
     ConfigChanged,
+    /// Coalesced Settings slider preview; take the newest UI-thread request.
+    DockMetricPreview,
     /// config.toml failed to parse; the last good config stays active.
     ConfigError(crate::config::ConfigError),
     /// Master volume changed (0..=1).
@@ -77,6 +92,8 @@ pub enum AppEvent {
         key: (String, String),
         lines: Vec<crate::music::lyrics::LyricLine>,
     },
+    /// Fixed-drive storage statistics from the bounded background worker.
+    WidgetDrives { request: u64, drives: Vec<crate::widgets::drives::Drive> },
     /// The weather at `place` (as the user typed it), or why there is none.
     Weather {
         place: String,
@@ -117,6 +134,8 @@ pub enum AppEvent {
     Notifications(Vec<crate::notifications::store::NotifItem>),
     /// Whether Windows allowed reading notifications.
     NotificationAccess(bool),
+    /// No original activation route was available; don't silently launch an unrelated view.
+    NotificationOpenUnavailable,
     NotificationIcon(crate::search::News),
     NotificationDismissed {
         request: u64,
@@ -176,6 +195,7 @@ pub enum AppEvent {
 pub struct EventSender {
     tx: Sender<AppEvent>,
     wake_posted: Arc<AtomicBool>,
+    urgent_posted: Arc<AtomicBool>,
     /// Raw HWND value; HWND itself isn't `Send`.
     hwnd: isize,
 }
@@ -183,7 +203,7 @@ pub struct EventSender {
 impl EventSender {
     pub fn new(hwnd: HWND) -> (EventSender, Receiver<AppEvent>) {
         let (tx, rx) = channel();
-        (EventSender { tx, wake_posted: Arc::new(AtomicBool::new(false)), hwnd: hwnd.0 as isize }, rx)
+        (EventSender { tx, wake_posted: Arc::new(AtomicBool::new(false)), urgent_posted: Arc::new(AtomicBool::new(false)), hwnd: hwnd.0 as isize }, rx)
     }
 
     pub fn hwnd(&self) -> HWND {
@@ -191,10 +211,31 @@ impl EventSender {
     }
 
     pub fn send(&self, e: AppEvent) {
+        let urgent = matches!(&e, AppEvent::NotesWindow(_) | AppEvent::TodoWindow(_)
+            | AppEvent::ActivateDockNotes { .. } | AppEvent::ActivateDockTodo { .. }
+            | AppEvent::DockMetricPreview | AppEvent::Run(_) | AppEvent::OpenTab(_) | AppEvent::OpenControls);
         if self.tx.send(e).is_ok() {
+            if urgent { self.wake_urgent(); } else { self.wake_ui(); }
+        }
+    }
+
+    pub(crate) fn send_urgent(&self, e: AppEvent) {
+        if self.tx.send(e).is_ok() { self.wake_urgent(); }
+    }
+
+    /// Explicit UI actions retain an immediate wake even while background
+    /// events are yielding to the low-priority timer. FIFO is unchanged.
+    fn wake_urgent(&self) {
+        self.claim_wake();
+        if self.urgent_posted.swap(true, Ordering::AcqRel) { return; }
+        if unsafe { PostMessageW(Some(self.hwnd()), WM_APP_EVENT, WPARAM(1), LPARAM(0)) }.is_err() {
+            self.urgent_delivered();
+            self.begin_drain();
             self.wake_ui();
         }
     }
+
+    pub(crate) fn urgent_delivered(&self) { self.urgent_posted.store(false, Ordering::Release); }
 
     /// One queued Windows message is enough to wake the inbox even when
     /// several producers finish together. The actual app events stay FIFO.
@@ -207,6 +248,12 @@ impl EventSender {
             self.begin_drain();
         }
         posted
+    }
+
+    /// Reserve a single continuation without posting another high-priority
+    /// Windows message. Producers keep their events in FIFO behind the latch.
+    pub(crate) fn claim_wake(&self) -> bool {
+        !self.wake_posted.swap(true, Ordering::AcqRel)
     }
 
     pub fn begin_drain(&self) {
@@ -280,6 +327,8 @@ mod tests {
             WM_APP_APPBAR,
             WM_APP_START,
             WM_APP_DOCK_WINDOW,
+            WM_APP_SETUP_CLOSE_QUERY,
+            WM_APP_SETUP_CLOSE_REQUEST,
         ];
         for (i, a) in all.iter().enumerate() {
             assert!(all[i + 1..].iter().all(|b| b != a), "{a:#x} is used twice");

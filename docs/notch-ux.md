@@ -2,6 +2,10 @@
 
 The notch is peripheral until intentionally opened. Keep its existing silhouette, theme, panel order, size, and hover/click settings. In the open state, put the current panel’s name on the left, a stable row of icons in the center, and the optional update action at the far right. The selected icon has both a surface and a short marker. A divider keeps navigation separate from content without using another card.
 
+## Arcade Ace direction
+
+The product-wide [DESIGN.md](../DESIGN.md) defines the Balatro-inspired gamified productivity direction. In Casino with unmodified stock Glass, Graphite or Black, the compact Notch derives cream text, navy card stock, wine selection and fine matte-gold detail; other theme choices stay literal. Functional accent and opacity follow Settings. Keep existing shape, target geometry, tab content and user data unchanged. The short local rail and acknowledgement cues follow existing speed and reduced-motion settings; never delay the real interaction.
+
 ## Evidence and design decisions
 
 | Observation | Design decision | What it does not establish |
@@ -42,10 +46,14 @@ When the minute changes, the closed clock turns over like a split-flap
 board (`app/flap.rs`): only the digits that change, the top half folding
 down and the new bottom half unfolding, in 340 ms, with a faint seam between
 them. A clock that hasn't been seen for over a minute comes back without
-turning. A timer that runs out and files converted throw a little confetti
-from under their popup (`render/island/confetti.rs`): 16 pieces in festive
-colours and the accent, animated by Windows in under a second. Errors and
-other popups don't. Both are skipped with Windows' animation effects off.
+turning. A timer that runs out and fully successful file conversion may earn one
+local celebration on the actual presented result (`render/island/confetti.rs`).
+The Arcade Ace variant uses three tiny cards, two diamonds and two sparks in
+the bottom popup belt, with a 680 ms Normal duration. Other themes retain the
+existing festive confetti. A generation-bound receipt belongs to its own
+popup; an intervening popup, redraw, expiry, hidden output or reduced motion
+must not replay it. Errors, cancellations and partial conversions do not earn
+success effects. Both are skipped with Windows' animation effects off.
 
 A few more small motions make changes easy to see. In a volume or
 brightness popup, only the digits that change roll like an odometer, up when
@@ -56,6 +64,16 @@ cover turns over like a card, in the closed island and in the open Music tab
 (`ui/turn.rs`, 420 ms): the old one narrows to its edge, the new one widens
 a little past its size. The closed island's redrawn motions share one timer
 (`app/frames.rs`) that runs only while one of them does.
+
+## Confirmed impact
+
+Completed or reopened Todo items receive a bounded, exact-item stamp only
+after durable data is accepted. Notifications use the same confirmed dismissal
+animation and stamp, never a speculative response. Converter progress and full,
+partial, failed or stopped outcomes retain different visible states and real
+output actions. Quick Controls indicates pending work without inventing a state.
+These preserve the hit layout and follow the approved style, speed and
+accessibility settings.
 
 ## Press feedback
 

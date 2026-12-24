@@ -451,7 +451,7 @@ pub fn pages() -> Vec<Page> {
                 ),
                 row(
                     k!("Animation speed"),
-                    k!("How fast the dock moves"),
+                    k!("How fast the Dock and Notch animate"),
                     Control::Choice {
                         table: "taskbar",
                         key: "speed",

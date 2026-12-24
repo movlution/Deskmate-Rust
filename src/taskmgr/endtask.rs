@@ -1,9 +1,9 @@
 //! Ending an app: the confirm → polite close → force flow (pure), and the
 //! Win32 calls that carry it out.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, HWND, LPARAM, WAIT_TIMEOUT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, FILETIME, HANDLE, HWND, LPARAM, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM};
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
@@ -22,6 +22,7 @@ pub enum EndState {
     Confirm { key: String },
     Closing { key: String, since_ms: u64 },
     OfferForce { key: String },
+    Unavailable { key: String },
     Done,
 }
 
@@ -33,6 +34,7 @@ pub enum EndEvent {
     Cancel,
     Tick,
     AllExited,
+    CannotVerify,
 }
 
 pub fn end_step(s: &EndState, ev: EndEvent, now_ms: u64) -> EndState {
@@ -43,7 +45,8 @@ pub fn end_step(s: &EndState, ev: EndEvent, now_ms: u64) -> EndState {
         (Confirm { key }, EndEvent::Confirm) => Closing { key: key.clone(), since_ms: now_ms },
         (Closing { key, since_ms }, EndEvent::Tick) if now_ms.saturating_sub(*since_ms) >= FORCE_AFTER_MS => OfferForce { key: key.clone() },
         (OfferForce { key }, EndEvent::Force) => Closing { key: key.clone(), since_ms: now_ms },
-        (Closing { .. } | OfferForce { .. }, EndEvent::AllExited) => Done,
+        (Confirm { .. } | Closing { .. } | OfferForce { .. } | Unavailable { .. }, EndEvent::AllExited) => Done,
+        (Confirm { key } | Closing { key, .. } | OfferForce { key }, EndEvent::CannotVerify) => Unavailable { key: key.clone() },
         (Done, EndEvent::Tick) => Idle,
         (other, _) => other.clone(),
     }
@@ -52,24 +55,66 @@ pub fn end_step(s: &EndState, ev: EndEvent, now_ms: u64) -> EndState {
 /// The key of the row the flow is about, if any.
 pub fn target(s: &EndState) -> Option<&str> {
     match s {
-        EndState::Confirm { key } | EndState::Closing { key, .. } | EndState::OfferForce { key } => Some(key),
+        EndState::Confirm { key } | EndState::Closing { key, .. } | EndState::OfferForce { key } | EndState::Unavailable { key } => Some(key),
         EndState::Idle | EndState::Done => None,
     }
 }
 
-/// Opens a process only if it is still the one we sampled (same creation time).
-fn open_same(id: ProcId, access: windows::Win32::System::Threading::PROCESS_ACCESS_RIGHTS) -> Option<HANDLE> {
-    let h = unsafe { OpenProcess(access | PROCESS_QUERY_LIMITED_INFORMATION, false, id.pid) }.ok()?;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Liveness { Alive, Exited, Unknown }
+
+/// A handle stays held across validation and action, not just the numeric PID.
+struct Process(HANDLE);
+impl Drop for Process { fn drop(&mut self) { unsafe { let _=CloseHandle(self.0); } } }
+
+fn open_same(id: ProcId, access: windows::Win32::System::Threading::PROCESS_ACCESS_RIGHTS) -> Result<Process,Liveness> {
+    // Never target our own process or the system/idle IDs, even if called with stale UI data.
+    if id.pid<=4 || id.pid==std::process::id() || id.create_time==0 { return Err(Liveness::Unknown); }
+    let handle = match unsafe { OpenProcess(access | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, id.pid) } {
+        Ok(h)=>Process(h),
+        Err(e) if e.code()==ERROR_INVALID_PARAMETER.to_hresult()=>return Err(Liveness::Exited),
+        Err(_)=>return Err(Liveness::Unknown),
+    };
     let (mut created, mut a, mut b, mut c) = Default::default();
-    let same = unsafe { GetProcessTimes(h, &mut created, &mut a, &mut b, &mut c) }.is_ok() && filetime(created) == id.create_time;
-    if same {
-        Some(h)
-    } else {
-        unsafe {
-            let _ = CloseHandle(h);
-        }
-        None
+    if unsafe { GetProcessTimes(handle.0,&mut created,&mut a,&mut b,&mut c) }.is_err() { return Err(Liveness::Unknown); }
+    if filetime(created)!=id.create_time { return Err(Liveness::Exited); }
+    match unsafe { WaitForSingleObject(handle.0,0) } {
+        WAIT_TIMEOUT=>Ok(handle),
+        WAIT_OBJECT_0=>Err(Liveness::Exited),
+        _=>Err(Liveness::Unknown),
     }
+}
+
+/// Refuse the entire destructive group if any exact member cannot be verified.
+/// An exited member is harmless and skipped, never substituted by a new PID owner.
+fn verified(procs:&[ProcId],access:windows::Win32::System::Threading::PROCESS_ACCESS_RIGHTS)
+    -> Result<HashMap<u32,Process>,Liveness>
+{
+    let mut out=HashMap::new();
+    for &id in procs {
+        match open_same(id,access) {
+            Ok(p)=>{out.insert(id.pid,p);},
+            Err(Liveness::Exited)=>{},
+            Err(_)=>return Err(Liveness::Unknown),
+        }
+    }
+    Ok(out)
+}
+
+fn combine_liveness(states:impl IntoIterator<Item=Liveness>)->Liveness {
+    let mut found_alive=false;
+    for state in states {
+        if state==Liveness::Unknown { return Liveness::Unknown; }
+        found_alive|=state==Liveness::Alive;
+    }
+    if found_alive { Liveness::Alive } else { Liveness::Exited }
+}
+
+pub fn liveness(procs:&[ProcId])->Liveness {
+    combine_liveness(procs.iter().map(|&id|match open_same(id,PROCESS_QUERY_LIMITED_INFORMATION) {
+        Ok(_)=>Liveness::Alive,
+        Err(state)=>state,
+    }))
 }
 
 fn filetime(f: FILETIME) -> u64 {
@@ -78,54 +123,50 @@ fn filetime(f: FILETIME) -> u64 {
 
 /// Asks every visible top-level window of these processes to close (the app
 /// can still show its own "save changes?" prompt). Returns how many were asked.
-pub fn polite_close(procs: &[ProcId]) -> usize {
+pub fn polite_close(procs: &[ProcId]) -> Result<usize,Liveness> {
+    let members=verified(procs,PROCESS_QUERY_LIMITED_INFORMATION)?;
     struct Search {
-        pids: HashSet<u32>,
-        found: Vec<HWND>,
+        pids: std::collections::HashSet<u32>,
+        found: Vec<(HWND,u32,u32)>,
     }
     unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
         let s = unsafe { &mut *(lp.0 as *mut Search) };
         let mut pid = 0u32;
-        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-        if s.pids.contains(&pid) && unsafe { IsWindowVisible(hwnd) }.as_bool() {
-            s.found.push(hwnd);
+        let tid=unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if tid!=0 && s.pids.contains(&pid) && unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            s.found.push((hwnd,pid,tid));
         }
         BOOL(1)
     }
-    let mut s = Search { pids: procs.iter().map(|p| p.pid).collect(), found: Vec::new() };
+    let mut s = Search { pids: members.keys().copied().collect(), found: Vec::new() };
+    let mut asked=0;
     unsafe {
-        let _ = EnumWindows(Some(each), LPARAM(&mut s as *mut Search as isize));
-        for &h in &s.found {
-            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+        if EnumWindows(Some(each), LPARAM(&mut s as *mut Search as isize)).is_err() { return Err(Liveness::Unknown); }
+        for &(h,pid,tid) in &s.found {
+            let mut actual_pid=0;
+            let actual_tid=GetWindowThreadProcessId(h,Some(&mut actual_pid));
+            if actual_pid==pid && actual_tid==tid && IsWindowVisible(h).as_bool()
+                && members.get(&pid).is_some_and(|p| WaitForSingleObject(p.0,0)==WAIT_TIMEOUT)
+            {
+                PostMessageW(Some(h),WM_CLOSE,WPARAM(0),LPARAM(0)).map_err(|_| Liveness::Unknown)?;
+                asked+=1;
+            }
         }
     }
-    s.found.len()
+    Ok(asked)
 }
 
 /// Terminates the processes that are still the ones we sampled.
-pub fn force_end(procs: &[ProcId]) {
-    for &id in procs {
-        if let Some(h) = open_same(id, PROCESS_TERMINATE) {
-            unsafe {
-                let _ = TerminateProcess(h, 1);
-                let _ = CloseHandle(h);
-            }
+pub fn force_end(procs: &[ProcId]) -> Result<(),Liveness> {
+    let members=verified(procs,PROCESS_TERMINATE)?;
+    for process in members.values() {
+        match unsafe { WaitForSingleObject(process.0,0) } {
+            WAIT_OBJECT_0=>{},
+            WAIT_TIMEOUT=>unsafe { TerminateProcess(process.0,1) }.map_err(|_| Liveness::Unknown)?,
+            _=>return Err(Liveness::Unknown),
         }
     }
-}
-
-/// True while any of these processes is still running.
-pub fn any_alive(procs: &[ProcId]) -> bool {
-    procs.iter().any(|&id| match open_same(id, PROCESS_SYNCHRONIZE) {
-        Some(h) => {
-            let running = unsafe { WaitForSingleObject(h, 0) } == WAIT_TIMEOUT;
-            unsafe {
-                let _ = CloseHandle(h);
-            }
-            running
-        }
-        None => false,
-    })
+    Ok(())
 }
 
 /// The ProcId of a running process (pid + creation time).
@@ -150,6 +191,19 @@ mod tests {
 
     fn closing(at: u64) -> EndState {
         EndState::Closing { key: "notepad.exe".into(), since_ms: at }
+    }
+
+    #[test]
+    fn access_unknown_is_not_exited_even_with_other_live_or_gone_members() {
+        use Liveness::*;
+        assert_eq!(combine_liveness([Exited,Exited]),Exited);
+        assert_eq!(combine_liveness([Exited,Alive]),Alive);
+        assert_eq!(combine_liveness([Alive,Unknown]),Unknown);
+        assert_eq!(combine_liveness([Exited,Unknown]),Unknown);
+        let s=end_step(&EndState::Confirm{key:"qa".into()},EndEvent::CannotVerify,0);
+        assert_eq!(s,EndState::Unavailable{key:"qa".into()});
+        assert_eq!(end_step(&s,EndEvent::Confirm,0),s);
+        assert_eq!(end_step(&s,EndEvent::Force,0),s);
     }
 
     #[test]
@@ -215,17 +269,17 @@ mod tests {
         // Modern Notepad hands off to a packaged process; find its window owner too.
         let n = polite_close(&[id(&np)]);
         let _ = np.wait();
-        println!("asked {n} notepad window(s)");
+        println!("asked {n:?} notepad window(s)");
 
         let mut ping = Command::new("ping.exe").args(["-n", "60", "127.0.0.1"]).spawn().unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let pid = id(&ping);
-        assert_eq!(polite_close(&[pid]), 0, "a console child has no window of its own");
-        assert!(any_alive(&[pid]));
-        force_end(&[pid]);
+        assert_eq!(polite_close(&[pid]), Ok(0), "a console child has no window of its own");
+        assert_eq!(liveness(&[pid]),Liveness::Alive);
+        force_end(&[pid]).unwrap();
         let _ = ping.wait();
-        assert!(!any_alive(&[pid]));
+        assert_eq!(liveness(&[pid]),Liveness::Exited);
         // A stale ProcId (same pid, other creation time) is never touched.
-        assert!(!any_alive(&[ProcId { pid: pid.pid, create_time: 1 }]));
+        assert_eq!(liveness(&[ProcId { pid: pid.pid, create_time: 1 }]),Liveness::Exited);
     }
 }

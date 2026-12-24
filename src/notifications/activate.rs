@@ -1,18 +1,26 @@
-//! Activates a clicked notification the way Windows' notification centre
-//! does: reading its toast XML from `wpndatabase.db` (`winsqlite3.dll` in
-//! System32) to follow protocol URIs, packaged app launch payloads, or a
-//! desktop app's `INotificationActivationCallback` COM server, falling back
-//! to opening the app by AUMID.
+//! Dispatches the original body activation of a clicked notification.
+//! The listener exposes visual content, not activation arguments. The
+//! existing Windows toast store is queried read-only for the selected,
+//! revalidated notification, never scraped or retained. An unsupported or
+//! ambiguous route reports that a direct target is unavailable; never opens the Windows panel.
 
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use windows::Foundation::{Uri, AsyncStatus};
+use windows::System::{LaunchQuerySupportStatus, LaunchQuerySupportType, Launcher, LauncherOptions};
+use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
+use crate::events::{AppEvent, EventSender};
+use super::store::NotifItem;
 
 use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, PROPERTYKEY};
 use windows::Win32::Storage::Packaging::Appx::{GetPackagePathByFullName, GetPackagesByPackageFamily};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoAllowSetForegroundWindow, CoCreateInstance, CoInitializeEx, CoTaskMemFree,
-    CoUninitialize, IPersistFile, STGM_READ,
+    CoUninitialize, IPersistFile, STGM_READ, CoEnableCallCancellation, CoDisableCallCancellation, CoCancelCall, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
@@ -20,10 +28,10 @@ use windows::Win32::System::Variant::VT_CLSID;
 use windows::Win32::UI::Notifications::INotificationActivationCallback;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    AO_NONE, ApplicationActivationManager, FOLDERID_CommonPrograms, FOLDERID_LocalAppData, FOLDERID_Programs, IApplicationActivationManager, IShellLinkW, KF_FLAG_DEFAULT,
+    FOLDERID_CommonPrograms, FOLDERID_LocalAppData, FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT,
     SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW, ShellLink,
 };
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{GUID, HSTRING, Interface, PCSTR, PCWSTR, PWSTR, w};
 
 use crate::log;
@@ -37,6 +45,8 @@ const START_MENU_DEPTH: usize = 4;
 pub enum ToastActivation {
     /// `<toast activationType="protocol" launch="<uri>">`.
     Protocol(String),
+    /// The toast explicitly targets a particular registered package.
+    TargetedProtocol { uri: String, package: String },
     /// `<toast launch="<args>">` (default `activationType="foreground"`).
     Foreground(Option<String>),
 }
@@ -48,20 +58,30 @@ pub fn parse_toast_xml(xml: &str) -> Option<ToastActivation> {
     let attrs = parse_tag_attrs(tag);
     let mut activation_type = None;
     let mut launch = None;
+    let mut target_package = None;
     for (k, v) in attrs {
         if k.eq_ignore_ascii_case("activationType") {
-            activation_type = Some(v);
+            if activation_type.replace(v).is_some() { return None; }
         } else if k.eq_ignore_ascii_case("launch") {
-            launch = Some(v);
+            if launch.replace(v).is_some() { return None; }
+        } else if k.eq_ignore_ascii_case("protocolActivationTargetApplicationPfn") {
+            if target_package.replace(v).is_some() { return None; }
         }
     }
-    let launch = launch.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    if activation_type.is_some_and(|t| t.eq_ignore_ascii_case("protocol"))
-        && let Some(uri) = launch
-    {
-        return Some(ToastActivation::Protocol(uri));
+    let launch = launch.filter(|s| !s.is_empty() && !s.contains('\0'));
+    match activation_type.as_deref().map(str::to_ascii_lowercase).as_deref() {
+        None | Some("foreground") => Some(ToastActivation::Foreground(launch)),
+        Some("protocol") => {
+            let uri = launch?;
+            if !is_safe_protocol_uri(&uri) && system_navigation_package(&uri).is_none() { return None; }
+            if let Some(package) = target_package {
+                if package.is_empty() || !package.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) { return None; }
+                Some(ToastActivation::TargetedProtocol { uri, package })
+            } else { Some(ToastActivation::Protocol(uri)) }
+        }
+        // A body click is never a dismiss/reply/background action.
+        _ => None,
     }
-    Some(ToastActivation::Foreground(launch))
 }
 
 fn find_toast_start_tag(xml: &str) -> Option<&str> {
@@ -83,14 +103,15 @@ fn find_toast_start_tag(xml: &str) -> Option<&str> {
             continue;
         }
         let rest = xml.get(i + 1..)?;
-        if rest.len() >= 5 && rest[..5].eq_ignore_ascii_case("toast") {
+        if rest.get(..5).is_some_and(|prefix| prefix.eq_ignore_ascii_case("toast")) {
             let after = rest.as_bytes().get(5).copied();
             if after.is_some_and(|b| b.is_ascii_whitespace() || b == b'>' || b == b'/') {
                 let end = find_tag_end(&xml[i + 6..])?;
                 return Some(&xml[i + 6..i + 6 + end]);
             }
         }
-        i += 1;
+        // No nested/fake toast root inside an unrelated XML element.
+        return None;
     }
     None
 }
@@ -250,6 +271,161 @@ fn unescape_xml(s: &str) -> String {
     out
 }
 
+/// The listener projects classic toast templates into its ToastGeneric
+/// binding. Match only the one original visual binding and its main text:
+/// attribution identifies the source, not part of the title or body.
+fn payload_matches(xml: &str, expected: &NotifItem) -> bool {
+    let Some(lines) = payload_text_lines(xml) else { return false; };
+    let same = |parts: &[String]| {
+        let (title, body) = super::listener::split_text(parts);
+        !title.is_empty() && title == expected.title && body == expected.body
+    };
+    // WinRT may expose attribution on some builds/providers. Accept only
+    // one of two complete projections from this SAME binding: never choose
+    // individual lines and never use attribution as the only evidence.
+    lines.main.iter().any(|s| !s.trim().is_empty())
+        && (same(&lines.main) || lines.full.as_deref().is_some_and(same))
+}
+
+fn main_toast_template(name: &str) -> bool {
+    matches!(name, "ToastGeneric"
+        | "ToastText01" | "ToastText02" | "ToastText03" | "ToastText04"
+        | "ToastImageAndText01" | "ToastImageAndText02" | "ToastImageAndText03" | "ToastImageAndText04")
+}
+
+// Refuse malformed/duplicate attributes rather than projecting a partial
+// tag. This is only a closed projection of a toast, not a general XML DOM.
+fn visual_attrs(mut s: &str) -> Option<Vec<(&str, String)>> {
+    let mut attrs = Vec::new();
+    while !s.trim().is_empty() {
+        if !s.starts_with(char::is_whitespace) { return None; }
+        s = s.trim_start();
+        let end = s.find(|c: char| c.is_whitespace() || c == '=')?;
+        let name = &s[..end];
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b,b'-'|b'.'|b'_'|b':'))
+            || attrs.iter().any(|(k,_)| *k == name) { return None; }
+        s = s[end..].trim_start().strip_prefix('=')?.trim_start();
+        let q = *s.as_bytes().first()?;
+        if q != b'\'' && q != b'"' { return None; }
+        let tail = &s[1..];
+        let stop = tail.find(q as char)?;
+        let value = &tail[..stop];
+        if value.contains('<') { return None; }
+        attrs.push((name, visual_value(value)?));
+        s = &tail[stop+1..];
+    }
+    Some(attrs)
+}
+
+// Unlike the permissive legacy manifest reader, an unrecognized XML
+// reference is not evidence about the original notification.
+fn visual_value(value: &str) -> Option<String> {
+    let mut rest = value;
+    while let Some((_, tail)) = rest.split_once('&') {
+        let (ent, next) = tail.split_once(';')?;
+        if !matches!(ent, "amp" | "lt" | "gt" | "quot" | "apos") {
+            let num = if let Some(hex) = ent.strip_prefix("#x") {
+                if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+                u32::from_str_radix(hex,16).ok()?
+            } else {
+                let dec = ent.strip_prefix('#')?;
+                if dec.is_empty() || !dec.bytes().all(|b| b.is_ascii_digit()) { return None; }
+                dec.parse().ok()?
+            };
+            if !matches!(num, 9 | 10 | 13 | 0x20..=0xd7ff | 0xe000..=0xfffd | 0x10000..=0x10ffff) { return None; }
+        }
+        rest = next;
+    }
+    Some(unescape_xml(value))
+}
+
+#[derive(Default)]
+struct PayloadLines {
+    main: Vec<String>,
+    full: Option<Vec<String>>, // allocated only for explicit attribution
+}
+
+impl PayloadLines {
+    fn push(&mut self, value: String, main: bool) {
+        if main {
+            if let Some(all) = &mut self.full { all.push(value.clone()); }
+            self.main.push(value);
+        } else {
+            self.full.get_or_insert_with(|| self.main.clone()).push(value);
+        }
+    }
+}
+
+fn payload_text_lines(xml: &str) -> Option<PayloadLines> {
+    let mut rest = xml;
+    let mut stack: Vec<&str> = Vec::new();
+    let (mut saw_root, mut saw_visual, mut saw_binding) = (false, false, false);
+    let mut text_node: Option<bool> = None; // include vs attribution
+    let mut lines = PayloadLines::default();
+    while let Some((chars, tag)) = rest.split_once('<') {
+        if let Some(main) = text_node {
+            if !tag.starts_with('/') || chars.contains("]]>") { return None; }
+            // XML 1.0 normalizes literal line endings before resolving
+            // entities. An explicit &#13; remains CR. Opaque launch
+            // arguments never pass through this visual-text normalization.
+            let value = if chars.contains('\r') {
+                visual_value(&chars.replace("\r\n", "\n").replace('\r', "\n"))?
+            } else { visual_value(chars)? };
+            lines.push(value, main);
+        } else if stack.is_empty() && !chars.trim().is_empty() {
+            return None;
+        }
+        if let Some(comment) = tag.strip_prefix("!--") {
+            let (inside, next) = comment.split_once("-->")?;
+            if inside.contains("--") { return None; }
+            rest = next;
+            continue;
+        }
+        if tag.starts_with('?') {
+            // Accept a prologue only; never reinterpret data inside a text.
+            if saw_root { return None; }
+            rest = tag.split_once("?>")?.1;
+            continue;
+        }
+        if tag.starts_with('!') { return None; }
+        let end = find_tag_end(tag)?;
+        let raw = &tag[..end];
+        rest = &tag[end+1..];
+        if let Some(close) = raw.strip_prefix('/') {
+            if stack.pop()? != close.trim_end() { return None; }
+            text_node = None;
+            continue;
+        }
+        let self_closing = raw.ends_with('/');
+        let raw = raw.strip_suffix('/').unwrap_or(raw);
+        let n = raw.find(char::is_whitespace).unwrap_or(raw.len());
+        let name = &raw[..n];
+        if name.is_empty() { return None; }
+        let attrs = visual_attrs(&raw[n..])?;
+        let attr = |key: &str| attrs.iter().find(|(k,_)| *k == key).map(|(_, v)| v.as_str());
+        if stack.is_empty() {
+            if name != "toast" || saw_root { return None; }
+            saw_root = true;
+        } else if name == "visual" {
+            if stack.as_slice() != ["toast"] || saw_visual { return None; }
+            saw_visual = true;
+        } else if name == "binding" {
+            if stack.as_slice() != ["toast","visual"] || saw_binding || !main_toast_template(attr("template")?) { return None; }
+            saw_binding = true;
+        } else if name == "text" && stack.as_slice() == ["toast","visual","binding"] {
+            let main = attr("placement") != Some("attribution");
+            if self_closing {
+                lines.push(String::new(), main);
+            } else {
+                text_node = Some(main);
+            }
+        }
+        if !self_closing { stack.push(name); }
+    }
+    (saw_binding && stack.is_empty() && rest.trim().is_empty()).then_some(lines)
+}
+
+
 /// Refuses local-file, drive-path, script, or command-runner URI schemes from toast payloads.
 pub fn is_safe_protocol_uri(uri: &str) -> bool {
     if uri.is_empty() || uri.trim() != uri || uri.chars().any(char::is_control) {
@@ -268,25 +444,66 @@ pub fn is_safe_protocol_uri(uri: &str) -> bool {
     if !first.is_ascii_alphabetic() || !chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) {
         return false;
     }
-    !matches!(
-        scheme.to_ascii_lowercase().as_str(),
-        "file"
-            | "shell"
-            | "search"
-            | "search-ms"
-            | "ms-msdt"
-            | "javascript"
-            | "vbscript"
-            | "jscript"
-            | "data"
-            | "blob"
-            | "about"
-            | "cmd"
-            | "powershell"
-            | "mshta"
-            | "wscript"
-            | "cscript"
+    // Known navigation schemes only. An unknown custom scheme can run an
+    // arbitrary registered handler; prefer the original Windows card instead.
+    matches!(scheme.to_ascii_lowercase().as_str(),
+        "https" | "http" | "mailto" | "discord" | "tg" | "telegram" |
+        "whatsapp" | "slack" | "msteams" | "ms-teams" | "ms-outlook" |
+        "ms-settings" | "microsoft-edge" | "onenote"
     )
+}
+
+const SECURITY_SOURCE: &str = "Windows.Defender.SecurityCenter";
+const SECURITY_PACKAGE: &str = "Microsoft.SecHealthUI_8wekyb3d8bbwe";
+const STORE_SOURCE: &str = "Microsoft.WindowsStore_8wekyb3d8bbwe!App";
+const STORE_PACKAGE: &str = "Microsoft.WindowsStore_8wekyb3d8bbwe";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProtocolTarget<'a> {
+    Default,
+    Package(&'a str),
+}
+
+// A provider-specific URI is a candidate only for this fixed package. It
+// must never reach ShellExecute or be retried using a default association.
+fn system_navigation_package(uri: &str) -> Option<&'static str> {
+    if uri.len() > 2048 || uri.chars().any(|c| c.is_control() || c.is_whitespace()) { return None; }
+    let (scheme, rest) = uri.split_once(':')?;
+    if scheme.eq_ignore_ascii_case("windowsdefender") {
+        let page = if rest.is_empty() { "" } else { rest.strip_prefix("//")? };
+        let page = page.strip_prefix('/').unwrap_or(page);
+        // Only a local Windows Security navigation page. No userinfo/port,
+        // query/fragment/arguments, escapes, traversal or nested protocols.
+        if !page.is_empty() && !page.split('/').all(|part| !part.is_empty()
+            && part.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-')) { return None; }
+        return Some(SECURITY_PACKAGE);
+    }
+    if !scheme.eq_ignore_ascii_case("ms-windows-store") { return None; }
+    let body = rest.strip_prefix("//")?;
+    let (page, query) = body.split_once('?').map_or((body,None), |(p,q)|(p,Some(q)));
+    let page = page.strip_suffix('/').unwrap_or(page).to_ascii_lowercase();
+    let ok = match (page.as_str(),query) {
+        ("home" | "mylibrary" | "settings" | "downloadsandupdates", None) => true,
+        ("pdp",Some(q)) => q.split_once('=').is_some_and(|(k,v)| k.eq_ignore_ascii_case("ProductId")
+            && !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_alphanumeric())),
+        ("navigatetopage",Some(q)) => q.split_once('=').is_some_and(|(k,v)| k.eq_ignore_ascii_case("Id")
+            && ["Home","Gaming","Entertainment","Productivity","LOB"].iter().any(|p| v.eq_ignore_ascii_case(p))),
+        _ => false,
+    };
+    ok.then_some(STORE_PACKAGE)
+}
+
+fn protocol_target<'a>(uri: &str, explicit: Option<&'a str>, source: &str, handler: &str) -> Option<ProtocolTarget<'a>> {
+    if let Some(required) = system_navigation_package(uri) {
+        if explicit.is_some_and(|p| !p.eq_ignore_ascii_case(required)) { return None; }
+        let verified = if required == SECURITY_PACKAGE {
+            source.eq_ignore_ascii_case(SECURITY_SOURCE) && handler.eq_ignore_ascii_case("app:system")
+        } else {
+            source.eq_ignore_ascii_case(STORE_SOURCE) || explicit.is_some()
+        };
+        return verified.then_some(ProtocolTarget::Package(required));
+    }
+    is_safe_protocol_uri(uri).then_some(explicit.map_or(ProtocolTarget::Default, ProtocolTarget::Package))
 }
 
 /// Parses `{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}` (braces optional).
@@ -313,15 +530,11 @@ pub fn format_guid_braced(g: &GUID) -> String {
     )
 }
 
-pub fn choose_com_args(launch_args: Option<&str>, tag: Option<&str>, is_electron: bool) -> Option<String> {
-    if let Some(args) = launch_args.map(str::trim).filter(|s| !s.is_empty()) {
-        return Some(args.to_string());
-    }
-    if is_electron && let Some(t) = tag.map(str::trim).filter(|s| !s.is_empty() && !s.contains(['&', '='])) {
-        return Some(format!("type=click&tag={t}"));
-    }
-    None
+/// Only the original opaque body launch arguments are passed to COM.
+pub fn choose_com_args(launch_args: Option<&str>) -> Option<String> {
+    launch_args.filter(|s| !s.is_empty() && !s.contains('\0')).map(str::to_owned)
 }
+
 
 pub fn is_packaged_aumid(aumid: &str, handler_type: Option<&str>) -> bool {
     handler_type.is_some_and(|h| h.eq_ignore_ascii_case("app:immersive")) || aumid.contains('!')
@@ -329,16 +542,25 @@ pub fn is_packaged_aumid(aumid: &str, handler_type: Option<&str>) -> bool {
 
 struct ToastMeta {
     payload: String,
-    tag: String,
     aumid: String,
     handler_type: String,
-    parent_id: String,
 }
 
-fn allow_foreground() {
-    unsafe {
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
+/// Windows store versions can encode XML as UTF-8 or UTF-16. Do not use a
+/// lossy conversion for an opaque chat identifier or a URI.
+fn decode_toast_payload(bytes: &[u8]) -> Option<String> {
+    if bytes.len() > 1024 * 1024 { return None; }
+    let utf16le = bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[b'<', 0]);
+    let utf16be = bytes.starts_with(&[0xfe, 0xff]) || bytes.starts_with(&[0, b'<']);
+    if utf16le || utf16be {
+        let body = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) { &bytes[2..] } else { bytes };
+        if body.len() % 2 != 0 { return None; }
+        let words = body.chunks_exact(2).map(|b| if utf16le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) }).collect::<Vec<_>>();
+        let s = String::from_utf16(&words).ok()?;
+        return Some(s.trim_end_matches('\0').to_string());
     }
+    let s = std::str::from_utf8(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes)).ok()?;
+    Some(s.trim_end_matches('\0').to_string())
 }
 
 struct ComApartmentGuard(bool);
@@ -353,96 +575,142 @@ impl Drop for ComApartmentGuard {
     }
 }
 
-/// Opens a notification on an STA worker thread so COM activation and Shell
-/// calls never block the UI thread.
-pub fn open(id: u32, aumid: String) {
-    allow_foreground();
+/// The displayed notification must still exist with the very same identity and content.
+fn matches_current(expected: &NotifItem, current: &NotifItem) -> bool {
+    expected.id == current.id && !expected.aumid.is_empty()
+        && expected.aumid.eq_ignore_ascii_case(&current.aumid)
+        && expected.at_ms == current.at_ms
+        && expected.title == current.title && expected.body == current.body
+}
+
+fn current_item(listener: &UserNotificationListener, expected: &NotifItem) -> bool {
+    listener.GetAccessStatus().ok() == Some(UserNotificationListenerAccessStatus::Allowed)
+        && listener.GetNotification(expected.id).ok()
+            .and_then(|n| super::listener::to_item(&n).ok())
+            .is_some_and(|current| matches_current(expected, &current))
+}
+
+/// Only a deliberate click starts a request. Keep a single flight to avoid
+/// activating the same toast twice (double click / repeated keyboard input).
+static OPENING: AtomicBool = AtomicBool::new(false);
+struct OpenGuard;
+impl Drop for OpenGuard {
+    fn drop(&mut self) { OPENING.store(false, Ordering::Release); }
+}
+
+#[cfg(test)]
+thread_local! {
+    static QA_OPENED: std::cell::RefCell<Option<Vec<NotifItem>>> = const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+pub(crate) fn qa_begin() {
+    QA_OPENED.with(|s| assert!(s.replace(Some(Vec::new())).is_none()));
+}
+#[cfg(test)]
+pub(crate) fn qa_end() -> Vec<NotifItem> {
+    QA_OPENED.with(|s| s.replace(None).expect("QA capture not started"))
+}
+
+/// Opens the original notification with its own payload, never with inferred
+/// contact names. If Windows does not expose a usable activation contract,
+/// report unavailable; do not show the system panel or open a guessed view.
+pub fn open(expected: NotifItem, tx: EventSender) {
+    #[cfg(test)]
+    if QA_OPENED.with(|s| {
+        if let Some(items) = s.borrow_mut().as_mut() { items.push(expected.clone()); true } else { false }
+    }) { return; }
+    if OPENING.swap(true, Ordering::AcqRel) { return; }
+    let fail_tx = tx.clone();
     let spawned = std::thread::Builder::new().name("notif-open".into()).spawn(move || {
+        let _busy = OpenGuard;
         let _com = ComApartmentGuard(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok() });
-        if !activate_sync(id, &aumid) {
-            log::debug("notifications: open failed");
-        }
-    });
-    if let Err(e) = spawned {
-        log::debug(&format!("notifications open thread failed: {e}"));
-    }
-}
-
-fn candidate_aumids<'a>(aumid: &'a str, meta: Option<&'a ToastMeta>) -> Vec<(&'a str, Option<&'a str>)> {
-    let mut out: Vec<(&'a str, Option<&'a str>)> = Vec::new();
-    let meta_aumid = meta.map_or("", |m| m.aumid.as_str());
-    let meta_ht = meta.map(|m| m.handler_type.as_str()).filter(|s| !s.is_empty());
-    let push = |out: &mut Vec<(&'a str, Option<&'a str>)>, id: &'a str, ht: Option<&'a str>| {
-        if !id.is_empty() && !out.iter().any(|(existing, _)| existing.eq_ignore_ascii_case(id)) {
-            out.push((id, ht));
-        }
-    };
-    if !aumid.is_empty() {
-        let ht = if meta_aumid.is_empty() || meta_aumid.eq_ignore_ascii_case(aumid) { meta_ht } else { None };
-        push(&mut out, aumid, ht);
-    }
-    push(&mut out, meta_aumid, meta_ht);
-    if let Some(m) = meta {
-        push(&mut out, m.parent_id.as_str(), None);
-    }
-    out
-}
-
-fn activate_sync(id: u32, aumid: &str) -> bool {
-    allow_foreground();
-    let meta = read_toast_meta(id);
-    let tag = meta.as_ref().map(|m| m.tag.as_str()).filter(|s| !s.is_empty());
-    let activation = meta.as_deref_payload().and_then(parse_toast_xml);
-
-    if let Some(ToastActivation::Protocol(uri)) = &activation
-        && launch_protocol(uri)
-    {
-        return true;
-    }
-
-    let launch_args = match activation {
-        Some(ToastActivation::Foreground(args)) => args,
-        _ => None,
-    };
-
-    let candidates = candidate_aumids(aumid, meta.as_ref());
-    for &(cand, handler_type) in &candidates {
-        if activate_toast_by_aumid(cand, handler_type, launch_args.as_deref(), tag) {
-            return true;
-        }
-    }
-    candidates.iter().any(|&(cand, _)| crate::taskbar::pins::launch_app(cand))
-}
-
-fn activate_toast_by_aumid(aumid: &str, handler_type: Option<&str>, launch_args: Option<&str>, tag: Option<&str>) -> bool {
-    if is_packaged_aumid(aumid, handler_type) {
-        if let Some(clsid) = find_packaged_toast_activator_clsid(aumid) {
-            let args = choose_com_args(launch_args, tag, is_electron_activator(&clsid));
-            if activate_desktop_com(&clsid, aumid, args.as_deref()) {
-                return true;
+        let listener = UserNotificationListener::Current().ok();
+        if let Some(listener) = listener.as_ref().filter(|l| current_item(l, &expected)) {
+            // Only read the clicked row from the OS's existing store; all identity
+            // checks happen again before dispatch. Don't persist or log the payload.
+            if let Some(meta) = read_toast_meta(&expected)
+                && current_item(listener, &expected)
+                && activate_exact(&expected, &meta)
+            {
+                log::debug("notifications: original activation dispatched");
+                return;
             }
-        }
-        if activate_packaged(aumid, launch_args) {
-            return true;
-        }
-    } else if let Some(clsid) = find_toast_activator_clsid(aumid) {
-        let args = choose_com_args(launch_args, tag, is_electron_activator(&clsid));
-        if activate_desktop_com(&clsid, aumid, args.as_deref()) {
-            return true;
-        }
-    }
-    false
-}
 
-trait MetaPayload {
-    fn as_deref_payload(&self) -> Option<&str>;
-}
-
-impl MetaPayload for Option<ToastMeta> {
-    fn as_deref_payload(&self) -> Option<&str> {
-        self.as_ref().map(|m| m.payload.as_str()).filter(|s| !s.is_empty())
+        }
+        tx.send(AppEvent::NotificationOpenUnavailable);
+        log::debug("notifications: original activation unavailable");
+    });
+    if spawned.is_err() {
+        OPENING.store(false, Ordering::Release);
+        fail_tx.send(AppEvent::NotificationOpenUnavailable);
     }
 }
+
+/// A WinRT listener AUMID and the clicked DB row must agree. No arbitrary
+/// parent app guessing or fallback to a generic Windows.Launch contract.
+fn activate_exact(expected: &NotifItem, meta: &ToastMeta) -> bool {
+    if !expected.aumid.eq_ignore_ascii_case(&meta.aumid) { return false; }
+    let Some(activation) = parse_toast_xml(&meta.payload) else { return false; };
+    match activation {
+        ToastActivation::Protocol(uri) => activate_protocol(&uri, None, meta),
+        ToastActivation::TargetedProtocol { uri, package } => activate_protocol(&uri, Some(&package), meta),
+        ToastActivation::Foreground(args) => {
+            let aumid = &expected.aumid;
+            let clsid = if is_packaged_aumid(aumid, Some(&meta.handler_type)) {
+                find_packaged_toast_activator_clsid(aumid)
+                    .or_else(|| find_toast_activator_clsid(aumid))
+            } else {
+                find_toast_activator_clsid(aumid)
+            };
+            let Some(clsid) = clsid else { return false; };
+            let Some(args) = choose_com_args(args.as_deref()) else {
+                return false; // no specific target: do not activate a generic view.
+            };
+            activate_desktop_com(&clsid, aumid, Some(&args))
+        }
+    }
+}
+
+fn activate_protocol(uri: &str, explicit: Option<&str>, meta: &ToastMeta) -> bool {
+    let Some(target) = protocol_target(uri, explicit, &meta.aumid, &meta.handler_type) else { return false; };
+    let Ok(parsed) = Uri::CreateUri(&HSTRING::from(uri)) else { return false; };
+    let Some((scheme, _)) = uri.split_once(':') else { return false; };
+    if !parsed.SchemeName().is_ok_and(|s| s.to_string_lossy().eq_ignore_ascii_case(scheme)) { return false; }
+    match target {
+        ProtocolTarget::Default => launch_protocol(uri),
+        ProtocolTarget::Package(package) => launch_targeted_protocol(&parsed, package),
+    }
+}
+
+fn bounded_complete(mut status: impl FnMut() -> Option<AsyncStatus>, cancel: impl FnOnce(), end: Instant) -> bool {
+    loop {
+        match status() {
+            Some(AsyncStatus::Completed) => return true,
+            Some(AsyncStatus::Started) if Instant::now() < end => std::thread::sleep(Duration::from_millis(15)),
+            Some(AsyncStatus::Started) => { cancel(); return false; }
+            _ => return false,
+        }
+    }
+}
+
+fn launch_if_available(result: Option<LaunchQuerySupportStatus>, launch: impl FnOnce() -> bool) -> bool {
+    result == Some(LaunchQuerySupportStatus::Available) && launch()
+}
+
+fn launch_targeted_protocol(uri: &Uri, package: &str) -> bool {
+    let pfn = HSTRING::from(package);
+    let Ok(q) = Launcher::QueryUriSupportWithPackageFamilyNameAsync(uri, LaunchQuerySupportType::Uri, &pfn) else { return false; };
+    let deadline = Instant::now() + Duration::from_secs(3);
+    if !bounded_complete(|| q.Status().ok(), || { let _ = q.Cancel(); }, deadline) { return false; }
+    launch_if_available(q.GetResults().ok(), || {
+        let Ok(options) = LauncherOptions::new() else { return false; };
+        if options.SetTargetApplicationPackageFamilyName(&pfn).is_err() || options.SetDisplayApplicationPicker(false).is_err() { return false; }
+        let Ok(op) = Launcher::LaunchUriWithOptionsAsync(uri, &options) else { return false; };
+        bounded_complete(|| op.Status().ok(), || { let _ = op.Cancel(); }, deadline) && op.GetResults().unwrap_or(false)
+    })
+}
+
+
 
 fn launch_protocol(uri: &str) -> bool {
     if !is_safe_protocol_uri(uri) {
@@ -462,35 +730,52 @@ fn launch_protocol(uri: &str) -> bool {
     }
 }
 
-fn activate_packaged(aumid: &str, args: Option<&str>) -> bool {
-    unsafe {
-        let Ok(mgr) = CoCreateInstance::<_, IApplicationActivationManager>(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER) else {
-            return false;
-        };
-        let _ = CoAllowSetForegroundWindow(&mgr, None);
-        let app = HSTRING::from(aumid);
-        let arg_h = args.map(HSTRING::from);
-        let arg_p = arg_h.as_ref().map_or(PCWSTR::null(), |h| PCWSTR(h.as_ptr()));
-        mgr.ActivateApplication(&app, arg_p, AO_NONE).is_ok()
+/// A hung out-of-process activator must not monopolize notification clicks.
+/// Cancel COM calls after a bounded interval; never retry a different action
+/// after uncertain delivery. Join the watchdog before its thread ID can be reused.
+struct ComDeadline {
+    done: Option<std::sync::mpsc::Sender<()>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+impl ComDeadline {
+    fn start() -> Option<Self> {
+        unsafe { CoEnableCallCancellation(None) }.ok()?;
+        let thread_id = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        let (done, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::Builder::new().name("notif-com-deadline".into()).spawn(move || {
+            if rx.recv_timeout(Duration::from_secs(3)).is_err() {
+                let guard = ComApartmentGuard(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() });
+                let _ = unsafe { CoCancelCall(thread_id, 0) };
+                drop(guard);
+            }
+        });
+        match worker {
+            Ok(worker) => Some(Self { done: Some(done), worker: Some(worker) }),
+            Err(_) => { let _ = unsafe { CoDisableCallCancellation(None) }; None }
+        }
+    }
+}
+impl Drop for ComDeadline {
+    fn drop(&mut self) {
+        if let Some(done) = self.done.take() { let _ = done.send(()); }
+        if let Some(worker) = self.worker.take() { let _ = worker.join(); }
+        let _ = unsafe { CoDisableCallCancellation(None) };
     }
 }
 
 fn activate_desktop_com(clsid: &GUID, aumid: &str, args: Option<&str>) -> bool {
+    let _deadline = ComDeadline::start();
     unsafe {
         let Ok(cb) = CoCreateInstance::<_, INotificationActivationCallback>(clsid, None, CLSCTX_LOCAL_SERVER) else {
             return false;
         };
         let _ = CoAllowSetForegroundWindow(&cb, None);
-        cb.Activate(&HSTRING::from(aumid), &HSTRING::from(args.unwrap_or("")), &[]).is_ok()
+        dispatch_callback(&cb, aumid, args.unwrap_or(""))
     }
 }
 
-fn is_electron_activator(clsid: &GUID) -> bool {
-    let key_path = format!(r"Software\Classes\CLSID\{}", format_guid_braced(clsid));
-    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
-        .into_iter()
-        .filter_map(|hive| reg_sz(hive, &key_path, ""))
-        .any(|name| name.trim().eq_ignore_ascii_case("Electron Notification Activator"))
+fn dispatch_callback(cb: &INotificationActivationCallback, aumid: &str, args: &str) -> bool {
+    unsafe { cb.Activate(&HSTRING::from(aumid), &HSTRING::from(args), &[]).is_ok() }
 }
 
 fn find_packaged_toast_activator_clsid(aumid: &str) -> Option<GUID> {
@@ -637,6 +922,7 @@ struct SqliteApi {
     busy_timeout: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
     prepare_v2: unsafe extern "C" fn(*mut c_void, *const c_char, c_int, *mut *mut c_void, *mut *const c_char) -> c_int,
     bind_int64: unsafe extern "C" fn(*mut c_void, c_int, i64) -> c_int,
+    bind_text: unsafe extern "C" fn(*mut c_void, c_int, *const c_char, c_int, Option<unsafe extern "C" fn(*mut c_void)>) -> c_int,
     step: unsafe extern "C" fn(*mut c_void) -> c_int,
     column_blob: unsafe extern "C" fn(*mut c_void, c_int) -> *const c_void,
     column_text: unsafe extern "C" fn(*mut c_void, c_int) -> *const u8,
@@ -655,6 +941,7 @@ fn sqlite() -> Option<&'static SqliteApi> {
             busy_timeout: std::mem::transmute(sym(windows::core::s!("sqlite3_busy_timeout"))?),
             prepare_v2: std::mem::transmute(sym(windows::core::s!("sqlite3_prepare_v2"))?),
             bind_int64: std::mem::transmute(sym(windows::core::s!("sqlite3_bind_int64"))?),
+            bind_text: std::mem::transmute(sym(windows::core::s!("sqlite3_bind_text"))?),
             step: std::mem::transmute(sym(windows::core::s!("sqlite3_step"))?),
             column_blob: std::mem::transmute(sym(windows::core::s!("sqlite3_column_blob"))?),
             column_text: std::mem::transmute(sym(windows::core::s!("sqlite3_column_text"))?),
@@ -695,8 +982,18 @@ impl Drop for StmtGuard {
     }
 }
 
-fn read_toast_meta(id: u32) -> Option<ToastMeta> {
+fn read_toast_meta(expected: &NotifItem) -> Option<ToastMeta> {
     let db_path = known_folder_path(&FOLDERID_LocalAppData)?.join(r"Microsoft\Windows\Notifications\wpndatabase.db");
+    query_toast_meta(&db_path, expected)
+}
+
+fn query_toast_meta(db_path: &Path, expected: &NotifItem) -> Option<ToastMeta> {
+    let expected_aumid = &expected.aumid;
+    if expected_aumid.is_empty() || expected_aumid.contains('\0') { return None; }
+    // ArrivalTime is Windows FILETIME (100ns since 1601). Match the exact
+    // millisecond from the listener, never an old row with the same ID.
+    let arrival = expected.at_ms.checked_mul(10_000)?.checked_add(116_444_736_000_000_000)?;
+    let last_tick = arrival.checked_add(9999)?;
     let path_c = CString::new(db_path.to_str()?).ok()?;
     let api = sqlite()?;
     let mut db = std::ptr::null_mut();
@@ -712,13 +1009,18 @@ fn read_toast_meta(id: u32) -> Option<ToastMeta> {
     unsafe {
         (api.busy_timeout)(db.db, 200);
     }
-    let sql = "SELECT n.Payload, n.Tag, h.PrimaryId, h.HandlerType, h.ParentId FROM Notification n LEFT JOIN NotificationHandler h ON n.HandlerId = h.RecordId WHERE n.Id = ?1 AND n.Type IN ('toast', 'toastCondensed') ORDER BY (n.Type = 'toast') DESC LIMIT 1";
+    let sql = "SELECT n.Payload, h.PrimaryId, h.HandlerType FROM Notification n INNER JOIN NotificationHandler h ON n.HandlerId = h.RecordId WHERE n.Id = ?1 AND h.PrimaryId = ?2 COLLATE NOCASE AND n.ArrivalTime BETWEEN ?3 AND ?4 AND n.Type IN ('toast', 'toastCondensed') LIMIT 2";
     let mut stmt = std::ptr::null_mut();
     if unsafe { (api.prepare_v2)(db.db, sql.as_ptr().cast(), sql.len() as c_int, &mut stmt, std::ptr::null_mut()) } != SQLITE_OK || stmt.is_null() {
         return None;
     }
     let stmt = StmtGuard { api, stmt };
-    if unsafe { (api.bind_int64)(stmt.stmt, 1, i64::from(id)) } != SQLITE_OK {
+    // SQLITE_STATIC: keep the backing string alive until statement finalization.
+    if unsafe { (api.bind_int64)(stmt.stmt, 1, i64::from(expected.id)) } != SQLITE_OK
+        || unsafe { (api.bind_text)(stmt.stmt, 2, expected_aumid.as_ptr().cast(), expected_aumid.len().try_into().ok()?, None) } != SQLITE_OK
+        || unsafe { (api.bind_int64)(stmt.stmt, 3, arrival) } != SQLITE_OK
+        || unsafe { (api.bind_int64)(stmt.stmt, 4, last_tick) } != SQLITE_OK
+    {
         return None;
     }
     if unsafe { (api.step)(stmt.stmt) } != SQLITE_ROW {
@@ -731,7 +1033,7 @@ fn read_toast_meta(id: u32) -> Option<ToastMeta> {
             String::new()
         } else {
             let slice = std::slice::from_raw_parts(ptr.cast::<u8>(), len as usize);
-            String::from_utf8_lossy(slice).into_owned()
+            decode_toast_payload(slice)?
         }
     };
     let read_text = |col: c_int| -> String {
@@ -746,12 +1048,131 @@ fn read_toast_meta(id: u32) -> Option<ToastMeta> {
             }
         }
     };
-    Some(ToastMeta { payload, tag: read_text(1), aumid: read_text(2), handler_type: read_text(3), parent_id: read_text(4) })
+    let meta = ToastMeta { payload, aumid: read_text(1), handler_type: read_text(2) };
+    // Both the timestamp and the visual text must be the same as the card.
+    // An ambiguous row or schema mismatch cannot be safely activated.
+    if !meta.aumid.eq_ignore_ascii_case(expected_aumid)
+        || !payload_matches(&meta.payload, expected) || unsafe { (api.step)(stmt.stmt) } != 101 { return None; }
+    Some(meta)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn projects_all_eight_classic_bindings_and_generic_like_listener_main_text() {
+        for family in ["ToastText", "ToastImageAndText"] {
+            for (suffix, count) in [("01",1),("02",2),("03",2),("04",3)] {
+                let main: Vec<_> = ["Subject", "Body & first", "Body second"].into_iter().take(count).map(str::to_owned).collect();
+                let tags: String = ["<text id='1'>Subject</text>", "<text id='2'>Body &amp; first</text>", "<text id='3'>Body second</text>"]
+                    .into_iter().take(count).collect();
+                let image = if family == "ToastImageAndText" { "<image id='1' src='file:///example.png'/>" } else { "" };
+                let xml = format!("<toast><visual><binding template='{family}{suffix}'>{image}{tags}</binding></visual></toast>");
+                assert_eq!(payload_text_lines(&xml).map(|p| p.main), Some(main), "{family}{suffix}");
+            }
+        }
+        let expected = NotifItem { id: 7, aumid: "QA.Firefox".into(), app: "QA".into(), title: "A < B".into(), body: "One &amp; two\nThree".into(), at_ms: 1234 };
+        for template in ["ToastGeneric","ToastImageAndText04"] {
+            let xml = format!(r#"<toast launch="action&#10;open&#13;&#10;id&#10;fake%2F42&amp;name=&#x2603;"><visual><binding template="{template}"><text>A &lt; B</text><text>One &amp;amp; two</text><text>Three</text><text placement="attribution">via example.test</text></binding></visual><actions><action content="Do not use" arguments="not-the-body"/></actions></toast>"#);
+            assert!(payload_matches(&xml, &expected));
+            assert!(payload_matches(&xml, &NotifItem { body: "One &amp; two\nThree\nvia example.test".into(), ..expected.clone() }));
+            assert!(!payload_matches(&xml, &NotifItem { body: "One &amp; two\nvia example.test".into(), ..expected.clone() }));
+            let Some(ToastActivation::Foreground(args)) = parse_toast_xml(&xml) else { panic!("expected a body callback"); };
+            assert_eq!(choose_com_args(args.as_deref()).as_deref(), Some("action\nopen\r\nid\nfake%2F42&name=\u{2603}"));
+        }
+    }
+
+    #[test]
+    fn visual_literal_endings_normalize_before_entity_decode_without_changing_callback_args() {
+        let xml = "<toast launch='one\r\ntwo\rthree&#13;four'><visual><binding template='ToastGeneric'><text>Title</text><text>A\r\nB\rC&#13;D&#xD;E</text><text placement='attribution'>by\r\npublisher</text></binding></visual></toast>";
+        let expected = NotifItem { id: 8, aumid: "QA".into(), app: "QA".into(),
+            title: "Title".into(), body: "A\nB\nC\rD\rE".into(), at_ms: 1234 };
+        assert!(payload_matches(xml, &expected));
+        assert!(payload_matches(xml, &NotifItem { body: "A\nB\nC\rD\rE\nby\npublisher".into(), ..expected.clone() }));
+        assert!(!payload_matches(xml, &NotifItem { body: "A\nB\nC\nD\nE".into(), ..expected }));
+        assert_eq!(parse_toast_xml(xml), Some(ToastActivation::Foreground(Some("one\r\ntwo\rthree\rfour".into()))));
+    }
+
+    #[test]
+    fn refuses_unknown_malformed_ambiguous_or_nonmatching_toast_projection() {
+        let expected = NotifItem { id: 7, aumid: "QA.Firefox".into(), app: "QA".into(), title: "Subject".into(), body: "Body".into(), at_ms: 1234 };
+        let binding = "<binding template='ToastImageAndText04'><text>Subject</text><text>Body</text><text placement='attribution'>Publisher</text></binding>";
+        let good = format!("<toast><visual>{binding}</visual></toast>");
+        assert!(payload_matches(&good,&expected));
+        for wrong in [
+            good.replace("ToastImageAndText04","ToastImageAndText05"),
+            good.replace("Body","Other"),
+            good.replace("Subject","Other"),
+            good.replace("</binding>","</visual>"),
+            good.replace("placement='attribution'","placement='attribution' placement='other'"),
+            good.replace("placement='attribution'","placement=notquoted"),
+            good.replace("Body","Body&unknown;"),
+            good.replace("Body","<tag>Body</tag>"),
+            good.replace("template=", "template='ToastText02' template="),
+            good.replace(binding, &format!("{binding}{binding}")),
+            good.replace("<visual>","<extra><visual>").replace("</visual>","</visual></extra>"),
+            format!("{good}{good}"),
+        ] {
+            assert!(!payload_matches(&wrong, &expected));
+        }
+        let empty = NotifItem { title: String::new(), body: String::new(), ..expected };
+        assert!(!payload_matches("<toast><visual><binding template='ToastGeneric'><text placement='attribution'>Label only</text></binding></visual></toast>", &empty));
+    }
+
+    #[test]
+    fn defender_protocol_requires_system_sender_and_bound_official_package() {
+        let target = Some(ProtocolTarget::Package(SECURITY_PACKAGE));
+        for v in ["windowsdefender:","windowsdefender://","windowsdefender://threat","WindowsDefender:///network-protection"] {
+            assert_eq!(protocol_target(v, None, SECURITY_SOURCE, "app:system"), target);
+            assert_eq!(protocol_target(v, Some(SECURITY_PACKAGE), SECURITY_SOURCE, "app:system"), target);
+            assert_eq!(protocol_target(v, Some("Other_Fake"), SECURITY_SOURCE, "app:system"), None);
+            assert_eq!(protocol_target(v, Some(SECURITY_PACKAGE), "Other", "app:system"), None);
+            assert_eq!(protocol_target(v, None, SECURITY_SOURCE, "app:desktop"), None);
+            assert!(!is_safe_protocol_uri(v), "a vendor route must never reach the unbound launcher");
+        }
+        for bad in ["windowsdefender://bad?arg=x", "windowsdefender://bad#fragment","windowsdefender://../x",
+            "windowsdefender://a%0Ab", "windowsdefender://a:b", "windowsdefender://a@b", "windowsdefender://a\\b",
+            "windowsdefender://a\nb", "windowsdefender:other", " windowsdefender://test", "windowsdefender://file:///C:/"] {
+            assert_eq!(protocol_target(bad, Some(SECURITY_PACKAGE), SECURITY_SOURCE, "app:system"), None);
+        }
+    }
+
+    #[test]
+    fn store_supports_only_original_explicit_navigation_never_applaunch_or_install() {
+        let target = Some(ProtocolTarget::Package(STORE_PACKAGE));
+        for v in ["ms-windows-store://home", "ms-windows-store://downloadsandupdates",
+            "ms-windows-store://mylibrary", "ms-windows-store://settings",
+            "ms-windows-store://navigatetopage/?Id=Gaming", "ms-windows-store://pdp/?ProductId=9ABCDEF12"] {
+            assert_eq!(protocol_target(v, None, STORE_SOURCE, "app:immersive"), target);
+            assert_eq!(protocol_target(v, Some(STORE_PACKAGE), "Other", "app:desktop"), target);
+            assert_eq!(protocol_target(v, None, "Other", "app:desktop"), None);
+            assert_eq!(protocol_target(v, Some("Other_Pkg"), STORE_SOURCE, "app:immersive"), None);
+            assert!(!is_safe_protocol_uri(v));
+        }
+        for bad in ["ms-windows-store://install/?ProductId=9ABC", "ms-windows-store://pdp/?ProductId=A&x=y",
+            "ms-windows-store://home@other","ms-windows-store://pdp/?ProductId=%0D","ms-windows-store://../home",
+            "codex://unobserved","file:///C:/file","custom:payload"] {
+            assert_eq!(protocol_target(bad, Some(STORE_PACKAGE), STORE_SOURCE, "app:immersive"), None);
+        }
+        assert_eq!(parse_toast_xml("<toast activationType='appLaunch' launch='opaque'/>"), None);
+        assert_eq!(parse_toast_xml("<toast activationType='appLaunch' launch='ms-windows-store://home'/>"), None);
+        assert_eq!(parse_toast_xml("<toast activationType='protocol' launch='windowsdefender://threat'/>"),
+            Some(ToastActivation::Protocol("windowsdefender://threat".into())));
+    }
+
+    #[test]
+    fn existing_targeted_protocol_requires_positive_registration_and_has_no_retry() {
+        let uri = "https://example.test/path";
+        assert_eq!(protocol_target(uri, None, "QA", ""), Some(ProtocolTarget::Default));
+        assert_eq!(protocol_target(uri, Some("QA_Pkg"), "QA", ""), Some(ProtocolTarget::Package("QA_Pkg")));
+        assert!(!launch_if_available(None, || panic!("unknown registration must not launch")));
+        assert!(!launch_if_available(Some(LaunchQuerySupportStatus::AppUnavailable), || panic!("unregistered package must not launch")));
+        let mut calls = 0;
+        assert!(!launch_if_available(Some(LaunchQuerySupportStatus::Available), || { calls += 1; false }));
+        assert_eq!(calls, 1, "a failed launch must not try another handler");
+    }
 
     #[test]
     fn parses_protocol_toast_with_xml_entities() {
@@ -774,7 +1195,8 @@ mod tests {
     #[test]
     fn skips_comments_and_ignores_unrelated_tags() {
         let xml = r#"<!-- <toast launch="wrong"/> --><toaster/><toast activationType="Protocol" launch="discord://open"><visual/></toast>"#;
-        assert_eq!(parse_toast_xml(xml), Some(ToastActivation::Protocol("discord://open".into())));
+        assert_eq!(parse_toast_xml(xml), None);
+        assert_eq!(parse_toast_xml("<!-- comment --><toast activationType='protocol' launch='discord://open'/>"), Some(ToastActivation::Protocol("discord://open".into())));
         assert_eq!(parse_toast_xml("<visual/>"), None);
     }
 
@@ -829,14 +1251,14 @@ mod tests {
     }
 
     #[test]
-    fn formats_guid_and_builds_electron_click_args_only_when_appropriate() {
+    fn formats_guid_and_preserves_only_explicit_activation_args() {
         let g = GUID::from_u128(0xdc371f17_f2e0_48b1_8381_7ee6aca1320e);
         assert_eq!(format_guid_braced(&g), "{DC371F17-F2E0-48B1-8381-7EE6ACA1320E}");
-        assert_eq!(choose_com_args(Some("channel=123"), Some("uuid-1"), true), Some("channel=123".into()));
-        assert_eq!(choose_com_args(None, Some("uuid-1"), true), Some("type=click&tag=uuid-1".into()));
-        assert_eq!(choose_com_args(None, Some("uuid-1"), false), None);
-        assert_eq!(choose_com_args(None, Some(""), true), None);
-        assert_eq!(choose_com_args(None, Some("bad&tag=1"), true), None);
+        assert_eq!(choose_com_args(Some("channel=123")), Some("channel=123".into()));
+        assert_eq!(choose_com_args(None), None);
+        assert_eq!(choose_com_args(None), None);
+        assert_eq!(choose_com_args(Some("")), None);
+        assert_eq!(choose_com_args(Some("bad\0arg")), None);
     }
 
     #[test]
@@ -863,72 +1285,108 @@ mod tests {
         );
     }
 
+
     #[test]
-    fn candidate_aumids_deduplicates_and_keeps_handler_type_on_meta_aumid() {
-        let meta = ToastMeta { payload: String::new(), tag: String::new(), aumid: "Meta.Aumid".into(), handler_type: "app:desktop".into(), parent_id: "Parent.Aumid".into() };
-        assert_eq!(candidate_aumids("Passed.Aumid", Some(&meta)), vec![("Passed.Aumid", None), ("Meta.Aumid", Some("app:desktop")), ("Parent.Aumid", None)]);
-        assert_eq!(candidate_aumids("meta.aumid", Some(&meta)), vec![("meta.aumid", Some("app:desktop")), ("Parent.Aumid", None)]);
-        assert_eq!(candidate_aumids("", Some(&meta)), vec![("Meta.Aumid", Some("app:desktop")), ("Parent.Aumid", None)]);
-        assert_eq!(candidate_aumids("", None), vec![]);
+    fn original_identity_rejects_replaced_or_reused_notification() {
+        let expected = NotifItem { id: 73, aumid: "QA.App".into(), app: "QA".into(), title: "same".into(), body: "chat A".into(), at_ms: 1000 };
+        assert!(matches_current(&expected, &expected));
+        assert!(!matches_current(&expected, &NotifItem { body: "chat B".into(), ..expected.clone() }));
+        assert!(!matches_current(&expected, &NotifItem { at_ms: 1001, ..expected.clone() }));
+        assert!(!matches_current(&expected, &NotifItem { aumid: "Other.App".into(), ..expected.clone() }));
+        assert!(!matches_current(&expected, &NotifItem { id: 74, ..expected.clone() }));
     }
 
     #[test]
-    #[ignore = "reads live Windows wpndatabase.db and Start Menu shortcuts (read-only, counts/bools only)"]
-    fn live_reads_wpn_and_activator_without_opening() {
-        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-        let db = known_folder_path(&FOLDERID_LocalAppData).unwrap().join(r"Microsoft\Windows\Notifications\wpndatabase.db");
-        assert!(db.exists(), "wpndatabase.db missing");
-        let api = sqlite().expect("winsqlite3.dll missing");
-        let path_c = CString::new(db.to_str().unwrap()).unwrap();
-        let mut conn = std::ptr::null_mut();
-        assert_eq!(unsafe { (api.open_v2)(path_c.as_ptr(), &mut conn, SQLITE_OPEN_READONLY, std::ptr::null()) }, SQLITE_OK);
-        let conn = DbGuard { api, db: conn };
-        let sql = "SELECT Id, Type FROM Notification WHERE Type IN ('toast', 'toastCondensed') ORDER BY (Type = 'toastCondensed') DESC LIMIT 20";
-        let mut stmt = std::ptr::null_mut();
-        assert_eq!(unsafe { (api.prepare_v2)(conn.db, sql.as_ptr().cast(), sql.len() as c_int, &mut stmt, std::ptr::null_mut()) }, SQLITE_OK);
-        let stmt = StmtGuard { api, stmt };
-        let mut count = 0usize;
-        let mut condensed_count = 0usize;
-        while unsafe { (api.step)(stmt.stmt) } == SQLITE_ROW {
-            let ptr = unsafe { (api.column_text)(stmt.stmt, 0) };
-            let len = unsafe { (api.column_bytes)(stmt.stmt, 0) };
-            if ptr.is_null() || len <= 0 {
-                continue;
-            }
-            let row_type = unsafe {
-                let tptr = (api.column_text)(stmt.stmt, 1);
-                let tlen = (api.column_bytes)(stmt.stmt, 1);
-                if tptr.is_null() || tlen <= 0 { "" } else { std::str::from_utf8_unchecked(std::slice::from_raw_parts(tptr, tlen as usize)) }
-            };
-            let s = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len as usize)) };
-            if let Ok(id) = s.parse::<u32>() {
-                let meta = read_toast_meta(id);
-                assert!(meta.is_some());
-                let m = meta.unwrap();
-                if !m.payload.is_empty() {
-                    assert!(parse_toast_xml(&m.payload).is_some());
-                }
-                for (cand, ht) in candidate_aumids(&m.aumid, Some(&m)) {
-                    if is_packaged_aumid(cand, ht) {
-                        let _ = find_packaged_toast_activator_clsid(cand);
-                    } else {
-                        let _ = find_toast_activator_clsid(cand);
-                    }
-                }
-                if row_type == "toastCondensed" {
-                    condensed_count += 1;
-                }
-                count += 1;
+    fn decodes_original_payload_without_replacing_unicode_identifiers() {
+        let xml = "<toast launch='chat=日本語&amp;message=42'/>";
+        assert_eq!(decode_toast_payload(xml.as_bytes()).as_deref(), Some(xml));
+        let le: Vec<u8> = xml.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let be: Vec<u8> = xml.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert_eq!(decode_toast_payload(&le).as_deref(), Some(xml));
+        assert_eq!(decode_toast_payload(&be).as_deref(), Some(xml));
+        assert_eq!(decode_toast_payload(&[0xff, 0xfe, 0x01]), None);
+        assert_eq!(decode_toast_payload(&[0xff, 0xff]), None);
+    }
+
+    #[test]
+    fn only_body_activation_and_original_target_family_are_supported() {
+        assert_eq!(parse_toast_xml("<toast activationType='background' launch='reply'/>"), None);
+        assert_eq!(parse_toast_xml("<toast activationType='system' launch='dismiss'/>"), None);
+        assert_eq!(parse_toast_xml("<toast activationType='protocol'/>"), None);
+        assert_eq!(parse_toast_xml("<toast launch='a' launch='b'/>"), None);
+        assert_eq!(parse_toast_xml("<toast activationType='protocol' launch='discord://-/channels/1/2' protocolActivationTargetApplicationPfn='App_123'/>"), Some(ToastActivation::TargetedProtocol { uri: "discord://-/channels/1/2".into(), package: "App_123".into() }));
+        assert_eq!(parse_toast_xml("<toast launch='  opaque payload  '/>"), Some(ToastActivation::Foreground(Some("  opaque payload  ".into()))));
+    }
+
+    #[test]
+    fn db_fixture_binds_exact_chat_even_when_title_and_id_collide() {
+        let a = NotifItem { id: 42, aumid: "QA.Chat".into(), app: "QA Chat".into(), title: "Same title".into(), body: "日本語 & text".into(), at_ms: 10 };
+        let b = NotifItem { at_ms: 11, body: "Other chat".into(), ..a.clone() };
+        let xml = "<toast launch='chat=A&amp;message=日本語'><visual><binding template='ToastGeneric'><text>Same title</text><text>日本語 &amp; text</text></binding></visual></toast>";
+        let xml_b = "<toast launch='chat=B'><visual><binding template='ToastGeneric'><text>Same title</text><text>Other chat</text></binding></visual></toast>";
+        assert!(payload_matches(xml, &a));
+        assert!(payload_matches(xml_b, &b));
+        assert!(!payload_matches(xml, &b));
+        assert!(!payload_matches("<toast launch='chat=A'/>", &a));
+        let api = sqlite().unwrap();
+        let p = std::env::temp_dir().join(format!("deskmate-notif-qa-{}-{}.db", std::process::id(), crate::calendar::dates::Day::today().number()));
+        assert!(!p.exists());
+        let c = CString::new(p.to_str().unwrap()).unwrap();
+        let mut raw = std::ptr::null_mut();
+        assert_eq!(unsafe { (api.open_v2)(c.as_ptr(), &mut raw, 2 | 4, std::ptr::null()) }, SQLITE_OK);
+        let conn = DbGuard { api, db: raw };
+        let exec = |sql: &str| {
+            let mut s = std::ptr::null_mut();
+            assert_eq!(unsafe { (api.prepare_v2)(conn.db, sql.as_ptr().cast(), sql.len() as c_int, &mut s, std::ptr::null_mut()) }, SQLITE_OK);
+            let s = StmtGuard { api, stmt: s };
+            assert_eq!(unsafe { (api.step)(s.stmt) }, 101);
+        };
+        exec("CREATE TABLE NotificationHandler(RecordId INTEGER,PrimaryId TEXT,HandlerType TEXT)");
+        exec("CREATE TABLE Notification(Id INTEGER,HandlerId INTEGER,Type TEXT,Payload BLOB,ArrivalTime INTEGER)");
+        exec("INSERT INTO NotificationHandler VALUES(1,'QA.Chat','app:desktop')");
+        exec("INSERT INTO NotificationHandler VALUES(2,'Other.App','app:desktop')");
+        let lit = |s: &str| format!("'{}'", s.replace('\'', "''"));
+        exec(&format!("INSERT INTO Notification VALUES(42,1,'toast',{},116444736000100002)",lit(xml)));
+        exec(&format!("INSERT INTO Notification VALUES(42,1,'toast',{},116444736000110005)",lit(xml_b)));
+        exec(&format!("INSERT INTO Notification VALUES(42,2,'toast',{},116444736000100002)",lit(xml_b)));
+        assert_eq!(parse_toast_xml(&query_toast_meta(&p,&a).unwrap().payload), Some(ToastActivation::Foreground(Some("chat=A&message=日本語".into()))));
+        assert_eq!(parse_toast_xml(&query_toast_meta(&p,&b).unwrap().payload), Some(ToastActivation::Foreground(Some("chat=B".into()))));
+        assert!(query_toast_meta(&p,&NotifItem { body: "Other chat".into(), ..a.clone() }).is_none());
+        assert!(query_toast_meta(&p,&NotifItem { at_ms: 12, ..a.clone() }).is_none());
+        assert!(query_toast_meta(&p,&NotifItem { aumid: "Other.App".into(), ..a.clone() }).is_none());
+        exec(&format!("INSERT INTO Notification VALUES(42,1,'toast',{},116444736000100003)",lit(xml)));
+        assert!(query_toast_meta(&p,&a).is_none(), "ambiguous DB identity is refused");
+        drop(conn);
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn native_callback_receives_the_opaque_body_arguments_without_user_inputs() {
+        use std::sync::{Arc, Mutex};
+        use windows::core::implement;
+        use windows::Win32::UI::Notifications::{INotificationActivationCallback_Impl, NOTIFICATION_USER_INPUT_DATA};
+        #[implement(INotificationActivationCallback)]
+        struct Callback { actual: Arc<Mutex<Vec<(String, String, u32)>>> }
+        impl INotificationActivationCallback_Impl for Callback_Impl {
+            fn Activate(&self, app: &PCWSTR, args: &PCWSTR, _data: *const NOTIFICATION_USER_INPUT_DATA, count: u32) -> windows::core::Result<()> {
+                self.actual.lock().unwrap().push((unsafe { app.to_string()? }, unsafe { args.to_string()? }, count));
+                Ok(())
             }
         }
-        let discord_clsid = find_toast_activator_clsid("com.squirrel.Discord.Discord");
-        let discord_electron = discord_clsid.as_ref().is_some_and(is_electron_activator);
-        let whatsapp_clsid = find_packaged_toast_activator_clsid("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App");
-        println!(
-            "checked {count} live toast rows (condensed={condensed_count}); discord_clsid={} electron={discord_electron} whatsapp_clsid={}",
-            discord_clsid.is_some(),
-            whatsapp_clsid.is_some()
-        );
+        let actual = Arc::new(Mutex::new(Vec::new()));
+        let cb: INotificationActivationCallback = Callback { actual: actual.clone() }.into();
+        let payload = "action=click&chat=日本語%2F42&msg=17";
+        assert!(dispatch_callback(&cb, "QA.Chat", payload));
+        assert_eq!(*actual.lock().unwrap(), vec![("QA.Chat".into(), payload.into(), 0)]);
+    }
+
+
+    #[test]
+    fn unsupported_notification_is_reported_without_a_panel_fallback() {
+        use windows::Win32::Foundation::HWND;
+        let (tx,rx)=EventSender::new(HWND::default());
+        let impossible=NotifItem{id:u32::MAX,at_ms:1,aumid:"Deskmate.QA.Nonexistent".into(),app:"QA".into(),title:"synthetic".into(),body:String::new()};
+        open(impossible,tx);
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(4)),Ok(AppEvent::NotificationOpenUnavailable)));
     }
 }

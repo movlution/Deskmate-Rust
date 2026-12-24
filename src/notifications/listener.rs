@@ -192,7 +192,7 @@ fn read_all(l: &UserNotificationListener) -> windows::core::Result<(Vec<NotifIte
     Ok((out, ids))
 }
 
-fn to_item(n: &UserNotification) -> windows::core::Result<NotifItem> {
+pub(super) fn to_item(n: &UserNotification) -> windows::core::Result<NotifItem> {
     let info = n.AppInfo()?;
     let app = info.DisplayInfo().and_then(|d| d.DisplayName()).map(|s| s.to_string_lossy()).unwrap_or_default();
     let aumid = info.AppUserModelId().map(|s| s.to_string_lossy()).unwrap_or_default();
@@ -211,7 +211,7 @@ fn to_item(n: &UserNotification) -> windows::core::Result<NotifItem> {
 fn digest(items: &[NotifItem]) -> u64 {
     let mut h = DefaultHasher::new();
     for i in items {
-        (i.id, &i.title, &i.body).hash(&mut h);
+        (i.id, &i.aumid, &i.app, &i.title, &i.body, i.at_ms).hash(&mut h);
     }
     h.finish().max(1)
 }

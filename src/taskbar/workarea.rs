@@ -75,8 +75,11 @@ pub fn settled(work: RectI, screen: RectI, gone: &[RectI], here: &[RectI]) -> Re
 /// As `settled`, but never freeing what our app bars at `ours` hold:
 /// Windows keeps that strip out of the work area for them.
 pub fn settled_keeping(work: RectI, screen: RectI, gone: &[RectI], here: &[RectI], ours: &[RectI]) -> RectI {
-    let still_ours = |w: RectI| ours.iter().all(|o| taken(w, screen, *o).is_none());
-    let freed = gone.iter().fold(work, |w, g| reclaimed(w, screen, *g).filter(|n| still_ours(*n)).unwrap_or(w));
+    // Reclaim only our acknowledged old depth, then clamp to any new
+    // reservation. Rejecting the whole intermediate rect leaves an old
+    // larger fallback stuck when a registered dock shrinks.
+    let protect = |w: RectI| ours.iter().fold(w, |w, o| taken(w, screen, *o).unwrap_or(w));
+    let freed = gone.iter().fold(work, |w, g| reclaimed(w, screen, *g).map(protect).unwrap_or(w));
     here.iter().fold(freed, |w, h| taken(w, screen, *h).unwrap_or(w))
 }
 
@@ -104,6 +107,7 @@ pub struct Guard {
     since: u64,
     count: u32,
     failures: u32,
+    shell_wait_until: u64,
     pending: Vec<Screen>,
     started: Option<std::time::Instant>,
 }
@@ -112,6 +116,14 @@ const GUARD_MS: u64 = 10_000;
 const GUARD_MAX: u32 = 6;
 
 impl Guard {
+    /// A newly accepted appbar rectangle can arrive before rcWork updates.
+    /// Give Explorer one short grace period, not a new delay on every
+    /// unchanged ABN_POSCHANGED callback. Auto-hide removes room immediately.
+    pub(super) fn wait_for_shell(&mut self, new_receipt: bool, stays: bool, now: u64) -> u64 {
+        if !stays { self.shell_wait_until = 0; }
+        else if new_receipt { self.shell_wait_until = now.saturating_add(120); }
+        self.shell_wait_until.saturating_sub(now)
+    }
     /// Before asking the shell to acquire, resize, or release a reservation.
     pub(super) fn begin_transition(&mut self, monitors: &[RectI]) {
         self.finish_transition();
@@ -248,6 +260,59 @@ mod tests {
     const SCREEN: RectI = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
     const LEFT: RectI = RectI { left: 0, top: 0, right: 60, bottom: 1080 };
     const BOTTOM: RectI = RectI { left: 0, top: 1020, right: 1920, bottom: 1080 };
+
+    #[test]
+    fn receipt_grace_is_bounded_and_release_is_immediate() {
+        let mut guard = Guard::default();
+        assert_eq!(guard.wait_for_shell(true, true, 10), 120);
+        assert_eq!(guard.wait_for_shell(false, true, 30), 100);
+        assert_eq!(guard.wait_for_shell(false, true, 130), 0);
+        assert_eq!(guard.wait_for_shell(true, true, 140), 120);
+        assert_eq!(guard.wait_for_shell(false, false, 141), 0);
+    }
+
+    #[test]
+    fn fallback_shrinks_then_moves_and_releases_without_stale_space() {
+        let small = RectI { top: 1046, ..BOTTOM };
+        let mut held = vec![BOTTOM];
+        let mut guard = Guard::default();
+        let work60 = RectI { bottom: 1020, ..SCREEN };
+        let work34 = RectI { bottom: 1046, ..SCREEN };
+        let left = RectI { left: LEFT.right, ..SCREEN };
+        let prior = held.clone();
+        assert!(matches!(reconcile(&[(SCREEN, work60)], &prior, &[small], &[small], &mut held, &mut guard, 100,
+            |old, new| { assert_eq!((old, new), (work60, work34)); true }), Keep::Done));
+        assert_eq!(held, vec![small]);
+        let prior = held.clone();
+        assert!(matches!(reconcile(&[(SCREEN, work34)], &prior, &[LEFT], &[LEFT], &mut held, &mut guard, 110,
+            |old, new| { assert_eq!((old, new), (work34, left)); true }), Keep::Done));
+        assert_eq!(held, vec![LEFT]);
+        let prior = held.clone();
+        assert!(matches!(reconcile(&[(SCREEN, left)], &prior, &[], &[], &mut held, &mut guard, 120,
+            |old, new| { assert_eq!((old, new), (left, SCREEN)); true }), Keep::Done));
+        assert!(held.is_empty());
+    }
+
+    #[test]
+    fn appbar_receipt_without_effective_work_area_requires_fallback() {
+        let mut held = Vec::new();
+        let mut guard = Guard::default();
+        let work = RectI { bottom: BOTTOM.top, ..SCREEN };
+        assert!(matches!(reconcile(&[(SCREEN, SCREEN)], &[], &[BOTTOM], &[BOTTOM], &mut held, &mut guard, 100,
+            |old, new| { assert_eq!((old, new), (SCREEN, work)); true }), Keep::Done));
+        assert_eq!(held, vec![BOTTOM]);
+        assert!(matches!(reconcile(&[(SCREEN, work)], &[], &[BOTTOM], &[BOTTOM], &mut held, &mut guard, 101,
+            |_, _| panic!("confirmed work area must not be rewritten")), Keep::Done));
+        assert_eq!(held, vec![BOTTOM]);
+        let prior = held.clone();
+        assert!(matches!(reconcile(&[(SCREEN, work)], &prior, &[], &[], &mut held, &mut guard, 102,
+            |old, new| { assert_eq!((old, new), (work, SCREEN)); true }), Keep::Done));
+        assert!(held.is_empty());
+        let external = RectI { bottom: 965, ..SCREEN };
+        assert!(matches!(reconcile(&[(SCREEN, external)], &[], &[BOTTOM], &[BOTTOM], &mut held, &mut guard, 103,
+            |_, _| panic!("independent reservation must remain")), Keep::Done));
+        assert!(held.is_empty());
+    }
 
     #[test]
     fn space_our_app_bar_holds_is_never_freed() {

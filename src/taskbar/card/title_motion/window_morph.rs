@@ -132,18 +132,10 @@ struct Ink {
 }
 
 fn ink(theme: &Theme, opaque_matte: bool) -> Ink {
-    let Rgba(r, g, b, _) = theme.tint;
-    let mut inks = if u32::from(r) * 3 + u32::from(g) * 6 + u32::from(b) > 1440 {
-        Ink { body: Rgba(219, 224, 214, 219), header: Rgba(251, 246, 232, 212), detail: Rgba(133, 155, 143, 123) }
-    } else {
-        Ink { body: Rgba(47, 66, 62, 223), header: Rgba(101, 122, 110, 195), detail: Rgba(144, 165, 150, 120) }
-    };
-    // The app may already be restoring beneath this plate. The matte is
-    // opaque only in staged warm restore, not in cold open or minimize.
-    if opaque_matte {
-        inks.body.3 = 255;
-    }
-    inks
+    // Even old geometry fixtures must never fill an application-sized
+    // region with invented content. Keep only the existing outline.
+    let _=(theme,opaque_matte);
+    Ink {body:Rgba(0,0,0,0),header:Rgba(0,0,0,0),detail:Rgba(0,0,0,0)}
 }
 
 pub(super) struct Silhouette {
@@ -163,8 +155,7 @@ impl Silhouette {
         let brush = c.CreateColorBrush()?;
         let frame = c.CreateRoundedRectangleGeometry()?;
         let edge = c.CreateSpriteShapeWithGeometry(&frame)?;
-        edge.SetFillBrush(&brush)?;
-        edge.SetStrokeBrush(&c.CreateColorBrushWithColor(color(PALE, 220))?)?;
+        edge.SetStrokeBrush(&c.CreateColorBrushWithColor(color(Rgba(195,177,142,255), 64))?)?;
         edge.SetStrokeThickness(1.45)?;
         shell.Shapes()?.Append(&edge)?;
         kids.InsertAtTop(&shell)?;
@@ -191,7 +182,7 @@ impl Silhouette {
             self.chrome.SetSize(size)?;
         }
         self.shell.SetIsVisible(visible)?;
-        self.chrome.SetIsVisible(visible)
+        self.chrome.SetIsVisible(false)
     }
 
     pub(super) fn play(&self, k: &Keys, direction: Direction, frame: Rect, scale: f32, dpi: f32, theme: &Theme) -> Result<()> {
@@ -411,7 +402,7 @@ pub(super) fn paint_sample(p: &mut crate::ui::painter::Painter, theme: &Theme, s
         let (round, tint) = if i == 0 { (4.0, colors.header) } else { (2.0, colors.detail) };
         p.round_rect(r(q), round * dpi, fade(tint, sample.details));
     }
-    p.round_rect_stroke(rect, sample.round, 1.45, fade(PALE, sample.shell * 0.86));
+    p.round_rect_stroke(rect, sample.round, 1.45, fade(Rgba(195,177,142,255), sample.shell * 0.25));
 }
 
 #[cfg(test)]
@@ -500,7 +491,7 @@ mod tests {
             }
             let matte = d.sample(frame, scale, 1.75, PRELUDE_MS + 100.0);
             assert_eq!(matte.bounds, frame);
-            assert_eq!(fixture_matte_alpha(matte, &Theme::default()), 255);
+            assert_eq!(fixture_matte_alpha(matte, &Theme::default()), 0);
             assert_eq!(finished_fixture(matte, PRELUDE_FADE_MS).bounds, frame);
             assert_eq!(finished_fixture(matte, PRELUDE_FADE_MS).shell, 0.0);
         }

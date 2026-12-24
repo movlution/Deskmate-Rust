@@ -2,15 +2,15 @@
 //! screen, slides docks in and out, and watches the pointer while one is
 //! out over a window.
 
-use std::collections::HashSet;
 
-use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
-use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetCursorPos, GetWindowRect, IsIconic, IsWindowArranged, IsWindowVisible, IsZoomed, KillTimer, SetTimer};
-use windows::core::BOOL;
 
-use super::hide::{Hiding, Place, Seen, cover_of};
-use super::{Host, winwatch};
+use windows::Win32::Foundation::POINT;
+
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, IsWindowVisible, KillTimer, SetTimer};
+
+
+use super::hide::{Cover, Hiding, Place, Seen, cover_of};
+use super::Host;
 use crate::layout::RectI;
 use crate::{log, monitors, window::foreground};
 
@@ -27,99 +27,42 @@ const EDGE_MS: u32 = 60;
 const AWAY_MS: u32 = 180;
 const TUCK_TIMEOUT_MS: u32 = 400;
 
-/// The desktop (there are small helper windows of its class too).
-fn is_shell_desktop(hwnd: HWND) -> bool {
-    unsafe { IsWindowVisible(hwnd).as_bool() && monitors::is_desktop(&winwatch::class_of(hwnd)) }
-}
-
 fn pointer_in(r: RectI) -> bool {
     let mut p = POINT::default();
     let ok = unsafe { GetCursorPos(&mut p) }.is_ok();
     ok && p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
 }
 
-/// `wanted` windows that are on screen and the desktop, the front one first.
-fn in_front_order(wanted: &HashSet<isize>) -> Vec<HWND> {
-    struct Walk<'a>(&'a HashSet<isize>, Vec<HWND>);
-    unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
-        // SAFETY: lp is the &mut Walk passed below, alive for the call.
-        let walk = unsafe { &mut *(lp.0 as *mut Walk) };
-        // The standalone built-ins have dedicated Dock slots, not task-list
-        // buttons, but still count in the monitor's actual front-to-back order.
-        let app = walk.0.contains(&(hwnd.0 as isize)) || crate::window::notes::owns(hwnd) || crate::window::notes::todo_owns(hwnd);
-        let on_screen = if app { !unsafe { IsIconic(hwnd) }.as_bool() } else { is_shell_desktop(hwnd) };
-        if on_screen {
-            walk.1.push(hwnd);
-        }
-        BOOL(1)
-    }
-    let mut walk = Walk(wanted, Vec::new());
-    unsafe {
-        let _ = EnumWindows(Some(each), LPARAM(&mut walk as *mut Walk as isize));
-    }
-    walk.1
-}
-
-/// A window and the screen it is on.
-fn see(hwnd: HWND) -> Option<(String, Seen)> {
-    let mut r = RECT::default();
-    unsafe {
-        GetWindowRect(hwnd, &mut r).ok()?;
-        let facts = winwatch::facts(hwnd);
-        let desktop = monitors::is_desktop(&facts.class);
-        if !desktop && !super::tasks::counts_as_task(&facts) {
-            return None;
-        }
-        let screen = monitors::info_for(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST))?;
-        let outer = RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-        let (framed, game_popup) = foreground::frame_flags(hwnd);
-        let seen = Seen {
-            rect: if desktop { outer } else { foreground::visible_bounds(hwnd, outer) },
-            maximised: IsZoomed(hwnd).as_bool(),
-            snapped: IsWindowArranged(hwnd).as_bool(),
-            framed,
-            game_popup,
-            class: facts.class,
-        };
-        Some((screen.id, seen))
-    }
-}
-
 impl Host {
-    /// The windows changed: docks go or come back as `hide` says.
+    /// One native snapshot for all docks, independent of delayed task-list discovery.
     pub(super) fn refresh_hiding(&mut self) {
-        // A newly foreground fullscreen window can precede its shell task notification.
-        let wanted: HashSet<isize> = self.tasks.handles().chain(winwatch::foreground()).collect();
-        let seen: Vec<(isize, String, Seen)> = in_front_order(&wanted).into_iter().filter_map(|h| see(h).map(|(id, s)| (h.0 as isize, id, s))).collect();
-        self.note_screens(seen.iter().filter(|(_, _, s)| !monitors::is_desktop(&s.class)).map(|(h, id, _)| (*h, id.clone())).collect());
-        let windows: Vec<(String, Seen)> = seen.into_iter().map(|(_, id, s)| (id, s)).collect();
-        for i in 0..self.bars.len() {
-            let Some(dock) = self.bars[i].dock() else { continue };
-            let screen = &self.bars[i].monitor;
-            // The desktop is one window over all screens.
-            let here: Vec<Seen> = windows
-                .iter()
-                .filter(|(id, s)| if monitors::is_desktop(&s.class) { monitors::is_fullscreen(s.rect, screen.rect, "") } else { *id == screen.id || s.presents_on(screen.rect) })
-                .map(|(_, s)| s.clone())
-                .collect();
-            let cover = cover_of(&here, screen.rect, dock, self.cfg.hiding());
-            let next = self.bars[i].hiding.set_cover(cover, self.in_use(i));
-            self.apply_hiding(i, next);
+        let samples=foreground::scan_windows();
+        let screens_changed = self.note_screens(samples.iter().filter(|s| !monitors::is_desktop(&s.app.class))
+            .map(|s|(s.hwnd.0 as isize,s.monitor_id.clone())).collect());
+        for i in 0..self.bars.len(){
+            let Some(dock)=self.bars[i].dock() else{continue};
+            let screen=self.bars[i].monitor.rect;
+            let here:Vec<Seen>=foreground::screen_windows(&samples,screen).into_iter().map(|s|Seen{
+                rect:s.app.rect,maximised:s.app.zoomed,snapped:s.snapped,framed:s.app.framed,
+                game_popup:s.app.game_popup,class:s.app.class
+            }).collect();
+            let cover=cover_of(&here,screen,dock,self.cfg.hiding());
+            let next=self.bars[i].hiding.set_cover(cover,self.in_use(i));
+            self.apply_hiding(i,next);
         }
+        // Update task grouping only after the fullscreen cover is applied.
+        if screens_changed && self.apart() { self.redraw_all(); }
     }
-
     /// Where the windows on screen are now. Minimised ones stay with the
     /// screen they were last on.
-    fn note_screens(&mut self, now: Vec<(isize, String)>) {
+    fn note_screens(&mut self, now: Vec<(isize, String)>) -> bool {
         let mut next = self.screens.clone();
         next.extend(now);
         next.retain(|h, _| self.tasks.window(*h).is_some());
         if next != self.screens {
             self.screens = next;
-            if self.apart() {
-                self.redraw_all();
-            }
-        }
+            true
+        } else { false }
     }
 
     /// The pointer is on dock `i` or still at the edge that called it, or a
@@ -136,12 +79,19 @@ impl Host {
 
     fn apply_hiding(&mut self, i: usize, next: Hiding) {
         let was = std::mem::replace(&mut self.bars[i].hiding, next);
+        // Tucking can hide a semantic launcher without a subsequent draw.
+        // Retire only local restore art; the native action was already sent.
+        if next.place()!=Place::Out {self.validate_local_reveal();}
         if next.place() != Place::Tucked && std::mem::take(&mut self.bars[i].edge_touched) {
             unsafe {
                 let _ = KillTimer(Some(self.bars[i].hwnd), TIMER_EDGE);
             }
         }
         if was.place() == next.place() {
+            if next.place()==Place::Gone && unsafe{IsWindowVisible(self.bars[i].hwnd)}.as_bool(){
+                if let Err(e)=self.bars[i].enforce_fullscreen_hidden(){log::debug(&format!("fullscreen hide retry: {e}"));}
+            }
+
             self.sync_away_timer(i, was);
             return;
         }
@@ -171,13 +121,15 @@ impl Host {
             }
         } else {
             let _ = unsafe { KillTimer(Some(self.bars[i].hwnd), TIMER_REVEAL) };
-            self.armed.cancel(self.bars[i].hwnd);
-            self.middle.cancel(self.bars[i].hwnd);
-            self.tip.hide();
-            self.close_peek();
-            self.set_hover(i, None);
-            if self.flyout.as_ref().is_some_and(|f| f.bar == i) {
-                self.close_flyout();
+            if next.place()==Place::Gone {
+                self.suppress_dock_popups_for_fullscreen(i);
+            } else {
+                self.armed.cancel(self.bars[i].hwnd);
+                self.middle.cancel(self.bars[i].hwnd);
+                self.tip.hide();
+                self.close_peek();
+                self.set_hover(i,None);
+                if self.flyout.as_ref().is_some_and(|f|f.bar==i){self.close_flyout();}
             }
             let ms = ((TUCK_TIMEOUT_MS as f32 * self.cfg.speed.pace()).ceil() as u32).max(100);
             let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
@@ -288,6 +240,15 @@ impl Host {
 
     /// Brings a tucked dock out over the window.
     pub(super) fn call_out(&mut self, i: usize) {
+        if self.bars[i].hiding.place()==Place::Tucked {
+            let screen=self.bars[i].monitor.rect;
+            if foreground::screen_state(&foreground::app_windows(screen),screen).0 {
+                let next=self.bars[i].hiding.set_cover(Cover::Fullscreen,false);
+                self.apply_hiding(i,next);
+                return;
+            }
+        }
+
         let next = self.bars[i].hiding.call();
         self.apply_hiding(i, next);
     }

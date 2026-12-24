@@ -141,7 +141,9 @@ impl State {
         let secs = (now - self.prev_at).as_secs_f64().max(0.001);
         self.prev_at = now;
 
-        let raw = self.procs.read();
+        let mut raw = self.procs.read();
+        // Resolve once per PID+creation time on the sampler worker, never by basename.
+        for p in &mut raw { p.path=self.names.path(p.id); }
         self.all_rows = group(&self.prev_cpu, &raw, elapsed_100ns, self.cpus);
         self.prev_cpu = raw.iter().map(|p| (p.id, p.cpu_100ns)).collect();
         let alive: HashSet<ProcId> = self.prev_cpu.keys().copied().collect();
@@ -168,9 +170,8 @@ impl State {
     fn resend(&mut self) -> SystemSample {
         let mut top = top_n(self.all_rows.clone(), self.sort, self.rows);
         for row in &mut top {
-            let (path, desc) = self.names.resolve(&row.key, &row.procs);
+            let desc = row.exe_path.as_deref().and_then(|path| self.names.describe(path));
             row.display = desc.unwrap_or_else(|| display_fallback(&row.display));
-            row.exe_path = path;
             row.admin = !row.protected && row.procs.iter().any(|&id| self.names.admin(id));
         }
         SystemSample { apps: top, ..self.last.clone() }

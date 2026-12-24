@@ -1,93 +1,33 @@
-//! A short, cancellable Casino prelude for a known minimized app. The
-//! renderer owns only pixels; this lifecycle posts the ordinary Windows
-//! action exactly once, and falls back to Windows without the effect.
+//! Explicit Dock restore is a native action first. The local three-card
+//! acknowledgment owns only a click-through decorative HWND, never the
+//! selected application's position, size, pixels or transition policy.
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
-
-use super::{
-    Host, WindowEffect,
-    title_motion::{Motion, ReopenToken, TitleMotion},
-};
+use windows::Win32::UI::WindowsAndMessaging::{IsWindowVisible,KillTimer};
+use super::{Host,WindowEffect,title_motion::TitleMotion,deck};
 use crate::layout::RectI;
 use crate::taskbar::{
-    bar::BarHit,
-    geometry::Side,
-    hide::Place,
-    tasks::Group,
-    window_motion::{self, Anchor, Frame, Identity, Sample, State},
-    winwatch,
+    bar::BarHit,geometry::Side,hide::Place,tasks::Group,
+    window_motion::{self,Anchor,Identity,State},winwatch,
 };
 
-pub(super) const TIMER: usize = 26;
-const TICK_MS: u32 = 20;
-const READY_MARGIN_MS: u64 = 20;
-const MAX_PRELUDE_MS: u64 = 625;
-const NATIVE_CONFIRM_MS: u64 = 360;
+// No timer is armed for a restore; consume a stale pre-Snap timer harmlessly.
+pub(super) const TIMER:usize=26;
+const RECEIPT_MS:u64=360;
+const MAX_DISPATCH_AGE_MS:u64=1200;
+const MAX_ART_START_MS:u64=160;
+const FOCUS_GRACE_MS:u64=160;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Gate {
-    Prelude,
-    Issued,
-    Finished,
-}
+type NativeDispatch=Box<dyn FnOnce(isize,Option<u64>)>;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Step {
-    Wait,
-    ShowWithHandoff,
-    ShowPlain,
-    Finish,
-    Cancel,
-}
-
-#[derive(Clone, Copy, Default)]
-pub(super) struct Signals {
-    pub identity_ok: bool,
-    pub context_ok: bool,
-    pub still_minimized: bool,
-    pub visual_ok: bool,
-    pub ready: bool,
-    pub timeout: bool,
-    pub stable_native_frame: bool,
-}
-
-impl Gate {
-    pub(super) fn advance(&mut self, s: Signals) -> Step {
-        let next = match *self {
-            Self::Finished => Step::Cancel,
-            _ if !s.identity_ok || !s.context_ok => Step::Cancel,
-            Self::Prelude if !s.still_minimized => Step::Cancel,
-            Self::Prelude if s.timeout || !s.visual_ok => Step::ShowPlain,
-            Self::Prelude if s.ready => Step::ShowWithHandoff,
-            Self::Issued if s.timeout || !s.visual_ok => Step::Cancel,
-            Self::Issued if s.stable_native_frame => Step::Finish,
-            _ => Step::Wait,
-        };
-        match next {
-            Step::ShowWithHandoff => *self = Self::Issued,
-            Step::ShowPlain | Step::Finish | Step::Cancel => *self = Self::Finished,
-            Step::Wait => {}
-        }
-        next
+#[derive(Clone,Copy)]
+pub(super) struct RestoreReceipt {window:isize,identity:Identity,epoch:Option<u64>,until:u64}
+impl RestoreReceipt {
+    fn matches(self,w:isize,identity:Identity,epoch:Option<u64>,iconic:bool,at:u64)->bool {
+        at<self.until&&self.window==w&&self.identity==identity&&self.epoch==epoch&&iconic
     }
 }
-
-pub(super) struct Pending {
-    pub(super) window: isize,
-    identity: Identity,
-    origin: Launcher,
-    previous_front: Option<isize>,
-    notes_epoch: Option<u64>,
-    predicted: Frame,
-    token: ReopenToken,
-    gate: Gate,
-    expires: u64,
-    ready_at: Option<u64>,
-    candidate: Option<Sample>,
-}
-
 #[derive(Clone, Copy)]
 struct Launcher {
     anchor: Anchor,
@@ -102,6 +42,32 @@ impl Launcher {
     }
 }
 
+#[derive(Clone)]
+pub(super) struct LocalReveal {
+    pub(super) window:isize,
+    identity:Identity,
+    epoch:Option<u64>,
+    origin:Launcher,
+    owner:deck::Owner,
+    prior_front:Option<isize>,
+    target_seen:bool,
+    issued:u64,
+    fixture_no_focus:bool,
+}
+
+fn private_fixture(explicit:bool)->bool {
+    #[cfg(test)] {explicit||std::env::var("DESKMATE_QA_NONINPUT_DESKTOP").is_ok_and(|s|s.starts_with("DotDeskmateQa-"))}
+    #[cfg(not(test))] {let _=explicit;false}
+}
+
+fn local_focus_allowed(front:Option<isize>,prior:Option<isize>,target:isize,seen:bool,issued:u64,at:u64)->bool {
+    if front==Some(target){return true;}
+    // During the OS focus handoff the foreground momentarily becomes null.
+    // This affects only local art, never authorizes native dispatch/retry.
+    if front.is_none(){return at.saturating_sub(issued)<=FOCUS_GRACE_MS;}
+    !seen&&front==prior
+}
+
 pub(super) fn click_origin(click: Option<RectI>, actual: RectI, screen: RectI) -> Option<RectI> {
     let rect = click.unwrap_or(actual);
     (rect.width() >= 3
@@ -114,28 +80,24 @@ pub(super) fn click_origin(click: Option<RectI>, actual: RectI, screen: RectI) -
         .then_some(rect)
 }
 
+// Call only with independently re-resolved visible launcher and owner.
+// Keep the accepted click's origin fixed rather than retargeting the pose.
+fn same_semantic_launcher(origin:Launcher,expected:&super::deck::Owner,current:Launcher,owner:Option<&super::deck::Owner>)->bool {
+    current.anchor.bar==origin.anchor.bar&&origin.still_on_output(current.side,current.screen,current.scale)
+        &&owner==Some(expected)
+}
+
+fn same_clicked_cell(clicked:RectI,current:RectI)->bool {
+    let center=|r:RectI|(r.left+r.width()/2,r.top+r.height()/2);
+    let a=center(clicked);let b=center(current);
+    clicked.overlaps(&current) && current.contains(a.0,a.1) && clicked.contains(b.0,b.1)
+}
+
 fn now() -> u64 {
     unsafe { GetTickCount64() }
 }
 
-fn same_output(a: Frame, b: Frame) -> bool {
-    a.screen == b.screen && (a.scale - b.scale).abs() < 0.001
-}
-
-fn exact_predicted(predicted: Frame, actual: Frame) -> bool {
-    // A held opaque plate is safe only over the exact verified pixels.
-    same_output(predicted, actual) && predicted.rect == actual.rect
-}
-
-fn ready_after_margin(since: &mut Option<u64>, at: u64, committed: bool) -> bool {
-    if !committed {
-        *since = None;
-        return false;
-    }
-    at.saturating_sub(*since.get_or_insert(at)) >= READY_MARGIN_MS
-}
-
-fn notes_epoch(w: isize) -> Option<u64> {
+fn detached_epoch(w: isize) -> Option<u64> {
     crate::window::notes::open_generation(HWND(w as *mut _))
 }
 
@@ -144,23 +106,17 @@ fn notes_epoch(w: isize) -> Option<u64> {
 fn activate_expected(w:isize, expected:Option<u64>) {
     let hwnd=HWND(w as *mut _);
     if let Some(epoch)=expected {
-        if notes_epoch(w)!=Some(epoch) { return; }
+        if detached_epoch(w)!=Some(epoch) { return; }
         use windows::Win32::UI::WindowsAndMessaging::{ShowWindow,SetForegroundWindow,SW_RESTORE};
         if winwatch::is_minimized(w) { unsafe { let _=ShowWindow(hwnd,SW_RESTORE); } }
-        if notes_epoch(w)==Some(epoch) { unsafe{let _=SetForegroundWindow(hwnd);} }
-    } else if !crate::window::notes::owns(hwnd) { winwatch::activate(w); }
+        if detached_epoch(w)==Some(epoch) { unsafe{let _=SetForegroundWindow(hwnd);} }
+    } else if crate::window::notes::detached_app(hwnd).is_none() { winwatch::activate(w); }
 }
 
-fn relevant_front(_w: isize, epoch: Option<u64>) -> Option<isize> {
-    if epoch.is_some() {
-        // Include Settings/Notch/another same-process owner as a real focus change.
-        return window_motion::root_foreground();
-    }
-    window_motion::external_foreground()
-}
+fn relevant_front(_w:isize,_epoch:Option<u64>)->Option<isize>{window_motion::root_foreground()}
 
 fn focus_allowed(front: Option<isize>, original: Option<isize>, target: isize) -> bool {
-    front.is_none() || front == original || front == Some(target)
+    front == original || front == Some(target)
 }
 
 impl Host {
@@ -168,9 +124,11 @@ impl Host {
         self.cfg.window_effect == WindowEffect::Casino && self.motion && crate::window::motion::enabled()
     }
 
-    fn launcher(&self, source: usize, key: &str, click: Option<RectI>) -> Option<Launcher> {
+    fn launcher(&self, source: usize, group: &Group, click: Option<RectI>) -> Option<Launcher> {
         let b = self.bars.get(source).filter(|b| b.hiding.place() == Place::Out)?;
-        let index = self.bar_groups(source).iter().position(|g| g.key == key)?;
+        let index = self.bar_groups(source).iter().position(|g| g.same_slot(group))?;
+        let pin = self.pin_entry(group);
+        if b.identity_of(index) != Some((group.key.as_str(), pin.as_deref())) { return None; }
         // Validate the actual group/cell while handling the click. Never
         // substitute "More" or move an origin to another app after redraw.
         let actual = b.part_on_screen(BarHit::Task(index))?;
@@ -179,39 +137,40 @@ impl Host {
         Some(Launcher { anchor: Anchor { bar: b.hwnd.0 as isize, rect }, side: b.side, screen, scale })
     }
 
-    fn notes_launcher(&self, source: usize, click: Option<RectI>) -> Option<Launcher> {
+    fn detached_launcher(&self, window: isize, source: usize, click: Option<RectI>) -> Option<Launcher> {
         let b = self.bars.get(source).filter(|b| b.hiding.place() == Place::Out)?;
-        let actual = b.part_on_screen(BarHit::Notes)?;
+        let app=crate::window::notes::detached_app(HWND(window as *mut _))?;
+        let actual = b.part_on_screen(crate::taskbar::bar::detached_hit(app))?;
         let screen = b.monitor.rect;
         let rect = click_origin(click, actual, screen)?;
         Some(Launcher { anchor: Anchor { bar: b.hwnd.0 as isize, rect }, side:b.side, screen, scale:b.monitor.scale })
     }
 
-    pub(in crate::taskbar) fn cancel_owned_open(&mut self, w: isize) {
-        if self.card.open.as_ref().is_some_and(|p| p.window == w) { self.cancel_open_motion(); }
+    pub(in crate::taskbar) fn cancel_owned_open(&mut self,w:isize) {
+        if self.card.local_reveal.as_ref().is_some_and(|p|p.window==w){self.cancel_open_motion();}
     }
 
-    pub(in crate::taskbar) fn owned_notes_dock(&mut self, hwnd: HWND, generation:u64, source:isize, kind:crate::taskbar::NotesDockMotion) -> bool {
-        use crate::taskbar::NotesDockMotion as Op;
+    pub(in crate::taskbar) fn owned_detached_dock(&mut self, hwnd: HWND, generation:u64, source:isize, kind:crate::taskbar::DetachedDockMotion) -> bool {
+        use crate::taskbar::DetachedDockMotion as Op;
         let w = hwnd.0 as isize;
-        if notes_epoch(w) != Some(generation) { return false }
+        if detached_epoch(w) != Some(generation) { return false }
         if !crate::window::notes::owns_custom_motion(hwnd) {
             self.cancel_owned_open(w);
-            self.retire_notes_effects();
+            self.retire_detached_effects(w);
             return false; // caller falls back to the real native state change
         }
         let index = self.bar_index(HWND(source as *mut _));
-        let origin = index.and_then(|i| self.notes_launcher(i, None));
+        let origin = index.and_then(|i| self.detached_launcher(w,i,None));
         match kind {
             Op::Launched => {
-                self.retire_notes_effects();
-                self.sample_owned_notes(w,generation);
+                self.retire_detached_effects(w);
+                self.sample_owned_detached(w,generation);
                 if self.open_effect_enabled() && let Some(origin) = origin {
                     self.cancel_open_motion();
-                    self.play_local_open(origin);
-                    self.card.notes_local = true;
+                    let owner=super::deck::Owner::Detached{bar:origin.anchor.bar,window:w,generation};
+                    let _dealt=self.deal_open(origin,owner);
                     #[cfg(test)]
-                    if self.card.local_open.as_ref().is_some_and(|v| unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(v.overlay_hwnd()) }.as_bool()) {
+                    if _dealt {
                         crate::taskbar::notes_dock_fixture::record("launch",w,origin.anchor.rect);
                     }
                 } else if let (Some(i), Some(o)) = (index, origin) { self.owned_glide(w, i, o.anchor.rect, None, true); }
@@ -219,478 +178,306 @@ impl Host {
             }
             Op::Restore => {
                 if !winwatch::is_minimized(w) { return false }
-                self.retire_notes_effects();
-                if self.open_effect_enabled() && let Some(i) = index {
+                self.retire_detached_effects(w);
+                if self.open_effect_enabled() && let (Some(i),Some(_)) = (index,origin) {
                     self.focus_with_casino(w,i,None);
-                    #[cfg(test)]
-                    if let Some(o) = origin && (self.card.open.as_ref().is_some_and(|p| p.window == w)
-                        || self.card.local_open.as_ref().is_some_and(|v| unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(v.overlay_hwnd()) }.as_bool())) {
-                        crate::taskbar::notes_dock_fixture::record("restore",w,o.anchor.rect);
-                    }
                     true
                 } else {
                     // For Glide, wait until the same window has actually restored before acknowledging.
-                    if self.cfg.window_effect == WindowEffect::Glide { self.note_owned_restore_source(w,generation,origin.map(|o|o.anchor)); }
+                    if self.cfg.window_effect == WindowEffect::Glide { self.note_detached_restore_source(w,generation,origin.map(|o|o.anchor)); }
                     false
                 }
             }
             Op::Minimize => {
                 self.cancel_owned_open(w);
-                self.retire_notes_effects();
-                self.owned_notes_minimize_intent(w,generation,origin.map(|o|o.anchor));
+                self.retire_restore_receipt(w);
+                self.retire_detached_effects(w);
+                self.owned_detached_minimize_intent(w,generation,origin.map(|o|o.anchor));
                 false
             }
         }
     }
 
-    fn launcher_for_window(&self, window: isize, source: usize, click: Option<RectI>) -> Option<Launcher> {
-        if notes_epoch(window).is_some() { return self.notes_launcher(source, click) }
-        let key = &self.tasks.groups()[self.tasks.group_of(window)?].key;
-        self.launcher(source, key, click)
+    fn group_launch_owner(&self, origin:Launcher, group:&Group)->super::deck::Owner {
+        super::deck::Owner::External { bar:origin.anchor.bar,key:group.key.clone(),pin:self.pin_entry(group) }
     }
 
-    pub(super) fn focus_with_casino(&mut self, window: isize, source: usize, click: Option<RectI>) {
-        let epoch = notes_epoch(window);
-        let minimized = winwatch::is_minimized(window);
-        let origin = if self.open_effect_enabled() && minimized && !window_motion::owned_foreground(window) { self.launcher_for_window(window, source, click) } else { None };
-        if self.stage_reopen(window, origin) {
+    fn window_launch_owner(&self, window:isize, origin:Launcher)->Option<super::deck::Owner> {
+        if let Some(generation)=detached_epoch(window) {
+            Some(super::deck::Owner::Detached { bar:origin.anchor.bar,window,generation })
+        } else {
+            self.tasks.group_of(window).map(|i|self.group_launch_owner(origin,&self.tasks.groups()[i]))
+        }
+    }
+
+    fn deal_open(&mut self, origin:Launcher, owner:super::deck::Owner)->bool {
+        if !self.open_effect_enabled() || self.effect_suppressed(origin.screen) { return false; }
+        let Some(i)=self.bar_index(HWND(origin.anchor.bar as *mut _)) else {return false};
+        if self.bars[i].hiding.place()!=Place::Out || !origin.still_on_output(self.bars[i].side,self.bars[i].monitor.rect,self.bars[i].monitor.scale) {return false;}
+        if self.card.local_reveal.as_ref().is_some_and(|p|p.owner==owner) {self.cancel_open_motion();}
+        self.play_deck_owned(i,origin.anchor.rect,true,Some(owner))
+    }
+
+    fn deal_group_open(&mut self, source:usize, group:&Group, exact:Option<RectI>)->bool {
+        let Some(origin)=self.launcher(source,group,exact) else {return false};
+        let owner=self.group_launch_owner(origin,group);
+        self.deal_open(origin,owner)
+    }
+
+    #[cfg(test)]
+    pub(in crate::taskbar) fn fixture_deal_group_open(&mut self, source:usize, group:&Group, exact:Option<RectI>)->bool {
+        // Exercise the exact production dispatch+cue sequence without
+        // executing a real program or asking the shell to activate anything.
+        let mut dispatched=0;
+        let played=self.launch_from_dock_with(Some(source),group,"owned fixture only".into(),None,exact,|entry,fallback|{
+            assert_eq!(entry,"owned fixture only");
+            assert!(fallback.is_none());
+            dispatched+=1;
+        });
+        assert_eq!(dispatched,1);
+        played
+    }
+
+    fn launcher_for_window(&self, window: isize, source: usize, click: Option<RectI>) -> Option<Launcher> {
+        if detached_epoch(window).is_some() { return self.detached_launcher(window,source,click) }
+        let group = &self.tasks.groups()[self.tasks.group_of(window)?];
+        self.launcher(source, group, click)
+    }
+
+    pub(super) fn focus_with_casino(&mut self,window:isize,source:usize,click:Option<RectI>) {
+        self.focus_with_casino_using(window,source,click,false,Box::new(activate_expected));
+    }
+
+    #[cfg(test)]
+    pub(in crate::taskbar) fn fixture_focus_with_casino(&mut self,window:isize,source:usize,click:Option<RectI>,dispatch:impl FnOnce(isize)+'static) {
+        self.focus_with_casino_using(window,source,click,true,Box::new(move |w,_|dispatch(w)));
+    }
+
+    fn focus_with_casino_using(&mut self,window:isize,source:usize,click:Option<RectI>,_fixture_no_focus:bool,dispatch:NativeDispatch) {
+        let clicked=now();
+        let Some(identity)=window_motion::window_identity(window)else{return;};
+        let epoch=detached_epoch(window);
+        if crate::window::notes::detached_app(HWND(window as *mut _)).is_some()&&epoch.is_none(){return;}
+        let minimized=winwatch::is_minimized(window);
+        self.card.restore_receipts.retain(|r|r.until>clicked);
+        if !minimized {self.retire_restore_receipt(window);}
+        if self.card.restore_receipts.iter().any(|r|r.matches(window,identity,epoch,minimized,clicked)) {
+            // No replay or new flourish while the same explicit native
+            // request is still awaiting Windows' asynchronous answer.
             return;
         }
-        // A native dispatch is still immediate whenever a trustworthy
-        // window-sized handoff couldn't be staged. Focusing a window that
-        // is already visible doesn't imply an Open animation.
-        activate_expected(window,epoch);
-        if let Some(origin) = origin {
-            self.play_local_open(origin);
-            self.card.notes_local = epoch.is_some();
-        }
-    }
-
-    fn play_local_open(&mut self, origin: Launcher) {
-        self.card.notes_local = false;
-        // A later native Minimize/Resize must not replace the cue before
-        // its first frame. Neither layer captures app pixels or focus.
-        if self.card.local_open.is_none() {
-            match TitleMotion::new(&self.dev) {
-                Ok(visual) => self.card.local_open = Some(visual),
-                Err(e) => {
-                    crate::log::debug(&format!("dock-local reopen cue unavailable: {e}"));
-                    return;
-                }
+        self.cancel_open_motion();
+        let private=private_fixture(_fixture_no_focus);
+        let front=relevant_front(window,epoch);
+        let candidate=if minimized&&self.open_effect_enabled()&&!window_motion::owned_foreground(window) {
+            self.launcher_for_window(window,source,click).and_then(|origin|{
+                let current=self.launcher_for_window(window,source,None)?;
+                if !same_clicked_cell(origin.anchor.rect,current.anchor.rect)||self.effect_suppressed(current.screen){return None;}
+                let owner=self.window_launch_owner(window,current)?;
+                Some((current,owner))
+            })
+        }else{None};
+        if minimized {
+            if let Some(s)=window_motion::snapshot(window).filter(|s|s.identity==identity&&s.state==State::Minimized) {
+                self.claim_explicit_restore(window,s);
             }
+            self.retire_window_flight(window);
+            if let Some((_,owner))=&candidate {self.retire_open_deck(owner);}
         }
-        if let Some(visual) = &mut self.card.local_open
-            && let Err(e) = visual.play_local_open(&self.dev, &self.text, &self.theme, origin.anchor.rect, origin.screen, origin.side, origin.scale, crate::taskbar::pace())
-        {
-            visual.hide();
-            crate::log::debug(&format!("dock-local reopen cue failed: {e}"));
+        // Only the original selected HWND gets this direct native command.
+        // The optional launcher art never participates in dispatch timing.
+        if !window_motion::same_identity(window,identity)||epoch!=detached_epoch(window)
+            ||now().saturating_sub(clicked)>MAX_DISPATCH_AGE_MS
+            ||(minimized&&(!winwatch::is_minimized(window)||(!private&&!focus_allowed(relevant_front(window,epoch),front,window)))) {
+            return;
+        }
+        let issued=now();
+        if minimized {self.remember_restore_dispatch(window,identity,epoch);}
+        dispatch(window,epoch);
+
+        // Only AFTER the native dispatch returns may a decorative cue be
+        // prepared. A rejected/moved slot or renderer failure cannot undo
+        // or postpone Windows' already-consumed restore.
+        if let Some((origin,owner))=candidate {
+            let live_front=relevant_front(window,epoch);
+            let reveal=LocalReveal{window,identity,epoch,origin,owner,prior_front:front,target_seen:live_front==Some(window),issued,fixture_no_focus:private};
+            self.play_snap_reveal(reveal);
         }
     }
 
-    fn clear_open_timer(&self, p: &Pending) {
-        let _ = unsafe { KillTimer(Some(HWND(p.origin.anchor.bar as *mut _)), TIMER) };
+    fn reveal_launcher(&self,p:&LocalReveal)->Option<Launcher>{
+        if !self.open_effect_enabled()||!window_motion::same_identity(p.window,p.identity)
+            ||p.epoch!=detached_epoch(p.window)||window_motion::owned_foreground(p.window)
+            ||(!p.fixture_no_focus&&!local_focus_allowed(relevant_front(p.window,p.epoch),p.prior_front,p.window,p.target_seen,p.issued,now())) {
+            return None;
+        }
+        let sample=window_motion::snapshot(p.window)?;
+        if sample.identity!=p.identity||matches!(sample.state,State::Fullscreen|State::Hidden){return None;}
+        let i=self.bar_index(HWND(p.origin.anchor.bar as *mut _))?;
+        let current=self.launcher_for_window(p.window,i,None)?;
+        let owner=self.window_launch_owner(p.window,current)?;
+        (same_semantic_launcher(p.origin,&p.owner,current,Some(&owner))
+            &&same_clicked_cell(p.origin.anchor.rect,current.anchor.rect)&&!self.effect_suppressed(current.screen)).then_some(current)
     }
 
-    fn hide_pending_overlay(&mut self, p: &Pending) {
-        if let Some(native) = &mut self.card.native {
-            native.cancel_reopen(&p.token);
+    fn play_snap_reveal(&mut self,mut p:LocalReveal){
+        // UI/HWND discovery cannot be allowed to turn a late native answer
+        // into a new animation. Fail closed for an aged gesture.
+        if now().saturating_sub(p.issued)>MAX_ART_START_MS{return;}
+        let Some(current)=self.reveal_launcher(&p)else{return;};
+        p.origin=current;
+        // A completed/retired minimize may already have a hidden native
+        // renderer with cached card faces. Reuse it ONLY if ownerless and
+        // hidden (never steal a peer's active native effect).
+        if self.card.local_open.is_none()&&self.card.native_owner.is_none()
+            &&self.card.native.as_ref().is_some_and(|v|!unsafe{IsWindowVisible(v.overlay_hwnd())}.as_bool()) {
+            let v=self.card.native.take().unwrap();
+            let layer=v.overlay_hwnd();
+            self.card.detached_lanes.retain(|_,h|*h!=layer);
+            self.card.local_open=Some(v);
         }
+        if self.card.local_open.is_none(){self.card.local_open=TitleMotion::new(&self.dev).ok();}
+        if now().saturating_sub(p.issued)>MAX_ART_START_MS{return;}
+        let Some(local)=self.card.local_open.as_mut()else{return;};
+        let result=local.play_local_open(&self.dev,&self.text,&self.theme,current.anchor.rect,current.screen,current.side,current.scale,self.cfg.speed.pace());
+        let art_age=now().saturating_sub(p.issued);
+        if result.is_err()||art_age>MAX_ART_START_MS||!unsafe{IsWindowVisible(local.overlay_hwnd())}.as_bool(){
+            local.hide();crate::log::debug("snap reveal: native already dispatched; local art unavailable");return;
+        }
+        crate::log::debug(&format!("snap reveal: native dispatched before local submission, age={art_age}ms"));
+        self.card.local_reveal=Some(p.clone());
+        #[cfg(test)] crate::taskbar::notes_dock_fixture::record("restore",p.window,current.anchor.rect);
     }
+    fn remember_restore_dispatch(&mut self,window:isize,identity:Identity,epoch:Option<u64>){
+        self.retire_restore_receipt(window);
+        let at=now();
+        self.card.restore_receipts.retain(|r|r.until>at);
+        if self.card.restore_receipts.len()>=8{self.card.restore_receipts.remove(0);}
+        self.card.restore_receipts.push(RestoreReceipt{window,identity,epoch,until:at+RECEIPT_MS});
+    }
+
+    pub(in crate::taskbar) fn retire_restore_receipt(&mut self,window:isize){self.card.restore_receipts.retain(|r|r.window!=window);}
 
     pub(in crate::taskbar) fn cancel_open_motion(&mut self) {
-        if let Some(p) = self.card.open.take() {
-            self.clear_open_timer(&p);
-            self.hide_pending_overlay(&p);
+        self.card.local_reveal=None;
+        if let Some(local)=&self.card.local_open{local.hide();}
+    }
+
+    /// Redraw and foreground callbacks check only the short-lived local
+    /// acknowledgment. No timer, pending native action or capture exists.
+    pub(in crate::taskbar) fn validate_local_reveal(&mut self){
+        let Some(p)=self.card.local_reveal.as_ref()else{return;};
+        let visible=self.card.local_open.as_ref().is_some_and(|v|unsafe{IsWindowVisible(v.overlay_hwnd())}.as_bool());
+        if !visible||self.reveal_launcher(p).is_none(){self.cancel_open_motion();return;}
+        if let Some(p)=self.card.local_reveal.as_mut(){
+            if relevant_front(p.window,p.epoch)==Some(p.window){p.target_seen=true;}
         }
     }
 
-    pub(in crate::taskbar) fn open_foreground_changed(&mut self) {
-        if self.card.open.as_ref().is_some_and(|p| !focus_allowed(relevant_front(p.window, p.notes_epoch), p.previous_front, p.window) || window_motion::owned_foreground(p.window)) {
-            self.cancel_open_motion();
-        }
+    pub(in crate::taskbar) fn owns_open_observation(&self,w:isize)->bool {
+        self.card.local_reveal.as_ref().is_some_and(|p|p.window==w&&window_motion::same_identity(w,p.identity)&&p.epoch==detached_epoch(w))
+            &&self.card.local_open.as_ref().is_some_and(|v|unsafe{IsWindowVisible(v.overlay_hwnd())}.as_bool())
     }
-
-    /// If accessibility, display layout or the dock itself changes while a
-    /// click is waiting, release it natively only if the same target still
-    /// owns the intent and the user has not moved to another foreground app.
-    pub(in crate::taskbar) fn release_open_motion(&mut self) {
-        if let Some(p) = self.card.open.take() {
-            self.clear_open_timer(&p);
-            self.hide_pending_overlay(&p);
-            if p.gate == Gate::Prelude
-                && p.notes_epoch == notes_epoch(p.window)
-                && focus_allowed(relevant_front(p.window,p.notes_epoch), p.previous_front, p.window)
-                && !window_motion::owned_foreground(p.window)
-                && window_motion::snapshot(p.window).is_some_and(|s| s.identity == p.identity && s.state == State::Minimized)
-            {
-                activate_expected(p.window,p.notes_epoch);
-            }
-        }
+    pub(in crate::taskbar) fn open_foreground_changed(&mut self){self.validate_local_reveal();}
+    pub(super) fn suppress_open_on(&mut self,screen:RectI){
+        if self.card.local_reveal.as_ref().is_some_and(|p|p.origin.screen.overlaps(&screen)){self.cancel_open_motion();}
     }
+    pub(in crate::taskbar) fn release_open_motion(&mut self){self.cancel_open_motion();}
 
-    /// true: the activation was accepted by the timed reveal, or has
-    /// already been sent for this same pending click.
-    fn stage_reopen(&mut self, window: isize, origin: Option<Launcher>) -> bool {
-        if self.card.open.as_ref().is_some_and(|p| p.window == window) {
-            let p = self.card.open.take().expect("same pending window");
-            self.clear_open_timer(&p);
-            self.hide_pending_overlay(&p);
-            // A reused HWND is a new request, not a duplicate of this one.
-            if p.notes_epoch != notes_epoch(window) || !window_motion::same_identity(window, p.identity) {
-                return false;
-            }
-            // A second explicit click fast-forwards, but cannot double-post.
-            if p.gate == Gate::Prelude && window_motion::snapshot(window).is_some_and(|s| s.identity == p.identity && s.state == State::Minimized) {
-                activate_expected(window,p.notes_epoch);
-                return true;
-            }
-            return p.gate != Gate::Prelude;
-        }
-        self.cancel_open_motion();
-        let Some(origin) = origin else { return false };
-        let Some((identity, predicted)) = self.trusted_minimized_frame(window) else { return false };
-        let Launcher { anchor: Anchor { bar, rect }, side, screen, scale } = origin;
-        if predicted.screen != screen || (predicted.scale - scale).abs() >= 0.001 {
-            return false;
-        }
-        let notes_epoch = notes_epoch(window);
-        let previous_front = relevant_front(window, notes_epoch).or(self.front);
-        if self.card.native.is_none() {
-            match TitleMotion::new(&self.dev) {
-                Ok(native) => self.card.native = Some(native),
-                Err(e) => {
-                    crate::log::debug(&format!("window reopen cue unavailable: {e}"));
-                    return false;
-                }
-            }
-        }
-        let Some(native) = &mut self.card.native else { return false };
-        if self.card.notes_lane == Some(native.overlay_hwnd()) { self.card.notes_lane = None; }
-        let motion = Motion::Open { to: predicted.rect, dock: rect, side };
-        let token = match native.prepare_reopen(&self.dev, &self.text, &self.theme, motion, screen, scale, crate::taskbar::pace()) {
-            Ok(Some(token)) => token,
-            Ok(None) => return false,
-            Err(e) => {
-                crate::log::debug(&format!("window reopen cue could not be staged: {e}"));
-                return false;
-            }
-        };
-        let expires = now() + token.timeout_ms().min(MAX_PRELUDE_MS);
-        if unsafe { SetTimer(Some(HWND(bar as *mut _)), TIMER, TICK_MS, None) } == 0 {
-            native.cancel_reopen(&token);
-            return false;
-        }
-        if let Some(visual) = &self.card.local_open {
-            visual.hide();
-        }
-        self.card.open = Some(Pending { window, identity, origin, previous_front, notes_epoch, predicted, token, gate: Gate::Prelude, expires, ready_at: None, candidate: None });
-        true
-    }
-
+    #[cfg(test)]
+    pub(in crate::taskbar) fn fixture_live_proxy(&self)->Option<(isize,HWND,RectI,bool)>{None}
+    #[cfg(test)]
+    pub(in crate::taskbar) fn fixture_live_projection(&self)->Option<(isize,HWND,RectI,u8,bool)>{None}
     pub(in crate::taskbar) fn launch_from_dock(&mut self, bar: Option<usize>, group: &Group, entry: String, fallback: Option<String>, click: Option<RectI>) {
+        self.launch_from_dock_with(bar,group,entry,fallback,click,crate::taskbar::pins::launch_async);
+    }
+
+    fn launch_from_dock_with(&mut self, bar: Option<usize>, group: &Group, entry: String, fallback: Option<String>, click: Option<RectI>, launch:impl FnOnce(String,Option<String>))->bool {
         self.cancel_open_motion();
-        let local = if self.open_effect_enabled() { bar.and_then(|i| self.launcher(i, &group.key, click)) } else { None };
         if self.cfg.window_effect != WindowEffect::Casino
             && let Some(i) = bar
         {
-            self.start_card(i, group, super::Action::Launch, Vec::new());
+            self.start_card_at(i, group, super::Action::Launch, Vec::new(), click);
         }
         // Cold launch has no destination yet. Dispatch it normally; the
         // optional cue acknowledges only the launcher click, not success.
-        crate::taskbar::pins::launch_async(entry, fallback);
-        if let Some(origin) = local {
-            self.play_local_open(origin);
+        launch(entry,fallback);
+        if self.open_effect_enabled() && let Some(i)=bar {
+            return self.deal_group_open(i,group,click);
         }
+        false
     }
 
-    pub(in crate::taskbar) fn open_motion_timer(&mut self, hwnd: HWND) {
-        let Some(mut p) = self.card.open.take() else {
-            let _ = unsafe { KillTimer(Some(hwnd), TIMER) };
-            return;
-        };
-        if p.origin.anchor.bar != hwnd.0 as isize {
-            self.card.open = Some(p);
-            let _ = unsafe { KillTimer(Some(hwnd), TIMER) };
-            return;
-        }
-        let at = now();
-        let live = window_motion::snapshot(p.window);
-        let identity_ok = live.is_some_and(|s| s.identity == p.identity) && p.notes_epoch == notes_epoch(p.window);
-        let still_minimized = live.is_some_and(|s| s.state == State::Minimized);
-        let front = relevant_front(p.window,p.notes_epoch);
-        let context_ok = focus_allowed(front, p.previous_front, p.window) && !window_motion::owned_foreground(p.window);
-        let output_ok = window_motion::current_output(p.window).is_some_and(|(rect, dpi)| p.predicted.screen == rect && (p.predicted.scale - dpi).abs() < 0.001);
-        // The coordinates are a snapshot of the click, not a condition
-        // for later hover, lens motion or automatic dock tucking.
-        let anchor_ok = self.bars.iter().find(|b| b.hwnd == hwnd).is_some_and(|b| p.origin.still_on_output(b.side, b.monitor.rect, b.monitor.scale));
-        let owned_motion = p.notes_epoch.is_none() || crate::window::notes::owns_custom_motion(HWND(p.window as *mut _));
-        let visual_ok = self.open_effect_enabled() && owned_motion && output_ok && anchor_ok && !p.token.failed() && live.is_none_or(|s| s.state != State::Fullscreen);
-        let ready = ready_after_margin(&mut p.ready_at, at, p.token.ready());
-
-        let valid = live.filter(|s| matches!(s.state, State::Normal | State::Maximized) && s.frame.is_some_and(|f| same_output(p.predicted, f)));
-        let settled = front == Some(p.window) && valid.is_some() && valid == p.candidate;
-        let exact = valid.and_then(|s| s.frame).is_some_and(|frame| exact_predicted(p.predicted, frame));
-        let stable_native_frame = settled && exact;
-        // Even the first measured native frame can invalidate the matte.
-        let visual_ok = visual_ok && (p.gate != Gate::Issued || valid.is_none() || exact);
-        p.candidate = valid;
-        let step = p.gate.advance(Signals { identity_ok, context_ok, still_minimized, visual_ok, ready, timeout: at >= p.expires, stable_native_frame });
-        match step {
-            Step::Wait => self.card.open = Some(p),
-            Step::ShowWithHandoff => {
-                p.expires = at + NATIVE_CONFIRM_MS;
-                let (target,epoch) = (p.window,p.notes_epoch);
-                self.card.open = Some(p);
-                activate_expected(target,epoch);
-            }
-            Step::ShowPlain => {
-                self.clear_open_timer(&p);
-                self.hide_pending_overlay(&p);
-                activate_expected(p.window,p.notes_epoch);
-            }
-            Step::Finish => {
-                self.clear_open_timer(&p);
-                if let Some(frame) = valid.and_then(|s| s.frame)
-                    && let Some(native) = &mut self.card.native
-                    && let Err(e) = native.finish_reopen(&self.dev, &p.token, frame.rect)
-                {
-                    native.cancel_reopen(&p.token);
-                    crate::log::debug(&format!("window reopen handoff failed: {e}"));
-                }
-            }
-            Step::Cancel => {
-                self.clear_open_timer(&p);
-                self.hide_pending_overlay(&p);
-            }
-        }
+    pub(in crate::taskbar) fn open_motion_timer(&mut self,hwnd:HWND){
+        let _=unsafe{KillTimer(Some(hwnd),TIMER)};
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn valid() -> Signals {
-        Signals { identity_ok: true, context_ok: true, still_minimized: true, visual_ok: true, ..Signals::default() }
-    }
-
-    #[test]
-    fn card_readiness_precedes_the_single_native_restore_and_fade() {
-        let mut gate = Gate::Prelude;
-        assert_eq!(gate.advance(valid()), Step::Wait);
-        assert_eq!(gate.advance(valid()), Step::Wait);
-        assert_eq!(gate.advance(Signals { ready: true, ..valid() }), Step::ShowWithHandoff);
-        assert_eq!(gate.advance(Signals { ready: true, ..valid() }), Step::Wait);
-        assert_eq!(gate.advance(Signals { still_minimized: false, stable_native_frame: true, ..valid() }), Step::Finish);
-        assert_eq!(gate.advance(Signals { ready: true, ..valid() }), Step::Cancel);
-    }
-
-    #[test]
-    fn failed_visuals_reduced_motion_monitor_loss_or_deadline_release_natively_once() {
-        for s in [Signals { visual_ok: false, ..valid() }, Signals { timeout: true, ..valid() }] {
-            let mut gate = Gate::Prelude;
-            assert_eq!(gate.advance(s), Step::ShowPlain);
-            assert_eq!(gate.advance(s), Step::Cancel);
-        }
-        let mut issued = Gate::Issued;
-        assert_eq!(issued.advance(Signals { timeout: true, ..valid() }), Step::Cancel);
-    }
-
     #[test]
     fn click_anchor_is_exact_but_only_output_identity_is_required_after_acceptance() {
-        let screen = RectI { left: -1600, top: 0, right: 0, bottom: 1000 };
-        let clicked = RectI { left: -402, top: 948, right: -356, bottom: 991 };
-        let nudged_by_lens = RectI { left: -398, right: -351, ..clicked };
-        assert_eq!(click_origin(Some(clicked), nudged_by_lens, screen), Some(clicked));
-        assert_eq!(click_origin(None, nudged_by_lens, screen), Some(nudged_by_lens));
-        let wrong_group = RectI { left: -505, right: -460, ..clicked };
-        assert_eq!(click_origin(Some(wrong_group), nudged_by_lens, screen), None);
-        assert_eq!(click_origin(Some(RectI { bottom: 1001, ..clicked }), nudged_by_lens, screen), None);
-        let l = Launcher { anchor: Anchor { bar: 5, rect: clicked }, side: Side::Bottom, screen, scale: 1.25 };
-        assert!(l.still_on_output(Side::Bottom, screen, 1.25));
-        assert!(!l.still_on_output(Side::Left, screen, 1.25));
-        assert!(!l.still_on_output(Side::Bottom, screen, 1.50));
-        assert!(!l.still_on_output(Side::Bottom, RectI { left: -1920, ..screen }, 1.25));
+        let screen=RectI{left:-1600,top:0,right:0,bottom:1000};
+        let clicked=RectI{left:-402,top:948,right:-356,bottom:991};
+        let nudged=RectI{left:-398,right:-351,..clicked};
+        assert_eq!(click_origin(Some(clicked),nudged,screen),Some(clicked));
+        assert_eq!(click_origin(None,nudged,screen),Some(nudged));
+        assert!(same_clicked_cell(clicked,nudged));
+        assert!(!same_clicked_cell(clicked,RectI{left:-360,right:-314,..clicked}));
+        assert_eq!(click_origin(Some(RectI{left:-505,right:-460,..clicked}),nudged,screen),None);
+        assert_eq!(click_origin(Some(RectI{bottom:1001,..clicked}),nudged,screen),None);
+        let l=Launcher{anchor:Anchor{bar:5,rect:clicked},side:Side::Bottom,screen,scale:1.25};
+        assert!(l.still_on_output(Side::Bottom,screen,1.25));
+        assert!(!l.still_on_output(Side::Left,screen,1.25));
+        assert!(!l.still_on_output(Side::Bottom,screen,1.5));
     }
 
     #[test]
-    fn ready_ack_gets_one_margin_and_a_bounded_native_fallback_never_double_dispatches() {
-        let mut first = None;
-        assert!(!ready_after_margin(&mut first, 338, true));
-        assert!(!ready_after_margin(&mut first, 354, true));
-        assert!(ready_after_margin(&mut first, 360, true));
-        assert!(!ready_after_margin(&mut first, 380, false));
-        assert!(!ready_after_margin(&mut first, 400, true));
-        let mut gate = Gate::Prelude;
-        assert_eq!(gate.advance(Signals { timeout: true, ..valid() }), Step::ShowPlain);
-        assert_eq!(gate.advance(Signals { ready: true, ..valid() }), Step::Cancel);
+    fn same_semantic_launcher_only_allows_current_exact_local_cell(){
+        use super::super::deck::Owner;
+        let screen=RectI{left:-1600,top:0,right:0,bottom:1000};
+        let origin=Launcher{anchor:Anchor{bar:5,rect:RectI{left:-402,top:948,right:-356,bottom:991}},side:Side::Bottom,screen,scale:1.25};
+        let shifted=Launcher{anchor:Anchor{rect:RectI{left:-330,top:948,right:-284,bottom:991},..origin.anchor},..origin};
+        let pinned=Owner::External{bar:5,key:"twins".into(),pin:Some("a.lnk".into())};
+        let wrong_pin=Owner::External{bar:5,key:"twins".into(),pin:Some("b.lnk".into())};
+        assert!(!same_clicked_cell(origin.anchor.rect,shifted.anchor.rect));
+        // No new visual origin: just confirm the already accepted click.
+        assert!(same_semantic_launcher(origin,&pinned,shifted,Some(&pinned)));
+        assert!(!same_semantic_launcher(origin,&pinned,shifted,Some(&wrong_pin)));
+        assert!(!same_semantic_launcher(origin,&pinned,shifted,None));
+        assert!(!same_semantic_launcher(origin,&pinned,Launcher{scale:1.5,..shifted},Some(&pinned)));
+        assert!(!same_semantic_launcher(origin,&pinned,Launcher{anchor:Anchor{bar:9,..shifted.anchor},..shifted},Some(&pinned)));
+        let detached=Owner::Detached{bar:5,window:31,generation:4};
+        let stale_epoch=Owner::Detached{bar:5,window:31,generation:5};
+        assert!(same_semantic_launcher(origin,&detached,shifted,Some(&detached)));
+        assert!(!same_semantic_launcher(origin,&detached,shifted,Some(&stale_epoch)));
     }
 
     #[test]
-    fn handoff_rejects_a_changed_monitor_scale_or_materially_moved_frame() {
-        let screen = crate::layout::RectI { left: -1600, top: 0, right: 0, bottom: 1000 };
-        let rect = crate::layout::RectI { left: -1400, top: 15, right: -400, bottom: 800 };
-        let f = Frame { rect, screen, scale: 1.25 };
-        assert!(exact_predicted(f, f));
-        assert!(!exact_predicted(f, Frame { rect: crate::layout::RectI { right: -398, ..rect }, ..f }));
-        assert!(!exact_predicted(f, Frame { scale: 1.50, ..f }));
-        assert!(!exact_predicted(f, Frame { screen: rect, ..f }));
+    fn dispatch_receipt_rejects_repeat_while_iconic_but_not_new_generation_or_visible(){
+        let identity=window_motion::fixture_identity(4,8);
+        let r=RestoreReceipt{window:11,identity,epoch:Some(9),until:360};
+        assert!(r.matches(11,identity,Some(9),true,100));
+        assert!(!r.matches(11,identity,Some(9),true,360));
+        assert!(!r.matches(11,identity,Some(10),true,100));
+        assert!(!r.matches(12,identity,Some(9),true,100));
+        assert!(!r.matches(11,window_motion::fixture_identity(4,9),Some(9),true,100));
+        assert!(!r.matches(11,identity,Some(9),false,100));
     }
 
     #[test]
-    #[ignore = "native compositor sequence for a self-owned fixture on an isolated desktop"]
-    fn casino_commits_the_card_before_posting_restore() {
-        use crate::{config::Theme, layout::RectI, render::device::RenderDevice, taskbar::geometry::Side, ui::painter::TextCache};
-        use std::time::{Duration, Instant};
-        use windows::Win32::UI::WindowsAndMessaging::{
-            CreateWindowExW, DestroyWindow, DispatchMessageW, IsIconic, IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, SW_RESTORE, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE,
-            ShowWindow, ShowWindowAsync, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
-        };
-        use windows::core::w;
-
-        struct Window(HWND);
-        impl Drop for Window {
-            fn drop(&mut self) {
-                let _ = unsafe { DestroyWindow(self.0) };
-            }
-        }
-
-        // Refuse even a manually invoked ignored test on the input desktop.
-        use std::ffi::c_void;
-        #[link(name = "user32")]
-        unsafe extern "system" {
-            fn GetThreadDesktop(thread: u32) -> *mut c_void;
-            fn OpenInputDesktop(flags: u32, inherit: i32, access: u32) -> *mut c_void;
-            fn CloseDesktop(desktop: *mut c_void) -> i32;
-            fn GetUserObjectInformationW(object: *mut c_void, index: i32, data: *mut c_void, len: u32, needed: *mut u32) -> i32;
-        }
-        fn desktop_name(handle: *mut c_void) -> String {
-            assert!(!handle.is_null(), "desktop query failed");
-            let mut name = [0u16; 128];
-            let mut bytes = 0;
-            let ok = unsafe { GetUserObjectInformationW(handle, 2, name.as_mut_ptr().cast(), size_of_val(&name) as u32, &mut bytes) };
-            assert_ne!(ok, 0, "desktop name query failed");
-            String::from_utf16_lossy(&name[..name.iter().position(|c| *c == 0).unwrap_or(name.len())])
-        }
-        let expected = std::env::var("DESKMATE_QA_NONINPUT_DESKTOP").expect("must run in the isolated QA desktop");
-        assert!(expected.starts_with("DotDeskmateQa-"));
-        let own = unsafe { GetThreadDesktop(windows::Win32::System::Threading::GetCurrentThreadId()) };
-        let input = unsafe { OpenInputDesktop(0, 0, 0x0001) };
-        let input_name = desktop_name(input);
-        let _ = unsafe { CloseDesktop(input) };
-        assert_eq!(desktop_name(own), expected);
-        assert_ne!(input_name, expected);
-
-        let _queue = crate::ui_thread().expect("fixture dispatcher");
-        let dev = RenderDevice::new().expect("fixture compositor");
-        let monitor = crate::monitors::enumerate().into_iter().next().expect("fixture monitor");
-        let s = monitor.rect;
-        let x = s.left + 130;
-        let y = s.top + 120;
-        let shell = Window(
-            unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("Deskmate fixture"), WS_OVERLAPPEDWINDOW, x, y, 560, 360, None, None, None, None) }
-                .expect("fixture HWND"),
-        );
-        let hwnd = shell.0;
-        let iconic = || unsafe { IsIconic(hwnd).as_bool() };
-        let pump = || {
-            unsafe {
-                let mut msg = MSG::default();
-                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                    DispatchMessageW(&msg);
-                }
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        };
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        }
-        let raw = hwnd.0 as isize;
-        let visible = window_motion::snapshot(raw).expect("fixture visible state");
-        let frame = visible.frame.expect("fixture prior physical bounds");
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_SHOWMINNOACTIVE);
-        }
-        assert!(iconic());
-        let live = window_motion::snapshot(raw).expect("fixture minimized state");
-        assert_eq!(
-            window_motion::fixture_quick_reopen(visible, live, window_motion::current_output(raw).expect("fixture output")),
-            Some(frame),
-            "live first minimize need not wait for the observing timer to confirm it"
-        );
-        let dock = RectI { left: x, top: s.bottom - 52, right: x + 40, bottom: s.bottom - 12 };
-        let mut overlay = TitleMotion::new(&dev).expect("card");
-        let pace = if std::env::var("DESKMATE_QA_CALM").as_deref() == Ok("1") { 1.5 } else { 1.0 };
-        let inject_late_ack = std::env::var("DESKMATE_QA_NATIVE_FALLBACK").as_deref() == Ok("1");
-        let started = Instant::now();
-        let token = overlay
-            .prepare_reopen(&dev, &TextCache::default(), &Theme::default(), Motion::Open { to: frame.rect, dock, side: Side::Bottom }, s, frame.scale, pace)
-            .expect("prepare card")
-            .expect("valid card bounds");
-        let staged = Instant::now();
-        let mut gate = Gate::Prelude;
-        let mut first_ready = None;
-        let mut next_poll = TICK_MS as u64;
-        let path = loop {
-            pump();
-            assert!(iconic(), "the app must remain minimized until native restore is permitted");
-            let elapsed = staged.elapsed().as_millis() as u64;
-            if elapsed < next_poll {
-                continue;
-            }
-            next_poll = elapsed + u64::from(TICK_MS);
-            let ready = ready_after_margin(&mut first_ready, elapsed, token.ready() && !inject_late_ack);
-            let step = gate.advance(Signals { visual_ok: !token.failed(), ready, timeout: elapsed >= token.timeout_ms(), ..valid() });
-            if step != Step::Wait {
-                break step;
-            }
-        };
-        assert_eq!(
-            path,
-            if inject_late_ack { Step::ShowPlain } else { Step::ShowWithHandoff },
-            "ready_at={first_ready:?}, elapsed={:?}, deadline={}",
-            staged.elapsed(),
-            token.timeout_ms()
-        );
-        if path == Step::ShowPlain {
-            overlay.cancel_reopen(&token);
-            assert!(token.failed(), "fallback must remove the prepared visual");
-        }
-        // Cross-thread ShowWindowAsync posts to this self-owned HWND while
-        // its owner intentionally isn't pumping, as for a busy application.
-        // It never activates any desktop or injects input.
-        let posted = started.elapsed();
-        assert!(std::thread::spawn(move || unsafe { ShowWindowAsync(HWND(raw as *mut _), SW_RESTORE).as_bool() }).join().expect("owned async restore thread"));
-        std::thread::sleep(Duration::from_millis(65));
-        assert!(iconic(), "the queue has not delivered the one native dispatch");
-        assert_eq!(gate.advance(valid()), if path == Step::ShowPlain { Step::Cancel } else { Step::Wait });
-        let deadline = Instant::now() + Duration::from_millis(NATIVE_CONFIRM_MS - 65);
-        while (iconic() || !unsafe { IsWindowVisible(hwnd).as_bool() }) && Instant::now() < deadline {
-            pump();
-        }
-        assert!(!iconic());
-        let actual = window_motion::snapshot(raw).and_then(|s| s.frame).expect("native visible bounds");
-        assert!(exact_predicted(frame, actual), "the fixture must reach the original visible bounds");
-        if path == Step::ShowWithHandoff {
-            assert_eq!(gate.advance(Signals { still_minimized: false, stable_native_frame: true, ..valid() }), Step::Finish);
-            overlay.finish_reopen(&dev, &token, actual.rect).expect("fade staged card into the actual bounds");
-        }
-        assert_eq!(gate.advance(Signals { ready: true, ..valid() }), Step::Cancel);
-        println!("Casino {path:?} at pace {pace}: ready at {first_ready:?} ms; native queued at {posted:?}; visible at {:?}", started.elapsed());
-    }
-
-    #[test]
-    fn stale_identity_external_focus_and_already_restored_windows_cannot_be_reactivated() {
-        for s in [
-            Signals { identity_ok: false, ready: true, ..valid() },
-            Signals { context_ok: false, ready: true, ..valid() },
-            Signals { still_minimized: false, ready: true, ..valid() },
-        ] {
-            assert_eq!(Gate::Prelude.advance(s), Step::Cancel);
-        }
-        assert!(focus_allowed(Some(4), Some(4), 8));
-        assert!(focus_allowed(Some(8), Some(4), 8));
-        assert!(focus_allowed(None, Some(4), 8));
-        assert!(!focus_allowed(Some(9), Some(4), 8));
+    fn local_feedback_is_short_ack_only_and_not_unrelated_focus(){
+        let (prior,target,issued)=(Some(4),8,500);
+        assert!(local_focus_allowed(prior,prior,target,false,issued,510));
+        assert!(local_focus_allowed(Some(target),prior,target,true,issued,520));
+        assert!(local_focus_allowed(None,prior,target,false,issued,660));
+        assert!(!local_focus_allowed(None,prior,target,false,issued,661));
+        assert!(!local_focus_allowed(prior,prior,target,true,issued,530));
+        assert!(!local_focus_allowed(Some(9),prior,target,false,issued,530));
+        assert!(local_focus_allowed(None,prior,target,true,issued,530));
+        assert!(!local_focus_allowed(None,prior,target,true,issued,661));
+        assert!(focus_allowed(None,None,target));
+        assert!(!focus_allowed(Some(9),prior,target));
     }
 }

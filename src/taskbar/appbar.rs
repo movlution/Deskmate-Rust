@@ -77,7 +77,7 @@ fn inside(r: RectI, screen: RectI) -> bool {
 
 /// Windows moves the outside edge beyond competing bars. Restore the
 /// requested cross thickness from that edge, retaining the negotiated span.
-fn fit_offer(want: RectI, q: RectI, screen: RectI, side: Side) -> Option<RectI> {
+pub(super) fn fit_offer(want: RectI, q: RectI, screen: RectI, side: Side) -> Option<RectI> {
     let t = thickness(want, side);
     let r = match side {
         Side::Bottom => RectI { top: q.bottom.saturating_sub(t), ..q },

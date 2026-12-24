@@ -163,7 +163,9 @@ impl Host {
         let scale = self.bars[i].scale();
         let px = native_icon_px(ICON, scale);
         let large_px = LARGE_PX.max(native_icon_px(ICON * 2.0, scale));
-        let active = self.tasks.active();
+        // Detached Notes/Todo publish their actual foreground mark. Ordinary
+        // cells must use the same live foreground, not a stale shell receipt.
+        let active = winwatch::active_task(self.tasks.active(), |h| self.is_ours(h));
         let groups = self.bar_groups(i);
         let mut out = Vec::with_capacity(groups.len());
         let visible = self.bars[i].layout_scene(scene, groups.len()).0.tasks.len();
@@ -232,7 +234,7 @@ impl Host {
             _ if new_window => self.launch_group(i, &g),
             TaskClick::Launch | TaskClick::Choose => self.launch_group(i, &g),
             TaskClick::Activate(h) => self.focus_with_card(h, i, None),
-            TaskClick::Minimize(h) => self.minimize_with_card(h, i, None),
+            TaskClick::Minimize(h) => self.toggle_single_window(h, i, None),
         }
     }
 
@@ -307,11 +309,7 @@ impl Host {
             }
             TaskClick::Minimize(h) => {
                 self.close_peek();
-                if winwatch::is_minimized(h) {
-                    self.focus_with_card(h, i, anchor);
-                } else {
-                    self.minimize_with_card(h, i, anchor);
-                }
+                self.toggle_single_window(h, i, anchor);
             }
             TaskClick::Choose => {
                 if self.peek.as_ref().is_some_and(|p| p.bar == i && p.key == group.key) {
@@ -333,6 +331,11 @@ impl Host {
         }
     }
 
+    fn toggle_single_window(&mut self, window: isize, source: usize, anchor: Option<RectI>) {
+        if winwatch::is_minimized(window) { self.focus_with_card(window, source, anchor); }
+        else { self.minimize_with_card(window, source, anchor); }
+    }
+
     /// Opens the app (a new window when it's running) without blocking the UI thread.
     pub(super) fn launch_group(&mut self, origin: usize, g: &Group) {
         self.launch_group_at(origin, g, None);
@@ -340,7 +343,7 @@ impl Host {
 
     fn launch_group_at(&mut self, origin: usize, g: &Group, click: Option<RectI>) {
         let Some(e) = self.launch_entry(g) else { return };
-        let bar = self.bars.get(origin).filter(|b| b.hiding.place() == super::hide::Place::Out && self.bar_groups(origin).iter().any(|shown| shown.key == g.key)).map(|_| origin);
+        let bar = self.bars.get(origin).filter(|b| b.hiding.place() == super::hide::Place::Out && self.bar_groups(origin).iter().any(|shown| shown.same_slot(g))).map(|_| origin);
         let fallback = self.first_window(g).map(|w| w.exe.clone()).filter(|exe| !exe.is_empty() && *exe != e);
         self.launch_from_dock(bar, g, e, fallback, click);
     }
@@ -494,6 +497,31 @@ impl Host {
         }
     }
 
+    /// Suppress only surfaces/capture associated with the monitor entering
+    /// fullscreen. Existing fades are HWNDs too; do not wait for their timer.
+    pub(super) fn suppress_dock_popups_for_fullscreen(&mut self, i: usize) {
+        let bar = &self.bars[i];
+        let (hwnd, monitor) = (bar.hwnd, bar.monitor.id.clone());
+        self.armed.cancel(hwnd);
+        self.middle.cancel(hwnd);
+        if self.aim_wait.is_some_and(|(owner,_)| owner == i) {
+            self.aim_wait = None;
+            let _ = unsafe { KillTimer(Some(hwnd), super::peekbar::TIMER_AIM) };
+        }
+        if self.press.as_ref().is_some_and(|p| p.bar() == i) { self.end_press(); }
+        if self.hover.is_some_and(|(owner,_)| owner == hwnd.0 as isize) {
+            self.hover = None;
+            self.wheel_vol = 0;
+            self.bars[i].show_hover(None, &self.theme);
+        }
+        self.tip.hide_on(&monitor);
+        if self.peek.as_ref().is_some_and(|p| p.bar == i) { self.close_peek(); }
+        if self.flyout.as_ref().is_some_and(|f| f.bar == i) { self.close_flyout(); }
+        self.fading.retain(|f| f.monitor_id != monitor);
+        self.clear_dock_keyboard(hwnd);
+        self.suppress_effects_on(hwnd,self.bars[i].monitor.rect);
+    }
+
     /// Closes the flyout, remembering it so a click on its button right
     /// after doesn't reopen it.
     pub(super) fn close_flyout(&mut self) {
@@ -527,7 +555,9 @@ impl Host {
             }
             let was_tray = f.is_overflow();
             self.last_close = Some((f.flyout.kind.clone(), now_ms()));
-            self.fade(f.flyout);
+            if self.bars.get(f.bar).is_some_and(|b| b.hiding.place() != super::hide::Place::Gone) {
+                self.fade(f.flyout);
+            }
             // The "^" points back into the screen.
             if was_tray && let Some(i) = self.tray_bar() {
                 self.redraw(i);
@@ -535,21 +565,50 @@ impl Host {
         }
     }
 
-    /// Lets a closed flyout shrink and fade before its window goes.
-    fn fade(&mut self, f: Flyout) {
+    /// Lets a closed flyout fade before its window goes.
+    fn fade(&mut self, mut f: Flyout) {
         if !self.motion || !crate::window::motion::enabled() {
             return; // The dropped window closes immediately, without a fade.
         }
-        f.fade_out();
+        if !f.fade_out() { return; }
         self.fading.push(f);
-        if let Some(b) = self.bars.first() {
-            unsafe {
-                SetTimer(Some(b.hwnd), TIMER_FADE, flyout::FADE_MS, None);
-            }
+        self.expire_fades();
+    }
+
+    /// A delayed WM_TIMER is only a request to check real deadlines. Each
+    /// close owns its duration even when the speed changes or another closes.
+    pub(super) fn on_fade_timer(&mut self, hwnd: windows::Win32::Foundation::HWND) {
+        if self.bars.first().is_some_and(|b| b.hwnd == hwnd) {
+            self.expire_fades();
+        } else {
+            let _ = unsafe { KillTimer(Some(hwnd), TIMER_FADE) };
         }
     }
 
-    /// The fade is over: the closed flyouts' windows go.
+    fn expire_fades(&mut self) {
+        let now = now_ms();
+        self.fading.retain(|f| f.fade_until > now);
+        let wait = flyout::next_fade_wait(self.fading.iter().map(|f| f.fade_until), now);
+        if let (Some(b), Some(ms)) = (self.bars.first(), wait) {
+            if unsafe { SetTimer(Some(b.hwnd), TIMER_FADE, ms, None) } != 0 { return; }
+        }
+        self.drop_faded();
+    }
+
+    /// Apply speed at interaction boundaries; an in-flight close and Start
+    /// hand keep their own paced timeline. Never reset focus, capture or dwell.
+    pub(super) fn sync_popup_motion(&mut self) {
+        let pace = self.cfg.speed.pace();
+        let enabled = crate::window::motion::enabled();
+        self.tip.set_pace(pace);
+        if let Some(p) = &mut self.peek { p.set_motion(enabled, pace); }
+        if let Some(f) = &mut self.flyout {
+            f.flyout.set_motion(enabled, pace);
+            if let Some(menu) = &mut f.start { menu.set_motion(enabled, pace); }
+        }
+    }
+
+    /// Drop all fading HWNDs immediately (layout, full suppression, shutdown or accessibility).
     pub(super) fn drop_faded(&mut self) {
         self.fading.clear();
         if let Some(b) = self.bars.first() {

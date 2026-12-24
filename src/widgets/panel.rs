@@ -85,6 +85,7 @@ pub struct WidgetsPanel {
     asked: Option<u64>,
     waiting: bool,
     drives: Vec<Drive>,
+    drive_request: Option<u64>,
     drive_error: Option<char>,
     timer: Timer,
     popups: Vec<PopupKind>,
@@ -317,6 +318,9 @@ impl WidgetsPanel {
         let heading = if self.drive_error.is_some() { tr("Couldn't be opened") } else { tr("Drives") };
         p.text(heading, head, &style(12.5, 600, theme.text));
         let inner = RectF { y: inner.y + DRIVES_HEAD, h: inner.h - DRIVES_HEAD, ..inner };
+        if self.drives.is_empty() && self.drive_request.is_some() {
+            p.text("…", inner, &TextStyle { align: Align::Center, ..style(13.0, 400, theme.subtext) });
+        }
         let cells = drives::cells(self.drives.len(), inner);
         let left_out = self.drives.len() - cells.len();
         if left_out > 0 && self.drive_error.is_none() {
@@ -448,7 +452,9 @@ impl Panel for WidgetsPanel {
     fn on_open(&mut self, ctx: &mut Ctx) {
         self.follow(ctx);
         self.ask(ctx);
-        self.drives = drives::read();
+        if self.drive_request.is_none() {
+            self.drive_request = drives::request(ctx.tx.clone());
+        }
         self.drive_error = None;
     }
 
@@ -511,6 +517,11 @@ impl Panel for WidgetsPanel {
 
     fn on_event(&mut self, e: &AppEvent, _ctx: &mut Ctx) -> bool {
         match e {
+            AppEvent::WidgetDrives { request, drives } if self.drive_request == Some(*request) => {
+                self.drive_request = None;
+                self.drives.clone_from(drives);
+                true
+            }
             AppEvent::Places { request,names } => self.places.finish(*request,names),
             AppEvent::Weather { place, answer } if *place == self.place => {
                 self.waiting = false;

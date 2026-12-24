@@ -16,7 +16,7 @@ use windows::Win32::System::Performance::{
     PdhGetFormattedCounterArrayW, PdhGetFormattedCounterValue, PdhOpenQueryW,
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::{GetSystemTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW};
+use windows::Win32::System::Threading::{GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW};
 use windows::core::{HSTRING, PCWSTR, PWSTR, s, w};
 
 use super::calc::{ProcId, ProcRaw};
@@ -90,6 +90,7 @@ unsafe fn parse_spi(base: *const u8, len: usize) -> Vec<ProcRaw> {
             out.push(ProcRaw {
                 id: ProcId { pid, create_time: e.create_time as u64 },
                 image,
+                path: None,
                 cpu_100ns: (e.kernel_time + e.user_time) as u64,
                 private_ws: e.working_set_private_size.max(0) as u64,
             });
@@ -328,7 +329,21 @@ impl Drop for Nvml {
 
 /// Full Win32 path of a process's exe (None for protected processes).
 pub fn exe_path(pid: u32) -> Option<String> {
-    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    exe_path_for(pid,None)
+}
+
+/// Task Manager's grouping and End authorization require an exact snapshot identity.
+fn exe_path_same(id: ProcId) -> Option<String> { exe_path_for(id.pid,Some(id.create_time)) }
+
+fn exe_path_for(pid:u32,expected:Option<u64>)->Option<String> {
+    let h=unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,false,pid) }.ok()?;
+    if let Some(expected)=expected {
+        let (mut created,mut a,mut b,mut c)=Default::default();
+        if unsafe { GetProcessTimes(h,&mut created,&mut a,&mut b,&mut c) }.is_err() || ft(created)!=expected {
+            unsafe { let _=CloseHandle(h); }
+            return None;
+        }
+    }
     let mut buf = [0u16; 1024];
     let mut len = buf.len() as u32;
     let r = unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) };
@@ -341,15 +356,23 @@ pub fn exe_path(pid: u32) -> Option<String> {
 
 /// True when we are denied PROCESS_TERMINATE (the process runs elevated or
 /// belongs to another user).
-pub fn needs_admin(pid: u32) -> bool {
-    match unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) } {
+pub fn needs_admin(pid:u32)->bool {
+    match unsafe { OpenProcess(PROCESS_TERMINATE,false,pid) } {
+        Ok(h)=>{ unsafe { let _=CloseHandle(h); } false },
+        Err(e)=>e.code()==ERROR_ACCESS_DENIED.to_hresult(),
+    }
+}
+
+/// Fail closed for Task Manager: uncertainty is not permission to end a process.
+fn needs_admin_same(id: ProcId) -> bool {
+    match unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, id.pid) } {
         Ok(h) => {
-            unsafe {
-                let _ = CloseHandle(h);
-            }
-            false
+            let (mut created,mut a,mut b,mut c)=Default::default();
+            let same=unsafe { GetProcessTimes(h,&mut created,&mut a,&mut b,&mut c) }.is_ok() && ft(created)==id.create_time;
+            unsafe { let _=CloseHandle(h); }
+            !same
         }
-        Err(e) => e.code() == ERROR_ACCESS_DENIED.to_hresult(),
+        Err(_) => true,
     }
 }
 
@@ -397,32 +420,35 @@ fn first_string(text: &[u16]) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// Path + description cache, keyed by the lowercase image name.
+/// Path cache keyed by process creation identity; display descriptions keyed by verified path.
 #[derive(Default)]
 pub struct Names {
-    by_key: HashMap<String, (Option<String>, Option<String>)>,
+    paths: HashMap<ProcId, Option<String>>,
+    descriptions: HashMap<String, Option<String>>,
     admin: HashMap<ProcId, bool>,
 }
 
 impl Names {
-    /// (exe path, FileDescription) for a group; tries each pid until one opens.
-    pub fn resolve(&mut self, key: &str, procs: &[ProcId]) -> (Option<String>, Option<String>) {
-        if let Some(v) = self.by_key.get(key) {
-            return v.clone();
-        }
-        let path = procs.iter().find_map(|p| exe_path(p.pid));
-        let desc = path.as_deref().and_then(file_description);
-        self.by_key.insert(key.to_string(), (path.clone(), desc.clone()));
-        (path, desc)
+    pub fn path(&mut self,id:ProcId)->Option<String> {
+        self.paths.entry(id).or_insert_with(|| exe_path_same(id)).clone()
+    }
+
+    pub fn describe(&mut self,path:&str)->Option<String> {
+        self.descriptions.entry(path.to_lowercase()).or_insert_with(|| file_description(path)).clone()
     }
 
     pub fn admin(&mut self, id: ProcId) -> bool {
-        *self.admin.entry(id).or_insert_with(|| needs_admin(id.pid))
+        *self.admin.entry(id).or_insert_with(|| needs_admin_same(id))
     }
 
     /// Drop cached admin results for processes that are gone.
     pub fn retain(&mut self, alive: &std::collections::HashSet<ProcId>) {
         self.admin.retain(|id, _| alive.contains(id));
+        self.paths.retain(|id,_| alive.contains(id));
+        if self.descriptions.len()>512 {
+            let paths: std::collections::HashSet<_>=self.paths.values().filter_map(|p| p.as_ref().map(|s|s.to_lowercase())).collect();
+            self.descriptions.retain(|path,_| paths.contains(path));
+        }
     }
 }
 

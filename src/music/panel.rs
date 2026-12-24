@@ -202,6 +202,8 @@ fn press_glow(age_ms: u64) -> Option<f32> {
 }
 
 /// Where the travelling wave is at `now_ms`, in radians.
+fn visual_age(elapsed: u64, pace: f32) -> u64 { (elapsed as f64 / pace as f64) as u64 }
+
 fn wave_phase(now_ms: u64) -> f32 {
     (now_ms % WAVE_PERIOD_MS) as f32 / WAVE_PERIOD_MS as f32 * std::f32::consts::TAU
 }
@@ -421,13 +423,15 @@ fn now_ms() -> u64 {
 }
 
 pub struct MusicPanel {
+    pace: f32,
+    wave_clock: (u64, u64), // wall tick, accumulated visual phase (base ms)
     svc: MusicService,
     snap: Option<MediaSnapshot>,
     art_src: Option<Arc<Vec<u8>>>,
     art: Option<ID2D1Bitmap1>,
     art_accent: Option<Rgba>,
     /// The cover a new one turns over from, and since when.
-    art_turn: Option<(Option<ID2D1Bitmap1>, u64)>,
+    art_turn: Option<(Option<ID2D1Bitmap1>, u64, f32)>,
     /// Seek fraction while the user drags the bar.
     drag: Option<f32>,
     lyrics_on: bool,
@@ -436,9 +440,9 @@ pub struct MusicPanel {
     lyrics_pending: Option<TrackKey>,
     /// The lyric line last shown, for its track, and when the lines moved
     /// on to it by one (0: it came by a jump, no sliding).
-    lyric_step: Option<(TrackKey, Option<usize>, u64)>,
+    lyric_step: Option<(TrackKey, Option<usize>, u64, f32)>,
     /// The last button pressed and when, for its fading glow.
-    pressed: Option<(MusicAction, u64)>,
+    pressed: Option<(MusicAction, u64, f32)>,
     /// The position last shown, for the track it belongs to.
     shown_pos: Option<(TrackKey, u64)>,
     /// Speaker volume for the volume row, and the device it was read from.
@@ -455,6 +459,8 @@ pub struct MusicPanel {
 impl MusicPanel {
     pub fn new(tx: EventSender) -> Self {
         MusicPanel {
+            pace: 1.0,
+            wave_clock: (0, 0),
             svc: MusicService::start(tx),
             snap: None,
             art_src: None,
@@ -476,6 +482,17 @@ impl MusicPanel {
             places: Vec::new(),
             brands: Brands::default(),
         }
+    }
+
+    fn set_pace_at(&mut self, pace: f32, now: u64) {
+        if self.pace != pace {
+            self.wave_clock = (now, self.wave_ms(now));
+            self.pace = pace;
+        }
+    }
+
+    fn wave_ms(&self, now: u64) -> u64 {
+        (self.wave_clock.1 + visual_age(now.saturating_sub(self.wave_clock.0), self.pace)) % WAVE_PERIOD_MS
     }
 
     /// Re-reads the default speaker (it may have changed) and its volume.
@@ -552,13 +569,13 @@ impl MusicPanel {
             self.lyric_step = None;
             return 0.0;
         };
-        let started = match &self.lyric_step {
-            Some((k, i, t)) if k == key && *i == at => *t,
-            Some((k, i, _)) if k == key && next_line(*i) == at => now,
-            _ => 0,
+        let (started, pace) = match &self.lyric_step {
+            Some((k, i, t, pace)) if k == key && *i == at => (*t, *pace),
+            Some((k, i, _, _)) if k == key && next_line(*i) == at => (now, self.pace),
+            _ => (0, self.pace),
         };
-        self.lyric_step = Some((key.clone(), at, started));
-        let age = now.saturating_sub(started);
+        self.lyric_step = Some((key.clone(), at, started, pace));
+        let age = visual_age(now.saturating_sub(started), pace);
         if age < LYRIC_SLIDE_MS && crate::window::motion::enabled() { slide_offset(age) } else { 0.0 }
     }
 
@@ -590,14 +607,15 @@ impl MusicPanel {
         self.art_src = src;
         // Only one cover replacing another turns over, like a card.
         if old.is_some() && self.art.is_some() && crate::window::motion::enabled() {
-            self.art_turn = Some((old, now_ms()));
+            self.art_turn = Some((old, now_ms(), self.pace));
         }
     }
 
     /// The cover turning over from and how far, while it does.
     fn turning(&self) -> Option<(Option<&ID2D1Bitmap1>, f32)> {
-        let (old, at) = self.art_turn.as_ref()?;
-        Some((old.as_ref(), crate::ui::turn::progress(now_ms().saturating_sub(*at))?))
+        if !crate::window::motion::enabled() { return None; }
+        let (old, at, pace) = self.art_turn.as_ref()?;
+        Some((old.as_ref(), crate::ui::turn::progress(visual_age(now_ms().saturating_sub(*at), *pace))?))
     }
 
     /// Optimistic local update so buttons feel instant; the next snapshot
@@ -605,7 +623,7 @@ impl MusicPanel {
     fn apply_local(&mut self, a: MusicAction) {
         let now = now_ms();
         if !matches!(a, MusicAction::Seek(_)) {
-            self.pressed = Some((a, now));
+            self.pressed = Some((a, now, self.pace));
         }
         if let Some(s) = &mut self.snap {
             local_update(s, a, now);
@@ -662,6 +680,10 @@ impl Panel for MusicPanel {
         PanelId::Music
     }
 
+    fn set_motion_pace(&mut self, pace: f32) {
+        self.set_pace_at(pace, now_ms());
+    }
+
     fn on_open(&mut self, ctx: &mut Ctx) {
         if self.snap.is_none() {
             self.places = empty::places(ctx.dev);
@@ -690,7 +712,8 @@ impl Panel for MusicPanel {
         };
         let shift = self.lyric_shift(&key, at, now);
         let lay = layout(area, lyric.is_some());
-        let phase = s.playing.then(|| wave_phase(now));
+        let motion = crate::window::motion::enabled();
+        let phase = s.playing.then(|| if motion { wave_phase(self.wave_ms(now)) } else { 0.0 });
         if let Some(r) = lay.lyrics {
             // A soft light of the art's colour behind the words.
             p.glow(r.x + r.w / 2.0, r.y + r.h / 2.0, r.w * 0.45, Rgba(accent.0, accent.1, accent.2, LYRIC_GLOW));
@@ -698,7 +721,7 @@ impl Panel for MusicPanel {
         let (art, text, ctl) = row_boxes(lay.head);
         self.draw_art(p, art, accent, phase);
         draw_titles(p, text, &s);
-        let glow = self.pressed.and_then(|(a, at)| press_glow(now.saturating_sub(at)).map(|k| (a, k)));
+        let glow = self.pressed.filter(|_| motion).and_then(|(a, at, pace)| press_glow(visual_age(now.saturating_sub(at),pace)).map(|k| (a, k)));
         draw_controls(p, ctl, s.playing, accent, glow, hits);
         self.draw_volume(p, ctl, accent, hits);
         if let (Some(r), Some(state)) = (lay.lyrics, lyric) {
@@ -819,9 +842,10 @@ impl Panel for MusicPanel {
 
     fn tick_ms(&self) -> Option<u32> {
         let now = now_ms();
-        let sliding = self.lyric_step.as_ref().is_some_and(|(_, _, t)| now.saturating_sub(*t) < LYRIC_SLIDE_MS);
+        let motion = crate::window::motion::enabled();
+        let sliding = motion && self.lyric_step.as_ref().is_some_and(|(_, _, t, pace)| visual_age(now.saturating_sub(*t), *pace) < LYRIC_SLIDE_MS);
         let moving = sliding || self.turning().is_some() || self.snap.as_ref().is_some_and(|s| s.playing && s.duration_ms > 0);
-        let age = self.pressed.map(|(_, at)| now.saturating_sub(at));
+        let age = self.pressed.filter(|_| motion).map(|(_, at, pace)| visual_age(now.saturating_sub(at), pace));
         frame_interval(moving, age)
     }
 
@@ -845,6 +869,24 @@ fn step_volume(current: f32, delta: i32) -> f32 {
 mod tests {
     use super::*;
     use crate::ui::painter::shot;
+
+    #[test]
+    fn decorative_pace_preserves_wave_phase_and_media_clock() {
+        for (pace, press_end, slide_end) in [(1.5,390,450),(1.0,260,300),(0.6,156,180)] {
+            assert!(press_glow(visual_age(press_end-1, pace)).is_some());
+            assert!(press_glow(visual_age(press_end+1, pace)).is_none());
+            assert!(slide_offset(visual_age(slide_end-1, pace)) > 0.0);
+            assert_eq!(slide_offset(visual_age(slide_end+1, pace)), 0.0);
+        }
+        let mut m = playing();
+        let before = m.snap.clone();
+        let now = now_ms();
+        let phase = m.wave_ms(now);
+        m.set_pace_at(1.5, now);
+        assert_eq!(m.wave_ms(now), phase);
+        assert_eq!(m.wave_ms(now+150), (phase+100)%WAVE_PERIOD_MS);
+        assert_eq!(m.snap.as_ref().map(|s| (s.position_ms,s.updated_at_ms)), before.as_ref().map(|s| (s.position_ms,s.updated_at_ms)));
+    }
 
     fn key() -> TrackKey {
         ("Evening over the hills".into(), "The Paper Lanterns".into())

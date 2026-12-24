@@ -183,7 +183,37 @@ fn keep(shot: &Shot, dir: &Path) -> std::result::Result<Saved, String> {
 
 /// Keeps a screenshot in the background; `News::Shot` says how it went.
 pub fn save(shot: Shot, tx: EventSender) {
-    net::spawn("screenshot", move || tx.send(AppEvent::Tool(News::Shot(keep(&shot, &folder())))));
+    let guard = SavingShot::new(&SAVING);
+    net::spawn("screenshot", move || {
+        let _guard = guard;
+        tx.send(AppEvent::Tool(News::Shot(keep(&shot, &folder()))));
+    });
+}
+
+static SAVING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct SavingShot<'a>(&'a std::sync::atomic::AtomicUsize);
+impl<'a> SavingShot<'a> {
+    fn new(count: &'a std::sync::atomic::AtomicUsize) -> Self {
+        count.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Self(count)
+    }
+}
+impl Drop for SavingShot<'_> {
+    fn drop(&mut self) { self.0.fetch_sub(1, std::sync::atomic::Ordering::AcqRel); }
+}
+pub(crate) fn setup_busy() -> bool { SAVING.load(std::sync::atomic::Ordering::Acquire) != 0 }
+
+#[cfg(test)]
+#[test]
+fn setup_screenshot_writer_guard_lasts_through_last_writer_and_spawn_failure() {
+    let n = std::sync::atomic::AtomicUsize::new(0);
+    let a = SavingShot::new(&n);
+    let b = SavingShot::new(&n);
+    let job = move || drop(a);
+    drop(job); // spawn refusal drops the unstarted closure
+    assert_eq!(n.load(std::sync::atomic::Ordering::Acquire), 1);
+    drop(b);
+    assert_eq!(n.load(std::sync::atomic::Ordering::Acquire), 0);
 }
 
 /// The newest of `files` (with when they were changed) first, pictures only.

@@ -6,6 +6,142 @@ It includes pointer, keyboard, touch, shortcuts and context menus. Motion
 should make the result feel responsive and satisfying without making a small
 action look bigger than it is.
 
+
+## Product direction: Arcade Ace (gamified productivity)
+
+**Design north star:** Deskmate is a productivity-first Windows workspace with
+the tactile, expressive feel of a card game inspired by Balatro. It should
+reward deliberate actions with legible feedback, not turn basic desktop work
+into a game users must play. This is the long-term direction for all new UI
+and animation work, not just the Casino Dock.
+
+### Visual language
+
+Use original assets and motifs: printed playing cards, stepped/pixel edges,
+geometric patterned backs, small suit-like symbols and matte gold ink. Do not
+copy Balatro's sprites, logos, UI assets or copyrighted audio. The reference is
+the feeling: a deck fans, a card flips from its back to its face, a result
+lands with a satisfying but contained response.
+
+| Token | Reference color | Intended use |
+| --- | --- | --- |
+| Stage / dark navy | `#171A29` | Calm Notch/body canvas; retain shell backdrop and opacity. |
+| Card stock | `#23273A` | Content tiles and grouped rows, not every empty area. |
+| Indigo | `#435278` | Secondary card/chrome, patterned backs. |
+| Cherry / wine | `#85374B` | Selected cards and active surfaces; never the only signal. |
+| Cream | `#F4E8CC` | Legible text and card faces; preserve actual app artwork. |
+| Steel | `#B0BACB` | Subtext and inactive information. |
+| Matte gold | `#D2AB6A` | Fine borders, small print marks and success ticks; no glare. |
+
+These are reference tokens, not permission to override user choices.
+Use the existing style/theme gate and scope it to the surface being changed.
+Casino Dock and the approved Arcade Ace Notch provide the first examples.
+Stock neutral dark Notch palettes may derive the accent style; Plain, Light,
+colored, wallpaper, custom, system accent, opacity and reduced motion choices
+remain respected. Do not silently theme unrelated windows or rewrite settings.
+Maintain semantic danger, availability, muted and success states; distinguish
+them with text/icon/position, not color alone. Use original icons, readable
+system text, consistent spacing and accessible focus. Pixel motifs decorate
+cards; body text is not pixelated.
+
+### Gamification and motion
+
+- **Anticipation → reveal → settle.** A deliberate press gets immediate tactile
+  feedback; a meaningful launch/restore may reveal cards in a short stagger;
+  a confirmed outcome lands or settles. Minimize reverses the deck, and close
+  folds/fades. Do not run the same celebration twice for one input.
+- **Meaning before spectacle.** Use one primary local cue; optional secondary
+  accents are small and low-opacity. No full-window tint, bright green/white
+  flash, continuous motion, artificial window-size projection or unnecessary
+  shake. Real windows open, restore, minimize and close natively.
+- **Timing is intentional.** Follow the existing Settings speed and Windows
+  animation preference. Input feedback starts on the next frame; begin with
+  70–120 ms / 120–220 ms small-result cues. Existing expressive Deck flows
+  may use verified Normal durations (720 ms cold deal, 750 ms warm reveal,
+  530 ms reverse minimize, 440 ms gather) without delaying native actions.
+  New motion must be interruptible, bounded and deterministic, with a static
+  equivalent when motion is off.
+- **Earned rewards, not fake engagement.** A completed Todo, successful
+  conversion, app launch or other verified result can earn a small card tick
+  or a rare celebration. Keep progress/pending/error honest. Do not invent
+  scores, streaks, coins, gambling mechanics, addictive/unnecessary loops,
+  rewards for failure, or hide productive functions behind animations.
+
+
+### Visual impact and feedback contract (required for every feature)
+
+The Balatro-inspired quality bar applies to **both visual impact and visual
+feedback**, not just palette and card art.
+
+- **Impact** is the felt weight of a deliberate action: a short compression
+  and release, anchored reveal, controlled overshoot, a tiny stepped highlight
+  or a decisive settle. Its intensity must match the importance of the action.
+- **Feedback** communicates the authoritative state: pressed, pending,
+  confirmed, failed, canceled, unavailable or unchanged. A beautiful cue must
+  never imply a result that has not happened.
+
+| Impact tier | Example | Visual treatment |
+| --- | --- | --- |
+| 0 - ongoing | Idle, timer updates, reading | Quiet stationary UI, no attention-seeking loop. |
+| 1 - contact | Hover/press, slider scrubbing, keyboard focus | Short local compress/tint/tick; state is visible immediately, input never waits. |
+| 2 - confirmed change | Toggle, selection, saved setting, dismissed notification, completed/reopened Todo | One card-like mark or settle at the item; update persistent state with the real result, keep failure/cancel distinct. |
+| 3 - earned milestone | Successfully published conversion or confirmed timer finish | A short original card/diamond or print-spark accent at the actual result; one receipt per displayed confirmed event, never on click or unconfirmed/partial result. |
+| 4 - native app transition | Cold launch, restore, minimize, close | Existing three-card local reveal/reverse motion tied to the exact app/launcher; actual HWND action remains native. |
+
+For every interaction implement the smallest useful visual cue, and choose
+one owner for the cue (input contact, pending feedback, result or window
+motion). Repeated and overlapping requests must coalesce or retire stale
+visuals without delaying other controls. A reward queued behind a different
+popup is tied to its own presented result; old results cannot replay or grant
+rewards for another event. Reduce Motion preserves state and static focus,
+not an abbreviated unwanted animation. Use matte gold as ornamental ink;
+system accent remains semantic, and error/destructive states never celebrate.
+No flashes, intrusive screenshake, oversize glow, gambling mechanics or
+artificial app-window deformation. Every meaningful visual must have a real
+confirmed cause, stable target and a documented accessibility equivalent.
+
+For new feedback implementations, demonstrate input → actual confirmation →
+visual settle at normal pace, including keyboard or accessibility invocation,
+rapid repeat, failure, cancellation and reduced motion. Inspect the actual
+production rendering and native entry point, not merely a preview.
+
+### Application-wide design map
+
+| Surface | Target direction | Preserve |
+| --- | --- | --- |
+| Dock / taskbar | Original Ace deck, flip, fan, tuck, tactile icon mounts and chips | App icon identity, pinned/unpinned parity, exact window actions, fullscreen yield, size and work area. |
+| Notch / quick controls | Quiet dark card stock, selected cherry tab, matte print edge and restrained local reveal | Existing sizes, hover/click, slider response, content viewport, app/notification routes, keyboard and accessibility. |
+| Start / search | Deck-like selection and search result rows with concise feedback; propose preview before redesign | Keyboard search, filtering, actual app launching, independent colors and existing settings. |
+| Notifications | Calm cards, app icon plus honest status, local dismiss/confirm | Exact notification identity and actions; don't invent chat targets or falsely report activation. |
+| Notes / Todo | Clear paper/card hierarchy; completed tasks earn a shallow tick or settle | Long-form text readability, editing, draft persistence, filtering, dates and detached/native windows. |
+| Converter / tools / Task Manager | Card-like task state and progress; only real success earns an accent | Actual supported capabilities, file integrity, error/cancel, destructive confirmations, process identity and responsiveness. |
+| Settings / dialogs | Clear grouping, direct controls, visible focus and confirmed value changes | No theatrical delays, stable controls, existing user theme and accessibility options. |
+
+These are target principles, not a claim that every surface already uses the
+new design. Roll out incrementally: understand the feature and preview major
+visual/motion changes before implementation. Keep approved functionality and
+layout unless a separate UX change is requested. Validate real behavior before
+adding features. Avoid public release until the chosen candidate is approved.
+
+### Required implementation and review checklist
+
+1. Identify the real user action, authoritative state, style gate and intended
+   feedback. Compare current comparable surfaces before making changes.
+2. Preserve hit geometry, focus/input ownership, exact OS actions, saved data,
+   fullscreen/monitor behavior, and independent styles. Use cached/bounded
+   rendering; do not block input or add polling/allocations on the hot path.
+3. Check opening, closing, success, pending, failure/cancel/no-op, repeated
+   gestures, stale callbacks, hover, keyboard, reduced motion and all speeds.
+4. Check readable content and semantic colors at supported sizes, themes,
+   100/125/150/200% DPI and relevant dock edges. Do not falsely claim every
+   machine or hardware case from a screenshot.
+5. Inspect frame sequence and timing at normal speed on the target build.
+   Distinguish mockup, offscreen production renderer, isolated native fixture
+   and actual installed desktop verification. Use synthetic fixtures to protect
+   private content; report any live flow that could not safely be verified.
+6. For major changes obtain independent review, run both Windows variants,
+   check real data/installer safety, and record results and limitations.
+
 ## What the user needs to see
 
 | Stage | Required visual response |

@@ -1,6 +1,6 @@
 //! A glass popup beside the dock: the windows of an app with several, the
 //! dock's menus, the hidden tray icons, Quick Settings, the calendar and
-//! the Start menu. It springs out of the button that opened it, takes
+//! the Start menu. It fades in beside the button that opened it, takes
 //! focus, and closes (fading) as soon as it loses focus, or on Esc. The
 //! host owns it and draws its content.
 
@@ -40,9 +40,14 @@ pub const PAD: f32 = 6.0;
 pub const ROW_H: f32 = 36.0;
 pub const CLOSE_W: f32 = 32.0;
 pub const LIST_W: f32 = 280.0;
-/// How long a closed flyout takes to fade before it is dropped (ms); a
-/// little longer than the fade itself.
-pub const FADE_MS: u32 = 160;
+/// A small compositor allowance, not part of the animation pace.
+const FADE_SETTLE_MS: u64 = 24;
+
+/// The next actual expiry, rather than the age of whichever timer fired.
+/// A queued old timer must never destroy a newly closed flyout.
+pub(super) fn next_fade_wait(deadlines: impl Iterator<Item = u64>, now: u64) -> Option<u32> {
+    deadlines.filter(|&end| end > now).min().map(|end| end.saturating_sub(now).clamp(1, u32::MAX as u64) as u32)
+}
 /// A glass menu (DIP): its width, row height, and separator gap.
 pub const MENU_W: f32 = 228.0;
 pub const MENU_ROW_H: f32 = 32.0;
@@ -234,10 +239,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 pub struct Flyout {
     pub hwnd: HWND,
     pub kind: FlyoutKind,
+    pub(super) monitor_id: String,
     visual: IslandVisual,
     scale: f32,
-    /// Where it grows from and shrinks back to (px, from its corner).
-    origin: Vector2,
+    motion: bool,
+    /// Absolute monotonic end of an already started close animation.
+    pub(super) fade_until: u64,
 }
 
 /// Where a `w`×`h` px flyout goes beside `anchor`: the Start menu from the
@@ -257,7 +264,6 @@ impl Flyout {
         let s = mon.scale;
         let (w, h) = ((size_dip.0 * s).round() as i32, (size_dip.1 * s).round() as i32);
         let r = place(&kind, anchor, w, h, mon, side);
-        let (ox, oy) = pop_origin(r, anchor);
         let hwnd = unsafe {
             CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP,
@@ -292,7 +298,7 @@ impl Flyout {
             Ok(visual)
         })();
         match built {
-            Ok(visual) => Ok(Flyout { hwnd, kind, visual, scale: s, origin: Vector2 { x: ox, y: oy } }),
+            Ok(visual) => Ok(Flyout { hwnd, kind, monitor_id: mon.id.clone(), visual, scale: s, motion: crate::window::motion::enabled(), fade_until: 0 }),
             Err(e) => {
                 unsafe {
                     let _ = DestroyWindow(hwnd);
@@ -307,20 +313,21 @@ impl Flyout {
         draw_on(self.visual.content_surface(), &dev.dwrite, text, theme, self.scale, f)
     }
 
-    /// Shows it, springing out of its button, and takes focus so a click
+    /// Shows it at its final coordinates and takes focus so a click
     /// elsewhere closes it.
     pub fn show(&self) {
-        let open = if !crate::window::motion::enabled() {
+        let open = if !self.motion {
             self.visual.snap_pop(true)
         } else {
             match self.kind {
-                FlyoutKind::Start => self.visual.fade_start(true, true),
                 FlyoutKind::QuickSettings => self.visual.pop_quick(),
-                _ => self.visual.pop(self.origin, true),
+                // Do not scale interactive rows away from native hit geometry.
+                _ => self.visual.fade_start(true, true),
             }
         };
         if let Err(e) = open {
             crate::log::debug(&format!("taskbar flyout animation failed: {e}"));
+            let _ = self.visual.snap_pop(true);
         }
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
@@ -337,22 +344,32 @@ impl Flyout {
         }
     }
 
-    pub(super) fn snap_shown(&self) {
-        if let Err(e) = self.visual.snap_pop(true) {
+    pub(super) fn snap_shown(&mut self) {
+        self.motion = false;
+        let snapped = self.visual.snap_pop(true).and_then(|_| self.visual.finish_highlight());
+        if let Err(e) = snapped {
             crate::log::debug(&format!("taskbar flyout snap failed: {e}"));
         }
     }
 
-    /// Shrinks it back toward its button and fades it out; the owner drops
-    /// it once that is over (`FADE_MS`).
-    pub fn fade_out(&self) {
+    pub(super) fn set_motion(&mut self, enabled: bool, pace: f32) {
+        self.visual.set_pace(pace);
+        if self.motion && !enabled { self.snap_shown(); }
+        self.motion = enabled;
+    }
+
+    /// Fade its final geometry without moving clickable rows. Record the
+    /// actual submitted duration; never re-time an already running fade.
+    pub(super) fn fade_out(&mut self) -> bool {
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
-        let out = if self.kind == FlyoutKind::Start { self.visual.fade_start(false, crate::window::motion::enabled()) } else { self.visual.pop(self.origin, false) };
-        if let Err(e) = out {
+        if let Err(e) = self.visual.fade_start(false, true) {
             crate::log::debug(&format!("taskbar flyout animation failed: {e}"));
+            return false;
         }
+        self.fade_until = super::buttons::now_ms().saturating_add(self.visual.popup_fade_out_ms().max(0) as u64 + FADE_SETTLE_MS);
+        true
     }
 
     /// Lights up `r` (DIP), or fades the light out.
@@ -360,7 +377,7 @@ impl Flyout {
         let s = self.scale;
         let px = r.map(|r| RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s });
         let c = Rgba(theme.text.0, theme.text.1, theme.text.2, HOVER_ALPHA);
-        if let Err(e) = self.visual.set_highlight(px, HOVER_RADIUS * s, c) {
+        if let Err(e) = self.visual.set_notch_highlight(px, HOVER_RADIUS * s, c, self.motion) {
             crate::log::debug(&format!("taskbar flyout hover failed: {e}"));
         }
     }
@@ -394,6 +411,15 @@ impl Drop for Flyout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_or_other_fade_deadlines_do_not_cut_off_a_new_popup() {
+        assert_eq!(next_fade_wait([148, 230, 190].into_iter(), 148), Some(42));
+        assert_eq!(next_fade_wait([148, 230, 190].into_iter(), 205), Some(25));
+        assert_eq!(next_fade_wait([148, 230, 190].into_iter(), 230), None);
+        // The old HWND's short fade timer can fire after a new Calm close.
+        assert_eq!(next_fade_wait([270].into_iter(), 126), Some(144));
+    }
 
     #[test]
     #[ignore = "shows a non-activating test flyout and reads only its pixels"]

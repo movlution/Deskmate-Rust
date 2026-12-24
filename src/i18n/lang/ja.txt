@@ -205,7 +205,7 @@ Hide the dock	ドックを隠す
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	オンの間は Windows のタスクバーを隠します。ドックを右クリックすると [Windows タスクバーを表示] を選べます。
 Hold it down and drag	押したままドラッグ
 Hotspot	テザリング
-How fast the dock moves	ドックが動く速さ
+How fast the Dock and Notch animate	Dock と Notch のアニメーション速度
 How long the pointer rests before it opens	開くまでポインターを置いておく時間
 How long volume, caps lock… popups stay	音量や Caps Lock などのポップアップの表示時間
 How quickly the island opens and closes	アイランドが開閉する速さ
@@ -224,7 +224,6 @@ Install update	更新をインストール
 Installed apps	インストールされているアプリ
 Installing. Windows asks for your permission for notifications…	インストール中です。Windows から通知の許可を求められます…
 Installing…	インストール中…
-Into Word it needs Office or LibreOffice	Word への変換には Office か LibreOffice が必要です
 Into another format	別の形式に
 Island	アイランド
 Island in the music's colour	アイランドを音楽の色に
@@ -457,8 +456,6 @@ Deskmate Settings	Deskmate の設定
 Deskmate Setup	Deskmate セットアップ
 Deskmate is removed	Deskmate を削除しました
 Deskmate is running	Deskmate は実行中です
-Deskmate is still in use: {}	Deskmate はまだ使用中です：{}
-Deskmate is still running and couldn't be closed: {}	Deskmate はまだ実行中で、閉じられませんでした：{}
 Deskmate isn't in that folder any more	Deskmate はそのフォルダーにありません
 Deskmate needs Windows 10 version 2004 or later.	Deskmate には Windows 10 バージョン 2004 以降が必要です。
 Deskmate's own dock	Deskmate 独自のドック
@@ -854,3 +851,26 @@ Overdue	期限超過
 Upcoming	近日
 Todo has an unsaved draft. Save or cancel it first.	未保存の下書きがあります。先に保存またはキャンセルしてください。
 Discard the unsaved Todo draft and continue?	未保存のタスクの下書きを破棄して続行しますか？
+Checking file formats...	ファイル形式を確認中...
+Choose files of the same type	同じ種類のファイルを選択してください
+Only single-frame pictures are supported	単一フレームの画像のみ対応しています
+This picture is too large	この画像は大きすぎます
+This batch is too large	この一括処理は大きすぎます
+No compatible output format	互換性のある出力形式がありません
+PDF to Word may change layout	PDFからWordへの変換でレイアウトが変わる場合があります
+Stopping...	停止中...
+Merge PDFs	PDFを結合
+Split PDF	PDFを分割
+Text (no OCR)	テキスト（OCRなし）
+MP4 Low bitrate	MP4 低ビットレート
+Protected or signed PDF cannot be rewritten	保護または署名されたPDFは再作成できません
+No embedded text found	埋め込みテキストが見つかりません
+Advanced converter	詳細コンバーター
+Merge uses selected order	選択順に結合します
+More options	その他のオプション
+This notification has no direct target.	この通知には直接開ける対象がありません。
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	セットアップではこのバージョンを安全に終了できません。通知領域のアイコンのメニューから Deskmate を終了して、もう一度お試しください。
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate が保存中か、エディターでの操作が必要です。保存が完了するまで待つか、下書きを閉じてから、もう一度お試しください。
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	実行中の Deskmate を確認できなかったか、再起動中です。セットアップは置き換えを行いませんでした。
+Another copy of Deskmate is running from a different folder. Setup did not close it.	別のフォルダーから別の Deskmate が実行されています。セットアップはそれを終了しませんでした。
+The previous Deskmate process closed safely. No replacement was installed.	元の Deskmate プロセスは安全に終了しました。新しいバージョンはインストールされていません。

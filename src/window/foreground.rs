@@ -12,26 +12,27 @@
 
 use std::cell::Cell;
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
-use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MonitorFromWindow};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MonitorFromWindow};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GW_HWNDPREV, GetForegroundWindow, GetWindow,
-    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EnumWindows, GA_ROOTOWNER, GetAncestor, GetClientRect, GW_HWNDPREV, GetForegroundWindow, GetWindow,
+    GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowArranged, IsWindowVisible, IsZoomed, OBJID_WINDOW, PostMessageW, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
     GUI_INMOVESIZE, GUITHREADINFO, GWL_STYLE, GetGUIThreadInfo, GetWindowTextLengthW, WS_CAPTION, WS_THICKFRAME, WS_MAXIMIZEBOX, WS_POPUP,
 };
 use windows::core::BOOL;
 
 use crate::events::WM_APP_FOREGROUND;
 use crate::layout::RectI;
-use crate::monitors::{is_desktop, is_fullscreen, presents_fullscreen};
-use crate::taskbar::tasks::{WinFacts, counts_as_task};
+use crate::monitors::{is_desktop, is_fullscreen, presents_fullscreen, client_presents_fullscreen};
+use crate::taskbar::tasks::{WinFacts, counts_as_task, IGNORED_CLASSES};
 use crate::taskbar::winwatch::facts;
 
 thread_local! {
     static TARGET: Cell<isize> = const { Cell::new(0) };
+    static POSTED: Cell<bool> = const { Cell::new(false) };
     static FG_HOOK: Cell<isize> = const { Cell::new(0) };
     static MIN_HOOK: Cell<isize> = const { Cell::new(0) };
     static LOC_HOOK: Cell<isize> = const { Cell::new(0) };
@@ -150,67 +151,156 @@ pub fn screen_state(windows: &[AppWindow], screen: RectI) -> (bool, bool) {
     (windows.first().is_some_and(fills), windows.iter().any(|w| w.zoomed || fills(w)))
 }
 
-/// The app windows on the screen at `screen` that can matter to
-/// `screen_state`: the front one, every one covering the screen, and the
-/// desktop.
-pub fn app_windows(screen: RectI) -> Vec<AppWindow> {
-    struct Walk {
-        monitor: HMONITOR,
-        screen: RectI,
-        found: Vec<AppWindow>,
-    }
-    unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
-        // SAFETY: lp is the &mut Walk passed below, alive for the call.
-        let walk = unsafe { &mut *(lp.0 as *mut Walk) };
-        unsafe {
-            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
-                return BOOL(1);
-            }
-            let mut r = RECT::default();
-            if GetWindowRect(hwnd, &mut r).is_err() {
-                return BOOL(1);
-            }
-            let outer = RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-            let assigned = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) == walk.monitor;
-            let may_cover = is_fullscreen(outer, walk.screen, "");
-            if !assigned && !may_cover {
-                return BOOL(1);
-            }
-            let zoomed = IsZoomed(hwnd).as_bool();
-            if !walk.found.is_empty() && !zoomed && !may_cover {
-                return BOOL(1);
-            }
-            let f = facts(hwnd);
-            let desktop = is_desktop(&f.class) && may_cover;
-            if desktop || counts_as_task(&f) {
-                let (framed, game_popup) = frame_flags(hwnd);
-                let rect = if may_cover && !desktop { visible_bounds(hwnd, outer) } else { outer };
-                let presentation = presents_fullscreen(rect, walk.screen, &f.class, zoomed, framed, game_popup);
-                // A game spanning monitors can cover this screen even when
-                // Windows assigned its HWND to the other one.
-                if desktop || assigned || presentation {
-                    walk.found.push(AppWindow { rect, class: f.class, zoomed, framed, game_popup });
-                }
-            }
-        }
+/// Actual client coverage in physical screen coordinates (our process is
+/// per-monitor DPI-aware). ClientToScreen returns BOOL even at screen origin.
+pub(crate) fn physical_client_bounds(hwnd: HWND) -> Option<RectI> {
+    let mut r=RECT::default();
+    unsafe { GetClientRect(hwnd,&mut r).ok()?; }
+    let mut a=POINT{x:r.left,y:r.top};
+    let mut b=POINT{x:r.right,y:r.bottom};
+    if !unsafe{ClientToScreen(hwnd,&mut a)}.as_bool() || !unsafe{ClientToScreen(hwnd,&mut b)}.as_bool() {return None;}
+    (b.x>a.x&&b.y>a.y).then_some(RectI{left:a.x,top:a.y,right:b.x,bottom:b.y})
+}
+
+pub(crate) struct WindowSample {
+    pub hwnd: HWND,
+    monitor:HMONITOR,
+    pub monitor_id:String,
+    pub app:AppWindow,
+    pub snapped:bool,
+    outer:RectI,
+    client:Option<RectI>,
+    task:bool,
+    presentation_candidate:bool,
+    focused:bool,
+}
+
+fn pid(hwnd:HWND)->u32 {
+    let mut p=0;unsafe{GetWindowThreadProcessId(hwnd,Some(&mut p));}p
+}
+
+/// Owned/tool/noactivate presentation surface may not have its own Dock
+/// button. It still belongs to a real visible root-owner app of the same
+/// process. Never broaden this exception to arbitrary shell/overlay windows.
+fn real_owner(hwnd:HWND)->bool {
+    let root=unsafe{GetAncestor(hwnd,GA_ROOTOWNER)};
+    if root.is_invalid()||root==hwnd||pid(root)!=pid(hwnd)||unsafe{IsIconic(root)}.as_bool(){return false}
+    counts_as_task(&facts(root))
+}
+
+pub(crate) fn scan_windows()->Vec<WindowSample>{
+    struct Walk { focused:HWND, root:HWND, me:u32, monitors:std::collections::HashMap<isize,String>, screens:Vec<RectI>, found:Vec<WindowSample> }
+    unsafe extern "system" fn each(hwnd:HWND, lp:LPARAM)->BOOL{
+        let walk=unsafe{&mut *(lp.0 as *mut Walk)};
+        if !unsafe{IsWindowVisible(hwnd)}.as_bool()||unsafe{IsIconic(hwnd)}.as_bool(){return BOOL(1)}
+        let f=facts(hwnd);
+        if !f.visible||f.cloaked{return BOOL(1)}
+        // Do not mistake our own full-monitor picker, drag/card animation, glow or preview windows for applications.
+        let editor=matches!(f.class.as_str(),"DeskmateNotes"|"DeskmateTodo"|"DeskmateSettings");
+        if pid(hwnd)==walk.me && !editor && (!cfg!(test)||f.class.starts_with("Deskmate")) {return BOOL(1)}
+        let desktop=is_desktop(&f.class);
+        let task=counts_as_task(&f);
+        let excluded=IGNORED_CLASSES.contains(&f.class.as_str());
+        let focused=hwnd==walk.focused||hwnd==walk.root;
+        let candidate=!excluded && (task||focused||real_owner(hwnd));
+        if !desktop&&!task&&!candidate{return BOOL(1)}
+        let mut r=RECT::default();
+        if unsafe{GetWindowRect(hwnd,&mut r)}.is_err(){return BOOL(1)}
+        let outer=RectI{left:r.left,top:r.top,right:r.right,bottom:r.bottom};
+        if outer.width()<=0||outer.height()<=0{return BOOL(1)}
+        let rect=if desktop{outer}else{visible_bounds(hwnd,outer)};
+        let monitor=unsafe{MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST)};
+        let monitor_id=if let Some(id)=walk.monitors.get(&(monitor.0 as isize)){id.clone()}else{
+            let Some(info)=crate::monitors::info_for(monitor) else{return BOOL(1)};
+            walk.monitors.insert(monitor.0 as isize,info.id.clone());info.id
+        };
+        let (framed,game_popup)=frame_flags(hwnd);
+        let client=if candidate && walk.screens.iter().any(|&screen|is_fullscreen(rect,screen,"")) {physical_client_bounds(hwnd)} else{None};
+        walk.found.push(WindowSample{hwnd,monitor,monitor_id,
+            app:AppWindow{rect,class:f.class,zoomed:unsafe{IsZoomed(hwnd)}.as_bool(),framed,game_popup},
+            snapped:unsafe{IsWindowArranged(hwnd)}.as_bool(),outer,client,task,presentation_candidate:candidate,focused});
         BOOL(1)
     }
-    let r = RECT { left: screen.left, top: screen.top, right: screen.right, bottom: screen.bottom };
-    let mut walk = Walk { monitor: unsafe { MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST) }, screen, found: Vec::new() };
-    unsafe {
-        let _ = EnumWindows(Some(each), LPARAM(&mut walk as *mut Walk as isize));
-    }
+    let focused=unsafe{GetForegroundWindow()};
+    let root=if focused.is_invalid(){focused}else{unsafe{GetAncestor(focused,GA_ROOTOWNER)}};
+    let mut walk=Walk{focused,root,me:unsafe{GetCurrentProcessId()},monitors:Default::default(),screens:crate::monitors::enumerate().into_iter().map(|m|m.rect).collect(),found:Vec::new()};
+    unsafe{let _=EnumWindows(Some(each),LPARAM(&mut walk as *mut Walk as isize));}
     walk.found
 }
 
+pub(crate) struct ProjectedWindow { pub app:AppWindow, pub snapped:bool }
+
+/// Project one native snapshot onto a particular monitor. A full presentation
+/// can span monitors or be absent from the Alt+Tab/Dock list. Focus of a true
+/// covering app outranks a small topmost task overlay on that same monitor;
+/// a raised desktop still stops the scan and a foreground app on another
+/// monitor never makes a local background window foreground.
+pub(crate) fn screen_windows(samples:&[WindowSample],screen:RectI)->Vec<ProjectedWindow>{
+    let r=RECT{left:screen.left,top:screen.top,right:screen.right,bottom:screen.bottom};
+    let monitor=unsafe{MonitorFromRect(&r,MONITOR_DEFAULTTONEAREST)};
+    project_samples(samples,screen,monitor,crate::monitors::physical_workarea(monitor))
+}
+fn project_samples(samples:&[WindowSample],screen:RectI,monitor:HMONITOR,work:Option<RectI>)->Vec<ProjectedWindow>{
+    let mut projected=Vec::new();
+    let mut front_full=None;
+    let mut desktop_seen=false;
+    for s in samples {
+        let raw=&s.app;
+        if is_desktop(&raw.class){
+            if is_fullscreen(raw.rect,screen,""){
+                desktop_seen=true;
+                projected.push(ProjectedWindow{app:raw.clone(),snapped:false});
+            }
+            continue
+        }
+        let full=s.presentation_candidate&&client_presents_fullscreen(raw.rect,Some(s.outer),s.client,screen,work,&raw.class,raw.zoomed,raw.framed,raw.game_popup);
+        if !(full||(s.task&&s.monitor==monitor)){continue}
+        let mut app=raw.clone();
+        if full {
+            // Downstream policy operates on proven presentation facts, not
+            // an OEM/game class allowlist or the raw maximize flag.
+            app.zoomed=false;app.framed=false;
+            if s.focused&&!desktop_seen&&front_full.is_none(){front_full=Some(projected.len());}
+        } else if presents_fullscreen(raw.rect,screen,&raw.class,raw.zoomed,raw.framed,raw.game_popup){
+            // Do not let legacy flags override the failed physical-client test.
+            app.framed=true;
+        }
+        projected.push(ProjectedWindow{app,snapped:s.snapped});
+    }
+    if let Some(i)=front_full.filter(|i|*i>0){let item=projected.remove(i);projected.insert(0,item);}
+    projected
+}
+
+/// Shared native observation used by the Notch and Dock.
+pub fn app_windows(screen:RectI)->Vec<AppWindow>{
+    screen_windows(&scan_windows(),screen).into_iter().map(|s|s.app).collect()
+}
 fn post() {
     let h = TARGET.with(|t| t.get());
-    if h != 0 {
-        unsafe {
-            let _ = PostMessageW(Some(HWND(h as *mut _)), WM_APP_FOREGROUND, WPARAM(0), LPARAM(0));
+    if h != 0 && !POSTED.replace(true) {
+        if unsafe { PostMessageW(Some(HWND(h as *mut _)), WM_APP_FOREGROUND, WPARAM(0), LPARAM(0)) }.is_err() {
+            POSTED.set(false);
         }
     }
 }
+
+/// A shell fullscreen notification can wake the same coalesced observer.
+pub(crate) fn request_recheck() { post(); }
+
+pub(crate) fn received() { POSTED.set(false); }
+
+#[cfg(test)]
+pub(crate) fn qa_post(hwnd: HWND) -> bool {
+    TARGET.set(hwnd.0 as isize);
+    post();
+    POSTED.get()
+}
+
+#[cfg(test)]
+pub(crate) fn qa_pending() -> bool { POSTED.get() }
+
+/// A nested native loop deferred a state-only foreground message.
+pub(crate) fn repost() { received(); post(); }
 
 /// Re-scopes the location hook to the current foreground window's process.
 fn rehook_location() {
@@ -251,7 +341,7 @@ unsafe extern "system" fn on_event(_hook: HWINEVENTHOOK, event: u32, hwnd: HWND,
 
 /// Starts watching; events go to `hwnd` as `WM_APP_FOREGROUND`.
 pub fn start(hwnd: HWND) {
-    TARGET.with(|t| t.set(hwnd.0 as isize));
+    if TARGET.replace(hwnd.0 as isize) != hwnd.0 as isize { POSTED.set(false); }
     if FG_HOOK.with(|h| h.get()) != 0 {
         return;
     }
@@ -266,6 +356,8 @@ pub fn start(hwnd: HWND) {
 
 /// Stops watching (hide_in_fullscreen and dodge both off, or shutdown).
 pub fn stop() {
+    TARGET.set(0);
+    POSTED.set(false);
     for hook in [&FG_HOOK, &MIN_HOOK, &LOC_HOOK] {
         let old = hook.with(|h| h.replace(0));
         if old != 0 {
@@ -336,6 +428,23 @@ mod tests {
         assert_eq!(screen_state(&[app(secondary, false)], SCREEN), (false, false));
     }
 
+    #[test]
+    fn physical_projection_uses_local_focus_owner_surface_and_desktop_barrier(){
+        let mon=HMONITOR(1isize as *mut _);
+        let other=HMONITOR(2isize as *mut _);
+        let make=|r,monitor,task,focused,class:&str|WindowSample{
+            hwnd:HWND::default(),monitor,monitor_id:String::new(),
+            app:AppWindow{rect:r,class:class.into(),zoomed:false,framed:false,game_popup:false},
+            snapped:false,outer:r,client:Some(r),task,presentation_candidate:!is_desktop(class),focused
+        };
+        let state=|s:&[WindowSample],m|screen_state(&project_samples(s,SCREEN,m,None).into_iter().map(|w|w.app).collect::<Vec<_>>(),SCREEN);
+        let small=RectI{right:SCREEN.right/2,bottom:SCREEN.bottom/2,..SCREEN};
+        assert_eq!(state(&[make(small,mon,true,false,"App"),make(SCREEN,mon,false,true,"OwnedPopup")],mon),(true,true));
+        assert_eq!(state(&[make(small,mon,true,true,"App"),make(SCREEN,mon,false,false,"OwnedPopup")],mon),(false,true));
+        assert_eq!(state(&[make(SCREEN,mon,false,false,"WorkerW"),make(SCREEN,mon,true,true,"Game")],mon),(false,false));
+        let far=RectI{left:SCREEN.right,right:SCREEN.right+SCREEN.width(),..SCREEN};
+        assert_eq!(state(&[make(far,other,false,true,"OwnedPopup")],mon),(false,false));
+    }
     #[test]
     fn framed_editor_panes_can_cover_the_notch_but_untitled_menus_cannot() {
         assert!(normal_frame(WS_CAPTION.0));

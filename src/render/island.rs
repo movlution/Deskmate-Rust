@@ -69,6 +69,9 @@ pub struct IslandVisual {
     // Lazily created on first discrete notch activation only; other windows never allocate it.
     notch_ack_light: Option<Light>,
     notch_static_highlight: bool,
+    // Optional Notch-only style. Shared IslandVisual users never opt in.
+    notch_arcade: Option<arcade::Chrome>,
+    arcade_hang: Option<Edge>,
     /// Whether the first light is on (or coming on).
     hl_on: bool,
     /// Where and how the first light was last put; kept while it fades out.
@@ -81,6 +84,7 @@ pub struct IslandVisual {
     bars: ContainerVisual,
     bar_sprites: Vec<SpriteVisual>,
     bars_on: bool,
+    bars_motion: bool,
     bars_placement: Option<(f32, f32, f32, f32, Rgba)>,
     hwnd: isize,
     dev_compositor: windows::UI::Composition::Compositor,
@@ -102,6 +106,7 @@ pub struct IslandVisual {
     anim_gen: u64,
     /// Made the first time something done is cheered.
     confetti: Option<confetti::Confetti>,
+    arcade_burst: Option<confetti::ArcadeBurst>,
 }
 
 fn color(c: Rgba) -> Color {
@@ -170,6 +175,21 @@ fn pressed_shade(c: Rgba) -> Rgba {
     Rgba(c.0, c.1, c.2, c.3.saturating_mul(2).saturating_add(0x08))
 }
 
+/// The same rounded duration is used by composition and matching UI timers.
+fn motion_ms(ms: i64, pace: f32) -> i64 {
+    if ms <= 0 { 0 } else { ((ms as f32 * pace).round() as i64).max(1) }
+}
+
+#[cfg(test)]
+#[test]
+fn motion_duration_matches_timer_and_preserves_zero_delay() {
+    for (pace, expected) in [(1.5,83),(1.0,55),(0.6,33)] {
+        assert_eq!(motion_ms(55, pace), expected);
+        assert_eq!(motion_ms(0, pace), 0);
+        assert_eq!(motion_ms(1, pace), if pace == 1.5 {2} else {1});
+    }
+}
+
 fn span(ms: i64) -> TimeSpan {
     TimeSpan { duration: ms * 10_000 }
 }
@@ -198,7 +218,7 @@ fn spring3(c: &windows::UI::Composition::Compositor, pace: f32, v: Vector3) -> R
 fn fade(c: &windows::UI::Composition::Compositor, pace: f32, to: f32, ms: i64) -> Result<windows::UI::Composition::ScalarKeyFrameAnimation> {
     let a = c.CreateScalarKeyFrameAnimation()?;
     a.InsertKeyFrame(1.0, to)?;
-    a.SetDuration(TimeSpan { duration: (ms as f32 * pace) as i64 * 10_000 })?;
+    a.SetDuration(TimeSpan { duration: motion_ms(ms, pace) * 10_000 })?;
     Ok(a)
 }
 
@@ -374,6 +394,8 @@ impl IslandVisual {
             lights,
             notch_ack_light: None,
             notch_static_highlight: false,
+            notch_arcade: None,
+            arcade_hang: None,
             hl_on: false,
             hl_last: None,
             pressed: false,
@@ -381,6 +403,7 @@ impl IslandVisual {
             bars,
             bar_sprites: Vec::new(),
             bars_on: false,
+            bars_motion: false,
             bars_placement: None,
             hwnd: hwnd.0 as isize,
             dev_compositor: c.clone(),
@@ -392,6 +415,7 @@ impl IslandVisual {
             pace: 1.0,
             anim_gen: 0,
             confetti: None,
+            arcade_burst: None,
         })
     }
 
@@ -431,8 +455,19 @@ impl IslandVisual {
     }
 
     pub fn set_pace(&mut self, pace: f32) {
-        self.pace = pace.clamp(0.25, 4.0);
+        let pace = pace.clamp(0.25, 4.0);
+        if self.pace != pace {
+            self.pace = pace;
+            if let Some(chrome)=&self.notch_arcade {let _=chrome.finish_decorations();}
+            let _=self.stop_arcade_celebration();
+            // Refresh the indefinite equaliser loop on its next layout update.
+            let _ = self.set_bars(None);
+        }
     }
+
+    pub fn motion_ms(&self, ms: i64) -> i64 { motion_ms(ms, self.pace) }
+    pub fn popup_fade_out_ms(&self) -> i64 { self.motion_ms(80) }
+    pub fn motion_pace(&self) -> f32 { self.pace }
 
     pub fn set_theme(&mut self, t: &Theme) -> Result<()> {
         let c = &self.dev_compositor;
@@ -463,8 +498,64 @@ impl IslandVisual {
         Ok(())
     }
 
+    /// Opt in from the actual Notch host only. Retain hidden decoration
+    /// resources on disable so theme changes do not allocate on redraw.
+    pub fn set_notch_arcade(&mut self,enabled:bool,scale:f32,ink:Rgba)->Result<()>{
+        if !enabled{
+            let was=self.notch_arcade.as_ref().is_some_and(|c|c.enabled);
+            if let Some(chrome)=&mut self.notch_arcade{chrome.disable();}
+            // Do not leave the legacy fallback tick behind on a style
+            // switch, but repeated disabled updates keep Plain unchanged.
+            if was{self.clear_notch_ack()?;self.stop_arcade_celebration()?;}
+            return Ok(());
+        }
+        let style=arcade::Style::new(scale,ink);
+        if self.notch_arcade.as_ref().is_some_and(|c|c.enabled&&c.style==style){return Ok(());}
+        self.clear_notch_ack()?;
+        self.stop_popup_celebrations()?;
+        if self.notch_arcade.is_none(){
+            self.notch_arcade=Some(arcade::Chrome::new(&self.dev_compositor,&self.island,&self.geometry,&self.content,style)?);
+        }
+        if let Some(chrome)=&mut self.notch_arcade{
+            if let Err(e)=chrome.configure(style,self.shape_size,self.arcade_hang){
+                chrome.disable();return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_notch_arcade(&self)->Option<(bool,f32,Rgba)>{
+        self.notch_arcade.as_ref().map(|c|(c.enabled,c.style.scale,c.style.ink))
+    }
+    #[cfg(test)]
+    pub(crate) fn arcade_notch_active(&self)->bool{
+        self.notch_arcade.as_ref().is_some_and(arcade::Chrome::active)
+    }
+    #[cfg(test)]
+    pub(crate) fn arcade_notch_ack_visible(&self)->bool{
+        self.notch_arcade.as_ref().is_some_and(arcade::Chrome::ack_visible)
+    }
+
+    fn refresh_arcade_shape(&mut self,prev:Vector2,size:Vector2,hang:Option<Edge>){
+        let changed=prev!=size||self.arcade_hang!=hang;
+        self.arcade_hang=hang;
+        if !changed{return;}
+        let _=self.stop_arcade_celebration();
+        let Some(chrome)=self.notch_arcade.as_mut().filter(|c|c.enabled)else{return;};
+        let reveal=arcade::opens_panel(prev,size,chrome.style.scale,crate::window::motion::enabled());
+        if let Err(e)=chrome.shape(size,hang,reveal,self.pace,Some(&self.dev_compositor)){
+            chrome.disable();
+            crate::log::debug(&format!("notch Arcade chrome unavailable: {e}"));
+        }
+    }
+
     /// Shows or hides the whole island (fullscreen apps, tray "Pause").
     pub fn set_visible(&self, visible: bool) -> Result<()> {
+        if !visible{
+            if let Some(chrome)=&self.notch_arcade{let _=chrome.finish_decorations();}
+            let _=self.stop_popup_celebrations();
+        }
         self.root.SetIsVisible(visible)
     }
 
@@ -503,6 +594,7 @@ impl IslandVisual {
                 self.anchor.InsertVector3(&HSTRING::from("at"), off3)?;
             }
         }
+        let previous_size=self.shape_size;
         self.shape_size = size;
         self.anim_gen = self.anim_gen.wrapping_add(1);
         let seq = self.anim_gen as usize;
@@ -517,7 +609,10 @@ impl IslandVisual {
             self.island.StartAnimation(&HSTRING::from("Offset"), &at_once3(c, off3)?)?;
             self.geometry.StartAnimation(&HSTRING::from("Size"), &at_once2(c, geo_size)?)?;
             self.geometry.StartAnimation(&HSTRING::from("Offset"), &at_once2(c, geo_off)?)?;
-            return self.geometry.StartAnimation(&HSTRING::from("CornerRadius"), &at_once2(c, r)?);
+            self.geometry.StartAnimation(&HSTRING::from("CornerRadius"), &at_once2(c, r)?)?;
+            // The optional trim is never part of the native shape contract.
+            self.refresh_arcade_shape(previous_size,size,hang);
+            return Ok(());
         }
 
         let batch = c.CreateScopedBatch(CompositionBatchTypes::Animation)?;
@@ -534,7 +629,11 @@ impl IslandVisual {
             }
             Ok(())
         }))?;
-        batch.End()
+        batch.End()?;
+        // Start the decorative opacity track outside the scoped batch:
+        // shape settlement/input readiness cannot be delayed by it.
+        self.refresh_arcade_shape(previous_size,size,hang);
+        Ok(())
     }
 
     /// Lights up `r` (physical px, window coordinates); `None` fades the
@@ -580,8 +679,8 @@ impl IslandVisual {
         }
     }
 
-    /// Notch-specific reduced-motion path: at rest, never drift/fade a previous
-    /// hover under a different button. Other surfaces keep their existing policy.
+    /// Reduced-motion path: at rest, never drift/fade a previous
+    /// hover under a different button.
     pub fn set_notch_highlight(&mut self, r: Option<RectF>, radius: f32, ink:Rgba, motion: bool)->Result<()> {
         if motion {
             self.notch_static_highlight=false;
@@ -607,10 +706,31 @@ impl IslandVisual {
         Ok(())
     }
 
+    /// Snap the current hover and retire every fading predecessor.
+    pub fn finish_highlight(&mut self) -> Result<()> {
+        let current = self.hl_last.filter(|_| self.hl_on);
+        match current {
+            Some((r, radius, ink)) => self.set_notch_highlight(Some(r), radius, ink, false),
+            None => self.set_notch_highlight(None, 0.0, Rgba(0,0,0,0), false),
+        }
+    }
+
     /// A single edge glint above opaque content so an accepted activation is
     /// readable even on a filled tile. Purely visual: never moves a control.
     pub fn notch_ack(&mut self, r:RectF, ink:Rgba, motion:bool)->Result<()> {
         let c=&self.dev_compositor;
+        if let Some(chrome)=self.notch_arcade.as_ref().filter(|a|a.enabled){
+            if let Some(light)=&self.notch_ack_light{let _=light.sprite.SetIsVisible(false);}
+            match chrome.acknowledge(c,r,motion,self.pace){
+                Ok(())=>return Ok(()),
+                Err(e)=>{
+                    let _=chrome.clear_ack();
+                    crate::log::debug(&format!("notch Arcade tick unavailable: {e}"));
+                    // The pre-existing local acknowledgment is the safe
+                    // fallback. Accepted actions never depend on the art.
+                }
+            }
+        }
         if self.notch_ack_light.is_none() {self.notch_ack_light=Some(Light::new(c,&self.content)?);}
         let Some(light)=&self.notch_ack_light else {return Ok(())};
         light.put(c,r,r.h*0.5,ink)?;
@@ -620,7 +740,7 @@ impl IslandVisual {
         // than one display frame; no translated or scaled pixels, no timer.
         opacity.InsertKeyFrame(if motion {0.32} else {0.999},1.0)?;
         opacity.InsertKeyFrame(1.0,0.0)?;
-        opacity.SetDuration(span(if motion {180} else {150}))?;
+        opacity.SetDuration(span(if motion {self.motion_ms(180)} else {150}))?;
         let scale=HSTRING::from("Scale");
         light.sprite.StopAnimation(&scale)?;
         light.sprite.SetScale(Vector3{x:1.0,y:1.0,z:1.0})?;
@@ -628,7 +748,7 @@ impl IslandVisual {
             let widen=c.CreateVector3KeyFrameAnimation()?;
             widen.InsertKeyFrame(0.0,Vector3{x:0.68,y:1.0,z:1.0})?;
             widen.InsertKeyFrame(1.0,Vector3{x:1.0,y:1.0,z:1.0})?;
-            widen.SetDuration(span(100))?;
+            widen.SetDuration(span(self.motion_ms(100)))?;
             light.sprite.StartAnimation(&scale,&widen)?;
         }
         light.sprite.SetIsVisible(true)?;
@@ -636,6 +756,7 @@ impl IslandVisual {
     }
 
     pub fn clear_notch_ack(&self)->Result<()> {
+        if let Some(chrome)=&self.notch_arcade{let _=chrome.clear_ack();}
         if let Some(light)=&self.notch_ack_light { light.sprite.SetIsVisible(false)?; }
         Ok(())
     }
@@ -724,7 +845,7 @@ impl IslandVisual {
     /// Fade without scaling, so the painted and clickable areas agree from the first frame.
     pub fn pop_quick(&self) -> Result<()> {
         self.root.SetOpacity(0.88)?;
-        self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(&self.dev_compositor, 1.0, 1.0, 100)?)
+        self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(&self.dev_compositor, self.pace, 1.0, 100)?)
     }
 
     pub fn fade_start(&self, open: bool, animate: bool) -> Result<()> {
@@ -738,7 +859,7 @@ impl IslandVisual {
         if open {
             self.root.SetOpacity(0.82)?;
         }
-        self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(&self.dev_compositor, 1.0, to, if open { 110 } else { 80 })?)
+        self.root.StartAnimation(&HSTRING::from("Opacity"), &fade(&self.dev_compositor, self.pace, to, if open { 110 } else { 80 })?)
     }
 
     /// Sets the content layer's opacity at once (stops any running fade).
@@ -757,8 +878,8 @@ impl IslandVisual {
         }
         let a = self.dev_compositor.CreateScalarKeyFrameAnimation()?;
         a.InsertKeyFrame(1.0, to)?;
-        a.SetDuration(span(duration_ms))?;
-        a.SetDelayTime(span(delay_ms))?;
+        a.SetDuration(span(self.motion_ms(duration_ms)))?;
+        a.SetDelayTime(span(self.motion_ms(delay_ms)))?;
         self.content.StartAnimation(&HSTRING::from("Opacity"), &a)
     }
 
@@ -773,8 +894,18 @@ impl IslandVisual {
         a.InsertKeyFrame(0.3, at(0.97, NOD_STRETCH))?;
         a.InsertKeyFrame(0.62, at(1.01, 0.97))?;
         a.InsertKeyFrame(1.0, at(1.0, 1.0))?;
-        a.SetDuration(TimeSpan { duration: (NOD_MS as f32 * self.pace) as i64 * 10_000 })?;
+        a.SetDuration(TimeSpan { duration: self.motion_ms(NOD_MS) * 10_000 })?;
         self.root.StartAnimation(&HSTRING::from("Scale"), &a)
+    }
+
+    /// Stop a decorative nod or burst when accessibility disables motion mid-flight.
+    pub fn finish_notch_decorations(&mut self) -> Result<()> {
+        self.root.StopAnimation(&HSTRING::from("Scale"))?;
+        self.root.SetScale(Vector3 { x: 1.0, y: 1.0, z: 1.0 })?;
+        self.stop_popup_celebrations()?;
+        if let Some(chrome)=&self.notch_arcade{let _=chrome.finish_decorations();}
+        self.clear_notch_ack()?;
+        self.finish_highlight()
     }
 
     /// Throws a little confetti from `at` (px in the window), `scale` px a DIP.
@@ -783,16 +914,49 @@ impl IslandVisual {
             self.confetti = Some(confetti::Confetti::new(&self.dev_compositor, &self.root)?);
         }
         match &self.confetti {
-            Some(c) => c.burst(&self.dev_compositor, at, scale, accent),
+            Some(c) => c.burst(&self.dev_compositor, at, scale, accent, self.pace),
             None => Ok(()),
         }
+    }
+
+    /// The earned Arcade popup result, inside the existing island/body clip.
+    /// The host has already verified a shown, unconsumed success receipt.
+    /// No new window/shape/input route and no art under reduced motion.
+    pub(crate) fn arcade_celebration(&mut self,body:RectF,scale:f32,motion:bool)->Result<()> {
+        self.stop_arcade_celebration()?;
+        if !motion || !self.notch_arcade.as_ref().is_some_and(|c|c.enabled)
+            || !confetti::arcade_fits(body,scale){return Ok(());}
+        if self.arcade_burst.is_none(){
+            self.arcade_burst=Some(confetti::ArcadeBurst::new(&self.dev_compositor,&self.island)?);
+        }
+        if let Some(burst)=&self.arcade_burst {
+            if let Err(e)=burst.burst(&self.dev_compositor,body,scale,self.pace,motion){
+                let _=burst.stop();return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop_arcade_celebration(&self)->Result<()> {
+        if let Some(burst)=&self.arcade_burst{burst.stop()?;}
+        Ok(())
+    }
+    pub(crate) fn stop_popup_celebrations(&self)->Result<()> {
+        let arcade=self.stop_arcade_celebration();
+        let plain=self.confetti.as_ref().map_or(Ok(()),|c|c.stop());
+        arcade.and(plain)
+    }
+    #[cfg(test)]
+    pub(crate) fn arcade_celebration_visible(&self)->bool {
+        self.arcade_burst.as_ref().is_some_and(confetti::ArcadeBurst::visible)
     }
 
     /// Shows animated equaliser bars at `(x, y)` (physical px, island-relative),
     /// `h` tall, in `color`; `None` hides and stops them.
     pub fn set_bars(&mut self, place: Option<(f32, f32, f32, f32, Rgba)>) -> Result<()> {
         const DURATIONS_MS: [i64; 4] = [820, 640, 960, 720];
-        if place == self.bars_placement {
+        let motion = crate::window::motion::enabled();
+        if place == self.bars_placement && motion == self.bars_motion {
             return Ok(());
         }
         let Some((x, y, h, scale, col)) = place else {
@@ -822,23 +986,32 @@ impl IslandVisual {
             b.SetSize(Vector2 { x: w, y: h })?;
             b.SetOffset(Vector3 { x: i as f32 * (w + gap), y: 0.0, z: 0.0 })?;
             b.SetCenterPoint(Vector3 { x: w / 2.0, y: h / 2.0, z: 0.0 })?;
-            if !self.bars_on {
+            if !self.bars_on || motion != self.bars_motion {
+                b.StopAnimation(&HSTRING::from("Scale.Y"))?;
+                b.SetScale(Vector3 { x: 1.0, y: 0.6, z: 1.0 })?;
+                if !motion { continue; }
                 let a = c.CreateScalarKeyFrameAnimation()?;
                 a.InsertKeyFrame(0.0, 0.3)?;
                 a.InsertKeyFrame(0.5, 1.0)?;
                 a.InsertKeyFrame(1.0, 0.3)?;
-                a.SetDuration(TimeSpan { duration: DURATIONS_MS[i] * 10_000 })?;
+                a.SetDuration(TimeSpan { duration: motion_ms(DURATIONS_MS[i], self.pace) * 10_000 })?;
                 a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
                 b.StartAnimation(&HSTRING::from("Scale.Y"), &a)?;
             }
         }
         self.bars.SetIsVisible(true)?;
         self.bars_on = true;
+        self.bars_motion = motion;
         self.bars_placement = place;
         Ok(())
     }
 
     /// Resizes the content drawing surface (physical pixels) and the visual showing it.
+    pub fn ensure_content_capacity(&mut self, dev: &RenderDevice, w: f32, h: f32) -> Result<()> {
+        if self.content_size.x >= w && self.content_size.y >= h { return Ok(()); }
+        self.resize_content(dev, w.max(self.content_size.x), h.max(self.content_size.y))
+    }
+
     pub fn resize_content(&mut self, dev: &RenderDevice, w: f32, h: f32) -> Result<()> {
         self.surface = dev.create_surface(w, h)?;
         let brush = self.dev_compositor.CreateSurfaceBrushWithSurface(&self.surface)?;
@@ -874,10 +1047,10 @@ impl IslandVisual {
         let ease = c.CreateCubicBezierEasingFunction(Vector2 { x: 0.4, y: 0.0 }, Vector2 { x: 1.0, y: 1.0 })?;
         let go = c.CreateScalarKeyFrameAnimation()?;
         go.InsertKeyFrameWithEasingFunction(1.0, dx, &ease)?;
-        go.SetDuration(span(ms))?;
+        go.SetDuration(span(self.motion_ms(ms)))?;
         let fade = c.CreateScalarKeyFrameAnimation()?;
         fade.InsertKeyFrame(1.0, 0.0)?;
-        fade.SetDuration(span(ms))?;
+        fade.SetDuration(span(self.motion_ms(ms)))?;
         self.panel.StartAnimation(&HSTRING::from("Offset.X"), &go)?;
         self.panel.StartAnimation(&HSTRING::from("Opacity"), &fade)
     }
@@ -905,8 +1078,8 @@ impl IslandVisual {
         }
         go.InsertKeyFrameWithEasingFunction(1.0, 0.0, &ease)?;
         fade.InsertKeyFrameWithEasingFunction(1.0, 1.0, &ease)?;
-        go.SetDuration(span(ms))?;
-        fade.SetDuration(span(ms))?;
+        go.SetDuration(span(self.motion_ms(ms)))?;
+        fade.SetDuration(span(self.motion_ms(ms)))?;
         self.panel.StartAnimation(&HSTRING::from("Offset.X"), &go)?;
         self.panel.StartAnimation(&HSTRING::from("Opacity"), &fade)
     }
@@ -943,6 +1116,313 @@ fn same_place(a: RectF, b: RectF) -> bool {
     let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
     let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
     w > 0.0 && h > 0.0 && w * h >= 0.5 * (a.w * a.h).max(b.w * b.h)
+}
+
+
+// Opt-in Arcade Ace chrome for the actual Notch only. Nothing in this
+// module owns geometry, input, a native HWND, or an animation completion
+// token. The shared island/dock/start path never constructs these visuals
+// unless the Notch host explicitly enables them.
+mod arcade {
+    use super::*;
+    use windows::UI::Composition::{CompositionSpriteShape,ShapeVisual};
+
+    const RIM:Rgba=Rgba(126,139,167,84);
+    const RAIL_REST:f32=0.42;
+    const REVEAL_MS:i64=180;
+    const ACK_WIDEN_MS:i64=100;
+    const ACK_MS:i64=180;
+    const ACK_STATIC_MS:i64=150;
+    const FULL:Vector2=Vector2{x:1.0,y:1.0};
+
+    #[derive(Clone,Copy,PartialEq,Debug)]
+    pub(super) struct Style {pub scale:f32,pub ink:Rgba}
+    impl Style {
+        pub fn new(scale:f32,ink:Rgba)->Self{
+            let scale=if scale.is_finite(){scale.clamp(0.75,5.0)}else{1.0};
+            Self{scale,ink:Rgba(ink.0,ink.1,ink.2,255)}
+        }
+    }
+    #[derive(Clone,Copy,Debug)]
+    struct Rail {size:Vector2,offset:Vector3,relative:Vector3}
+    fn rail(size:Vector2,hang:Option<Edge>,scale:f32)->Option<Rail>{
+        if !size.x.is_finite()||!size.y.is_finite()||size.x<=0.0||size.y<=0.0{return None;}
+        // Centered relative to the existing island surface, never to the
+        // full overlay HWND. A tight segment is visible even on idle.
+        let edge=hang.unwrap_or(Edge::Top);
+        let horizontal=matches!(edge,Edge::Top|Edge::Bottom);
+        let across=if horizontal{size.x}else{size.y};
+        let depth=if horizontal{size.y}else{size.x};
+        let inset=(1.2*scale).max(1.0);
+        let thick=(0.85*scale).clamp(1.0,3.0);
+        let length=(26.0*scale).min(across*0.22).min(across-2.0*inset);
+        if length<3.0||depth<2.0*inset+thick{return None;}
+        let v2=|x,y|Vector2{x,y};
+        let v3=|x,y|Vector3{x,y,z:0.0};
+        let (size,offset,relative)=match edge{
+            Edge::Top=>(v2(length,thick),v3(-length*0.5,inset),v3(0.5,0.0)),
+            Edge::Bottom=>(v2(length,thick),v3(-length*0.5,-inset-thick),v3(0.5,1.0)),
+            Edge::Left=>(v2(thick,length),v3(inset,-length*0.5),v3(0.0,0.5)),
+            Edge::Right=>(v2(thick,length),v3(-inset-thick,-length*0.5),v3(1.0,0.5)),
+        };
+        Some(Rail{size,offset,relative})
+    }
+
+    // A one-time print rail on a real closed/popup -> expanded transition.
+    // No pulse on startup, resizing the panel, shrinking, level OSDs, or
+    // reduced motion. Click-open is a legal immediate shape change: a
+    // decorative pulse does not alter the native target or content fade.
+    pub(super) fn opens_panel(prev:Vector2,next:Vector2,scale:f32,motion:bool)->bool{
+        motion && prev.x>0.0&&prev.y>0.0&&prev.y<80.0*scale
+            &&next.y>=100.0*scale&&next.y>prev.y+16.0*scale
+            &&next.x>0.0
+    }
+
+    fn ack_parts(size:Vector2,scale:f32)->Option<[Option<RectF>;3]>{
+        let (w,h)=(size.x,size.y);
+        if !w.is_finite()||!h.is_finite()||w<=0.0||h<=0.0{return None;}
+        let dot=h.min((1.5*scale).max(1.0));
+        let gap=(0.75*scale).max(0.5);
+        // Only use three printed segments where all fit inside an
+        // existing acknowledgment underline. For very narrow split
+        // controls, a simple stationary mark is still better than overflow.
+        if w<4.0*dot+2.0*gap{
+            return Some([None,Some(RectF{x:0.0,y:0.0,w,h}),None]);
+        }
+        let y=(h-dot)*0.5;
+        Some([
+            Some(RectF{x:0.0,y,w:dot,h:dot}),
+            Some(RectF{x:dot+gap,y,w:w-2.0*(dot+gap),h:dot}),
+            Some(RectF{x:w-dot,y,w:dot,h:dot}),
+        ])
+    }
+    fn ack_duration(motion:bool,pace:f32)->i64{
+        if motion{motion_ms(ACK_MS,pace)}else{ACK_STATIC_MS}
+    }
+
+    struct Ack {
+        group:ContainerVisual,
+        marks:[SpriteVisual;3],
+        ink:CompositionColorBrush,
+    }
+    impl Ack {
+        fn new(c:&Compositor)->Result<Self>{
+            let group=c.CreateContainerVisual()?;
+            group.SetIsVisible(false)?;
+            let ink=c.CreateColorBrush()?;
+            let mark=||->Result<SpriteVisual>{
+                let s=c.CreateSpriteVisual()?;s.SetBrush(&ink)?;
+                group.Children()?.InsertAtTop(&s)?;Ok(s)
+            };
+            let marks=[mark()?,mark()?,mark()?];
+            Ok(Self{group,marks,ink})
+        }
+        fn clear(&self)->Result<()>{
+            // Hide first, then retire both tracks. No stale tick can be
+            // replayed on the next tab/shape or visibility generation.
+            self.group.SetIsVisible(false)?;
+            self.group.StopAnimation(&HSTRING::from("Opacity"))?;
+            self.group.StopAnimation(&HSTRING::from("Scale"))?;
+            self.group.SetOpacity(0.0)?;
+            self.group.SetScale(Vector3{x:1.0,y:1.0,z:1.0})
+        }
+        fn show(&self,c:&Compositor,r:RectF,style:Style,motion:bool,pace:f32)->Result<()>{
+            self.clear()?;
+            if !r.x.is_finite()||!r.y.is_finite(){return Ok(());}
+            let size=Vector2{x:r.w,y:r.h};
+            let Some(parts)=ack_parts(size,style.scale)else{return Ok(())};
+            self.ink.SetColor(color(Rgba(style.ink.0,style.ink.1,style.ink.2,0xc8)))?;
+            self.group.SetSize(size)?;
+            self.group.SetOffset(Vector3{x:r.x,y:r.y,z:0.0})?;
+            self.group.SetCenterPoint(Vector3{x:r.w*0.5,y:r.h*0.5,z:0.0})?;
+            for (mark,part) in self.marks.iter().zip(parts){
+                mark.SetIsVisible(part.is_some())?;
+                if let Some(p)=part{
+                    mark.SetSize(Vector2{x:p.w,y:p.h})?;
+                    mark.SetOffset(Vector3{x:p.x,y:p.y,z:0.0})?;
+                }
+            }
+            let opacity=c.CreateScalarKeyFrameAnimation()?;
+            opacity.InsertKeyFrame(0.0,1.0)?;
+            opacity.InsertKeyFrame(if motion{0.32}else{0.999},1.0)?;
+            opacity.InsertKeyFrame(1.0,0.0)?;
+            opacity.SetDuration(span(ack_duration(motion,pace)))?;
+            // Reduced motion never scales, translates or changes targeting.
+            if motion{
+                let widen=c.CreateVector3KeyFrameAnimation()?;
+                // A short printed squash and recoil, bounded by the
+                // original clickable underline (never a success cue).
+                widen.InsertKeyFrame(0.0,Vector3{x:0.5,y:0.76,z:1.0})?;
+                widen.InsertKeyFrame(0.48,Vector3{x:1.0,y:1.0,z:1.0})?;
+                widen.InsertKeyFrame(0.78,Vector3{x:0.91,y:0.90,z:1.0})?;
+                widen.InsertKeyFrame(1.0,Vector3{x:1.0,y:1.0,z:1.0})?;
+                widen.SetDuration(span(motion_ms(ACK_WIDEN_MS,pace)))?;
+                self.group.StartAnimation(&HSTRING::from("Scale"),&widen)?;
+            }
+            self.group.StartAnimation(&HSTRING::from("Opacity"),&opacity)?;
+            self.group.SetIsVisible(true)
+        }
+    }
+
+    pub(super) struct Chrome{
+        body:ContainerVisual,
+        rim:CompositionSpriteShape,
+        rail:SpriteVisual,
+        rail_ink:CompositionColorBrush,
+        ack:Ack,
+        pub style:Style,
+        pub enabled:bool,
+    }
+    impl Chrome{
+        pub fn new(c:&Compositor,island:&ContainerVisual,geometry:&CompositionRoundedRectangleGeometry,
+            content:&ContainerVisual,style:Style)->Result<Self>{
+            let body=c.CreateContainerVisual()?;
+            body.SetRelativeSizeAdjustment(FULL)?;
+            body.SetIsVisible(false)?;
+
+            // The stroke shares the already animated clip geometry. No
+            // duplicate size/offset/radius tracks that can run out of sync.
+            // The island's own clip trims half the quiet hairline inside it.
+            let rim_layer:ShapeVisual=c.CreateShapeVisual()?;
+            rim_layer.SetRelativeSizeAdjustment(FULL)?;
+            let rim=c.CreateSpriteShapeWithGeometry(geometry)?;
+            rim.SetStrokeBrush(&c.CreateColorBrushWithColor(color(RIM))?)?;
+            rim.SetStrokeThickness(1.8*style.scale)?;
+            rim_layer.Shapes()?.Append(&rim)?;
+            body.Children()?.InsertAtTop(&rim_layer)?;
+
+            let rail=c.CreateSpriteVisual()?;
+            let rail_ink=c.CreateColorBrush()?;
+            rail.SetBrush(&rail_ink)?;
+            rail.SetOpacity(RAIL_REST)?;
+            body.Children()?.InsertAtTop(&rail)?;
+            let ack=Ack::new(c)?;
+            let mut chrome=Self{body,rim,rail,rail_ink,ack,style,enabled:false};
+            chrome.configure(style,Vector2::default(),None)?;
+            // Publish both completely built groups hidden, and remove
+            // the first if attaching the second is refused. A decoration
+            // must not leak extra layers on a failed theme reconfiguration.
+            let body_children=island.Children()?;
+            let content_children=content.Children()?;
+            body_children.InsertAtTop(&chrome.body)?;
+            if let Err(e)=content_children.InsertAtTop(&chrome.ack.group){
+                let _=body_children.Remove(&chrome.body);
+                return Err(e);
+            }
+            Ok(chrome)
+        }
+        pub fn configure(&mut self,style:Style,size:Vector2,hang:Option<Edge>)->Result<()>{
+            self.style=style;
+            self.rim.SetStrokeThickness(1.8*style.scale)?;
+            self.rail_ink.SetColor(color(Rgba(style.ink.0,style.ink.1,style.ink.2,0x78)))?;
+            self.enabled=true;
+            self.clear_ack()?;
+            self.shape(size,hang,false,1.0,None)
+        }
+        pub fn disable(&mut self){
+            self.enabled=false;
+            let _=self.body.SetIsVisible(false);
+            let _=self.clear_ack();
+            let _=self.finish_rail();
+        }
+        fn finish_rail(&self)->Result<()>{
+            self.rail.StopAnimation(&HSTRING::from("Opacity"))?;
+            self.rail.SetOpacity(RAIL_REST)
+        }
+        pub fn finish_decorations(&self)->Result<()>{
+            let a=self.clear_ack();
+            let b=self.finish_rail();
+            a.and(b)
+        }
+        pub fn shape(&self,size:Vector2,hang:Option<Edge>,reveal:bool,pace:f32,c:Option<&Compositor>)->Result<()>{
+            self.finish_decorations()?;
+            let Some(p)=rail(size,hang,self.style.scale)else{
+                self.body.SetIsVisible(false)?;return Ok(());
+            };
+            self.rail.SetSize(p.size)?;
+            self.rail.SetRelativeOffsetAdjustment(p.relative)?;
+            self.rail.SetOffset(p.offset)?;
+            self.body.SetIsVisible(self.enabled)?;
+            if reveal&&self.enabled&&let Some(c)=c{
+                let flash=c.CreateScalarKeyFrameAnimation()?;
+                flash.InsertKeyFrame(0.0,RAIL_REST)?;
+                flash.InsertKeyFrame(0.24,0.88)?;
+                flash.InsertKeyFrame(0.52,0.68)?;
+                flash.InsertKeyFrame(1.0,RAIL_REST)?;
+                flash.SetDuration(span(motion_ms(REVEAL_MS,pace)))?;
+                // Caller deliberately submits this after the core shape
+                // scoped batch. It cannot keep hit-region settlement open.
+                self.rail.StartAnimation(&HSTRING::from("Opacity"),&flash)?;
+            }
+            Ok(())
+        }
+        pub fn acknowledge(&self,c:&Compositor,r:RectF,motion:bool,pace:f32)->Result<()>{
+            self.ack.show(c,r,self.style,motion,pace)
+        }
+        pub fn clear_ack(&self)->Result<()> {self.ack.clear()}
+        #[cfg(test)]
+        pub fn active(&self)->bool{self.enabled&&self.body.IsVisible().unwrap_or(false)}
+        #[cfg(test)]
+        pub fn ack_visible(&self)->bool{self.enabled&&self.ack.group.IsVisible().unwrap_or(false)}
+    }
+
+    #[cfg(test)]
+    mod tests{
+        use super::*;
+        #[test]
+        fn print_rail_stays_inside_each_notch_edge_at_all_scales(){
+            for scale in [0.75_f32,1.0,1.25,1.5,2.0,3.0,5.0]{
+                for (w,h) in [(148.0,30.0),(200.0,34.0),(380.0,60.0),(560.0,260.0)]{
+                    let size=Vector2{x:w*scale,y:h*scale};
+                    for edge in [None,Some(Edge::Top),Some(Edge::Bottom),Some(Edge::Left),Some(Edge::Right)]{
+                        let p=rail(size,edge,scale).unwrap();
+                        let x=p.offset.x+p.relative.x*size.x;
+                        let y=p.offset.y+p.relative.y*size.y;
+                        assert!(x>=0.0&&y>=0.0&&x+p.size.x<=size.x&&y+p.size.y<=size.y);
+                        assert!(p.size.x.min(p.size.y)<=3.0&&p.size.x.max(p.size.y)<=26.0*scale);
+                    }
+                }
+            }
+            assert!(rail(Vector2::default(),None,1.0).is_none());
+        }
+        #[test]
+        fn acknowledgment_print_segments_never_exceed_original_mark(){
+            for scale in [0.75_f32,1.0,1.25,1.5,2.0,5.0]{
+                for w in [1.0,4.0,6.0,18.0,32.0]{
+                    for h in [0.5,2.0,2.5]{
+                        let size=Vector2{x:w*scale,y:h*scale};
+                        let marks=ack_parts(size,scale).unwrap();
+                        for p in marks.iter().flatten(){
+                            assert!(p.x>=0.0&&p.y>=0.0&&p.w>0.0&&p.h>0.0
+                                &&p.x+p.w<=size.x+0.001&&p.y+p.h<=size.y+0.001);
+                        }
+                        assert!(marks[1].is_some());
+                    }
+                }
+            }
+            assert!(ack_parts(Vector2::default(),1.0).is_none());
+            assert!(ack_parts(Vector2{x:f32::NAN,y:2.0},1.0).is_none());
+        }
+        #[test]
+        fn print_reveal_only_on_genuine_panel_open_and_no_reduced_motion(){
+            let size=|x,y|Vector2{x,y};
+            for scale in [0.75_f32,1.0,1.25,1.5,2.0,5.0]{
+                let closed=size(200.0*scale,34.0*scale);
+                let popup=size(380.0*scale,60.0*scale);
+                let expanded=size(560.0*scale,260.0*scale);
+                assert!(opens_panel(closed,expanded,scale,true)&&opens_panel(popup,expanded,scale,true));
+                for (a,b) in [(Vector2::default(),expanded),(closed,popup),(expanded,expanded),(expanded,closed)]{
+                    assert!(!opens_panel(a,b,scale,true));
+                }
+                assert!(!opens_panel(closed,expanded,scale,false));
+            }
+            for (pace,ms) in [(0.6,108),(1.0,180),(1.5,270)]{
+                assert_eq!(motion_ms(REVEAL_MS,pace),ms);
+                assert_eq!(ack_duration(true,pace),ms);
+                assert_eq!(ack_duration(false,pace),150);
+            }
+        }
+    }
 }
 
 mod confetti;

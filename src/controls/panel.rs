@@ -11,6 +11,7 @@ use crate::i18n::tr;
 use crate::config::Rgba;
 use crate::events::AppEvent;
 use crate::layout::RectF;
+use crate::ui::tabs::arcade_notch as ace;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
@@ -107,6 +108,14 @@ impl ControlsPanel {
             outputs: vec![crate::controls::audio::Output { id: "test-1".into(), name: "Speakers".into(), default: true }],
             ..ControlsState::default()
         });
+        panel
+    }
+
+    #[cfg(test)]
+    pub(crate) fn arcade_impact_fixture() -> Self {
+        let mut panel = Self::for_tile_feedback_picture();
+        // Bluetooth is still off. This marker is pending, not actuated.
+        panel.pending_tiles.push((TileId::Bluetooth, tick_ms()));
         panel
     }
 
@@ -549,10 +558,15 @@ fn draw_row(p: &mut Painter, r: RectF, row: &DetailRow, hits: &mut Vec<HitRegion
 }
 
 fn hairline(p: &mut Painter, x: f32, y: f32, w: f32) {
-    p.round_rect(RectF { x, y, w, h: 1.0 }, 0.0, fade(p.theme.text, 0x18));
+    p.round_rect(RectF { x, y, w, h: 1.0 }, 0.0, if p.notch_arcade() { ace::EDGE } else { fade(p.theme.text, 0x18) });
 }
 
 fn mark_selected(p: &mut Painter, r: RectF) {
+    if p.notch_arcade() {
+        let edge = fade(p.theme.accent_ink(), 0xA8);
+        ace::stock(p, r, CONTROL_RADIUS, ace::SELECTED, edge);
+        return;
+    }
     p.round_rect(r, CONTROL_RADIUS, fade(p.theme.accent, 0x16));
     p.round_rect_stroke(r, CONTROL_RADIUS, 1.0, fade(p.theme.accent_ink(), 0x86));
 }
@@ -560,7 +574,7 @@ fn mark_selected(p: &mut Painter, r: RectF) {
 fn notch_switch(p: &mut Painter, r: RectF, on: bool) {
     let (color, x) = if on { (p.theme.accent_ink(), r.x + r.w - r.h / 2.0) } else { (p.theme.subtext, r.x + r.h / 2.0) };
     let radius = r.h / 2.0;
-    let fill = fade(if on { p.theme.accent } else { p.theme.text }, if on { 0x20 } else { 0x12 });
+    let fill = if on && p.notch_arcade() { ace::CHERRY } else { fade(if on { p.theme.accent } else { p.theme.text }, if on { 0x20 } else { 0x12 }) };
     p.round_rect(r, radius, fill);
     p.round_rect_stroke(r, radius, 1.0, fade(color, 0x88));
     p.circle(x, r.y + radius, radius - 4.0, color);
@@ -585,7 +599,11 @@ fn button_w(p: &Painter, label: &str, r: RectF) -> f32 {
 }
 
 fn level_card(p: &mut Painter, r: RectF) {
-    p.round_rect(r, CARD_RADIUS, fade(p.theme.text, 0x12));
+    if p.notch_arcade() {
+        ace::stock(p, r, CARD_RADIUS, ace::SURFACE, ace::EDGE);
+    } else {
+        p.round_rect(r, CARD_RADIUS, fade(p.theme.text, 0x12));
+    }
 }
 
 fn heading(p: &mut Painter, card: RectF, icon: RectF, label: &str, value: Option<&str>) {
@@ -596,7 +614,7 @@ fn heading(p: &mut Painter, card: RectF, icon: RectF, label: &str, value: Option
 fn heading_row(p: &mut Painter, row: RectF, label: &str, value: Option<&str>) {
     let t = TextStyle { size: 12.5, weight: 600, color: p.theme.text, ..TextStyle::default() };
     let reserve = if let Some(v) = value {
-        let s = TextStyle { size: 12.0, color: p.theme.subtext, align: Align::Right, mono: true, ..TextStyle::default() };
+        let s = TextStyle { size: 12.0, color: if p.notch_arcade() { p.theme.accent_ink() } else { p.theme.subtext }, align: Align::Right, mono: true, ..TextStyle::default() };
         let w = p.text_width(v, &s).ceil();
         p.text(v, RectF { x: row.x + row.w - w, w, ..row }, &s);
         w + 6.0
@@ -636,21 +654,51 @@ fn draw_slider(p: &mut Painter, bar: RectF, value: f32, live: bool, which: Slide
 /// A compact action face with its label underneath, retaining separate
 /// switch and detail targets for Wi-Fi and Bluetooth.
 fn pending_tile_mark(p:&mut Painter,x:f32,y:f32) {
-    let ink=p.theme.subtext;
+    let ink=if p.notch_arcade() {
+        // Quiet, bounded and visibly distinct from the cherry "on" face.
+        // The underlying tile still shows the last observed Windows state.
+        let mark = RectF { x: x - 3.0, y: y - 2.0, w: 16.0, h: 6.0 };
+        ace::stock(p, mark, 3.0, ace::INDIGO, ace::EDGE);
+        p.theme.text
+    } else { p.theme.subtext };
     for i in 0..3 {p.round_rect(RectF{x:x+i as f32*3.1,y,w:1.8,h:1.8},0.9,ink);}
 }
 
 pub(crate) fn draw_tile(p: &mut Painter, cell: RectF, t: &TileSpec, hits: &mut Vec<HitRegion>) {
     let theme = p.theme.clone();
     let btn = RectF { h: cell.h - LABEL_H, ..cell };
+    let arcade = p.notch_arcade();
     let (bg, fg) = match t.state {
+        TileState::On if arcade => (ace::CHERRY, theme.text),
+        TileState::Off if arcade => (ace::alpha(ace::INDIGO, 140), theme.text),
+        TileState::Missing if arcade => (ace::alpha(ace::INDIGO, 58), theme.subtext),
         TileState::On => (fade(theme.accent, 0x2A), theme.accent_ink()),
         TileState::Off => (fade(theme.text, 0x16), theme.text),
         TileState::Missing => (fade(theme.text, 0x08), fade(theme.subtext, 0x70)),
     };
-    p.round_rect(btn, TILE_RADIUS, bg);
-    if t.state == TileState::On {
-        p.round_rect_stroke(btn.inset(0.5), TILE_RADIUS - 0.5, 1.0, fade(fg, 0x86));
+    if arcade {
+        let on = t.state == TileState::On;
+        let edge = if on { fade(ace::GOLD, 0xB0) } else { ace::EDGE };
+        ace::stock(p, cell, TILE_RADIUS, if on { ace::SELECTED } else { ace::SURFACE }, edge);
+        // The glyph's printed inset is decoration, not a second hit. Keep
+        // the original split target and center, including the separate arrow.
+        let glyph_w = match t.kind {
+            TileKind::Split => (btn.w - (btn.w * 0.42).round().max(36.0)).max(0.0),
+            TileKind::Open(true) => (btn.w - 18.0).max(0.0),
+            _ => btn.w,
+        };
+        let side = (btn.h - 5.0).min(glyph_w - 3.0).clamp(0.0, 30.0);
+        if side > 1.0 {
+            p.round_rect(RectF { x: btn.x + (glyph_w - side) * 0.5, y: btn.y + (btn.h - side) * 0.5, w: side, h: side }, 7.0, bg);
+        }
+        if on && cell.w > 20.0 {
+            p.round_rect(RectF { x: cell.x + 7.0, y: cell.y + cell.h - 2.5, w: cell.w - 14.0, h: 1.0 }, 0.0, fade(theme.accent_ink(), 0xBA));
+        }
+    } else {
+        p.round_rect(btn, TILE_RADIUS, bg);
+        if t.state == TileState::On {
+            p.round_rect_stroke(btn.inset(0.5), TILE_RADIUS - 0.5, 1.0, fade(fg, 0x86));
+        }
     }
     let live = t.state != TileState::Missing;
     match t.kind {

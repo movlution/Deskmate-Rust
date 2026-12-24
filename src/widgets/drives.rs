@@ -99,6 +99,34 @@ pub fn open(shown: &[Drive], letter: char, seen: &VolumeId) -> bool {
     })
 }
 
+/// Single-flight work: a stalled disk may delay its tile, never the Notch UI
+/// or another worker on each rapid close/reopen. IDs reject stale panel results.
+pub(crate) fn request(tx: crate::events::EventSender) -> Option<u64> {
+    request_with(tx, read)
+}
+
+fn request_with(tx: crate::events::EventSender, read: impl FnOnce() -> Vec<Drive> + Send + 'static) -> Option<u64> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static ACTIVE: AtomicU64 = AtomicU64::new(0);
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT.fetch_add(1, Ordering::Relaxed).max(1);
+    if let Err(active) = ACTIVE.compare_exchange(0, id, Ordering::AcqRel, Ordering::Acquire) {
+        return Some(active);
+    }
+    match std::thread::Builder::new().name("widget-drives".into()).spawn(move || {
+        let drives = read();
+        ACTIVE.store(0, Ordering::Release);
+        tx.send(crate::events::AppEvent::WidgetDrives { request: id, drives });
+    }) {
+        Ok(_) => Some(id),
+        Err(e) => {
+            ACTIVE.store(0, Ordering::Release);
+            crate::log::debug(&format!("widget drives worker unavailable: {e}"));
+            None
+        }
+    }
+}
+
 /// The built-in drives, and those plugged in that Windows counts as such.
 pub fn read() -> Vec<Drive> {
     let mask = unsafe { GetLogicalDrives() };
@@ -122,6 +150,29 @@ pub fn read() -> Vec<Drive> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_drive_enumeration_is_single_flight_and_off_the_input_thread() {
+        use std::{sync::mpsc, time::Duration};
+        use crate::events::{AppEvent, EventSender};
+        let (tx, rx) = EventSender::new(windows::Win32::Foundation::HWND::default());
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let first = request_with(tx.clone(), move || {
+            ready_tx.send(()).unwrap();
+            release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            vec![Drive::new('C', 1, 2)]
+        }).unwrap();
+        ready_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        let next = request_with(tx, || panic!("a second cold disk scan must not start")).unwrap();
+        assert_eq!(first, next);
+        assert!(rx.try_recv().is_err());
+        release_tx.send(()).unwrap();
+        match rx.recv_timeout(Duration::from_secs(2)).unwrap() {
+            AppEvent::WidgetDrives { request, drives } => { assert_eq!(request, first); assert_eq!(drives.len(), 1); }
+            e => panic!("unexpected event: {e:?}"),
+        }
+    }
 
     #[test]
     fn drive_activation_is_bound_to_the_same_visible_and_still_fixed_volume() {

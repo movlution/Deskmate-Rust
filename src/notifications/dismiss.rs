@@ -26,7 +26,7 @@ pub(super) struct Pending {
 pub(super) struct Feedback {
     pub pending: Option<Pending>,
     result: Option<(Outcome, u64)>,
-    exit: Option<(Vec<NotifItem>, u64)>,
+    exit: Option<(Vec<NotifItem>, u64, u64)>,
 }
 
 impl Feedback {
@@ -37,6 +37,10 @@ impl Feedback {
     }
 
     pub fn finish(&mut self, request: u64, seen: Option<&HashSet<u32>>, now: u64, animate: bool) -> bool {
+        self.finish_with_pace(request, seen, now, animate, 1.0)
+    }
+
+    pub fn finish_with_pace(&mut self, request: u64, seen: Option<&HashSet<u32>>, now: u64, animate: bool, pace: f32) -> bool {
         if self.pending.as_ref().is_none_or(|p| p.request != request) {
             return false;
         }
@@ -52,7 +56,7 @@ impl Feedback {
             n => Outcome::Partial(n),
         };
         self.report(result, now);
-        self.exit = (animate && !removed.is_empty()).then_some((removed, now));
+        self.exit = (animate && !removed.is_empty()).then_some((removed, now, (EXIT_MS as f32 * pace).round() as u64));
         true
     }
 
@@ -65,8 +69,8 @@ impl Feedback {
     }
 
     pub fn ghosts(&self, now: u64) -> (&[NotifItem], f32) {
-        self.exit.as_ref().map_or((&[], 0.0), |(items, from)| {
-            let progress = (now.saturating_sub(*from) as f32 / EXIT_MS as f32).clamp(0.0, 1.0);
+        self.exit.as_ref().map_or((&[], 0.0), |(items, from, length)| {
+            let progress = (now.saturating_sub(*from) as f32 / *length as f32).clamp(0.0, 1.0);
             (items.as_slice(), (1.0 - progress).powi(2))
         })
     }
@@ -81,7 +85,7 @@ impl Feedback {
         {
             self.finish(p.request, None, now, false);
         }
-        if self.exit.as_ref().is_some_and(|(_, from)| now.saturating_sub(*from) >= EXIT_MS) {
+        if self.exit.as_ref().is_some_and(|(_, from, length)| now.saturating_sub(*from) >= *length) {
             self.stop_motion();
         }
         if self.result.is_some_and(|(_, until)| now >= until) {
@@ -103,6 +107,27 @@ mod tests {
 
     fn item(id: u32) -> NotifItem {
         NotifItem { id, app: "Mail".into(), aumid: String::new(), title: "Hello".into(), body: String::new(), at_ms: 0 }
+    }
+
+    #[test]
+    fn only_confirmed_exit_uses_motion_pace_not_result_or_request_lifetime() {
+        for (pace, duration) in [(1.5,270),(1.0,180),(0.6,108)] {
+            let mut f = Feedback::default();
+            f.begin(1, 100, vec![item(1)]);
+            assert!(f.finish_with_pace(1, Some(&HashSet::new()), 110, true, pace));
+            f.settle(110 + duration - 1);
+            assert!(!f.ghosts(110+duration-1).0.is_empty());
+            f.settle(110 + duration);
+            assert!(f.ghosts(110+duration).0.is_empty());
+            assert_eq!(f.result(), Some(Outcome::Removed(1)));
+            f.settle(110 + RESULT_MS);
+            assert_eq!(f.result(), None);
+            f.begin(2, 1000, vec![item(2)]);
+            f.settle(1000+TIMEOUT_MS-1);
+            assert!(f.pending.is_some());
+            f.settle(1000+TIMEOUT_MS);
+            assert_eq!(f.result(), Some(Outcome::Unconfirmed));
+        }
     }
 
     #[test]

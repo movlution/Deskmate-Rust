@@ -7,8 +7,13 @@ fn should_take_pointer(target: RectI, point: (i32, i32), interactive: bool, syst
     interactive && !system_drag && target.contains(point.0, point.1)
 }
 
-fn poll_notch(visible: bool, paused: bool, follow: FollowMode, monitors: usize) -> bool {
-    visible || (!paused && follow == FollowMode::Follow && monitors > 1)
+/// Watch the pointer only when useful. A fixed hidden Notch still needs a
+/// slow chance to recover when a browser exits fullscreen without a WinEvent.
+fn poll_interval(visible: bool, paused: bool, follow: FollowMode, monitors: usize, hide_full: bool) -> Option<u32> {
+    if paused { None }
+    else if visible || (follow == FollowMode::Follow && monitors > 1) { Some(POLL_MS) }
+    else if hide_full { Some(TOP_CHECK_MS as u32) }
+    else { None }
 }
 
 impl App {
@@ -32,10 +37,11 @@ impl App {
     /// across outputs when Follow Mouse is active.
     pub(super) fn apply_visibility(&mut self) {
         let show = self.notch_visible();
+        if !show && self.startup_presented { self.present_visibility(); }
         self.update_volume_keys();
         // Leave the system Search shortcut alone when the notch can't open.
         self.update_hotkeys();
-        if self.startup_presented { self.present_visibility(); }
+        if show && self.startup_presented { self.present_visibility(); }
         for p in self.panels.iter_mut() { p.on_visibility(show); }
         self.sync_notch_access();
     }
@@ -43,25 +49,29 @@ impl App {
     /// Publish native input and pixels together, through the attached wndproc.
     pub(super) fn present_visibility(&mut self) {
         let show = self.notch_visible();
-        self.sync_rest_input(); // establish target before showing it, even when the pointer never moved
+        // A fullscreen transition withdraws native pixels/hits first; a
+        // returning Notch establishes its input region before first show.
+        if !show { let _ = unsafe { ShowWindow(self.hwnd(), SW_HIDE) }; }
+        self.sync_rest_input();
         let _ = self.visual.set_visible(show);
-        unsafe {
-            let _ = ShowWindow(self.hwnd(), if show { SW_SHOWNOACTIVATE } else { SW_HIDE });
-        }
-        self.set_polling(poll_notch(show, self.paused, self.cfg.current.general.follow, self.monitor_count));
+        if show { let _ = unsafe { ShowWindow(self.hwnd(), SW_SHOWNOACTIVATE) }; }
+        self.set_polling(poll_interval(show, self.paused, self.cfg.current.general.follow, self.monitor_count, self.cfg.current.island.hide_in_fullscreen));
         if !show {
+            // Hidden success messages may remain valid, but their unseen
+            // celebration must never replay when the Notch returns.
+            self.popups.discard_celebrations();
             self.arm_dwell(None);
         }
     }
 
-    /// Only a settled, visibly clickable notch owns a native target while
-    /// the cursor is elsewhere. Hover, popups and moving shapes retain their
-    /// original per-position policy. No new window, capture, hook or click replay.
+    /// A closed click-mode surface (including a popup) owns a native target
+    /// even when the cursor is elsewhere. Hover and moving shapes keep their
+    /// previous per-position policy. No input window or click replay.
     pub(super) fn sync_rest_input(&mut self) {
         let hwnd = self.hwnd();
         let visible = self.startup_presented && self.notch_visible() && self.picker.is_none();
         let closed_click = visible && self.shape_at_rest && self.cfg.current.island.open_on == OpenOn::Click
-            && self.size != SizeClass::Expanded && !self.size.is_popup();
+            && self.size != SizeClass::Expanded;
         let r = self.target_rect;
         let want = (closed_click && r.width() > 0 && r.height() > 0).then(|| overlay::relative_target(r, self.window_rect));
         if let Err(e) = self.rest_region.apply(hwnd, want) {
@@ -77,15 +87,13 @@ impl App {
         overlay::set_click_through(hwnd, !take);
     }
 
-    fn set_polling(&mut self, on: bool) {
-        if on == self.polling {
-            return;
-        }
-        if on {
-            self.polling = unsafe { SetTimer(Some(self.hwnd()), TIMER_POLL, POLL_MS, None) } != 0;
+    fn set_polling(&mut self, interval: Option<u32>) {
+        if interval == self.polling_ms { return; }
+        if let Some(ms) = interval {
+            self.polling_ms = (unsafe { SetTimer(Some(self.hwnd()), TIMER_POLL, ms, None) } != 0).then_some(ms);
         } else {
             let _ = unsafe { KillTimer(Some(self.hwnd()), TIMER_POLL) };
-            self.polling = false;
+            self.polling_ms = None;
             self.arm_dwell(None);
         }
     }
@@ -129,6 +137,7 @@ impl App {
         self.finish_switch();
         self.content_shown = true;
         self.clear_hover_highlight();
+        self.sync_notch_arcade_chrome();
         if let Err(e) = self.resize_content().and_then(|_| self.place(self.size, false)) {
             log::debug(&format!("place failed: {e}"));
         }
@@ -174,8 +183,14 @@ impl App {
         let was_hidden = self.presence == Presence::Hidden;
         self.presence = new;
         if new == Presence::Hidden {
+            self.apply_visibility(); // before close callbacks or animation can place/paint
             self.collapse();
-        } else if self.size != SizeClass::Expanded && !self.size.is_popup() {
+            let _ = self.visual.set_bars(None);
+            return;
+        }
+        if was_hidden && self.size.is_popup() && self.popups.current(Self::now_ms()).is_some() {
+            self.show_current_popup(); // replay only a live popup, then rearm its own expiry
+        } else if self.size != SizeClass::Expanded && (!self.size.is_popup() || was_hidden) {
             if was_hidden {
                 self.kill_content_swap();
                 self.content_shown = true;
@@ -189,7 +204,7 @@ impl App {
                 self.begin_closed_transition(self.rest_size());
             }
         }
-        if new == Presence::Hidden || self.size != SizeClass::Collapsed {
+        if self.size != SizeClass::Collapsed {
             let _ = self.visual.set_bars(None);
         }
         self.apply_visibility();
@@ -198,7 +213,21 @@ impl App {
     /// Cursor poll: hover dwell opens the island; follows the cursor across
     /// monitors while closed; collapses if the cursor left without a leave event.
     pub(super) fn on_poll(&mut self) {
-        self.recover_shape(Self::now_ms());
+        if self.paused { return; } // a queued tick can outlive KillTimer
+        let now = Self::now_ms();
+        if now >= self.next_top_check {
+            self.next_top_check = now.saturating_add(TOP_CHECK_MS);
+            // A browser may change fullscreen without changing the foreground
+            // HWND. Never raise using stale state; and do not need a cursor
+            // sample to withdraw or restore the native window.
+            if self.cfg.current.island.hide_in_fullscreen { self.on_foreground(); }
+            else { self.keep_on_top(); }
+            if self.notch_visible() && self.shape_at_rest && !self.rest_region.bounded() && self.picker.is_none()
+                && self.size != SizeClass::Expanded && self.cfg.current.island.open_on == OpenOn::Click {
+                self.sync_rest_input();
+            }
+        }
+        if self.notch_visible() { self.recover_shape(now); }
         #[cfg(not(test))]
         let qa_sample: Option<POINT> = None;
         #[cfg(test)]
@@ -207,17 +236,7 @@ impl App {
             let mut p = POINT::default();
             unsafe { GetCursorPos(&mut p) }.ok().map(|_| p)
         }) else { return };
-        let now = unsafe { GetTickCount64() };
-        if self.notch_visible() && now >= self.next_top_check {
-            self.next_top_check = now + TOP_CHECK_MS;
-            self.keep_on_top();
-            // Retry a transient SetWindowRgn failure on the existing slow health check.
-            if self.shape_at_rest && !self.rest_region.bounded() && self.picker.is_none() && !self.size.is_popup()
-                && self.size != SizeClass::Expanded && self.cfg.current.island.open_on == OpenOn::Click {
-                self.sync_rest_input();
-            }
-        }
-        if self.paused || self.owns_pointer_sequence() || self.picker.is_some() {
+        if self.owns_pointer_sequence() || self.picker.is_some() {
             return;
         }
         if self.size != SizeClass::Expanded
@@ -241,7 +260,7 @@ impl App {
         let system_drag = inside && foreground::moving_or_sizing();
         // The HWND is fitted to the largest animation, not the painted
         // notch. Keep the space around the actual panel click-through.
-        let bounded = self.shape_at_rest && self.rest_region.bounded() && by_click && !self.size.is_popup() && self.size != SizeClass::Expanded;
+        let bounded = self.shape_at_rest && self.rest_region.bounded() && by_click && self.size != SizeClass::Expanded;
         let takes_pointer = if bounded { !system_drag } else { should_take_pointer(self.target_rect, (pt.x, pt.y), interactive, system_drag) };
         overlay::set_click_through(self.hwnd(), !takes_pointer);
         if system_drag {
@@ -274,8 +293,9 @@ impl App {
     pub(super) fn schedule_collapse(&mut self) {
         self.collapse_pending = true;
         let delay = self.cfg.current.island.collapse_delay_ms;
+        self.collapse_due = Self::now_ms().saturating_add(u64::from(delay));
         unsafe {
-            SetTimer(Some(self.hwnd()), TIMER_COLLAPSE, delay, None);
+            SetTimer(Some(self.hwnd()), TIMER_COLLAPSE, delay.max(1), None);
         }
     }
 
@@ -307,12 +327,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hidden_follow_keeps_observing_but_hidden_fixed_and_paused_notches_sleep() {
-        assert!(poll_notch(true, false, FollowMode::Fixed, 1));
-        assert!(poll_notch(false, false, FollowMode::Follow, 2));
-        assert!(!poll_notch(false, false, FollowMode::Follow, 1));
-        assert!(!poll_notch(false, false, FollowMode::Fixed, 2));
-        assert!(!poll_notch(false, true, FollowMode::Follow, 2));
+    fn fullscreen_recovery_is_slow_and_does_not_turn_into_fast_hidden_or_paused_polling() {
+        assert_eq!(poll_interval(true, false, FollowMode::Fixed, 1, true), Some(POLL_MS));
+        assert_eq!(poll_interval(false, false, FollowMode::Follow, 2, true), Some(POLL_MS));
+        assert_eq!(poll_interval(false, false, FollowMode::Follow, 1, true), Some(TOP_CHECK_MS as u32));
+        assert_eq!(poll_interval(false, false, FollowMode::Fixed, 2, true), Some(TOP_CHECK_MS as u32));
+        assert_eq!(poll_interval(false, false, FollowMode::Fixed, 2, false), None);
+        assert_eq!(poll_interval(false, true, FollowMode::Follow, 2, true), None);
     }
 
     #[test]

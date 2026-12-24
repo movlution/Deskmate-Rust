@@ -479,9 +479,7 @@ impl Host {
     }
 
     fn show_menu(&mut self, i: usize, kind: FlyoutKind, items: Vec<MenuItem>, anchor: RectI) -> bool {
-        if items.is_empty() {
-            return false;
-        }
+        if items.is_empty() || self.bars[i].hiding.place() == super::hide::Place::Gone { return false; }
         let seps: Vec<bool> = items.iter().map(|it| it.separator_before).collect();
         let (_, _, size) = flyout::menu_layout(&seps);
         match Flyout::open(&self.dev, &self.theme, kind, anchor, &self.bars[i].monitor, self.side, size) {
@@ -585,7 +583,11 @@ impl Host {
             }
             MenuCmd::Run(c) => self.tx.send(AppEvent::Run(c)),
             MenuCmd::Start(exe) => open(&exe),
-            MenuCmd::SetAutohide(on) => self.save("autohide", if on { "true" } else { "false" }),
+            MenuCmd::SetAutohide(on) => {
+                if let Err(e) = crate::settings::edit::save_keys("taskbar", crate::settings::edit::dock_autohide_keys(on)) {
+                    log::debug(&format!("taskbar: {e}"));
+                }
+            }
             MenuCmd::OpenTarget(url) => open(url),
             MenuCmd::OpenTerminal => open_terminal(),
             MenuCmd::Keys(keys) => send_keys(keys),

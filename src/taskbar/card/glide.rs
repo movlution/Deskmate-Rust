@@ -19,7 +19,7 @@ use windows::UI::{
 };
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GWLP_USERDATA, HWND_TOPMOST, KillTimer, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    DestroyWindow, GWLP_USERDATA, HWND_TOPMOST, IsWindowVisible, KillTimer, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
 };
 use windows::core::{HSTRING, Interface, Result};
 
@@ -29,9 +29,20 @@ use crate::{config::Rgba, layout::RectI, render::device::RenderDevice};
 /// The open: the flight (ms) and everything after it.
 const FLY_MS: f32 = 440.0;
 const OPEN_MS: f32 = 560.0;
-/// An open this soon after the last glide is left to Windows alone, so
-/// quick clicks don't flash.
+/// Only a duplicate live flight of the same external launch is coalesced;
+/// the next app, another pin of the same app, or confirmed detached gesture
+/// must not lose its independently acknowledged cue.
 pub(super) const CALM_MS: u64 = 400;
+
+#[derive(PartialEq, Eq)]
+struct Origin {
+    key: String,
+    cell: RectI,
+    frame: RectI,
+}
+fn keep_previous(elapsed: u64, visible: bool, previous: Option<&Origin>, next: Option<&Origin>) -> bool {
+    visible && elapsed < CALM_MS && previous.is_some() && previous == next
+}
 /// The close: drawn into the icon by `SUCK_MS`, sparks until `GATHER_MS`.
 pub(super) const SUCK_MS: f32 = 320.0;
 const GATHER_MS: f32 = 860.0;
@@ -261,6 +272,7 @@ pub(super) struct Glide {
     timer: usize,
     /// When the last one started (tick ms).
     last: u64,
+    last_origin: Option<Origin>,
 }
 
 impl Glide {
@@ -310,7 +322,7 @@ impl Glide {
             }
             kids.InsertAtTop(&sparks)?;
 
-            Ok(Self { hwnd, _target: target, root, shape, fill, fill_brush, edge, edge_brushes, ripple, ripple_shape, ripple_brush, sparks, spark_shapes, timer: 0, last: 0 })
+            Ok(Self { hwnd, _target: target, root, shape, fill, fill_brush, edge, edge_brushes, ripple, ripple_shape, ripple_brush, sparks, spark_shapes, timer: 0, last: 0, last_origin: None })
         })();
         if built.is_err() {
             unsafe {
@@ -320,7 +332,6 @@ impl Glide {
         built
     }
 
-    #[cfg(test)]
     pub(super) fn hwnd(&self) -> HWND {
         self.hwnd
     }
@@ -335,14 +346,22 @@ impl Glide {
 
     /// Plays from dock cell `cell` onto window `frame` (`opening`), or back.
     /// `screens` holds both; `pace` stretches it as the dock's speed does.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn play(&mut self, dev: &RenderDevice, frame: RectI, cell: RectI, screens: RectI, dpi: f32, side: Side, accent: Rgba, opening: bool, pace: f32) -> Result<Played> {
+        self.play_for(dev,frame,cell,screens,dpi,side,accent,opening,pace,Some("fixture"))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn play_for(&mut self, dev: &RenderDevice, frame: RectI, cell: RectI, screens: RectI, dpi: f32, side: Side, accent: Rgba, opening: bool, pace: f32, external_key: Option<&str>) -> Result<Played> {
         let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
-        let calm = opening && now.saturating_sub(self.last) < CALM_MS;
+        let origin = if opening { external_key.map(|k|Origin{key:k.to_owned(),cell,frame}) } else { None };
+        let calm = keep_previous(now.saturating_sub(self.last),unsafe { IsWindowVisible(self.hwnd) }.as_bool(),self.last_origin.as_ref(),origin.as_ref());
         self.last = now;
         if calm {
             return Ok(Played::KeptPrevious);
         }
+        self.last_origin = origin;
         self.hide();
         let view = bounds(frame, cell, screens, (96.0 * dpi).ceil() as i32);
         if view.width() <= 0 || view.height() <= 0 {
@@ -410,12 +429,15 @@ impl Glide {
             }
             k.scalar(&self.sparks, "Opacity", &[(0.0, 0.0), (SUCK_MS - 1.0, 0.0), (SUCK_MS, 1.0), (SUCK_MS + 240.0, 1.0), (total, 0.0)])?;
         }
-        let ms = (total * pace) as u32;
+        let ms = super::visual_ms(total,pace);
         unsafe {
             self.timer = self.timer.wrapping_add(1).max(1);
             if SetTimer(Some(self.hwnd), self.timer, ms + 30, None) != 0 {
                 let _ = SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, self.timer as isize);
-                SetWindowPos(self.hwnd, Some(HWND_TOPMOST), view.left, view.top, view.width(), view.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
+                if let Err(e)=SetWindowPos(self.hwnd, Some(HWND_TOPMOST), view.left, view.top, view.width(), view.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW) {
+                    self.hide();
+                    return Err(e);
+                }
                 return Ok(Played::Shown);
             }
         }
@@ -433,6 +455,23 @@ impl Drop for Glide {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_same_live_external_launch_may_keep_the_previous_glide() {
+        let cell=super::RectI { left:10,top:20,right:50,bottom:60 };
+        let frame=super::RectI { left:100,top:100,right:600,bottom:500 };
+        let origin=super::Origin{key:"same-app".into(),cell,frame};
+        let different_pin=super::Origin{key:"same-app".into(),cell:super::RectI{left:60,right:100,..cell},frame};
+        let different_app=super::Origin{key:"other-app".into(),cell,frame};
+        let other_window=super::Origin{key:"same-app".into(),cell,frame:super::RectI{left:120,right:620,..frame}};
+        let previous=Some(&origin);
+        assert!(super::keep_previous(super::CALM_MS-1,true,previous,previous));
+        assert!(!super::keep_previous(super::CALM_MS,true,previous,previous));
+        assert!(!super::keep_previous(0,false,previous,previous));
+        for next in [Some(&different_pin),Some(&different_app),Some(&other_window),None] {
+            assert!(!super::keep_previous(0,true,previous,next));
+        }
+        assert!(!super::keep_previous(0,true,None,None)); // owned Notes/Todo
+    }
     use super::*;
 
     const ICON: Rect = Rect { x: 600.0, y: 1040.0, w: 30.0, h: 30.0 };

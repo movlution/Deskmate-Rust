@@ -3,11 +3,12 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::Duration;
+use std::time::{Duration,Instant};
+use super::wait;
 
 use windows::Foundation::{AsyncActionProgressHandler, AsyncActionWithProgressCompletedHandler, AsyncStatus};
 use windows::Media::MediaProperties::{AudioEncodingQuality, MediaEncodingProfile, VideoEncodingQuality};
-use windows::Media::Transcoding::{MediaTranscoder, TranscodeFailureReason};
+use windows::Media::Transcoding::{MediaTranscoder, PrepareTranscodeResult, TranscodeFailureReason};
 use windows::Storage::StorageFile;
 use windows::core::{HSTRING, Result};
 
@@ -20,23 +21,30 @@ const LOOK: Duration = Duration::from_millis(100);
 const SMALL_SIDE: f64 = 720.0;
 
 fn profile(to: To) -> Result<MediaEncodingProfile> {
-    match to {
-        To::Mp3 => MediaEncodingProfile::CreateMp3(AudioEncodingQuality::High),
-        To::M4a => MediaEncodingProfile::CreateM4a(AudioEncodingQuality::High),
-        To::Flac => MediaEncodingProfile::CreateFlac(AudioEncodingQuality::High),
-        To::Mp4 => MediaEncodingProfile::CreateMp4(VideoEncodingQuality::Auto),
-        To::Mp4Small => MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD720p),
-        _ => MediaEncodingProfile::CreateWav(AudioEncodingQuality::High),
-    }
+    let profile=match to {
+        To::Mp3|To::Mp3Small|To::Mp3High=>MediaEncodingProfile::CreateMp3(AudioEncodingQuality::High),
+        To::M4a|To::M4aSmall=>MediaEncodingProfile::CreateM4a(AudioEncodingQuality::High),
+        To::Flac=>MediaEncodingProfile::CreateFlac(AudioEncodingQuality::High),
+        To::Mp4=>MediaEncodingProfile::CreateMp4(VideoEncodingQuality::Auto),
+        To::Mp4Small|To::Mp4Tiny=>MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD720p),
+        To::Mp4HD|To::Mp4LowRate=>MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD1080p),
+        To::Wav=>MediaEncodingProfile::CreateWav(AudioEncodingQuality::High),
+        _=>return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_INVALIDARG)),
+    }?;
+    if let Some(rate)=audio_rate(to){profile.Audio()?.SetBitrate(rate)?;}
+    Ok(profile)
 }
 
 /// The size of a film of `w` × `h` with its short side at most 720, upright
 /// or not; a smaller one isn't blown up. Encoders want even numbers.
-fn small_size(w: u32, h: u32) -> (u32, u32) {
-    let k = (SMALL_SIDE / f64::from(w.min(h).max(1))).min(1.0);
-    let even = |v: u32| ((f64::from(v) * k / 2.0).round() as u32 * 2).max(2);
-    (even(w), even(h))
+fn small_size(w: u32, h: u32) -> (u32, u32) {size_at(w,h,SMALL_SIDE as u32)}
+fn size_at(w:u32,h:u32,cap:u32)->(u32,u32){
+    let k=(f64::from(cap)/f64::from(w.min(h).max(1))).min(1.0);
+    let even=|v:u32|((f64::from(v)*k/2.0).floor() as u32*2).max(2);
+    (even(w),even(h))
 }
+fn video_cap(to:To)->Option<u32>{match to{To::Mp4Tiny=>Some(480),To::Mp4Small=>Some(720),To::Mp4HD=>Some(1080),_=>None}}
+fn audio_rate(to:To)->Option<u32>{match to{To::Mp3Small|To::M4aSmall=>Some(128_000),To::Mp3High=>Some(320_000),_=>None}}
 
 /// Bits a second for a film made from `own` to `new` size: as many for each
 /// point as it had, so that it does get smaller.
@@ -46,20 +54,20 @@ fn small_rate(rate: u32, own: (u32, u32), new: (u32, u32)) -> u32 {
 }
 
 /// Keeps a smaller film's shape and spends no more on it than needed.
-fn fit_small(profile: &MediaEncodingProfile, source: &StorageFile) -> Result<()> {
-    let own = MediaEncodingProfile::CreateFromFileAsync(source)?.join()?.Video()?;
+fn fit_small(profile: &MediaEncodingProfile, source: &MediaEncodingProfile,to:To) -> Result<()> {
+    let own = source.Video()?;
     let made = profile.Video()?;
     let (w, h) = (own.Width()?, own.Height()?);
     if w == 0 || h == 0 {
         return Ok(());
     }
-    let new = small_size(w, h);
-    made.SetWidth(new.0)?;
-    made.SetHeight(new.1)?;
-    let rate = small_rate(own.Bitrate()?, (w, h), new);
-    if rate > 0 {
-        made.SetBitrate(rate.min(made.Bitrate()?))?;
-    }
+    if w<2||h<2{return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_INVALIDARG))}
+    let new=size_at(w,h,video_cap(to).unwrap_or(u32::MAX));
+    made.SetWidth(new.0)?;made.SetHeight(new.1)?;
+    let source_rate=own.Bitrate()?;let mut rate=small_rate(source_rate,(w,h),new);
+    if to==To::Mp4LowRate {rate=((rate as u64*60)/100) as u32;if rate==0{return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_INVALIDARG))}}
+    let profile_rate=made.Bitrate()?;
+    if rate>0{made.SetBitrate(if profile_rate>0{rate.min(profile_rate)}else{rate})?;}
     Ok(())
 }
 
@@ -77,21 +85,70 @@ pub fn convert(from: &Path, to_file: &Path, to: To, stop: &AtomicBool, progress:
     let done = run(from, to_file, to, stop, progress);
     done.unwrap_or_else(|e| {
         log::debug(&format!("convert: {e}"));
-        Err(tr("This file couldn't be converted").into())
+        if stop.load(Ordering::Acquire) { Err(String::new()) } else { Err(tr("This file couldn't be converted").into()) }
     })
 }
 
 type Outcome = std::result::Result<(), String>;
 
-fn run(from: &Path, to_file: &Path, to: To, stop: &AtomicBool, progress: &(dyn Fn(f32) + Sync)) -> Result<Outcome> {
-    let source = StorageFile::GetFileFromPathAsync(&HSTRING::from(from))?.join()?;
-    let made = StorageFile::GetFileFromPathAsync(&HSTRING::from(to_file))?.join()?;
+fn prepare(from: &Path, to_file: &Path, to: To, stop:&AtomicBool) -> Result<PrepareTranscodeResult> {
+    let source = wait::op(StorageFile::GetFileFromPathAsync(&HSTRING::from(from))?,stop)?;
+    let made = wait::op(StorageFile::GetFileFromPathAsync(&HSTRING::from(to_file))?,stop)?;
+    let own = wait::op(MediaEncodingProfile::CreateFromFileAsync(&source)?,stop)?;
+    let has_stream = if to.video() {
+        own.Video().is_ok_and(|v| v.Width().is_ok_and(|w| w > 0) && v.Height().is_ok_and(|h| h > 0))
+    } else { own.Audio().is_ok_and(|a| a.SampleRate().is_ok_and(|r| r > 0)) };
+    if !has_stream { return Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_INVALIDARG)); }
     let profile = profile(to)?;
-    if to == To::Mp4Small {
-        fit_small(&profile, &source)?;
+    if video_cap(to).is_some()||to==To::Mp4LowRate { fit_small(&profile,&own,to)?; }
+    wait::op(MediaTranscoder::new()?.PrepareFileTranscodeAsync(&source, &made, &profile)?, stop)
+}
+
+/// Asks Windows to prepare the actual input/profile, not just guess from its
+/// extension. The caller owns a disposable output file with the true suffix.
+pub fn supports(from: &Path, to_file: &Path, to: To, stop:&AtomicBool) -> bool {
+    prepare(from, to_file, to,stop).and_then(|p| p.CanTranscode()).unwrap_or(false)
+}
+
+fn read_profile(path:&Path,stop:&AtomicBool)->Result<MediaEncodingProfile>{StorageFile::GetFileFromPathAsync(&HSTRING::from(path)).and_then(|op|wait::op(op,stop)).and_then(|f|MediaEncodingProfile::CreateFromFileAsync(&f)).and_then(|op|wait::op(op,stop))}
+fn valid_output(path: &Path, from:&Path, to: To, stop:&AtomicBool) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 12];
+    if std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_err() { return false; }
+    let signature=match to.ending(){
+        "mp3"=>head.starts_with(b"ID3") || (head[0] == 0xff && head[1] & 0xe0 == 0xe0),
+        "m4a"|"mp4"=>&head[4..8]==b"ftyp",
+        "wav"=>head.starts_with(b"RIFF") && &head[8..12]==b"WAVE",
+        "flac"=>head.starts_with(b"fLaC"),
+        _ => false,
+    };
+    if !signature { return false; }
+    let Ok(p)=read_profile(path,stop)else{return false};
+    if to.video(){
+        let Ok(v)=p.Video()else{return false};let (Ok(w),Ok(h))=(v.Width(),v.Height())else{return false};
+        if w==0||h==0||video_cap(to).is_some_and(|cap|w.min(h)>cap){return false}
+        if video_cap(to).is_some()||to==To::Mp4LowRate{
+            let Ok(src)=read_profile(from,stop).and_then(|p|p.Video())else{return false};let (Ok(sw),Ok(sh))=(src.Width(),src.Height())else{return false};
+            if sw==0||sh==0||w.max(h)>sw.max(sh)||w.min(h)>sw.min(sh){return false}
+            let a=w.max(h)as f64/w.min(h)as f64;let b=sw.max(sh)as f64/sw.min(sh)as f64;
+            if (a/b-1.0).abs()>0.025{return false}
+            if to==To::Mp4LowRate{
+                let (Ok(before),Ok(after))=(src.Bitrate(),v.Bitrate())else{return false};
+                if before==0||after==0||after as u64*100>before as u64*80{return false}
+            }
+        }
+        true
+    }else{
+        let Ok(a)=p.Audio()else{return false};if !a.SampleRate().is_ok_and(|r|r>0){return false}
+        if let Some(target)=audio_rate(to){let tolerance=if to==To::M4aSmall{target/3}else{target/8};if !a.Bitrate().is_ok_and(|rate|rate.abs_diff(target)<=tolerance){return false}}
+        true
     }
-    let coder = MediaTranscoder::new()?;
-    let ready = coder.PrepareFileTranscodeAsync(&source, &made, &profile)?.join()?;
+}
+
+fn run(from: &Path, to_file: &Path, to: To, stop: &AtomicBool, progress: &(dyn Fn(f32) + Sync)) -> Result<Outcome> {
+    if stop.load(Ordering::Acquire) { return Ok(Err(String::new())); }
+    let ready = prepare(from, to_file, to,stop)?;
+    if stop.load(Ordering::Acquire) { return Ok(Err(String::new())); }
     if !ready.CanTranscode()? {
         return Ok(Err(why(ready.FailureReason()?).into()));
     }
@@ -111,21 +168,26 @@ fn run(from: &Path, to_file: &Path, to: To, stop: &AtomicBool, progress: &(dyn F
         Ok(())
     }))?;
     let mut stopping = false;
+    let mut last=Instant::now();let mut requested=None;let mut timed_out=false;
     loop {
         match hear.recv_timeout(LOOK) {
-            Ok(Word::Part(p)) => progress((p / 100.0).clamp(0.0, 1.0) as f32),
-            Ok(Word::Over(AsyncStatus::Completed)) => return Ok(Ok(())),
-            Ok(Word::Over(_)) if stopping => return Ok(Err(String::new())),
+            Ok(Word::Part(p)) => {last=Instant::now();if !stopping {progress((p / 100.0).clamp(0.0, 1.0) as f32);}}, 
+            Ok(Word::Over(AsyncStatus::Completed)) => {
+                job.GetResults()?;
+                if stopping || stop.load(Ordering::Acquire) { return Ok(Err(if timed_out {tr("This file couldn't be converted").into()}else{String::new()})); }
+                return Ok(if valid_output(to_file,from,to,stop) { Ok(()) } else if stop.load(Ordering::Acquire){Err(String::new())}else{Err(tr("Nothing came out of that file").into())});
+            }
+            Ok(Word::Over(_)) if stopping => return Ok(Err(if timed_out {tr("This file couldn't be converted").into()}else{String::new()})), 
             Ok(Word::Over(_)) | Err(RecvTimeoutError::Disconnected) => {
                 job.GetResults()?;
                 return Ok(Err(tr("This file couldn't be converted").into()));
             }
             Err(RecvTimeoutError::Timeout) => {}
         }
-        if !stopping && stop.load(Ordering::Relaxed) {
-            stopping = true;
-            job.Cancel()?;
+        if !stopping && (stop.load(Ordering::Acquire)||last.elapsed()>Duration::from_secs(120)) {
+            stopping=true;timed_out=!stop.load(Ordering::Acquire);requested=Some(Instant::now());let _=job.Cancel();
         }
+        if requested.is_some_and(|t|t.elapsed()>Duration::from_secs(5)){return Ok(Err(if timed_out{tr("This file couldn't be converted").into()}else{String::new()}));}
     }
 }
 
@@ -173,7 +235,7 @@ mod tests {
         std::fs::write(&from, wav()).unwrap();
         let go = AtomicBool::new(false);
         let one = |p: &Path| vec![p.to_string_lossy().into_owned()];
-        for to in [To::Mp3, To::M4a, To::Flac, To::Wav] {
+        for to in [To::Mp3, To::M4a, To::Flac, To::Wav,To::Mp3Small,To::Mp3High,To::M4aSmall] {
             let o = convert_files(&one(&from), Kind::Sound, to, &go, &|_| {});
             assert_eq!((o.made.len(), o.why.as_str()), (1, ""), "{to:?}");
             assert!(o.made[0].ends_with(to.ending()) && std::fs::metadata(&o.made[0]).unwrap().len() > 1_000, "{to:?}");
@@ -184,13 +246,16 @@ mod tests {
         let o = convert_files(&one(&bad), Kind::Sound, To::Wav, &go, &|_| {});
         assert!(o.made.is_empty() && o.failed == one(&bad) && !o.why.is_empty());
         // The five sounds and the bad one, as they were.
-        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 6);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 9);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_smaller_film_keeps_its_shape() {
         assert_eq!(small_size(1920, 1080), (1280, 720));
+        assert_eq!(size_at(1920,1080,480),(852,480));
+        assert_eq!(size_at(3840,2160,1080),(1920,1080));
+        assert_eq!(size_at(641,361,1080),(640,360));
         assert_eq!(small_size(1080, 1920), (720, 1280));
         assert_eq!(small_size(2560, 1080), (1706, 720));
         // Already small: as it is, but even.
@@ -213,7 +278,11 @@ mod tests {
         let there = || std::fs::read_dir(from.parent().unwrap()).unwrap().count();
         let before = there();
         let go = std::sync::Arc::new(AtomicBool::new(false));
-        for to in [To::Mp4Small, To::Mp4, To::Mp3, To::Wav] {
+        let cap=super::super::convert::inspect(&files,Kind::Video,&go);
+        assert!(cap.choices.contains(&To::Mp4Small) && cap.choices.contains(&To::Mp3),"{:?}",cap);
+        let mut targets=cap.choices.clone();targets.push(To::Mp4);
+        println!("Verified profile offers: {:?}",targets);
+        for to in targets {
             let steps = std::sync::atomic::AtomicU32::new(0);
             let t = std::time::Instant::now();
             let o = convert_files(&files, Kind::Video, to, &go, &|_| {

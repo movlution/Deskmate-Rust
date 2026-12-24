@@ -20,7 +20,31 @@ impl Default for Theme {
     }
 }
 
+/// Reserved tokens for the derived Notch palette. They never replace the
+/// selected/global theme or its accent on the Dock, Start, detached windows
+/// or Settings. Artwork uses its own local, original cherry/indigo inks.
+const NOTCH_NAVY: Rgba = Rgba(0x17, 0x1A, 0x29, 0xFF);
+const NOTCH_CREAM: Rgba = Rgba(0xF4, 0xE8, 0xCC, 0xFF);
+const NOTCH_STEEL: Rgba = Rgba(0xB0, 0xBA, 0xCB, 0xFF);
+const NOTCH_GOLD: Rgba = Rgba(0xD2, 0xAB, 0x6A, 0xFF);
+
 impl Theme {
+    /// A colour signature for the derived palette, **not** an opt-in.
+    /// The real scope gate is Config::notch_arcade_ace; a custom theme
+    /// could intentionally define the same colours.
+    pub(crate) fn is_arcade_notch(&self) -> bool {
+        (self.tint.0, self.tint.1, self.tint.2) == (NOTCH_NAVY.0, NOTCH_NAVY.1, NOTCH_NAVY.2)
+            && self.text == NOTCH_CREAM && self.subtext == NOTCH_STEEL
+    }
+
+    pub(super) fn into_arcade_notch(mut self, keep_accent: bool) -> Self {
+        self.tint = Rgba(NOTCH_NAVY.0, NOTCH_NAVY.1, NOTCH_NAVY.2, self.tint.3);
+        self.text = NOTCH_CREAM;
+        self.subtext = NOTCH_STEEL;
+        if !keep_accent { self.accent = NOTCH_GOLD; }
+        debug_assert!(self.is_arcade_notch());
+        self
+    }
     /// Foreground accent for small text and glyphs, not for coloured fills.
     pub(crate) fn accent_ink(&self) -> Rgba {
         readable_ink(self.accent, self.ink_surface())

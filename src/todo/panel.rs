@@ -2,6 +2,7 @@
 //! ones fold away under "3 done".
 
 use std::path::PathBuf;
+use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use super::{MOST, Todo, ordered, overdue, parse};
 use crate::calendar::remind::{self, when_text};
@@ -11,6 +12,7 @@ use crate::events::AppEvent;
 use crate::i18n::{tr, trf};
 use crate::kept;
 use crate::layout::RectF;
+use crate::ui::tabs::arcade_notch as ace;
 use crate::panels::{Ctx, Panel, PanelId};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
@@ -76,6 +78,41 @@ fn visible(task: &Todo, filter: Filter, query: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Problem { Read, Save }
 
+/// A short visual receipt for a durable toggle, never for an input attempt.
+/// The key continues to identify the exact task after the list is sorted.
+#[derive(Clone, Copy)]
+struct ToggleReceipt {
+    id: u64,
+    done: bool,
+    started: u64,
+    length: u64,
+    animated: bool,
+}
+
+impl ToggleReceipt {
+    fn new(id: u64, done: bool, started: u64, pace: f32, animated: bool) -> Self {
+        let length = if animated { (440.0 * pace.clamp(0.6, 1.5)).round() as u64 } else { 440 };
+        Self { id, done, started, length, animated }
+    }
+
+    fn remaining(self, now: u64) -> u64 {
+        self.length.saturating_sub(now.saturating_sub(self.started))
+    }
+
+    fn cancel(self, now: u64, motion: bool) -> bool {
+        self.remaining(now) == 0 || (self.animated && !motion)
+    }
+
+    /// Brief ink impression, then settle. Reduced motion has a steady local cue.
+    fn ink(self, now: u64, motion: bool) -> f32 {
+        let left = self.remaining(now);
+        if left == 0 { return 0.0; }
+        if self.animated && motion { (left as f32 / self.length as f32).powf(1.6) } else { 1.0 }
+    }
+}
+
+fn receipt_time() -> u64 { unsafe { GetTickCount64() } }
+
 #[derive(Default)]
 pub struct TodoPanel {
     /// Always in the order shown (`ordered`), so a row's number is its place.
@@ -86,12 +123,14 @@ pub struct TodoPanel {
     problem: Option<Problem>,
     high_water: u64,
     confirm_clear: bool,
+    toggle_receipt: Option<ToggleReceipt>,
     field: Field,
     search: Field,
     edit: Option<(u64, bool, Field)>,
     filter: Filter,
     full_view: bool,
     action_error: bool,
+    setup_ime_composing: bool,
     show_done: bool,
     scroll: f32,
     /// The list as drawn last, to know what the wheel is over.
@@ -127,6 +166,27 @@ impl TodoPanel {
         Self::default()
     }
 
+    #[cfg(test)]
+    pub(crate) fn arcade_fixture() -> Self {
+        let task = |id, label: &str, done| Todo { added_ms: id, text: label.into(), done, due: None };
+        Self { items: vec![task(3, "Test full-screen behavior", false), task(2, "Update release notes", false), task(1, "Review motion notes", true)], show_done: true, ..Self::default() }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn arcade_impact_fixture(completed: bool) -> Self {
+        let mut panel = Self::arcade_fixture();
+        let id = if completed { 1 } else { 2 };
+        panel.toggle_receipt = Some(ToggleReceipt::new(id, completed, receipt_time(), 1.0, false));
+        panel
+    }
+
+    #[cfg(test)]
+    pub(crate) fn arcade_failed_fixture() -> Self {
+        let mut panel = Self::arcade_fixture();
+        panel.problem = Some(Problem::Save);
+        panel
+    }
+
     /// Read only on explicit open/Retry. An invalid or changed file is
     /// never interpreted as an empty task list and never overwritten.
     #[cfg(test)]
@@ -136,6 +196,7 @@ impl TodoPanel {
 
     fn load(&mut self, file: PathBuf) {
         self.confirm_clear = false;
+        self.toggle_receipt = None;
         self.snapshot = None;
         self.file = Some(file.clone());
         match kept::Snapshot::load_bounded::<Vec<Todo>>(&file, 512 * 1024) {
@@ -161,6 +222,7 @@ impl TodoPanel {
     /// Only publish a change to the UI once it was written; a stale/corrupt
     /// source is never replaced. Retry reloads it without replaying an edit.
     fn commit(&mut self, next: Vec<Todo>) -> bool {
+        self.toggle_receipt = None;
         if !Self::valid(&next) { return false }
         let (Some(file), Some(snapshot)) = (self.file.as_deref(), self.snapshot.as_mut()) else { return false };
         if snapshot.save_protected(file, &next).is_err() {
@@ -192,6 +254,15 @@ impl TodoPanel {
         let Some(t) = next.iter_mut().find(|t| t.added_ms == id && t.done == was_done) else { return false };
         t.done = !was_done;
         self.commit(next)
+    }
+
+    fn toggle_with_receipt(&mut self, id: u64, was_done: bool, arcade: bool, pace: f32, animated: bool) -> bool {
+        self.toggle_receipt = None;
+        if !self.toggle(id, was_done) { return false; }
+        if arcade && !self.full_view {
+            self.toggle_receipt = Some(ToggleReceipt::new(id, !was_done, receipt_time(), pace, animated));
+        }
+        true
     }
 
     fn remove(&mut self, id: u64, was_done: bool) -> bool {
@@ -297,7 +368,12 @@ impl TodoPanel {
 
     fn draw_write(&self, p: &mut Painter, r: RectF, now: i64, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
-        p.round_rect(r, r.h / 2.0, faint(theme.text, if self.field.active() { 0x2A } else { 0x17 }));
+        if p.notch_arcade() {
+            let edge = if self.field.active() { theme.accent_ink() } else { ace::EDGE };
+            ace::stock(p, r, r.h / 2.0, if self.field.active() { ace::SELECTED } else { ace::SURFACE }, edge);
+        } else {
+            p.round_rect(r, r.h / 2.0, faint(theme.text, if self.field.active() { 0x2A } else { 0x17 }));
+        }
         p.icon(GLYPH_ADD, RectF { x: r.x + 10.0, w: 14.0, ..r }, 10.0, theme.accent);
         // While typing, the day that is understood shows at the end.
         let when = parse(&self.field.text, now).and_then(|(_, due)| due).filter(|_| self.field.active()).map(|at| format!("{}  ·  Enter", when_text(at, now)));
@@ -314,8 +390,28 @@ impl TodoPanel {
     fn draw_task(&self, p: &mut Painter, row: RectF, seen: RectF, i: usize, now: i64, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let t = &self.items[i];
+        // Keep the full-window model and input identity intact. The print
+        // cue belongs only to an already-completed row in the small island.
+        if t.done && p.notch_arcade() && !self.full_view {
+            p.round_rect(row.inset(0.5), 6.0, ace::SURFACE);
+            p.round_rect(RectF { x: row.x + 1.0, y: row.y + 4.0, w: 1.5, h: (row.h - 8.0).max(0.0) }, 0.5, theme.accent_ink());
+        }
         let tick = RectF { w: BOX_W, ..row };
-        p.icon(if t.done { GLYPH_TICKED } else { GLYPH_OPEN }, tick, 14.0, if t.done { theme.accent } else { theme.text });
+        let mut tick_size = 14.0;
+        if p.notch_arcade() && !self.full_view {
+            if let Some(receipt) = self.toggle_receipt.filter(|r| r.id == t.added_ms && r.done == t.done) {
+                let motion = crate::window::motion::enabled();
+                let ink = receipt.ink(receipt_time(), motion);
+                if ink > 0.0 {
+                    // An undone task gets only a neutral return mark, not a success stamp.
+                    let edge = if t.done { ace::GOLD } else { theme.subtext };
+                    let a = (0xBC as f32 * ink).round() as u8;
+                    p.round_rect_stroke(row.inset(1.5), 6.0, 1.2, faint(edge, a));
+                    if t.done && receipt.animated && motion { tick_size += ink * 3.0; }
+                }
+            }
+        }
+        p.icon(if t.done { GLYPH_TICKED } else { GLYPH_OPEN }, tick, tick_size, if t.done { theme.accent } else { theme.text });
         let remove = RectF { x: row.x + row.w - REMOVE_W, w: REMOVE_W, ..row };
         p.icon(GLYPH_REMOVE, remove, 10.0, theme.subtext);
         let late = overdue(t, now);
@@ -339,8 +435,19 @@ impl TodoPanel {
     fn draw_done_line(&self, p: &mut Painter, row: RectF, seen: RectF, hits: &mut Vec<HitRegion>) {
         let theme = p.theme.clone();
         let done = self.items.len() - self.open_count();
+        let receipt_ink = if p.notch_arcade() && !self.full_view {
+            self.toggle_receipt.filter(|r| r.done && self.items.iter().any(|t| t.added_ms == r.id && t.done))
+                .map_or(0.0, |r| r.ink(receipt_time(), crate::window::motion::enabled()))
+        } else { 0.0 };
+        // If completed tasks are folded or off-screen, the count itself
+        // receives the small print impression. Never move its hit target.
+        if receipt_ink > 0.0 && row.w > 90.0 {
+            let box_rect = RectF { x: row.x + 1.0, w: row.w - 80.0, ..row }.inset(1.0);
+            p.round_rect(box_rect, 6.0, faint(ace::CHERRY, (0x68 as f32 * receipt_ink) as u8));
+            p.round_rect_stroke(box_rect, 6.0, 1.0, faint(ace::GOLD, (0xD0 as f32 * receipt_ink) as u8));
+        }
         p.icon(if self.show_done { GLYPH_UNFOLDED } else { GLYPH_FOLDED }, RectF { w: BOX_W, ..row }, 10.0, theme.subtext);
-        let st = TextStyle { size: 12.0, weight: 600, color: theme.subtext, ..TextStyle::default() };
+        let st = TextStyle { size: 12.0, weight: 600, color: if receipt_ink > 0.0 { theme.text } else { theme.subtext }, ..TextStyle::default() };
         p.text(&trf("{} done", &[&done]), RectF { x: row.x + BOX_W + 4.0, w: row.w - BOX_W - 90.0, ..row }, &st);
         let fold = RectF { y: seen.y, h: seen.h, w: row.w - 80.0, ..row };
         hits.push(HitRegion { rect: fold, action: Action::Todo(TodoAction::ShowDone), drag: false });
@@ -392,7 +499,17 @@ impl Panel for TodoPanel {
         PanelId::Todo
     }
 
+    fn set_motion_pace(&mut self, _pace: f32) {
+        // A changed animation configuration must not resume an old receipt.
+        self.toggle_receipt = None;
+    }
+
+    fn on_visibility(&mut self, visible: bool) {
+        if !visible { self.toggle_receipt = None; }
+    }
+
     fn on_open(&mut self, _ctx: &mut Ctx) {
+        self.toggle_receipt = None;
         if self.snapshot.is_none() && self.problem.is_none() {
             let path = self.file.clone().unwrap_or_else(|| data_dir().join("todos.json"));
             self.load(path);
@@ -400,18 +517,30 @@ impl Panel for TodoPanel {
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.setup_ime_composing = false;
         self.field.release();
         self.search.let_go();
         if let Some((_, _, f)) = self.edit.as_mut() { f.let_go(); }
         self.full_view = false;
         self.confirm_clear = false;
+        self.toggle_receipt = None;
         self.scroll = 0.0;
     }
+
+    // Preserve even unsubmitted whitespace and edits when setup, not a user, closes us.
+    fn setup_blocks_close(&self) -> bool {
+        // prepare_remove already rejects ordinary drafts and edit sessions.
+        self.setup_ime_composing || (!self.field.text.is_empty() && self.field.text.trim().is_empty())
+    }
+    fn on_text_composition(&mut self, active: bool) -> bool { self.setup_ime_composing = active; false }
 
     fn prepare_remove(&mut self) -> bool { self.field.text.trim().is_empty() && self.edit.is_none() }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
         self.full_view = false;
+        if !p.notch_arcade() || self.toggle_receipt.is_some_and(|r| r.cancel(receipt_time(), crate::window::motion::enabled())) {
+            self.toggle_receipt = None;
+        }
         if let Some(problem) = self.problem {
             let r = RectF { h: WRITE_H, ..area };
             let retry = RectF { x: r.x + (r.w - 78.0).max(0.0), w: 78.0_f32.min(r.w), ..r };
@@ -426,7 +555,11 @@ impl Panel for TodoPanel {
         let now = remind::now();
         let button = RectF { x: area.x + area.w - 34.0, y: area.y, w: 34.0, h: WRITE_H };
         self.draw_write(p, RectF { h: WRITE_H, w: (area.w - 42.0).max(0.0), ..area }, now, hits);
-        p.round_rect(button, 11.0, faint(p.theme.text, 0x20));
+        if p.notch_arcade() {
+            ace::stock(p, button, 11.0, ace::SURFACE, ace::EDGE);
+        } else {
+            p.round_rect(button, 11.0, faint(p.theme.text, 0x20));
+        }
         p.icon('\u{E740}', button, 13.0, p.theme.text);
         hits.push(HitRegion { rect: button, action: Action::Todo(TodoAction::OpenFull), drag: false });
         let list = RectF { y: area.y + WRITE_H + GAP, h: area.h - WRITE_H - GAP, ..area };
@@ -515,7 +648,10 @@ impl Panel for TodoPanel {
             },
             TodoAction::FocusEdit => { self.field.let_go(); self.search.let_go(); if let Some((_, _, f)) = self.edit.as_mut() { f.focus(ctx.hwnd); } },
             TodoAction::CancelEdit => { self.edit = None; },
-            TodoAction::Toggle(id, done) => { if self.edit.as_ref().is_some_and(|(edited, _, _)| edited == id) { self.action_error = true; return true; } return self.toggle(*id, *done) || self.problem.is_some(); },
+            TodoAction::Toggle(id, done) => {
+                if self.edit.as_ref().is_some_and(|(edited, _, _)| edited == id) { self.action_error = true; return true; }
+                return self.toggle_with_receipt(*id, *done, ctx.cfg.notch_arcade_ace(), ctx.cfg.taskbar.speed.pace(), crate::window::motion::enabled()) || self.problem.is_some();
+            },
             TodoAction::Remove(id, done) => { if self.edit.as_ref().is_some_and(|(edited, _, _)| edited == id) { self.action_error = true; return true; } return self.remove(*id, *done) || self.problem.is_some(); },
             TodoAction::ShowDone => { self.show_done = !self.show_done; self.confirm_clear = false; }
             TodoAction::ClearDone => return self.clear_done() || self.problem.is_some(),
@@ -554,12 +690,19 @@ impl Panel for TodoPanel {
     fn has_transient_input(&self) -> bool { self.field.active() || self.search.active() || self.edit.as_ref().is_some_and(|(_, _, f)| f.active()) }
 
     fn on_detached_focus_lost(&mut self) {
+        self.setup_ime_composing = false;
         self.field.let_go(); self.search.let_go();
         if let Some((_, _, f)) = self.edit.as_mut() { f.let_go(); }
         self.confirm_clear = false;
     }
 
-    fn tick_ms(&self) -> Option<u32> { Some(30_000) }
+    fn tick_ms(&self) -> Option<u32> {
+        // Reuse the open-panel timer and only for the bounded local receipt.
+        // A stationary reduced-motion receipt needs just one expiry repaint.
+        let Some(r) = self.toggle_receipt else { return Some(30_000); };
+        let left = r.remaining(receipt_time()).max(1) as u32;
+        Some(if r.animated && crate::window::motion::enabled() { left.min(33) } else { left })
+    }
     fn on_key_with_modifiers(&mut self, key: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY, _shift: bool, _ctrl: bool, _ctx: &mut Ctx) -> bool {
         use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
         // TranslateMessage sends Ctrl+Backspace as U+007F; consume it only in on_char.
@@ -600,6 +743,59 @@ mod tests {
         let mut t = TodoPanel::new();
         t.load(kept::test_file(name));
         t
+    }
+
+    #[test]
+    fn receipt_only_follows_a_durable_toggle_at_the_stable_id() {
+        let mut t = panel("impact-receipt");
+        assert!(t.add("Review notes", 0));
+        let id = t.items[0].added_ms;
+        assert!(t.toggle_with_receipt(id, false, true, 1.0, true));
+        assert!(matches!(t.toggle_receipt, Some(r) if r.id == id && r.done));
+        assert!(!t.toggle_with_receipt(id, false, true, 1.0, true));
+        assert!(t.toggle_receipt.is_none());
+        assert!(t.toggle_with_receipt(id, true, true, 1.0, false));
+        assert!(matches!(t.toggle_receipt, Some(r) if r.id == id && !r.done && !r.animated));
+        // No receipt for a detached / plain commit or a refused save.
+        assert!(t.toggle_with_receipt(id, false, false, 1.0, true));
+        assert!(t.toggle_receipt.is_none());
+        t.snapshot = None;
+        assert!(!t.toggle_with_receipt(id, true, true, 1.0, true));
+        assert!(t.toggle_receipt.is_none());
+    }
+
+    #[test]
+    fn hiding_or_reconfiguring_cancels_receipts_not_tasks() {
+        let mut t = TodoPanel::arcade_impact_fixture(true);
+        let original = t.items.iter().map(|t| (t.added_ms, t.done)).collect::<Vec<_>>();
+        assert!(t.toggle_receipt.is_some());
+        t.on_visibility(true);
+        assert!(t.toggle_receipt.is_some());
+        t.on_visibility(false);
+        assert!(t.toggle_receipt.is_none());
+        assert_eq!(t.tick_ms(), Some(30_000));
+        t.toggle_receipt = Some(ToggleReceipt::new(1, true, 0, 1.0, true));
+        t.set_motion_pace(0.6);
+        assert!(t.toggle_receipt.is_none());
+        assert_eq!(t.items.iter().map(|t| (t.added_ms, t.done)).collect::<Vec<_>>(), original);
+    }
+
+    #[test]
+    fn receipt_fades_bounded_by_pace_or_stays_still_with_reduced_motion() {
+        for (pace, len) in [(0.6, 264), (1.0, 440), (1.5, 660)] {
+            let r = ToggleReceipt::new(1, true, 100, pace, true);
+            assert_eq!(r.length, len);
+            assert!(r.ink(100, true) > r.ink(150, true));
+            assert_eq!(r.ink(100 + len - 1, false), 1.0);
+            assert_eq!(r.ink(100 + len, true), 0.0);
+            assert!(r.cancel(100, false));
+            assert!(!r.cancel(100, true));
+            assert!(r.cancel(100 + len, true));
+        }
+        let r = ToggleReceipt::new(1, false, 100, 0.6, false);
+        assert_eq!(r.ink(250, true), 1.0);
+        assert!(!r.cancel(250, true)); // a stationary cue never begins moving
+        assert_eq!(r.ink(540, true), 0.0);
     }
 
     fn texts(t: &TodoPanel) -> Vec<(&str, bool)> {
@@ -720,6 +916,13 @@ mod tests {
         assert!(t.clear_done()); assert!(t.items.is_empty());
         t.field.text="unsaved draft".into(); assert!(!t.prepare_remove());
         t.field.text.clear(); assert!(t.prepare_remove());
+        t.field.text=" ".into();
+        assert!(t.prepare_remove()); // unchanged explicit tray behavior
+        assert!(t.setup_blocks_close()); // setup cannot discard even whitespace
+        assert_eq!(t.field.text, " ");
+        t.field.text.clear(); t.on_text_composition(true);
+        assert!(t.setup_blocks_close()); t.on_text_composition(false);
+        assert!(!t.setup_blocks_close());
         std::fs::remove_file(kept::test_file("todo-full-clear")).unwrap();
     }
 

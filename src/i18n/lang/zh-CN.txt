@@ -205,7 +205,7 @@ Hide the dock	隐藏程序坞
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	开启后会隐藏 Windows 任务栏。右键单击程序坞可选择“显示 Windows 任务栏”。
 Hold it down and drag	按住并拖动
 Hotspot	热点
-How fast the dock moves	程序坞的移动速度
+How fast the Dock and Notch animate	Dock 和 Notch 的动画速度
 How long the pointer rests before it opens	指针停留多久后打开
 How long volume, caps lock… popups stay	音量、大写锁定等弹窗的显示时长
 How quickly the island opens and closes	灵动岛打开和关闭的速度
@@ -224,7 +224,6 @@ Install update	安装更新
 Installed apps	已安装的应用
 Installing. Windows asks for your permission for notifications…	正在安装。Windows 会请求通知权限…
 Installing…	正在安装…
-Into Word it needs Office or LibreOffice	转换为 Word 需要 Office 或 LibreOffice
 Into another format	转为其他格式
 Island	灵动岛
 Island in the music's colour	灵动岛随音乐变色
@@ -457,8 +456,6 @@ Deskmate Settings	Deskmate 设置
 Deskmate Setup	Deskmate 安装程序
 Deskmate is removed	Deskmate 已卸载
 Deskmate is running	Deskmate 正在运行
-Deskmate is still in use: {}	Deskmate 仍在使用中：{}
-Deskmate is still running and couldn't be closed: {}	Deskmate 仍在运行，无法关闭：{}
 Deskmate isn't in that folder any more	Deskmate 已不在该文件夹中
 Deskmate needs Windows 10 version 2004 or later.	Deskmate 需要 Windows 10 版本 2004 或更高版本。
 Deskmate's own dock	Deskmate 自己的程序坞
@@ -854,3 +851,26 @@ Overdue	已逾期
 Upcoming	即将到期
 Todo has an unsaved draft. Save or cancel it first.	有未保存的待办事项草稿。请先保存或取消。
 Discard the unsaved Todo draft and continue?	放弃未保存的待办事项草稿并继续？
+Checking file formats...	正在检查文件格式...
+Choose files of the same type	请选择同一类型的文件
+Only single-frame pictures are supported	仅支持单帧图片
+This picture is too large	此图片过大
+This batch is too large	此批文件过大
+No compatible output format	没有兼容的输出格式
+PDF to Word may change layout	PDF 转 Word 可能改变版式
+Stopping...	正在停止...
+Merge PDFs	合并 PDF
+Split PDF	拆分 PDF
+Text (no OCR)	文本（无 OCR）
+MP4 Low bitrate	MP4 低码率
+Protected or signed PDF cannot be rewritten	受保护或已签名的 PDF 无法重写
+No embedded text found	未找到嵌入文本
+Advanced converter	高级转换器
+Merge uses selected order	按选择顺序合并
+More options	更多选项
+This notification has no direct target.	此通知没有可直接打开的目标。
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	安装程序无法安全关闭此版本。请从通知区域的图标菜单退出 Deskmate，然后重试。
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate 仍在保存，或有编辑器需要你处理。请等待保存完成，或关闭草稿，然后重试。
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	无法验证正在运行的 Deskmate，或它正在重启。安装程序未将其替换。
+Another copy of Deskmate is running from a different folder. Setup did not close it.	另一个 Deskmate 副本正在从其他文件夹运行。安装程序未将其关闭。
+The previous Deskmate process closed safely. No replacement was installed.	原有的 Deskmate 进程已安全退出。未安装新版本。

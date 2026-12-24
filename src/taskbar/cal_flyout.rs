@@ -13,7 +13,7 @@ use crate::clipboard::panel::relative_time;
 use crate::config::{Rgba, Theme, data_dir};
 use crate::kept;
 use crate::layout::RectF;
-use crate::notifications::store::NotifItem;
+use crate::notifications::store::{NotifItem, NotifKey};
 use crate::taskbar::clock::{clock_text_seconds, long_date, time_of};
 use crate::ui::painter::{Align, Painter, TextStyle};
 
@@ -51,7 +51,7 @@ pub enum CalFlyoutAction {
     Today,
     SwitchTab(CalTab),
     OpenCalendarTab,
-    OpenNotif(u32),
+    OpenNotif(NotifKey),
     DismissNotif(u32),
     ClearAllNotifs,
 }
@@ -74,6 +74,7 @@ pub struct CalState {
     pub notifications: Vec<NotifItem>,
     calendar_area: RectF,
     pub hits: Vec<CalHit>,
+    pressed: Option<CalFlyoutAction>,
 }
 
 fn fade(c: Rgba, a: u8) -> Rgba {
@@ -117,6 +118,7 @@ impl CalState {
             notifications,
             calendar_area: RectF::default(),
             hits: Vec::new(),
+            pressed: None,
         }
     }
 
@@ -135,7 +137,16 @@ impl CalState {
         self.hits.iter().rev().find(|h| h.rect.contains(x, y))
     }
 
+    pub fn press(&mut self, x: f32, y: f32) {
+        self.pressed = self.hit_at(x, y).map(|h| h.action.clone());
+    }
+    pub fn cancel_press(&mut self) { self.pressed = None; }
+    pub fn release(&mut self, x: f32, y: f32) -> Option<CalFlyoutAction> {
+        let pressed = self.pressed.take()?;
+        self.hit_at(x, y).filter(|h| h.action == pressed).map(|h| h.action.clone())
+    }
     pub fn on_wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
+        self.cancel_press();
         if self.calendar_area.contains(x, y) {
             self.wheel += delta;
             let notches = self.wheel / WHEEL_NOTCH;
@@ -398,7 +409,7 @@ impl CalState {
                 );
                 let x_btn = RectF { x: card.x + card.w - 28.0, y: card.y + 4.0, w: 24.0, h: 24.0 };
                 p.icon(GLYPH_CLOSE, x_btn, 9.5, theme.subtext);
-                self.hits.push(CalHit { rect: card, hover: Some(card), action: CalFlyoutAction::OpenNotif(n.id) });
+                self.hits.push(CalHit { rect: card, hover: Some(card), action: CalFlyoutAction::OpenNotif(n.key()) });
                 self.hits.push(CalHit { rect: x_btn, hover: Some(x_btn), action: CalFlyoutAction::DismissNotif(n.id) });
             }
             y += NOTIF_ROW_H + 4.0;
@@ -446,8 +457,17 @@ mod tests {
         crate::ui::painter::shot::drawn(&crate::ui::painter::shot::device(), (WIDTH as u32, HEIGHT as u32), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
             cal.draw(p);
         });
-        let open_hit = cal.hits.iter().find(|h| h.action == CalFlyoutAction::OpenNotif(1)).expect("notification card hit").rect;
-        assert_eq!(cal.hit_at(open_hit.x + 8.0, open_hit.y + 8.0).map(|h| &h.action), Some(&CalFlyoutAction::OpenNotif(1)));
+        let old_key = cal.notifications[0].key();
+        let old = CalFlyoutAction::OpenNotif(old_key);
+        let open_hit = cal.hits.iter().find(|h| h.action == old).expect("notification card hit").rect;
+        let (x,y) = (open_hit.x + 8.0, open_hit.y + 8.0);
+        cal.press(x,y);
+        assert_eq!(cal.release(x,y), Some(old.clone()));
+        cal.press(x,y);
+        cal.notifications[0].body = "New conversation with same ID".into();
+        crate::ui::painter::shot::drawn(&crate::ui::painter::shot::device(), (WIDTH as u32, HEIGHT as u32), 1.0, (0,0), Rgba(0,0,0,0), |p| cal.draw(p));
+        assert!(cal.release(x,y).is_none(), "stale pressed notification must never open the replacement");
+        assert_ne!(cal.notifications[0].key(), old_key);
         assert!(cal.click(&CalFlyoutAction::DismissNotif(1)));
         assert_eq!((cal.notifications.len(), cal.tab), (1, CalTab::Notifications));
         assert!(cal.click(&CalFlyoutAction::ClearAllNotifs));

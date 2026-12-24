@@ -12,7 +12,8 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows::Win32::System::Ole::DISPID_PROPERTYPUT;
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject};
+use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, RRF_RT_REG_SZ, RRF_RT_REG_EXPAND_SZ, RegGetValueW};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject};
 use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_ERROR};
 use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible};
 use windows::core::{BOOL, Error, GUID, HRESULT, HSTRING, PCWSTR, Result};
@@ -59,6 +60,15 @@ impl Program {
             Program::Excel => "Excel.Application",
             Program::PowerPoint => "PowerPoint.Application",
         };
+        // CLSIDFromProgID can manufacture an OLE 1 registration for an unknown
+        // ProgID. Only consider an actual registered desktop local server.
+        let value = |path: &str| -> Option<String> {
+            let mut buf=[0u16;2048];let mut bytes=size_of_val(&buf) as u32;
+            unsafe{RegGetValueW(HKEY_CLASSES_ROOT,&HSTRING::from(path),None,RRF_RT_REG_SZ|RRF_RT_REG_EXPAND_SZ,None,Some(buf.as_mut_ptr().cast()),Some(&mut bytes)).ok().ok()?;}
+            let n=buf.iter().position(|c|*c==0)?;(n>0).then(||String::from_utf16_lossy(&buf[..n]))
+        };
+        let id=value(&format!("{name}\\CLSID")).ok_or_else(Error::empty)?;
+        value(&format!("CLSID\\{id}\\LocalServer32")).ok_or_else(Error::empty)?;
         unsafe { CLSIDFromProgID(&HSTRING::from(name)) }
     }
 
@@ -218,20 +228,6 @@ fn shows_a_window(pid: u32) -> bool {
     ask.1
 }
 
-/// Ends the Office we started, unless the user sees something in it: a file
-/// they opened meanwhile may have landed there.
-pub fn end(pid: u32) {
-    if pid == 0 || shows_a_window(pid) {
-        return;
-    }
-    unsafe {
-        if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
-            let _ = TerminateProcess(h, 1);
-            let _ = CloseHandle(h);
-        }
-    }
-}
-
 /// Waits until a program that was told to quit is gone: the next file must
 /// not go to one that is closing.
 fn wait_gone(pid: u32) {
@@ -261,15 +257,14 @@ impl<'a> Office<'a> {
         let files = app.object(program.files(), &[])?.number("Count")?;
         // PowerPoint says -1 for yes, the others true (-1 too, as a number).
         let seen = app.number("Visible")? != 0;
-        let office = Office { program, app, own: !seen && files == 0 };
-        if office.own {
-            office.app.set("DisplayAlerts", program.quiet())?;
-        } else if program != Program::PowerPoint {
-            // There is only ever one PowerPoint, and it opens files without a
-            // window; in the user's Word or Excel the copy would pop up.
-            return Err(Error::new(RPC_E_CALL_REJECTED, "in use"));
-        }
-        Ok(office)
+        // The PID heuristic alone is not ownership. Match the actual COM
+        // application's HWND to that newly started process, and refuse a
+        // shared application even for PowerPoint. Never change its settings.
+        let mut actual=0u32;
+        if let Ok(h)=app.number("Hwnd") {unsafe{GetWindowThreadProcessId(HWND(h as u32 as usize as *mut _),Some(&mut actual));}}
+        let owner=pid.load(Ordering::Acquire);
+        if owner==0 || actual!=owner || seen || files!=0 || shows_a_window(owner) {return Err(Error::new(RPC_E_CALL_REJECTED,"in use or ownership not verified"));}
+        let office=Office{program,app,own:true};office.app.set("DisplayAlerts",program.quiet())?;Ok(office)
     }
 
     /// Opens it with macros off. What the program did about them before is
@@ -323,7 +318,7 @@ impl Drop for Office<'_> {
                 let ask = if self.program == Program::PowerPoint { 2 } else { -1 };
                 self.app.set("DisplayAlerts", ask.into()).and_then(|()| self.app.set("Visible", (-1).into()))
             }
-            // Ended by `end`.
+            // A cancelled or disconnected COM call may fail.
             Err(e) => Err(e),
         };
         if let Err(e) = ended {
@@ -387,8 +382,9 @@ fn powerpoint(show: &Obj, to: To, out: &Path) -> Result<Vec<Made>> {
 }
 
 /// Makes `to` out of `file`, into the folder `out`. `pid` tells which
-/// program is at work, for `end`.
+/// program is at work, for the cooperative wait after Quit.
 pub fn make(kind: Kind, file: &Path, to: To, out: &Path, pid: &AtomicU32, stop: &AtomicBool) -> Result<Vec<Made>> {
+    if stop.load(Ordering::Acquire) { return Ok(Vec::new()); }
     let program = Program::of(kind).ok_or_else(Error::empty)?;
     let office = Office::open(program, pid, stop)?;
     let made = if stop.load(Ordering::Relaxed) { Ok(Vec::new()) } else { work(&office, file, to, out) };

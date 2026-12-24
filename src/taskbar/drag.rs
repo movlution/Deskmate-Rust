@@ -3,7 +3,7 @@
 //! freely, and a drag never pins or unpins. The pins' order among
 //! themselves is kept for good; where the others stand, until they close.
 
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXDRAG};
 
 use super::Host;
@@ -124,8 +124,8 @@ impl Host {
     /// drag (and so isn't a click).
     pub(super) fn end_press(&mut self) -> bool {
         let Some(p) = self.press.take().filter(|p| p.dragging) else { return false };
-        unsafe {
-            let _ = ReleaseCapture();
+        if self.bars.get(p.bar).is_some_and(|b| unsafe { GetCapture() } == b.hwnd) {
+            let _ = unsafe { ReleaseCapture() };
         }
         if p.pin.is_some()
             && let Some(list) = self.cfg.pinned.clone()

@@ -4,7 +4,7 @@ use windows::Foundation::{
     TimeSpan,
     Numerics::{Vector2, Vector3},
 };
-use windows::UI::Composition::{CompositionDrawingSurface, ContainerVisual, SpriteVisual, Desktop::DesktopWindowTarget};
+use windows::UI::Composition::{CompositionBitmapInterpolationMode, CompositionDrawingSurface, CompositionStretch, CompositionSurfaceBrush, Compositor, ContainerVisual, SpriteVisual, Desktop::DesktopWindowTarget};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GWLP_USERDATA, HWND_TOPMOST, KillTimer, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
@@ -15,7 +15,7 @@ use crate::{
     config::{Rgba, Theme},
     layout::{RectF, RectI},
     render::device::RenderDevice,
-    ui::painter::{Align, Painter, TextCache, TextStyle, draw_on},
+    ui::painter::{Painter, TextCache, draw_on},
 };
 use super::{Side, make_overlay};
 
@@ -31,11 +31,13 @@ pub(super) fn card_size(thick: f32) -> f32 {
 }
 const DEAL_MS: u32 = 720;
 const GATHER_MS: u32 = 440;
+fn motion_ms(opening:bool,pace:f32)->u32 {
+    super::visual_ms((if opening{DEAL_MS}else{GATHER_MS}) as f32,pace)
+}
 /// The part of a deal after which the cards rest in their fan.
 const FANNED_AT: f32 = 0.80;
-/// Half turns a card makes on its way into the fan, as a dealer's flourish:
-/// odd, so it lands face up. A gather turns each card once.
-const DEAL_TURNS: usize = 3;
+/// One readable 180-degree reveal per card instead of repeated spinning.
+const DEAL_TURNS: usize = 1;
 /// When each card starts turning (the middle first) and how long its turns
 /// take, as parts of the deal.
 const DEAL_FROM: [f32; 3] = [0.20, 0.15, 0.10];
@@ -96,8 +98,8 @@ fn keyframes(open: bool, card: usize) -> Vec<(f32, Pose)> {
     let stack = Pose { x: (card as f32 - 1.0) * 1.3, y: 21.0 + card as f32 * 1.5, turn: (card as f32 - 1.0) * 2.5, scale: 0.70, face: 1.0, opacity: 1.0 };
     let fan = Pose { x: 32.0 * wing, y: if card == 2 { 61.0 } else { 51.0 }, turn: wing * 24.0, scale: 1.0, face: 1.0, opacity: 1.0 };
     if open {
-        // Off the stack, each card spins over and over on its way out, a
-        // little higher in the middle of its flight, and settles face up.
+        // Off the stack, each original pixel Ace reveals once, rises,
+        // gives one restrained pop and settles into the same fan.
         let from = DEAL_FROM[card];
         let step = DEAL_SPIN / DEAL_TURNS as f32;
         let along = |p: f32, face: f32| {
@@ -112,7 +114,8 @@ fn keyframes(open: bool, card: usize) -> Vec<(f32, Pose)> {
         }
         // The last turn ends on the fan: pop past it a little, then rest.
         k.pop();
-        k.push((from + DEAL_SPIN, Pose { y: fan.y + 4.0, turn: fan.turn * 1.12, scale: 1.04, ..fan }));
+        k.push((from + DEAL_SPIN, Pose { y: fan.y + 4.0, turn: fan.turn * 1.13, scale: 1.10, ..fan }));
+        k.push((from + DEAL_SPIN + 0.10, Pose { y: fan.y, turn: fan.turn * 0.98, scale: 0.985, ..fan }));
         k.push((FANNED_AT, fan));
         k.push((1.0, Pose { y: fan.y + 5.0, scale: 0.96, opacity: 0.0, ..fan }));
         k
@@ -138,48 +141,156 @@ fn viewport(anchor: RectI, mon: RectI, dpi: f32) -> RectI {
     RectI { left: (x - extent).max(mon.left), top: (y - extent).max(mon.top), right: (x + extent).min(mon.right), bottom: (y + extent).min(mon.bottom) }
 }
 
-const SUITS: [(&str, Rgba); 3] = [("♠", Rgba(29, 35, 49, 255)), ("♥", Rgba(157, 25, 51, 255)), ("♦", Rgba(157, 25, 51, 255))];
-
-fn paint(p: &mut Painter, suit: usize, x: f32, y: f32) {
-    let (glyph, ink) = SUITS[suit];
-    let face = RectF { x: x + 1.4, y: y + 1.4, w: W - 2.8, h: H - 4.4 };
-    p.round_rect(RectF { y: face.y + 2.8, ..face }, 6.0, Rgba(0, 0, 0, 100));
-    p.round_rect(face, 6.0, Rgba(251, 247, 237, 255));
-    p.round_rect_stroke(face, 6.0, 1.2, Rgba(191, 176, 151, 255));
-    p.round_rect_stroke(face.inset(2.4), 4.2, 0.7, Rgba(224, 212, 192, 255));
-    let rank = TextStyle { size: 8.0, weight: 700, color: ink, align: Align::Center, ..TextStyle::default() };
-    p.text("A", RectF { x: x + 4.0, y: y + 3.5, w: 8.0, h: 10.0 }, &rank);
-    p.text("A", RectF { x: x + W - 12.0, y: y + H - 16.0, w: 8.0, h: 10.0 }, &rank);
-    let pip = TextStyle { size: 21.0, weight: 600, color: ink, align: Align::Center, ..TextStyle::default() };
-    p.text(glyph, RectF { x: x + 5.0, y: y + 7.0, w: W - 10.0, h: 31.0 }, &pip);
+/// Uniformly fit every card path about the exact clicked center at a
+/// corner/edge. The conservative full-radius bound is independent of
+/// roll/foreshortening, so every interpolated segment fits; no clipped
+/// neighboring wing and no independent drift of any of the three cards.
+fn flight_fit(anchor:RectI,view:RectI,dpi:f32,side:Side)->Option<f32>{
+    if !dpi.is_finite()||dpi<=0.0||view.width()<=0||view.height()<=0{return None;}
+    let (w,h)=((W*dpi).ceil(),(H*dpi).ceil());
+    let cx=(anchor.left as f32+anchor.right as f32)*0.5-view.left as f32;
+    let cy=(anchor.top as f32+anchor.bottom as f32)*0.5-view.top as f32;
+    let mut ext=[0.0_f32;4];
+    for opening in [true,false]{for i in 0..3{for (_,p) in keyframes(opening,i){
+        let (dx,dy)=direction(side,p.y*dpi,p.x*dpi);
+        let radius=w.hypot(h)*0.5*p.scale;
+        ext[0]=ext[0].max(radius-dx);
+        ext[1]=ext[1].max(radius-dy);
+        ext[2]=ext[2].max(radius+dx);
+        ext[3]=ext[3].max(radius+dy);
+    }}}
+    let avail=[cx-1.0,cy-1.0,view.width() as f32-cx-1.0,view.height() as f32-cy-1.0];
+    let mut factor=1.0_f32;
+    for i in 0..4{if ext[i]>0.001{factor=factor.min(avail[i]/ext[i]);}}
+    (factor.is_finite()&&factor>0.05).then_some(factor)
 }
 
-/// The ace a casino deal turns over on a window: its suit in `ink`.
-pub(super) fn paint_ace(p: &mut Painter, ink: Rgba) {
-    let face = RectF { x: 1.4, y: 1.4, w: W - 2.8, h: H - 4.4 };
-    p.round_rect(RectF { y: face.y + 2.8, ..face }, 6.0, Rgba(0, 0, 0, 100));
-    p.round_rect(face, 6.0, Rgba(251, 247, 237, 255));
-    p.round_rect_stroke(face, 6.0, 1.2, Rgba(201, 170, 96, 255));
-    p.round_rect_stroke(face.inset(2.4), 4.2, 0.7, Rgba(224, 212, 192, 255));
-    let rank = TextStyle { size: 8.0, weight: 700, color: ink, align: Align::Center, ..TextStyle::default() };
-    p.text("A", RectF { x: 3.5, y: 3.0, w: 8.0, h: 9.0 }, &rank);
-    p.text("A", RectF { x: W - 11.5, y: H - 20.5, w: 8.0, h: 9.0 }, &rank);
-    // A small suit under each corner's rank, as on a real card.
-    let suit = TextStyle { size: 5.5, color: ink, align: Align::Center, ..TextStyle::default() };
-    p.text("\u{2665}", RectF { x: 3.5, y: 10.5, w: 8.0, h: 6.0 }, &suit);
-    p.text("\u{2665}", RectF { x: W - 11.5, y: H - 13.0, w: 8.0, h: 6.0 }, &suit);
-    let pip = TextStyle { size: 21.0, weight: 600, color: ink, align: Align::Center, ..TextStyle::default() };
-    p.text("\u{2665}", RectF { x: 5.0, y: 7.0, w: W - 10.0, h: 31.0 }, &pip);
+// Original, normalized 40x52 print design approved in the Arcade Ace
+// preview. These are our own grid masks, not game sprites or fonts.
+pub(super) const ART_W:f32=40.0;
+pub(super) const ART_H:f32=52.0;
+pub(super) const PRINT_GOLD:Rgba=Rgba(188,153,98,255);
+pub(super) const PRINT_EDGE:Rgba=Rgba(197,155,94,255);
+const PAPER:Rgba=Rgba(240,225,187,255);
+const WINE:Rgba=Rgba(119,47,67,255);
+const INDIGO:Rgba=Rgba(44,51,85,255);
+const RANK_A:[&str;7]=["01110","11011","11011","11111","11011","11011","11011"];
+pub(super) const ARCADE_PIPS:[[&str;9];3]=[
+    ["000010000","000111000","001111100","011111110","111111111","111111111","011010110","000010000","000111000"],
+    ["011000110","111101111","111111111","111111111","011111110","001111100","000111000","000010000","000000000"],
+    ["000010000","000111000","001111100","011111110","111111111","011111110","001111100","000111000","000010000"],
+];
+// Cold deck order is left, right, center; warm hand uses left, center,
+// right. The same spatial Ace has the same original face and back.
+fn cold_suit(i:usize)->usize{[0,2,1][i]}
+
+fn patch(p:&mut Painter,x:f32,y:f32,w:f32,h:f32,c:Rgba){
+    p.round_rect(RectF{x,y,w,h},0.0,c);
+}
+fn print_mask(p:&mut Painter,bits:&[&str],x:f32,y:f32,scale:f32,c:Rgba){
+    // Merge adjacent lit squares into row runs; no text shaping/font
+    // fallback, and first-use texture preparation stays economical.
+    for (row,s) in bits.iter().enumerate(){
+        let bytes=s.as_bytes();let mut col=0;
+        while col<bytes.len(){
+            if bytes[col]!=b'1'{col+=1;continue;}
+            let start=col;while col<bytes.len()&&bytes[col]==b'1'{col+=1;}
+            patch(p,x+start as f32*scale,y+row as f32*scale,(col-start) as f32*scale,scale,c);
+        }
+    }
+}
+fn print_shape(p:&mut Painter,inset:f32,c:Rgba){
+    let (l,r,t,b)=(inset,ART_W-inset,inset,ART_H-inset);
+    let pts=[(l+2.0,t),(r-2.0,t),(r-2.0,t+1.0),(r,t+2.0),
+        (r,b-2.0),(r-2.0,b-2.0),(r-2.0,b),(l+2.0,b),
+        (l+2.0,b-1.0),(l,b-2.0),(l,t+2.0),(l+2.0,t+2.0)];
+    p.fill_polygon(&pts.map(|(x,y)|vec2(x,y)),c);
+}
+fn print_rule(p:&mut Painter,c:Rgba){
+    for (x,y,w,h) in [(3.0,3.0,34.0,1.0),(3.0,48.0,34.0,1.0),
+        (3.0,4.0,1.0,44.0),(36.0,4.0,1.0,44.0)]{
+        patch(p,x,y,w,h,c);
+    }
+}
+fn face_print(p:&mut Painter,i:usize){
+    print_shape(p,0.0,Rgba(123,103,75,255));
+    print_shape(p,1.0,Rgba(213,189,139,255));
+    print_shape(p,2.0,PAPER);
+    print_rule(p,Rgba(196,170,119,255));
+    let (ink,offset)=if i==0{(INDIGO,Rgba(123,130,151,255))}else{(WINE,Rgba(189,125,103,255))};
+    print_mask(p,&RANK_A,6.0,5.0,1.0,offset);
+    print_mask(p,&RANK_A,5.0,4.0,1.0,ink);
+    print_mask(p,&ARCADE_PIPS[i],6.0,12.0,1.0,ink);
+    print_mask(p,&ARCADE_PIPS[i],12.0,19.0,2.0,offset);
+    print_mask(p,&ARCADE_PIPS[i],11.0,18.0,2.0,ink);
+    p.rotated(20.0,26.0,180.0,|p|print_mask(p,&RANK_A,5.0,4.0,1.0,ink));
+    patch(p,5.0,37.0,8.0,1.0,Rgba(202,174,128,255));
+    patch(p,27.0,14.0,8.0,1.0,Rgba(202,174,128,255));
+}
+fn back_print(p:&mut Painter,i:usize){
+    let (base,tiles)=if i==1{(Rgba(67,43,76,255),Rgba(98,49,72,255))}
+        else{(Rgba(37,47,81,255),Rgba(70,51,88,255))};
+    print_shape(p,0.0,Rgba(83,66,61,255));
+    print_shape(p,1.0,PRINT_EDGE);
+    print_shape(p,2.0,base);
+    print_rule(p,Rgba(151,115,84,255));
+    for y in (6..46).step_by(4){for x in (6..34).step_by(4){
+        if ((x-6)/4+(y-6)/4)%2==0{patch(p,x as f32,y as f32,4.0,4.0,tiles);}
+    }}
+    for y in -10_i32..=10{for x in -10_i32..=10{
+        let d=x.abs()+y.abs();
+        if d==10||d==7{patch(p,(20+x) as f32,(26+y) as f32,1.0,1.0,PRINT_GOLD);}
+        else if d<6&&((x+y)&1)==0{patch(p,(20+x) as f32,(26+y) as f32,1.0,1.0,Rgba(156,103,97,255));}
+    }}
+    patch(p,19.0,24.0,3.0,5.0,PRINT_GOLD);
+    patch(p,17.0,26.0,7.0,1.0,PRINT_GOLD);
+    for (x,y) in [(7.0,7.0),(30.0,7.0),(7.0,43.0),(30.0,43.0)]{
+        patch(p,x,y,3.0,3.0,PRINT_EDGE);patch(p,x+1.0,y+1.0,1.0,1.0,base);
+    }
+    patch(p,14.0,6.0,12.0,1.0,Rgba(157,115,86,255));
+    patch(p,14.0,45.0,12.0,1.0,Rgba(157,115,86,255));
 }
 
-pub(super) fn paint_back(p: &mut Painter) {
-    let back = RectF { x: 1.4, y: 1.4, w: W - 2.8, h: H - 4.4 };
-    p.round_rect(RectF { y: back.y + 2.8, ..back }, 6.0, Rgba(0, 0, 0, 100));
-    p.round_rect(back, 6.0, Rgba(53, 74, 99, 255));
-    p.round_rect_stroke(back, 6.0, 1.2, Rgba(130, 149, 163, 255));
-    p.round_rect_stroke(back.inset(3.2), 3.2, 0.8, Rgba(110, 132, 153, 255));
-    let motif = TextStyle { size: 18.0, color: Rgba(145, 164, 182, 255), align: Align::Center, ..TextStyle::default() };
-    p.text("\u{25c7}", RectF { x: 4.0, y: 7.0, w: W - 8.0, h: H - 17.0 }, &motif);
+/// Same original art for cold, warm, native-minimize and local close.
+/// Include both offset shadows INSIDE the caller's existing card bounds;
+/// the visual polish cannot widen any window or require more capture.
+pub(super) fn paint_arcade_card(p:&mut Painter,i:usize,front:bool,r:RectF){
+    p.moved(r.x,r.y,|p|p.scaled(0.0,0.0,r.w/ART_W,r.h/ART_H,|p|{
+        let (sx,sy)=(38.0/ART_W,49.0/ART_H);
+        p.moved(1.5,2.8,|p|p.scaled(0.0,0.0,sx,sy,|p|print_shape(p,0.0,Rgba(9,8,18,94))));
+        p.moved(0.7,1.0,|p|p.scaled(0.0,0.0,sx,sy,|p|print_shape(p,0.0,Rgba(93,61,61,76))));
+        p.scaled(0.0,0.0,sx,sy,|p|if front{face_print(p,i)}else{back_print(p,i)});
+    }));
+}
+
+/// Fixed design-resolution raster with nearest-neighbor composition
+/// scaling. DPI/presentation geometry remains the responsibility of each
+/// existing renderer, not of the face texture.
+pub(super) fn arcade_surface(dev:&RenderDevice,text:&TextCache,theme:&Theme,i:usize,front:bool)->Result<CompositionDrawingSurface>{
+    let surface=dev.create_surface(ART_W,ART_H)?;
+    draw_on(&surface,&dev.dwrite,text,theme,1.0,|p|paint_arcade_card(p,i,front,RectF{x:0.0,y:0.0,w:ART_W,h:ART_H}))?;
+    Ok(surface)
+}
+pub(super) fn arcade_brush(c:&Compositor,surface:&CompositionDrawingSurface)->Result<CompositionSurfaceBrush>{
+    let brush=c.CreateSurfaceBrushWithSurface(surface)?;
+    brush.SetStretch(CompositionStretch::Fill)?;
+    // A platform that declines this optional preference still uses the
+    // same bounded original decoration with its standard sampler.
+    let _=brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor);
+    Ok(brush)
+}
+fn paint(p:&mut Painter,suit:usize,x:f32,y:f32){
+    paint_arcade_card(p,cold_suit(suit),true,RectF{x,y,w:W,h:H});
+}
+fn paint_back_for(p:&mut Painter,suit:usize){
+    paint_arcade_card(p,cold_suit(suit),false,RectF{x:0.0,y:0.0,w:W,h:H});
+}
+// Native-close heart is the same middle Ace that the deck reveals.
+pub(super) fn paint_ace(p:&mut Painter,_ink:Rgba){
+    paint_arcade_card(p,1,true,RectF{x:0.0,y:0.0,w:W,h:H});
+}
+pub(super) fn paint_back(p:&mut Painter){
+    paint_arcade_card(p,1,false,RectF{x:0.0,y:0.0,w:W,h:H});
 }
 
 struct Card {
@@ -189,9 +300,22 @@ struct Card {
 }
 
 struct Textures {
-    dpi: f32,
     fronts: [CompositionDrawingSurface; 3],
-    back: CompositionDrawingSurface,
+    backs: [CompositionDrawingSurface; 3],
+}
+
+/// Casino launch ownership is the exact semantic Dock cell, not its
+/// current pixels. A closed/reopened detached app has a different epoch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Owner {
+    External { bar: isize, key: String, pin: Option<String> },
+    Detached { bar: isize, window: isize, generation: u64 },
+}
+
+impl Owner {
+    pub(super) fn detached(&self) -> Option<(isize, u64)> {
+        match *self { Self::Detached { window, generation, .. } => Some((window,generation)), _ => None }
+    }
 }
 
 pub(super) struct Deck {
@@ -202,6 +326,7 @@ pub(super) struct Deck {
     timer: usize,
     textures: Option<Textures>,
     anchor: RectI,
+    owner: Option<Owner>,
     /// When its cards are gone (tick ms).
     until: u64,
 }
@@ -221,7 +346,7 @@ impl Deck {
                 Ok(Card { group, front, back })
             };
             let cards = [make_card()?, make_card()?, make_card()?];
-            Ok(Self { hwnd, _target: target, root, cards, timer: 0, textures: None, anchor: RectI::default(), until: 0 })
+            Ok(Self { hwnd, _target: target, root, cards, timer: 0, textures: None, anchor: RectI::default(), owner: None, until: 0 })
         })();
         if made.is_err() {
             unsafe {
@@ -241,12 +366,31 @@ impl Deck {
     }
 
     /// Whether it is still playing on the icon at `anchor`.
-    pub(super) fn busy_on(&self, anchor: RectI, now: u64) -> bool {
-        self.busy(now) && self.anchor == anchor
+    pub(super) fn busy_on(&self, anchor: RectI, owner: Option<&Owner>, now: u64) -> bool {
+        self.busy(now) && self.anchor == anchor && self.owner.as_ref() == owner
+    }
+
+    pub(super) fn owner(&self) -> Option<&Owner> { self.owner.as_ref() }
+
+    pub(super) fn obsolete_at(&self, anchor: RectI, owner: &Owner, now:u64) -> bool {
+        self.busy(now) && self.anchor == anchor && self.owner.as_ref()!=Some(owner)
+    }
+
+    #[cfg(test)]
+    pub(super) fn visible_open(&self,now:u64) -> Option<(HWND,RectI,Option<(isize,u64)>,u32,u64,RectI)> {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowRect, IsWindowVisible};
+        let owner=self.owner.as_ref()?;
+        if !self.busy(now)||!unsafe{IsWindowVisible(self.hwnd)}.as_bool(){ return None }
+        let mut r=RECT::default();
+        unsafe{GetWindowRect(self.hwnd,&mut r)}.ok()?;
+        let count=self.root.Children().and_then(|c|c.Count()).ok()? as u32;
+        Some((self.hwnd,self.anchor,owner.detached(),count,self.until-now,RectI{left:r.left,top:r.top,right:r.right,bottom:r.bottom}))
     }
 
     pub(super) fn hide(&mut self) {
         self.until = 0;
+        self.owner = None;
         unsafe {
             let _ = KillTimer(Some(self.hwnd), self.timer);
             let _ = SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
@@ -267,12 +411,14 @@ impl Deck {
         side: Side,
         opening: bool,
         now: u64,
+        owner: Option<Owner>,
+        pace: f32,
     ) -> Result<()> {
         // Everything about the cards, their paths too, grows with the dock.
         let dpi = dpi * size;
         // Still playing on this icon, the cards turn round from where they
         // are, at once: nothing waits, and nothing jumps back to the start.
-        let carry = self.busy_on(anchor, now);
+        let carry = self.busy_on(anchor, owner.as_ref(), now);
         if carry {
             unsafe {
                 let _ = KillTimer(Some(self.hwnd), self.timer);
@@ -281,26 +427,22 @@ impl Deck {
             self.hide();
         }
         let view = viewport(anchor, monitor, dpi);
-        if view.width() < 1 || view.height() < 1 {
-            return Ok(());
-        }
+        let Some(fit)=flight_fit(anchor,view,dpi,side)else{self.hide();return Ok(())};
         let (w, h) = ((W * dpi).ceil(), (H * dpi).ceil());
-        if self.textures.as_ref().is_none_or(|textures| textures.dpi != dpi) {
-            let fronts = [dev.create_surface(w, h)?, dev.create_surface(w, h)?, dev.create_surface(w, h)?];
-            for (i, surface) in fronts.iter().enumerate() {
-                draw_on(surface, &dev.dwrite, text, theme, dpi, |p| paint(p, i, 0.0, 0.0))?;
-            }
-            let back = dev.create_surface(w, h)?;
-            draw_on(&back, &dev.dwrite, text, theme, dpi, paint_back)?;
-            self.textures = Some(Textures { dpi, fronts, back });
+        if self.textures.is_none() {
+            let fronts=[arcade_surface(dev,text,theme,cold_suit(0),true)?,
+                arcade_surface(dev,text,theme,cold_suit(1),true)?,arcade_surface(dev,text,theme,cold_suit(2),true)?];
+            let backs=[arcade_surface(dev,text,theme,cold_suit(0),false)?,
+                arcade_surface(dev,text,theme,cold_suit(1),false)?,arcade_surface(dev,text,theme,cold_suit(2),false)?];
+            self.textures=Some(Textures{fronts,backs});
         }
         let textures = self.textures.as_ref().unwrap();
 
         self.root.SetSize(vec2(view.width() as f32, view.height() as f32))?;
-        let cx = ((anchor.left + anchor.right) as f32 * 0.5 - view.left as f32).clamp(w * 0.5, (view.width() as f32 - w * 0.5).max(w * 0.5));
-        let cy = ((anchor.top + anchor.bottom) as f32 * 0.5 - view.top as f32).clamp(h * 0.5, (view.height() as f32 - h * 0.5).max(h * 0.5));
+        let cx=(anchor.left as f32+anchor.right as f32)*0.5-view.left as f32;
+        let cy=(anchor.top as f32+anchor.bottom as f32)*0.5-view.top as f32;
         let c = &dev.compositor;
-        let ms = if opening { DEAL_MS } else { GATHER_MS };
+        let ms = motion_ms(opening,pace);
         let duration = TimeSpan { duration: i64::from(ms) * 10_000 };
         let here = HSTRING::from(FROM_HERE);
         let ease = c.CreateCubicBezierEasingFunction(vec2(0.22, 0.73), vec2(0.29, 1.0))?;
@@ -321,8 +463,8 @@ impl Deck {
             group.SetSize(vec2(w, h))?;
             group.SetCenterPoint(vec3(w * 0.5, h * 0.5, 0.0))?;
             let edges = turns(opening, i);
-            for (visual, surface, is_front) in [(&card.front, &textures.fronts[i], true), (&card.back, &textures.back, false)] {
-                visual.SetBrush(&c.CreateSurfaceBrushWithSurface(surface)?)?;
+            for (visual, surface, is_front) in [(&card.front, &textures.fronts[i], true), (&card.back, &textures.backs[i], false)] {
+                visual.SetBrush(&arcade_brush(c,surface)?)?;
                 visual.SetSize(vec2(w, h))?;
                 // Shown after `turned` half turns, or not.
                 let side = |turned: usize| if face_up(opening, turned) == is_front { 1.0 } else { 0.0 };
@@ -368,9 +510,9 @@ impl Deck {
                 }
                 let (dx, dy) = direction(side, pose.y * dpi, pose.x * dpi);
                 alpha.InsertKeyFrameWithEasingFunction(t, pose.opacity, &ease)?;
-                slide.InsertKeyFrameWithEasingFunction(t, vec3(cx + dx - w * 0.5, cy + dy - h * 0.5, 0.0), &ease)?;
+                slide.InsertKeyFrameWithEasingFunction(t, vec3(cx + dx*fit - w * 0.5, cy + dy*fit - h * 0.5, 0.0), &ease)?;
                 tilt.InsertKeyFrameWithEasingFunction(t, pose.turn, &ease)?;
-                scale.InsertKeyFrameWithEasingFunction(t, vec3(pose.scale * pose.face, pose.scale, 1.0), &ease)?;
+                scale.InsertKeyFrameWithEasingFunction(t, vec3(pose.scale * pose.face*fit, pose.scale*fit, 1.0), &ease)?;
             }
             group.StartAnimation(&opacity, &alpha)?;
             group.StartAnimation(&offset, &slide)?;
@@ -380,17 +522,18 @@ impl Deck {
 
         unsafe {
             self.timer = self.timer.wrapping_add(1).max(1);
+            let armed_at=windows::Win32::System::SystemInformation::GetTickCount64();
             if SetTimer(Some(self.hwnd), self.timer, ms + 30, None) != 0 {
                 let _ = SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, self.timer as isize);
-                self.anchor = anchor;
-                self.until = now + u64::from(ms) + 30;
                 SetWindowPos(self.hwnd, Some(HWND_TOPMOST), view.left, view.top, view.width(), view.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW)?;
-            }
+                self.anchor = anchor;
+                self.owner = owner;
+                self.until = armed_at.saturating_add(u64::from(ms) + 30);
+            } else { self.hide(); }
         }
         Ok(())
     }
 
-    #[cfg(test)]
     pub(super) fn hwnd(&self) -> HWND {
         self.hwnd
     }
@@ -405,8 +548,33 @@ impl Drop for Deck {
 }
 
 #[cfg(test)]
+#[path = "deck_visual_fixture.rs"]
+mod visual_fixture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deck_uses_all_three_speed_presets() {
+        use crate::config::BarSpeed;
+        let p=[BarSpeed::Calm,BarSpeed::Normal,BarSpeed::Quick].map(BarSpeed::pace);
+        assert_eq!(p.map(|p|motion_ms(true,p)),[1080,720,432]);
+        assert_eq!(p.map(|p|motion_ms(false,p)),[660,440,264]);
+    }
+
+    #[test]
+    fn owner_identity_keeps_twins_and_detached_epochs_distinct() {
+        let a=Owner::External {bar:11,key:"shared exe".into(),pin:Some("app:A".into())};
+        let b=Owner::External {bar:11,key:"shared exe".into(),pin:Some("app:B".into())};
+        let unpinned=Owner::External {bar:11,key:"shared exe".into(),pin:None};
+        assert_ne!(a,b);assert_ne!(a,unpinned);
+        let old=Owner::Detached {bar:11,window:42,generation:1};
+        let new=Owner::Detached {bar:11,window:42,generation:2};
+        let other=Owner::Detached {bar:11,window:43,generation:1};
+        assert_ne!(old,new);assert_ne!(old,other);
+        assert_eq!(new.detached(),Some((42,2)));
+    }
 
     #[test]
     fn dealt_cards_spin_into_a_fan_face_up_and_gather_with_one_turn() {
@@ -438,10 +606,23 @@ mod tests {
     }
 
     #[test]
+    fn arcade_grid_masks_and_spatial_suit_identity_are_distinct(){
+        assert!(RANK_A.iter().all(|row|row.len()==5&&row.bytes().all(|b|b==b'0'||b==b'1')));
+        for pip in ARCADE_PIPS{
+            assert!(pip.iter().all(|row|row.len()==9&&row.bytes().all(|b|b==b'0'||b==b'1')));
+            assert!(pip.iter().flat_map(|row|row.bytes()).filter(|&b|b==b'1').count()>20);
+        }
+        assert_ne!(ARCADE_PIPS[0],ARCADE_PIPS[1]);assert_ne!(ARCADE_PIPS[1],ARCADE_PIPS[2]);
+        assert_eq!([cold_suit(0),cold_suit(1),cold_suit(2)],[0,2,1]);
+        // The shape/shadow canvas is deliberately within the old bounds.
+        assert!(38.0+1.5<ART_W&&49.0+2.8<ART_H);
+    }
+
+    #[test]
     #[ignore = "renders sample cards without any shell app image"]
     fn picture_dock_suit_cards() {
         crate::ui::painter::shot::take("dock-suit-cards", 136, 68, |p| {
-            for i in 0..SUITS.len() {
+            for i in 0..ARCADE_PIPS.len() {
                 paint(p, i, 7.0 + i as f32 * 44.0, 10.0);
             }
         });

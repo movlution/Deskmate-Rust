@@ -63,8 +63,13 @@ impl Lens {
     /// The next frame; `None` when the effect is fully in or out. A `pace`
     /// over 1 takes longer (see `BarSpeed`).
     pub fn step(self, pace: f32) -> Option<Lens> {
+        self.step_elapsed(pace,u64::from(FRAME_MS))
+    }
+
+    /// Sample elapsed wall time, rather than assuming every WM_TIMER arrived.
+    pub fn step_elapsed(self, pace:f32, elapsed:u64)->Option<Lens>{
         let to = if self.on { 1.0 } else { 0.0 };
-        let by = STEP / pace.max(0.1);
+        let by = STEP * (elapsed as f32 / FRAME_MS as f32) / pace.max(0.1);
         let strength = if self.on { (self.strength + by).min(1.0) } else { (self.strength - by).max(0.0) };
         (self.strength != to).then_some(Lens { strength, ..self })
     }
@@ -74,6 +79,16 @@ impl Lens {
 mod tests {
     use super::*;
 
+    #[test]
+    fn elapsed_timer_coalescing_preserves_position() {
+        for pace in [0.6,1.0,1.5] {
+            let start=Lens{on:true,..Lens::default()};
+            let a=start.step_elapsed(pace,45).unwrap();
+            let b=start.step(pace).unwrap().step(pace).unwrap().step(pace).unwrap();
+            assert!((a.strength-b.strength).abs()<1e-5);
+            assert_eq!(start.step_elapsed(pace,1000).unwrap().strength,1.0);
+        }
+    }
     #[test]
     fn the_icon_under_the_pointer_grows_most_and_far_ones_not_at_all() {
         let l = Lens::full(100.0);

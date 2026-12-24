@@ -2,26 +2,27 @@
 //! removing it. Only for this account: nothing here needs an administrator.
 
 use crate::i18n::{tr, trf};
-use std::io;
+use std::io::{self, Write};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, GetLastError, SetLastError, HANDLE, HWND, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW};
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, OpenEventW, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, ReleaseMutex, SetEvent, TerminateProcess,
+    CreateEventW, CreateMutexW, CreateSemaphoreW, EVENT_MODIFY_STATE, OpenEventW, OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_NAME_WIN32, QueryFullProcessImageNameW, ReleaseMutex, SetEvent,
     WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows::Win32::UI::Shell::{FOLDERID_LocalAppData, FOLDERID_Programs, IShellLinkW, IsUserAnAdmin, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId, PostMessageW};
-use windows::core::{GUID, HSTRING, Interface, PCWSTR, w};
+use windows::Win32::System::SystemInformation::GetTickCount64;
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProcessId, SendMessageTimeoutW, SEND_MESSAGE_TIMEOUT_FLAGS, SMTO_BLOCK, SMTO_ABORTIFHUNG};
+use windows::core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use super::former;
 use super::identity::{self, Outcome};
-use crate::events::WM_APP_QUIT;
+use crate::events::{WM_APP_SETUP_CLOSE_QUERY, WM_APP_SETUP_CLOSE_REQUEST, SETUP_CLOSE_READY, SETUP_CLOSE_BUSY, SETUP_CLOSE_BLOCKED, SETUP_CLOSE_ACCEPTED, setup_close_gate_name};
 use crate::log;
 use crate::window::overlay::CLASS_NAME;
 
@@ -92,49 +93,179 @@ pub fn folder_in(picked: &Path) -> PathBuf {
     if own { picked.into() } else { picked.join(NAME) }
 }
 
-/// Ends the running app, wherever it was started from.
-/// Deskmate, or PixelPerch as it was called before.
-fn quit_running() -> Result<(), String> {
-    for class in [CLASS_NAME, former::CLASS_NAME] {
-        if let Ok(app) = unsafe { FindWindowW(class, None) } {
-            end(app, class).map_err(|e| trf("Deskmate is still running and couldn't be closed: {}", &[&e]))?;
+// Requests that cannot prove both capability and process identity are never
+// converted into a quit message, a generic close, or process termination.
+const MANUAL: &str = k!("This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.");
+const BUSY: &str = k!("Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.");
+const CHANGED: &str = k!("The running Deskmate could not be verified or is restarting. Setup did not replace it.");
+const OTHER: &str = k!("Another copy of Deskmate is running from a different folder. Setup did not close it.");
+const NATURAL_EXIT_MS: u32 = 1800;
+
+fn running(class: PCWSTR) -> Option<HWND> { unsafe { FindWindowW(class, None) }.ok() }
+
+fn window_pid(w: HWND) -> u32 {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(w, Some(&mut pid)) }; pid
+}
+
+fn same_program(process: HANDLE, expected: &Path) -> bool {
+    let mut path = vec![0u16; 32768];
+    let mut len = path.len() as u32;
+    if unsafe { QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len) }.is_err() { return false; }
+    let Ok(actual) = String::from_utf16(&path[..len as usize]) else { return false; };
+    let (Ok(a), Ok(b)) = (std::fs::canonicalize(actual), std::fs::canonicalize(expected)) else { return false; };
+    same_folder(&a, &b)
+}
+
+fn send_control(w: HWND, message: u32, argument: usize, timeout: u32, flags: SEND_MESSAGE_TIMEOUT_FLAGS) -> Option<usize> {
+    let mut reply = 0;
+    let ok = unsafe { SendMessageTimeoutW(w,message,WPARAM(argument),LPARAM(0), flags,timeout,Some(&mut reply)) };
+    (ok.0 != 0).then_some(reply)
+}
+
+enum Consent { Ready, Busy, Blocked, Unknown }
+fn consent(value: Option<usize>) -> Consent {
+    match value {
+        Some(SETUP_CLOSE_READY) => Consent::Ready,
+        Some(SETUP_CLOSE_BUSY) => Consent::Busy,
+        Some(SETUP_CLOSE_BLOCKED) => Consent::Blocked,
+        _ => Consent::Unknown,
+    }
+}
+
+struct CloseTicket(Handle);
+impl CloseTicket {
+    fn cancel_or_claimed(&self) -> bool {
+        unsafe { WaitForSingleObject(self.0.0, 0) == WAIT_TIMEOUT }
+    }
+}
+impl CloseTicket {
+    fn new(pid: u32, deadline: usize) -> Result<Self,String> {
+        let name = setup_close_gate_name(pid, deadline);
+        unsafe { SetLastError(ERROR_SUCCESS); }
+        let h = Handle(unsafe { CreateSemaphoreW(None, 1, 1, &name) }.map_err(|_| tr(CHANGED).to_string())?);
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS { return Err(tr(CHANGED).into()); }
+        Ok(Self(h))
+    }
+}
+impl Drop for CloseTicket {
+    fn drop(&mut self) {
+        // If the recipient has not atomically claimed this request, revoke it.
+        unsafe { WaitForSingleObject(self.0.0, 0); }
+    }
+}
+
+fn end(w: HWND, class: PCWSTR, expected: &Path, current: bool) -> Result<(), String> {
+    let pid = window_pid(w);
+    if pid == 0 || pid == std::process::id() { return Err(tr(CHANGED).into()); }
+    let rights = PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION;
+    let process = Handle(unsafe { OpenProcess(rights, false, pid) }.map_err(|_| tr(CHANGED).to_string())?);
+    if !same_program(process.0, expected) { return Err(tr(OTHER).into()); }
+    let exited = |ms| unsafe { WaitForSingleObject(process.0, ms) == WAIT_OBJECT_0 };
+    let verified = || !exited(0) && running(class) == Some(w) && window_pid(w) == pid;
+    let until = Instant::now() + ENDING;
+    loop {
+        if !verified() { return if exited(NATURAL_EXIT_MS) { Ok(()) } else { Err(tr(CHANGED).into()) }; }
+        let answer = if !current { None } else {
+            send_control(w, WM_APP_SETUP_CLOSE_QUERY, 0, 750, SMTO_BLOCK | SMTO_ABORTIFHUNG)
+        };
+        match consent(answer) {
+            Consent::Ready => break,
+            Consent::Busy if Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+            Consent::Busy | Consent::Blocked => return Err(tr(BUSY).into()),
+            // A legacy in-app update may already have initiated its own
+            // guarded Quit. Only observe that exact process; never close it.
+            Consent::Unknown => return if exited(NATURAL_EXIT_MS) { Ok(()) } else { Err(tr(MANUAL).into()) },
         }
     }
+    if !verified() { return if exited(NATURAL_EXIT_MS) { Ok(()) } else { Err(tr(CHANGED).into()) }; }
+    let deadline = (unsafe { GetTickCount64() } as usize).wrapping_add(4000);
+    let ticket = CloseTicket::new(pid,deadline)?;
+    let answer = if verified() { send_control(w,WM_APP_SETUP_CLOSE_REQUEST,deadline,5000,SMTO_BLOCK) } else { None };
+    // If the send timed out while the recipient was already destroying its
+    // HWND, only its atomic prior claim plus this exact process's EXIT can
+    // confirm shutdown. An unclaimed request is revoked before returning.
+    let claimed = ticket.cancel_or_claimed();
+    drop(ticket);
+    if !committed(answer, claimed) {
+        return Err(tr(if matches!(answer, Some(SETUP_CLOSE_BLOCKED) | Some(SETUP_CLOSE_BUSY)) { BUSY } else { CHANGED }).into());
+    }
+    if !exited(ENDING.as_millis() as u32) { return Err(tr(CHANGED).into()); }
     Ok(())
 }
 
-fn end(app: HWND, class: PCWSTR) -> windows::core::Result<()> {
-    unsafe {
-        let mut pid = 0;
-        GetWindowThreadProcessId(app, Some(&mut pid));
-        let process = match OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) {
-            Ok(p) => p,
-            // It has ended meanwhile.
-            Err(_) if FindWindowW(class, None).is_err() => return Ok(()),
-            Err(e) => return Err(e),
-        };
-        let _ = PostMessageW(Some(app), WM_APP_QUIT, WPARAM(0), LPARAM(0));
-        let mut done = Ok(());
-        if WaitForSingleObject(process, ENDING.as_millis() as u32) != WAIT_OBJECT_0 {
-            done = TerminateProcess(process, 1);
-            WaitForSingleObject(process, 2000);
-        }
-        let _ = CloseHandle(process);
-        done
+fn committed(answer: Option<usize>, claimed: bool) -> bool {
+    claimed && (answer == Some(SETUP_CLOSE_ACCEPTED) || answer.is_none())
+}
+
+// The same mutex as main::run: an app that is starting or restarting
+// cannot silently enter between verification and the actual replacement.
+struct Quiet { _fence: SetupLock, stopped: bool }
+
+fn quiet(dir: &Path, stopped: bool) -> Result<Quiet,String> {
+    let h = Handle(unsafe { CreateMutexW(None,false,w!("Local\\Deskmate.Personal.SingleInstance")) }.map_err(|_| tr(CHANGED).to_string())?);
+    let wait = unsafe { WaitForSingleObject(h.0, NATURAL_EXIT_MS) };
+    if wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED { return Err(tr(CHANGED).into()); }
+    let fence = SetupLock(h);
+    if running(CLASS_NAME).is_some() || running(former::CLASS_NAME).is_some() { return Err(tr(CHANGED).into()); }
+    // A watchdog or already-created restart process can still be mapping the
+    // original executable while its visible app has gone. Wait, never kill.
+    let exe = dir.join(EXE);
+    if exe.try_exists().map_err(|_| tr(CHANGED).to_string())? && patiently(|| free(&exe)).is_err() { return Err(tr(CHANGED).into()); }
+    Ok(Quiet { _fence:fence, stopped })
+}
+
+fn quit_running(dir: &Path) -> Result<Quiet, String> {
+    let current = running(CLASS_NAME);
+    let former = running(former::CLASS_NAME);
+    if current.is_some() && former.is_some() { return Err(tr(CHANGED).into()); }
+    if let Some(w) = current { end(w,CLASS_NAME,&dir.join(EXE),true)?; }
+    if let Some(w) = former { end(w,former::CLASS_NAME,&dir.join("pixelperch.exe"),false)?; }
+    let stopped = current.is_some() || former.is_some();
+    quiet(dir,stopped).map_err(|e| quiescence_error(stopped,e))
+}
+
+fn quiescence_error(stopped: bool, reason: String) -> String {
+    if stopped {
+        format!("{} {reason}", tr("The previous Deskmate process closed safely. No replacement was installed."))
+    } else { reason }
+}
+
+struct Staged { path: Option<PathBuf>, file: Option<std::fs::File> }
+impl Drop for Staged {
+    fn drop(&mut self) {
+        drop(self.file.take());
+        if let Some(path) = &self.path { let _ = std::fs::remove_file(path); }
+    }
+}
+impl Staged {
+    fn install(mut self, dir: &Path, backup: &str) -> io::Result<()> {
+        drop(self.file.take());
+        let path = self.path.as_deref().expect("staged");
+        let out = swap(dir, path, backup);
+        if out.is_ok() { self.path = None; }
+        out
     }
 }
 
-/// Lays `program` ready in `dir`. Whatever is wrong with the folder shows
-/// here, before the running app is closed.
-fn stage(program: &[u8], dir: &Path) -> io::Result<()> {
+/// An exclusive file: refusal cleans ONLY bytes created by this setup.
+fn stage(program: &[u8], dir: &Path) -> io::Result<Staged> {
     std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join(NEW), program)
+    let path = dir.join(NEW);
+    use std::os::windows::fs::OpenOptionsExt;
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).share_mode(1).open(&path)?;
+    let mut staged = Staged { path:Some(path), file:Some(file) };
+    let file = staged.file.as_mut().expect("created");
+    file.write_all(program)?;
+    file.sync_all()?;
+    Ok(staged)
 }
+
 
 /// Makes what `stage` laid there the app. One that is there (or still
 /// running) is moved aside first, and comes back if anything goes wrong.
-fn swap(dir: &Path, backup: &str) -> io::Result<()> {
-    let (exe, new, old) = (dir.join(EXE), dir.join(NEW), dir.join(backup));
+fn swap(dir: &Path, new: &Path, backup: &str) -> io::Result<()> {
+    let (exe, old) = (dir.join(EXE), dir.join(backup));
     // A virus scanner or the program's last moments can hold it.
     let had = exe.is_file();
     if had {
@@ -148,7 +279,6 @@ fn swap(dir: &Path, backup: &str) -> io::Result<()> {
         })?;
     }
     if let Err(e) = patiently(|| std::fs::rename(&new, &exe)) {
-        let _ = std::fs::remove_file(&new);
         if had && let Err(restore) = restore_backup(dir, backup) {
             return Err(io::Error::other(format!("{e}; restoring the original failed: {restore}")));
         }
@@ -192,17 +322,26 @@ fn this_as(app: bool) -> Result<Vec<u8>, String> {
     identity::belonging(&bytes, app)
 }
 
+// A reinstall into this app's registered folder is an upgrade, not a first
+// install. Under the same setup lock it must verify startup and retain the
+// original for rollback; do not re-prompt for optional certificate trust.
+fn registered_upgrade(dir: &Path, registered: Option<&Path>) -> bool {
+    dir.join(EXE).is_file() && registered.is_some_and(|d| same_folder(dir,d))
+}
+
 pub fn install(dir: &Path, notifications: bool) -> Result<Option<Outcome>, String> {
     let _lock = SetupLock::acquire()?;
+    if registered_upgrade(dir, location(APPS_KEY).as_deref()) {
+        return update_locked(dir).map(|_| None);
+    }
     let program = this_as(true)?;
     let unfit = |e: io::Error| trf("It couldn't be put in that folder: {}", &[&e]);
-    stage(&program, dir).map_err(unfit)?;
-    quit_running()?;
-    if let Err(e) = swap(dir, OLD) {
-        // The one that was closed goes on.
-        if let Some(d) = installed().filter(|d| d.join(EXE).is_file()) {
-            let _ = start(&d);
-        }
+    let staged = stage(&program, dir).map_err(unfit)?;
+    let gate = quit_running(dir)?;
+    let stopped = gate.stopped;
+    if let Err(e) = staged.install(dir, OLD) {
+        drop(gate);
+        restart_original_if_stopped(dir, stopped);
         return Err(unfit(e));
     }
     former::clear(dir, known(&FOLDERID_Programs).as_deref());
@@ -213,6 +352,7 @@ pub fn install(dir: &Path, notifications: bool) -> Result<Option<Outcome>, Strin
         log::debug(&format!("setup: no shortcut: {e}"));
     }
     let known = notifications.then(|| identity::register(dir, true));
+    drop(gate);
     start(dir)?;
     Ok(known)
 }
@@ -228,6 +368,10 @@ pub(crate) fn check_update_backup(dir: &Path) -> Result<(), String> {
 /// the rollback copy separate so neither version's normal startup can remove it.
 pub fn update(dir: &Path) -> Result<(), String> {
     let _lock = SetupLock::acquire()?;
+    update_locked(dir)
+}
+
+fn update_locked(dir: &Path) -> Result<(), String> {
     if is_elevated() {
         return Err("updates must run without administrator rights".into());
     }
@@ -235,18 +379,22 @@ pub fn update(dir: &Path) -> Result<(), String> {
         return Err(tr("there is no app to update").into());
     }
     let backup = dir.join(UPDATE_BACKUP);
+    let mut stopped = false;
     let done = (|| -> Result<(), String> {
         check_update_backup(dir)?;
         let trial = Trial::new()?;
         let program = this_as(true)?;
-        stage(&program, dir).map_err(|e| e.to_string())?;
-        quit_running()?;
-        swap(dir, UPDATE_BACKUP).map_err(|e| e.to_string())?;
+        let staged = stage(&program, dir).map_err(|e| e.to_string())?;
+        let gate = quit_running(dir)?;
+        stopped = gate.stopped;
+        staged.install(dir, UPDATE_BACKUP).map_err(|e| e.to_string())?;
         // An already enabled sparse package must be current before launching the app.
         identity::refresh(dir);
+        drop(gate);
         match trial.start(dir) {
             Ok(()) => {}
             Err(TrialFailure::Stopped(error)) => {
+                let _fence = quiet(dir,false).map_err(|e| format!("{error}; {e}; backup retained"))?;
                 restore_backup(dir, UPDATE_BACKUP).map_err(|e| format!("{error}; restoring the original failed: {e}"))?;
                 return Err(error);
             }
@@ -263,9 +411,16 @@ pub fn update(dir: &Path) -> Result<(), String> {
         Ok(())
     })();
     if done.is_err() && matches!(backup.try_exists(), Ok(false)) {
-        let _ = start(dir).inspect_err(|e| log::debug(&format!("setup: the original app didn't restart: {e}")));
+        restart_original_if_stopped(dir, stopped);
     }
     done
+}
+
+fn restart_original_if_stopped(dir: &Path, stopped: bool) {
+    if stopped && dir.join(EXE).is_file() && let Ok(gate) = quiet(dir,false) {
+        drop(gate);
+        let _ = start(dir).inspect_err(|e| log::debug(&format!("setup: the original app didn't restart: {e}")));
+    }
 }
 
 struct Handle(HANDLE);
@@ -336,7 +491,7 @@ impl Trial {
     }
 
     fn start(&self, dir: &Path) -> Result<(), TrialFailure> {
-        let mut child = Command::new(dir.join(EXE))
+        let child = Command::new(dir.join(EXE))
             .current_dir(dir)
             .env(UPDATE_READY_ENV, self.pid.to_string())
             .spawn()
@@ -349,20 +504,12 @@ impl Trial {
             return Ok(());
         }
         let error = format!("the updated app did not finish starting (wait result {:#x})", result.0);
-        if result == WAIT_OBJECT_0 || stop_trial(&mut child, process) {
+        if result == WAIT_OBJECT_0 || unsafe { WaitForSingleObject(process, 0) } == WAIT_OBJECT_0 {
             Err(TrialFailure::Stopped(error))
         } else {
-            Err(TrialFailure::StillRunning(format!("{error}; the app couldn't be stopped, so the backup was retained")))
+            Err(TrialFailure::StillRunning(format!("{error}; the process may still be active. Setup retained the backup and did not terminate it.")))
         }
     }
-}
-
-fn stop_trial(child: &mut Child, process: HANDLE) -> bool {
-    if unsafe { WaitForSingleObject(process, 0) } == WAIT_OBJECT_0 {
-        return true;
-    }
-    let _ = child.kill();
-    unsafe { WaitForSingleObject(process, 2000) == WAIT_OBJECT_0 }
 }
 
 pub(crate) fn is_elevated() -> bool {
@@ -445,12 +592,7 @@ pub fn uninstall(dir: &Path, data: bool) -> Result<(), String> {
     if !dir.join(EXE).is_file() {
         return Err(tr("Deskmate isn't in that folder any more").into());
     }
-    quit_running()?;
-    // All or nothing: its watchdog, or a scanner, can still hold it.
-    if let Err(e) = patiently(|| free(&dir.join(EXE))) {
-        let _ = start(dir);
-        return Err(trf("Deskmate is still in use: {}", &[&e]));
-    }
+    let _gate = quit_running(dir)?;
     identity::unregister();
     if let Err(e) = crate::autostart::remove() {
         log::debug(&format!("setup: {e}"));
@@ -512,7 +654,7 @@ mod tests {
     }
 
     fn put(program: &[u8], dir: &Path) -> io::Result<()> {
-        stage(program, dir).and_then(|_| swap(dir, OLD))
+        stage(program, dir).and_then(|staged| staged.install(dir, OLD))
     }
 
     #[test]
@@ -543,8 +685,7 @@ mod tests {
         let d = folder("trial");
         std::fs::write(d.join(EXE), "working").unwrap();
         std::fs::write(d.join("settings"), "keep").unwrap();
-        stage(b"replacement", &d).unwrap();
-        swap(&d, UPDATE_BACKUP).unwrap();
+        stage(b"replacement", &d).unwrap().install(&d, UPDATE_BACKUP).unwrap();
         assert_eq!(std::fs::read(d.join(UPDATE_BACKUP)).unwrap(), b"working");
         assert_eq!(std::fs::read(d.join(EXE)).unwrap(), b"replacement");
         assert!(check_update_backup(&d).is_err());
@@ -565,19 +706,68 @@ mod tests {
     }
 
     #[test]
-    fn a_running_program_can_be_replaced() {
-        let d = folder("running");
-        std::fs::copy(r"C:\Windows\System32\PING.EXE", d.join(EXE)).unwrap();
-        let mut child = Command::new(d.join(EXE)).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
-        let busy = free(&d.join(EXE)).is_err();
-        let done = put(b"new", &d);
-        let _ = child.kill();
-        let _ = child.wait();
-        done.unwrap();
-        assert!(busy && free(&d.join(EXE)).is_ok());
-        assert_eq!(std::fs::read(d.join(EXE)).unwrap(), b"new");
-        let _ = std::fs::remove_dir_all(&d);
+    fn only_existing_registered_install_uses_the_verified_upgrade_path() {
+        let d = folder("setup-route");
+        assert!(!registered_upgrade(&d,Some(&d)), "missing app: ordinary first install");
+        std::fs::write(d.join(EXE), b"installed").unwrap();
+        assert!(registered_upgrade(&d,Some(&d)));
+        assert!(!registered_upgrade(&d,None), "unregistered portable copy not silently promoted to update");
+        assert!(!registered_upgrade(&d,Some(&d.join("other"))), "different install location");
+        assert_eq!(quiescence_error(false,"busy".into()), "busy");
+        assert!(quiescence_error(true,"busy".into()).contains(tr("The previous Deskmate process closed safely. No replacement was installed.")));
+        std::fs::remove_dir_all(d).unwrap();
     }
+
+    #[test]
+    fn refusal_cleans_only_our_stage_and_preserves_foreign_stage_live_binary_and_data() {
+        let d = folder("cleanup-refusal");
+        std::fs::write(d.join(EXE), b"original").unwrap();
+        std::fs::write(d.join("draft"), b"keep").unwrap();
+        std::fs::write(d.join(NEW), b"unrelated stage").unwrap();
+        assert!(stage(b"new", &d).is_err());
+        assert_eq!(std::fs::read(d.join(NEW)).unwrap(), b"unrelated stage");
+        std::fs::remove_file(d.join(NEW)).unwrap();
+        let ours = stage(b"candidate",&d).unwrap();
+        assert!(d.join(NEW).is_file());
+        drop(ours); // legacy/cancel/save refusal before swap
+        assert!(!d.join(NEW).exists() && !d.join(OLD).exists());
+        assert_eq!(std::fs::read(d.join(EXE)).unwrap(),b"original");
+        assert_eq!(std::fs::read(d.join("draft")).unwrap(),b"keep");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn only_receiver_claim_with_ack_or_uncertain_send_may_wait_for_exit() {
+        assert!(matches!(consent(None), Consent::Unknown));
+        assert!(matches!(consent(Some(0)), Consent::Unknown));
+        assert!(matches!(consent(Some(SETUP_CLOSE_BUSY)), Consent::Busy));
+        assert!(matches!(consent(Some(SETUP_CLOSE_BLOCKED)), Consent::Blocked));
+        assert!(matches!(consent(Some(SETUP_CLOSE_READY)), Consent::Ready));
+        for claimed in [true,false] {
+            for denied in [0,SETUP_CLOSE_READY,SETUP_CLOSE_BUSY,SETUP_CLOSE_BLOCKED] {
+                assert!(!committed(Some(denied), claimed));
+            }
+        }
+        assert!(!committed(None,false) && !committed(Some(SETUP_CLOSE_ACCEPTED),false));
+        assert!(committed(Some(SETUP_CLOSE_ACCEPTED),true) && committed(None,true));
+    }
+
+    #[test]
+    fn stalled_or_restarting_image_is_not_writable_and_no_replacement_is_installed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = folder("in-use");
+        let path = d.join(EXE);
+        std::fs::write(&path,b"stable").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(&path).unwrap();
+        let pending = stage(b"replacement",&d).unwrap();
+        assert!(free(&path).is_err());
+        drop(pending);
+        drop(held);
+        assert_eq!(std::fs::read(&path).unwrap(),b"stable");
+        assert!(!d.join(NEW).exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
 
     #[test]
     fn removing_leaves_what_isnt_ours() {
@@ -600,3 +790,7 @@ mod tests {
         assert!(!d.exists());
     }
 }
+
+#[cfg(test)]
+#[path = "install_native_fixture.rs"]
+mod install_native_fixture;

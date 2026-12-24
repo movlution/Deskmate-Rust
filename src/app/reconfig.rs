@@ -215,7 +215,7 @@ impl App {
     /// The island's theme, its tint leaning towards the music's colour
     /// while it plays (with that option on).
     fn island_theme(&self) -> crate::config::Theme {
-        let theme = self.cfg.current.island_dock_theme();
+        let theme = self.cfg.current.notch_theme();
         let theme = match self.tinted {
             Some(c) => crate::config::Theme { tint: crate::render::music_tint(theme.tint, c), ..theme },
             None => theme,
@@ -240,6 +240,14 @@ impl App {
         if let Err(e) = self.visual.set_theme(&self.island_theme()) {
             log::debug(&format!("theme failed: {e}"));
         }
+        self.sync_notch_arcade_chrome();
+    }
+
+    /// Optional decorative chrome does not own the Notch's input or lifecycle.
+    pub(super) fn sync_notch_arcade_chrome(&mut self) {
+        if let Err(e) = self.visual.set_notch_arcade(self.cfg.current.notch_arcade_ace(), self.monitor.scale, crate::config::Rgba(210, 171, 106, 255)) {
+            log::debug(&format!("Notch chrome failed: {e}"));
+        }
     }
 
     /// Tints the island with the playing music's colour, or stops.
@@ -253,9 +261,15 @@ impl App {
         }
     }
 
+    pub(super) fn sync_motion_pace(&mut self) {
+        self.visual.set_pace(self.cfg.current.taskbar.speed.pace());
+        for panel in &mut self.panels { panel.set_motion_pace(self.cfg.current.taskbar.speed.pace()); }
+    }
+
     fn apply_config(&mut self) {
         // Before the tabs may change places.
         self.finish_switch();
+        self.sync_motion_pace();
         // Settings may have switched it already; the words are drawn again below.
         if crate::i18n::apply(&self.cfg.current.general.language) {
             // Changed in the file: an open Settings window follows too.
@@ -302,6 +316,7 @@ impl App {
             let (active, same) = compact_panel_after_reload(&new_order, active_id, self.notes_window_open(), self.todo_window_open());
             let old = std::mem::take(&mut self.panels);
             self.panels = arrange_panels(&new_order, old, &self.tx);
+            for panel in &mut self.panels { panel.set_motion_pace(self.cfg.current.taskbar.speed.pace()); }
             self.active = active;
             if self.size == SizeClass::Expanded && !same {
                 self.with_active(|p, ctx| p.on_open(ctx));

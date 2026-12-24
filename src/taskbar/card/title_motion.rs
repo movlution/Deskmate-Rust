@@ -22,7 +22,7 @@ use windows::core::{HSTRING, Interface, Result};
 
 use super::{
     Side,
-    deck::{H, W, paint_ace, paint_back},
+    deck::{H, W, arcade_surface, arcade_brush, PRINT_GOLD},
     glide::{Keys, Rect, bounds, color, inward, out_cubic, v2},
     make_overlay,
 };
@@ -30,21 +30,33 @@ use crate::{
     config::{Rgba, Theme},
     layout::{RectF, RectI},
     render::device::RenderDevice,
-    ui::painter::{Painter, TextCache, draw_on},
+    ui::painter::TextCache,
 };
+
+#[cfg(test)]
+use crate::ui::painter::Painter;
+#[cfg(test)]
+use super::deck::{paint_ace,paint_back};
 
 mod close_turnover;
 mod local_open;
 mod window_morph;
+mod three_card;
+
+/// Actual local renderer envelope, also used by native viewport receipts.
+pub(super) fn snap_local_view(dock:RectI,screen:RectI,side:Side,dpi:f32,opening:bool)->Option<RectI>{
+    three_card::local_layout(dock,screen,side,dpi,opening).map(|(view,_)|view)
+}
 use close_turnover::CLOSE_MS;
 use window_morph::{ANCHOR_MS, Direction, MORPH_MS, OPEN_DEAL_MS, OPEN_MS, PRELUDE_FADE_MS, PRELUDE_MS, Silhouette, Turnover};
 #[cfg(test)]
 use window_morph::{PRELUDE_DEAL_MS, PRELUDE_MORPH_MS};
 
-const GOLD: Rgba = Rgba(233, 196, 106, 255);
+const GOLD: Rgba = PRINT_GOLD;
 const SHADOW: Rgba = Rgba(104, 70, 23, 255);
 const PALE: Rgba = Rgba(255, 246, 213, 255);
-const HEART: Rgba = Rgba(157, 25, 51, 255);
+#[cfg(test)]
+const HEART: Rgba = Rgba(119, 47, 67, 255);
 const COIN_GOLD: Rgba = Rgba(240, 199, 94, 255);
 const COIN_RIM: Rgba = Rgba(184, 134, 43, 255);
 const COIN_RADIUS: f32 = 6.7;
@@ -63,13 +75,19 @@ const RESIZE_MS: f32 = 450.0;
 const SETTLE_MS: f32 = 300.0;
 const PRELUDE_COMMIT_ALLOWANCE_MS: u64 = 82;
 const STALE_PLATE_MS: u32 = 1160;
+
+fn handoff_fade_ms(pace:f32)->u32 { super::visual_ms(PRELUDE_FADE_MS,pace) }
 const PREPARING: u8 = 0;
 const ANIMATED: u8 = 1;
 const CANCELLED: u8 = 2;
 
 #[derive(Clone, Copy)]
 pub(super) enum Motion {
-    Minimize { from: RectI, dock: RectI, side: Side },
+    // Windows animates the original window; this is only a local acknowledgment.
+    Minimize { dock: RectI, side: Side },
+    // Historical private geometry fixture only; production warm restore
+    // cannot even construct a source-frame motion.
+    #[cfg(test)]
     Open { to: RectI, dock: RectI, side: Side },
     Resize { from: RectI, to: RectI },
     Close { from: RectI },
@@ -78,8 +96,9 @@ pub(super) enum Motion {
 impl Motion {
     fn total(self) -> f32 {
         match self {
-            Self::Minimize { .. } => MIN_MS,
-            Self::Open { .. } => OPEN_MS,
+            Self::Minimize { .. } => three_card::MIN_SETTLE_MS,
+            #[cfg(test)]
+            Self::Open { .. } => three_card::OPEN_MS,
             Self::Resize { .. } => RESIZE_MS,
             Self::Close { .. } => CLOSE_MS,
         }
@@ -87,10 +106,8 @@ impl Motion {
 
     fn viewport(self, screens: RectI, dpi: f32) -> RectI {
         let (from, to, pad) = match self {
-            Self::Minimize { from, dock, .. } => {
-                let pad = (53.0 * dpi).max(2.18 * dock.width().min(dock.height()) as f32).ceil() as i32;
-                (from, dock, pad)
-            }
+            Self::Minimize { dock, side } => return snap_local_view(dock,screens,side,dpi,false).unwrap_or_default(),
+            #[cfg(test)]
             Self::Open { to, dock, .. } => (to, dock, (53.0 * dpi).ceil() as i32),
             Self::Resize { from, to } => (from, to, 0),
             // The local discard is clipped to the original frame.
@@ -354,18 +371,17 @@ impl Pose {
     }
 }
 
+#[cfg(test)]
 fn paint_title_ace(p: &mut Painter) {
     paint_ace(p, HEART);
 }
 
+#[cfg(test)]
 fn paint_title_back(p: &mut Painter) {
     paint_back(p);
-    // Keep the existing blue-slate diamond, with the matching gold edge.
-    p.round_rect_stroke(RectF { x: 1.4, y: 1.4, w: W - 2.8, h: H - 4.4 }, 6.0, 1.05, Rgba(201, 170, 96, 255));
 }
 
 struct Textures {
-    scale: f32,
     // Keep the drawing surfaces alive for as long as the sprites use them.
     _front: windows::UI::Composition::CompositionDrawingSurface,
     _back: windows::UI::Composition::CompositionDrawingSurface,
@@ -378,6 +394,7 @@ pub(super) struct ReopenToken {
     commit: Box<dyn Fn() -> Result<AsyncStatus>>,
     wait_ms: u64,
     expires_at: u64,
+    pace: f32,
 }
 
 impl ReopenToken {
@@ -461,6 +478,9 @@ pub(super) struct TitleMotion {
     coin_flash: ContainerVisual,
     coins: [ShapeVisual; COINS],
     silhouette: Silhouette,
+    three: three_card::Morph,
+    #[cfg(test)]
+    morph_snapshot: RefCell<Option<(RectI,Option<RectI>,bool,u64)>>,
     close_shell: close_turnover::Shell,
     turnover: Turnover,
     card: ContainerVisual,
@@ -608,6 +628,7 @@ impl TitleMotion {
             faces.InsertAtTop(&front)?;
             children.InsertAtTop(&card)?;
             let turnover = Turnover::new(c, &root)?;
+            let three=three_card::Morph::new(c,&root)?;
             Ok(Self {
                 hwnd,
                 _target: target,
@@ -624,6 +645,9 @@ impl TitleMotion {
                 coin_flash,
                 coins,
                 silhouette,
+                three,
+                #[cfg(test)]
+                morph_snapshot: RefCell::new(None),
                 close_shell,
                 turnover,
                 card,
@@ -651,6 +675,9 @@ impl TitleMotion {
         drop(self.landing.borrow_mut().take());
         drop(self.prepared.borrow_mut().take());
         let _ = self.turnover.hide();
+        self.three.hide();
+        #[cfg(test)]
+        self.morph_snapshot.borrow_mut().take();
         unsafe {
             if self.timer != 0 {
                 let _ = KillTimer(Some(self.hwnd), self.timer);
@@ -682,6 +709,12 @@ impl TitleMotion {
         upper: Option<HWND>,
     ) -> Result<()> {
         self.hide();
+        match action {
+            #[cfg(test)]
+            Motion::Open{dock,side,..} => return self.play_morph(dev,text,theme,dock,side,screens,dpi,pace,true,upper),
+            Motion::Minimize{dock,side} => return self.play_morph(dev,text,theme,dock,side,screens,dpi,pace,false,upper),
+            _ => {}
+        }
         // The caller observes the accessibility policy; a zero pace still
         // cannot show a transition even if supplied accidentally.
         if !pace.is_finite() || pace <= 0.0 {
@@ -706,16 +739,13 @@ impl TitleMotion {
         let k = Keys { c, linear: c.CreateLinearEasingFunction()?.cast()?, total, pace, part: (0.0, total) };
         self.card.SetIsVisible(!matches!(action, Motion::Resize { .. }))?;
         self.glint.SetIsVisible(matches!(action, Motion::Resize { .. }))?;
-        let into_dock = matches!(action, Motion::Minimize { .. });
-        let morph = into_dock || matches!(action, Motion::Open { .. });
         self.corners.SetIsVisible(matches!(action, Motion::Resize { .. }))?;
-        self.silhouette.set_visible(morph, size)?;
+        self.silhouette.set_visible(false, size)?;
         self.close_shell.set_visible(matches!(action, Motion::Close { .. }))?;
-        self.dock_flash.SetIsVisible(into_dock)?;
-        self.dock_glint.SetIsVisible(into_dock)?;
-        self.spark_flash.SetIsVisible(into_dock)?;
-        self.coin_flash.SetIsVisible(into_dock)?;
-        let mut landing = None;
+        self.dock_flash.SetIsVisible(false)?;
+        self.dock_glint.SetIsVisible(false)?;
+        self.spark_flash.SetIsVisible(false)?;
+        self.coin_flash.SetIsVisible(false)?;
         match action {
             Motion::Resize { from, to } => {
                 let (from, to) = (Rect::of(from, view), Rect::of(to, view));
@@ -731,52 +761,9 @@ impl TitleMotion {
                 )?;
                 self.resize_glint(&k, to, dpi)?;
             }
-            Motion::Minimize { from, dock, side } => {
-                let frame = Rect::of(from, view);
-                let cell = Rect::of(dock, view);
-                if !valid(frame) || !valid(cell) {
-                    return Ok(());
-                }
-                let tex = self.prepare_card(dev, text, theme, dpi)?;
-                self.silhouette.play(&k, Direction::Collapse, frame, card_scale(frame, dpi), dpi, theme)?;
-                let path = min_path(frame, cell, side, dpi);
-                // The ace is invisible after HOME. Measure the completion of
-                // its real flight tracks, not a guessed delay after the click.
-                let flight = Keys { c, linear: k.linear.clone(), total: HOME_MS, pace, part: (0.0, HOME_MS) };
-                let arriving = &path[..path.partition_point(|(ms, _)| *ms <= HOME_MS)];
-                if let Ok(batch) = c.CreateScopedBatch(CompositionBatchTypes::Animation) {
-                    let stamp = Arc::new(AtomicU64::new(0));
-                    let weak = Arc::downgrade(&stamp);
-                    let subscription = batch.Completed(&TypedEventHandler::new(move |_, _| {
-                        if let Some(stamp) = weak.upgrade() {
-                            let _ = stamp.compare_exchange(0, unsafe { GetTickCount64() }.max(1), Ordering::AcqRel, Ordering::Acquire);
-                        }
-                        Ok(())
-                    }));
-                    let tracks = self.card_along(&flight, tex, arriving);
-                    let ended = batch.End();
-                    tracks?;
-                    if let Ok(subscription) = subscription {
-                        let marker = LandingBatch { stamp, batch, subscription };
-                        if ended.is_ok() { landing = Some(marker); }
-                    }
-                } else {
-                    self.card_along(&k, tex, &path)?;
-                }
-                let limits = coin_view(dock, view);
-                self.dock_arrival(&k, cell, side, limits)?;
-                self.coin_arrival(&k, cell, side, limits)?;
-            }
-            Motion::Open { to, dock, side } => {
-                let frame = Rect::of(to, view);
-                let cell = Rect::of(dock, view);
-                if !valid(frame) || !valid(cell) {
-                    return Ok(());
-                }
-                let tex = self.prepare_card(dev, text, theme, dpi)?;
-                self.silhouette.play(&k, Direction::Expand, frame, card_scale(frame, dpi), dpi, theme)?;
-                self.card_along(&k, tex, &open_path(frame, cell, side, dpi))?;
-            }
+            Motion::Minimize{..} => unreachable!("three-card route above"),
+            #[cfg(test)]
+            Motion::Open{..} => unreachable!("three-card route above"),
             Motion::Close { from } => {
                 let frame = Rect::of(from, view);
                 if !valid(frame) {
@@ -796,59 +783,68 @@ impl TitleMotion {
                     self.hide();
                 }
                 shown?;
-                self.landing.replace(landing);
+                // Three-card gather owns its quiet rim; no legacy wave.
             }
         }
         Ok(())
     }
 
-    /// A dock-only acknowledgement for opens without a trusted window.
-    /// Does not inspect, wait on, cover or animate a destination window.
+    /// Snap Reveal and reverse gather. No source frame enters this path.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn play_local_open(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme, dock: RectI, screen: RectI, side: Side, dpi: f32, pace: f32) -> Result<()> {
-        if self.prepared.borrow().is_some() || !pace.is_finite() || pace <= 0.0 || !crate::window::motion::enabled() {
-            return Ok(());
-        }
-        let pace = pace.clamp(0.25, 1.5);
-        let dpi = if dpi.is_finite() { dpi.clamp(0.75, 5.0) } else { 1.0 };
-        let view = local_open::viewport(dock, screen, dpi);
-        let cell = Rect::of(dock, view);
-        if view.width() <= 0 || view.height() <= 0 || !valid(cell) || !screen.contains(dock.left + dock.width() / 2, dock.top + dock.height() / 2) {
-            return Ok(());
-        }
+    fn play_morph(&mut self,dev:&RenderDevice,text:&TextCache,theme:&Theme,dock:RectI,side:Side,screens:RectI,dpi:f32,pace:f32,opening:bool,upper:Option<HWND>)->Result<()> {
         self.hide();
-        let size = v2(view.width() as f32, view.height() as f32);
+        if !pace.is_finite()||pace<=0.0||!crate::window::motion::enabled(){return Ok(());}
+        let pace=pace.clamp(0.25,1.5);
+        let dpi=if dpi.is_finite(){dpi.clamp(0.75,5.0)}else{1.0};
+        let Some((view,unit))=three_card::local_layout(dock,screens,side,dpi,opening)else{return Ok(())};
+        let cell=Rect::of(dock,view);
+        if !valid(cell){return Ok(());}
+        let size=v2(view.width() as f32,view.height() as f32);
         self.root.SetSize(size)?;
-        self.card.SetIsVisible(true)?;
+        self.card.SetIsVisible(false)?;
         self.corners.SetIsVisible(false)?;
         self.close_shell.set_visible(false)?;
+        self.silhouette.set_visible(false,size)?;
         self.glint.SetIsVisible(false)?;
         self.dock_flash.SetIsVisible(false)?;
         self.dock_glint.SetIsVisible(false)?;
         self.spark_flash.SetIsVisible(false)?;
         self.coin_flash.SetIsVisible(false)?;
-        self.silhouette.set_visible(false, size)?;
-
-        let c = &dev.compositor;
-        let total = local_open::LOCAL_MS;
-        let k = Keys { c, linear: c.CreateLinearEasingFunction()?.cast()?, total, pace, part: (0.0, total) };
-        let tex = self.prepare_card(dev, text, theme, dpi)?;
-        self.card_with_turn(&k, tex, &local_open::path(cell, side), Some(&local_open::front_keys()))?;
-        if self.arm_overlay((total * pace).ceil() as u32 + 30) {
-            let shown = unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), view.left, view.top, view.width(), view.height(), SWP_NOACTIVATE | SWP_SHOWWINDOW) };
-            if shown.is_err() {
-                self.hide();
-            }
-            shown?;
-            // Ask for an early compositor commit, with no acknowledgement
-            // or native fade gate for this optional cue.
-            let _ = c.RequestCommitAsync();
-        }
+        let c=&dev.compositor;
+        let total=if opening{three_card::OPEN_MS}else{three_card::MIN_SETTLE_MS};
+        let k=Keys{c,linear:c.CreateLinearEasingFunction()?.cast()?,total,pace,part:(0.0,total)};
+        self.three.play(&k,dev,text,theme,cell,side,dpi,unit,opening,Rect{x:0.0,y:0.0,w:size.x,h:size.y})?;
+        #[cfg(test)]
+        let at=unsafe{GetTickCount64()};
+        let duration=super::visual_ms(total,pace)+30;
+        if !self.arm_overlay(duration){self.hide();return Ok(());}
+        let shown=unsafe{SetWindowPos(self.hwnd,Some(upper.unwrap_or(HWND_TOPMOST)),view.left,view.top,view.width(),view.height(),SWP_NOACTIVATE|SWP_SHOWWINDOW)};
+        if shown.is_err(){self.hide();}
+        shown?;
+        #[cfg(test)]
+        self.morph_snapshot.replace(Some((dock,None,opening,at.saturating_add(u64::from(duration)))));
+        let _=c.RequestCommitAsync();
         Ok(())
     }
 
-    /// Stage the known dock restore without touching the app's HWND. Every
-    /// error leaves routing free to use the native operation immediately.
+    /// Native restore already owns the window. Only the local deck animates.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn play_local_open(&mut self,dev:&RenderDevice,text:&TextCache,theme:&Theme,dock:RectI,screen:RectI,side:Side,dpi:f32,pace:f32)->Result<()> {
+        self.play_morph(dev,text,theme,dock,side,screen,dpi,pace,true,None)
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixture_morph(&self)->Option<(RectI,Option<RectI>,bool,u32,u64)> {
+        use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+        let (anchor,frame,opening,until)=(*self.morph_snapshot.borrow())?;
+        let now=unsafe{GetTickCount64()};
+        if until<=now||!unsafe{IsWindowVisible(self.hwnd)}.as_bool(){return None;}
+        Some((anchor,frame,opening,self.three.count()?,until-now))
+    }
+
+    /// Legacy geometry fixture only. Production never prepares a matte
+    /// or waits for a rendering callback before a native restore.
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn prepare_reopen(
         &mut self,
@@ -933,9 +929,11 @@ impl TitleMotion {
             commit: Box::new(move || commit.Status()),
             wait_ms: (PRELUDE_MS * pace).ceil() as u64 + PRELUDE_COMMIT_ALLOWANCE_MS,
             expires_at: (unsafe { GetTickCount64() }).saturating_add(u64::from(STALE_PLATE_MS)),
+            pace,
         }))
     }
 
+    #[cfg(test)]
     pub(super) fn cancel_reopen(&mut self, token: &ReopenToken) {
         let active = self.prepared.borrow().as_ref().is_some_and(|p| Arc::ptr_eq(&p.signal, &token.signal));
         if active {
@@ -945,6 +943,7 @@ impl TitleMotion {
 
     /// Finish only the exact prepared request. The real window is already
     /// visible; don't restart the card flight or stretch a second time.
+    #[cfg(test)]
     pub(super) fn finish_reopen(&mut self, dev: &RenderDevice, token: &ReopenToken, actual: RectI) -> Result<()> {
         let geometry_matches = self.prepared.borrow().as_ref().filter(|p| Arc::ptr_eq(&p.signal, &token.signal)).map(|p| within_handoff(p.frame, actual));
         let Some(geometry_matches) = geometry_matches else { return Ok(()) };
@@ -957,10 +956,10 @@ impl TitleMotion {
         drop(self.prepared.borrow_mut().take());
         let c = &dev.compositor;
         let fade = (|| {
-            let k = Keys { c, linear: c.CreateLinearEasingFunction()?.cast()?, total: PRELUDE_FADE_MS, pace: 1.0, part: (0.0, PRELUDE_FADE_MS) };
+            let k = Keys { c, linear: c.CreateLinearEasingFunction()?.cast()?, total: PRELUDE_FADE_MS, pace: token.pace, part: (0.0, PRELUDE_FADE_MS) };
             self.silhouette.finish(&k)
         })();
-        if fade.is_err() || !self.arm_overlay(PRELUDE_FADE_MS.ceil() as u32 + 30) {
+        if fade.is_err() || !self.arm_overlay(handoff_fade_ms(token.pace) + 30) {
             self.hide();
         }
         fade
@@ -984,15 +983,13 @@ impl TitleMotion {
     fn prepare_card(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme, dpi: f32) -> Result<(f32, f32, f32)> {
         let tex = (3.0 * dpi * 4.0).ceil() / 4.0;
         let (w, h) = ((W * tex).ceil(), (H * tex).ceil());
-        if self.textures.as_ref().is_none_or(|t| t.scale != tex) {
-            let front = dev.create_surface(w, h)?;
-            let back = dev.create_surface(w, h)?;
-            let c = &dev.compositor;
-            draw_on(&front, &dev.dwrite, text, theme, tex, paint_title_ace)?;
-            draw_on(&back, &dev.dwrite, text, theme, tex, paint_title_back)?;
-            self.front.SetBrush(&c.CreateSurfaceBrushWithSurface(&front)?)?;
-            self.back.SetBrush(&c.CreateSurfaceBrushWithSurface(&back)?)?;
-            self.textures = Some(Textures { scale: tex, _front: front, _back: back });
+        if self.textures.is_none() {
+            let front=arcade_surface(dev,text,theme,1,true)?;
+            let back=arcade_surface(dev,text,theme,1,false)?;
+            let c=&dev.compositor;
+            self.front.SetBrush(&arcade_brush(c,&front)?)?;
+            self.back.SetBrush(&arcade_brush(c,&back)?)?;
+            self.textures=Some(Textures{_front:front,_back:back});
         }
         self.card.SetSize(v2(w, h))?;
         self.front.SetSize(v2(w, h))?;
@@ -1163,6 +1160,16 @@ fn arm_at(r: Rect, i: usize, w: f32, h: f32, dpi: f32) -> (f32, f32) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn native_handoff_keeps_one_pace_after_restore_confirmation() {
+        use crate::config::BarSpeed;
+        let p=[BarSpeed::Calm,BarSpeed::Normal,BarSpeed::Quick].map(BarSpeed::pace);
+        assert_eq!(p.map(handoff_fade_ms),[162,108,65]);
+        // Slowest supported prelude + compositor allowance, real OS
+        // confirmation and fade all fit under the stale-plate watchdog.
+        assert!((PRELUDE_MS*p[0]).ceil() as u64+PRELUDE_COMMIT_ALLOWANCE_MS+360+u64::from(handoff_fade_ms(p[0]))+30<u64::from(STALE_PLATE_MS));
+    }
+
     const NORMAL: Rect = Rect { x: 240.0, y: 120.0, w: 640.0, h: 360.0 };
     const WORK: Rect = Rect { x: 0.0, y: 0.0, w: 1192.0, h: 666.0 };
 
@@ -1179,7 +1186,7 @@ mod tests {
     }
 
     #[test]
-    fn staged_reopen_starts_visible_and_holds_a_prepared_plate_at_exact_bounds() {
+    fn legacy_geometry_starts_visible_and_keeps_exact_bounds_without_a_matte() {
         let dock = around((480.0, 710.0), 42.0, 45.0);
         let d = Direction::Prepare;
         let scale = card_scale(NORMAL, 1.0);
@@ -1199,7 +1206,7 @@ mod tests {
         let waiting = frame(PRELUDE_MS + 400.0);
         assert_eq!(prepared.bounds, NORMAL);
         assert_eq!(prepared.shell, 1.0);
-        assert_eq!(window_morph::fixture_matte_alpha(prepared, &Theme::default()), 255);
+        assert_eq!(window_morph::fixture_matte_alpha(prepared, &Theme::default()), 0);
         assert_eq!(Direction::PrepareSquare.sample(NORMAL, scale, 1.0, PRELUDE_MS).round, 0.0);
         assert_eq!(waiting.bounds, prepared.bounds);
         assert_eq!(waiting.shell, prepared.shell);
@@ -1218,7 +1225,7 @@ mod tests {
         let phase = Arc::new(AtomicU8::new(PREPARING));
         let status = Rc::new(Cell::new(AsyncStatus::Started));
         let read = Rc::clone(&status);
-        let token = ReopenToken { signal: Arc::clone(&phase), commit: Box::new(move || Ok(read.get())), wait_ms: 294, expires_at: u64::MAX };
+        let token = ReopenToken { signal: Arc::clone(&phase), commit: Box::new(move || Ok(read.get())), wait_ms: 294, expires_at: u64::MAX, pace:1.0 };
         assert!(!token.ready() && !token.failed());
         status.set(AsyncStatus::Completed);
         assert!(!token.ready());
@@ -1446,11 +1453,21 @@ mod tests {
         let close = Motion::Close { from: normal };
         let resize = Motion::Resize { from: normal, to: r(-1920, -420, 0, 602) };
         let open = Motion::Open { to: normal, dock: r(-940, 612, -884, 655), side: Side::Bottom };
-        let min = Motion::Minimize { from: normal, dock: r(-940, 612, -884, 655), side: Side::Bottom };
+        let min = Motion::Minimize { dock: r(-940, 612, -884, 655), side: Side::Bottom };
         assert_eq!(close.viewport(screen, 1.5), normal);
         assert_eq!(resize.viewport(screen, 1.5), r(-1920, -420, 0, 602));
         assert_eq!(open.viewport(screen, 1.5), r(-1920, -420, -804, 660));
-        assert_eq!(min.viewport(screen, 1.5), r(-1920, -420, -790, 660));
+        let local=min.viewport(screen,1.5);
+        assert!(local.left>=-1030&&local.right<=-794&&local.top>=522&&local.bottom<=660);
+        assert!(local.left<=-940&&local.right>=-884&&local.top<=612&&local.bottom>=655);
+        assert_eq!(min.total(),530.0);
+        assert_eq!(super::super::visual_ms(min.total(),0.6),318);
+        assert_eq!(super::super::visual_ms(min.total(),1.0),530);
+        assert_eq!(super::super::visual_ms(min.total(),1.5),795);
+        assert_eq!(open.total(),750.0);
+        assert_eq!(super::super::visual_ms(open.total(),0.6),450);
+        assert_eq!(super::super::visual_ms(open.total(),1.0),750);
+        assert_eq!(super::super::visual_ms(open.total(),1.5),1125);
     }
 
     // The offscreen frames share the production poses, corners and card art.

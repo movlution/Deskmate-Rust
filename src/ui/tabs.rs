@@ -7,6 +7,32 @@ use crate::ui::hit::{Action, HitRegion};
 use crate::config::Rgba;
 use crate::ui::painter::{Align, Painter, TextStyle};
 
+/// Arcade Ace is decoration on the island content pass only. These opaque,
+/// quiet inks give a stable reading surface over glass without tinting an
+/// app's bitmap. Only the local painter opts in; matching a colour is not
+/// permission to restyle another surface.
+pub(crate) mod arcade_notch {
+    use crate::config::Rgba;
+    use crate::layout::RectF;
+    use crate::ui::painter::Painter;
+
+    pub(crate) const SURFACE: Rgba = Rgba(35, 39, 58, 249);
+    pub(crate) const INDIGO: Rgba = Rgba(67, 82, 120, 255);
+    pub(crate) const CHERRY: Rgba = Rgba(133, 55, 75, 255);
+    /// Printed edge ink, not a replacement for the user's functional accent.
+    pub(crate) const GOLD: Rgba = Rgba(210, 171, 106, 255);
+    pub(crate) const SELECTED: Rgba = Rgba(51, 43, 59, 251);
+    pub(crate) const EDGE: Rgba = Rgba(95, 106, 140, 161);
+
+    pub(crate) fn alpha(c: Rgba, a: u8) -> Rgba { Rgba(c.0, c.1, c.2, a) }
+
+    pub(crate) fn stock(p: &mut Painter, r: RectF, radius: f32, face: Rgba, edge: Rgba) {
+        if r.w <= 1.0 || r.h <= 1.0 { return; }
+        p.round_rect(r, radius, face);
+        p.round_rect_stroke(r.inset(0.5), (radius - 0.5).max(0.0), 1.0, edge);
+    }
+}
+
 pub const TAB_ROW_HEIGHT: f32 = 40.0;
 const TAB_HEIGHT: f32 = 28.0;
 const TAB_MAX: f32 = 34.0;
@@ -83,19 +109,25 @@ pub fn draw_tabs_with_update(p: &mut Painter, full: RectF, order: &[PanelId], ac
     p.text(label, title_box, &title);
     let rail_w = step * order.len() as f32;
     if rail_w > 0.0 {
-        p.round_rect(RectF { x: x - 2.0, y, w: rail_w + 4.0, h: TAB_HEIGHT }, 9.0, tone(text, 0x0B));
+        let rail = RectF { x: x - 2.0, y, w: rail_w + 4.0, h: TAB_HEIGHT };
+        p.round_rect(rail, 9.0, if p.notch_arcade() { arcade_notch::SURFACE } else { tone(text, 0x0B) });
     }
     for &id in order {
         let r = RectF { x, y, w: step, h: TAB_HEIGHT };
         if id == active {
-            p.round_rect(RectF { x: x + 2.0, y: y + 1.0, w: (step - 4.0).max(0.0), h: TAB_HEIGHT - 2.0 }, 7.0, tone(text, 0x24));
+            let card = RectF { x: x + 2.0, y: y + 1.0, w: (step - 4.0).max(0.0), h: TAB_HEIGHT - 2.0 };
+            if p.notch_arcade() {
+                arcade_notch::stock(p, card, 7.0, arcade_notch::CHERRY, tone(arcade_notch::GOLD, 0xBC));
+            } else {
+                p.round_rect(card, 7.0, tone(text, 0x24));
+            }
             p.round_rect(RectF { x: x + (step - 10.0) / 2.0, y: y + 22.0, w: 10.0, h: 2.0 }, 1.0, accent);
         }
         p.icon(id.glyph(), RectF { y: y - 1.0, h: 26.0, ..r }, 14.0, text);
         hits.push(HitRegion { rect: r, action: Action::SelectTab(id), drag: false });
         x += step;
     }
-    p.round_rect(RectF { x: title_x, y: full.y + 37.0, w: (full.w - 2.0 * EDGE).max(0.0), h: 1.0 }, 0.5, tone(text, 0x24));
+    p.round_rect(RectF { x: title_x, y: full.y + 37.0, w: (full.w - 2.0 * EDGE).max(0.0), h: 1.0 }, 0.5, if p.notch_arcade() { arcade_notch::EDGE } else { tone(text, 0x24) });
     RectF { x: full.x + EDGE, y: full.y + TAB_ROW_HEIGHT + 6.0, w: full.w - 2.0 * EDGE, h: full.h - TAB_ROW_HEIGHT - 18.0 }
 }
 
@@ -165,6 +197,14 @@ pub fn step_tab(active: usize, count: usize, step: i32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arcade_stock_keeps_display_ink_readable() {
+        let cream = Rgba(244, 232, 204, 255);
+        for face in [arcade_notch::SURFACE, arcade_notch::INDIGO, arcade_notch::CHERRY, arcade_notch::SELECTED] {
+            assert!((luma(cream) + 0.05) / (luma(face) + 0.05) >= 4.5);
+        }
+    }
 
     #[test]
     fn the_update_button_stays_clear_of_the_tabs() {

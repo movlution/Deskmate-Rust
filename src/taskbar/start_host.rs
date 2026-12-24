@@ -67,6 +67,7 @@ impl Host {
     /// Windows' own opens when ours can't.
     pub(super) fn toggle_start(&mut self, i: usize) {
         self.cancel_pending_start();
+        if !super::start_key::allows_start_surface(self.bars[i].hiding.place()) { return; }
         let kind = FlyoutKind::Start;
         if self.flyout.as_ref().is_some_and(|f| f.flyout.kind == kind) {
             self.close_flyout();
@@ -84,7 +85,8 @@ impl Host {
         self.catalog.on_open(&self.tx, mon.scale);
         let mut menu = StartMenu::new(start::height_for(mon.rect.height() as f32 / mon.scale, !self.side.is_vertical()));
         menu.casino = self.bars[i].style.casino;
-        menu.moving = crate::window::motion::enabled();
+        menu.set_arcade_impact(self.arcade_start);
+        menu.set_motion(crate::window::motion::enabled(), self.cfg.speed.pace());
         menu.pins = self.cfg.pinned.clone().unwrap_or_default();
         menu.now = now_ms();
         menu.flip_in();
@@ -136,8 +138,9 @@ impl Host {
             f.tracking = true;
         }
         f.flyout.show_hover(m.hit_at(x, y).and_then(|h| h.hover), &self.theme);
+        let pressed = m.point_press(x, y);
         let card = m.point_hand(x, y);
-        if m.point_power(x, y) || card {
+        if m.point_power(x, y) || card || pressed {
             self.draw_start();
         }
     }
@@ -210,8 +213,10 @@ impl Host {
             }
             StartAction::Slide(forward) => {
                 if let Some(m) = self.flyout.as_mut().and_then(|o| o.start.as_mut())
-                    && m.slide_hand(forward, &self.catalog)
+                    && (m.slide_hand(forward, &self.catalog) || (m.casino && m.arcade_impact))
                 {
+                    // Also clear an Arcade press at the end of the hand;
+                    // this static response is not a fictitious new slide.
                     self.draw_start();
                 }
             }
@@ -297,9 +302,9 @@ impl Host {
                 f.tracking = false;
                 f.flyout.show_hover(None, &self.theme);
                 let m = f.start.as_mut()?;
-                m.cancel_press();
+                let pressed = m.cancel_press();
                 let card = m.point_hand(-1.0, -1.0);
-                if m.point_power(-1.0, -1.0) || card {
+                if m.point_power(-1.0, -1.0) || card || pressed {
                     self.draw_start();
                 }
             }
@@ -307,21 +312,29 @@ impl Host {
                 let f = self.flyout.as_mut()?;
                 let (px, py) = point(lp);
                 let (x, y) = f.flyout.to_dip(px, py);
-                f.start.as_mut()?.press(x, y);
+                if f.start.as_mut()?.press(x, y) { self.draw_start(); }
             }
             WM_LBUTTONUP => {
                 let f = self.flyout.as_mut()?;
                 let (px, py) = point(lp);
                 let (x, y) = f.flyout.to_dip(px, py);
-                if let Some(a) = f.start.as_mut()?.release(x, y) {
-                    self.run_start(a);
-                }
+                let m = f.start.as_mut()?;
+                let pressed = m.pressed_at().is_some();
+                let action = m.release(x, y);
+                let needs_cleanup = pressed && matches!(&action, None | Some(StartAction::Focus));
+                // Real activation happens first, without waiting for art.
+                if let Some(a) = action { self.run_start(a); }
+                if needs_cleanup { self.draw_start(); }
             }
-            WM_CAPTURECHANGED | windows::Win32::UI::WindowsAndMessaging::WM_CANCELMODE | windows::Win32::UI::WindowsAndMessaging::WM_KILLFOCUS => self.flyout.as_mut()?.start.as_mut()?.cancel_press(),
+            WM_CAPTURECHANGED | windows::Win32::UI::WindowsAndMessaging::WM_CANCELMODE | windows::Win32::UI::WindowsAndMessaging::WM_KILLFOCUS => {
+                if self.flyout.as_mut()?.start.as_mut()?.cancel_press() { self.draw_start(); }
+            }
             WM_RBUTTONUP => {
+                if self.flyout.as_mut()?.start.as_mut()?.cancel_press() { self.draw_start(); }
                 self.start_context_menu(hwnd, Some(point(lp)));
             }
             WM_CONTEXTMENU if lp.0 == -1 => {
+                if self.flyout.as_mut()?.start.as_mut()?.cancel_press() { self.draw_start(); }
                 self.start_context_menu(hwnd, None);
             }
             WM_MOUSEWHEEL => {
@@ -332,8 +345,8 @@ impl Host {
                     let f = self.flyout.as_mut()?;
                     let (x, y) = f.flyout.to_dip(pt.x, pt.y);
                     let m = f.start.as_mut()?;
-                    m.cancel_press();
-                    if m.wants_wheel(x, y) && m.on_wheel(delta, x, y, &self.catalog) {
+                    let cancelled = m.cancel_press();
+                    if (m.wants_wheel(x, y) && m.on_wheel(delta, x, y, &self.catalog)) || cancelled {
                         self.draw_start();
                         self.hover_start_again(hwnd);
                     }

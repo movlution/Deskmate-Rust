@@ -49,22 +49,24 @@ mod ripple;
 mod reflow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NotesDockMotion { Launched, Restore, Minimize }
+pub(crate) enum DetachedDockMotion { Launched, Restore, Minimize }
 
 /// Only the dedicated Notes window opts in; the global observer deliberately ignores our process.
-pub(crate) fn notes_prepare_motion() {
-    let custom = enter(|slot| slot.as_ref().is_some_and(Host::notes_custom_motion_enabled)).unwrap_or(false);
-    crate::window::notes::sync_custom_motion(custom);
+pub(crate) fn detached_prepare_motion(hwnd: HWND) {
+    let Some(app) = crate::window::notes::detached_app(hwnd) else { return };
+    let (custom, keep_native) = enter(|slot| slot.as_ref().map(|h| (h.detached_custom_motion_enabled(app),h.cfg.window_effect==crate::config::WindowEffect::Casino)).unwrap_or((false,false))).unwrap_or((false,false));
+    crate::window::notes::sync_custom_motion_with_native(app, custom, keep_native);
 }
 
-pub(crate) fn notes_sample(hwnd: HWND, generation: u64) {
-    run(Deferred::OwnedNotesSample(hwnd.0 as isize, generation));
+pub(crate) fn detached_sample(hwnd: HWND, generation: u64) {
+    run(Deferred::OwnedDetachedSample(hwnd.0 as isize, generation));
 }
-pub(crate) fn notes_closed(hwnd: HWND, generation: u64) {
-    run(Deferred::OwnedNotesClosed(hwnd.0 as isize, generation));
+pub(crate) fn cancel_detached_open(hwnd:HWND,generation:u64) { run(Deferred::OwnedDetachedCancel(hwnd.0 as isize,generation)); }
+pub(crate) fn detached_closed(hwnd: HWND, generation: u64) {
+    run(Deferred::OwnedDetachedClosed(hwnd.0 as isize, generation));
 }
-pub(crate) fn notes_dock_motion(hwnd: HWND, generation: u64, source: isize, kind: NotesDockMotion) -> bool {
-    enter(|slot| slot.as_mut().is_some_and(|host| host.owned_notes_dock(hwnd, generation, source, kind))).unwrap_or(false)
+pub(crate) fn detached_dock_motion(hwnd: HWND, generation: u64, source: isize, kind: DetachedDockMotion) -> bool {
+    enter(|slot| slot.as_mut().is_some_and(|host| host.owned_detached_dock(hwnd, generation, source, kind))).unwrap_or(false)
 }
 pub mod start;
 mod start_context;
@@ -118,7 +120,7 @@ use crate::controls::service::ControlsState;
 use crate::controls::system::send_keys;
 use crate::events::{AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_NUMBER, WM_APP_START, WM_APP_TASKS, WM_APP_DOCK_WINDOW};
 use crate::events::WM_APP_APPBAR;
-use windows::Win32::UI::Shell::ABN_POSCHANGED;
+use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED};
 use crate::layout::RectI;
 use crate::log;
 use crate::monitors::{self, MonitorInfo};
@@ -209,10 +211,12 @@ fn same_layout(a: &TaskbarCfg, b: &TaskbarCfg) -> bool {
 enum Deferred {
     Palette(Theme),
     Sync(Box<Config>, RenderDevice, EventSender),
+    PreviewMetric(Option<crate::settings::dock_preview::Sample>),
     Foreground,
     NotesIcon,
-    OwnedNotesSample(isize, u64),
-    OwnedNotesClosed(isize, u64),
+    OwnedDetachedSample(isize, u64),
+    OwnedDetachedClosed(isize, u64),
+    OwnedDetachedCancel(isize, u64),
     DockArtReady,
     Displays,
     Shutdown,
@@ -249,6 +253,7 @@ enum Deferred {
     /// Explorer made a taskbar (it restarted), or changed the work area.
     Explorer,
     AppbarPosition,
+    PresentationCheck,
     /// Every notification Windows holds.
     Notifications(Vec<NotifItem>),
     /// Win and a digit (the app, and whether for a new window).
@@ -318,11 +323,18 @@ fn is_appbar_position(msg: u32, wp: WPARAM) -> bool {
     msg == WM_APP_APPBAR && wp.0 as u32 == ABN_POSCHANGED
 }
 
+/// The shell's fullscreen event is a wake-up, not monitor-specific evidence.
+fn is_appbar_fullscreen(msg: u32, wp: WPARAM) -> bool {
+    msg == WM_APP_APPBAR && wp.0 as u32 == ABN_FULLSCREENAPP
+}
+
 struct Host {
     mode: Mode,
     /// Resolved once per start, before Windows' bar is hidden.
     side: Side,
     cfg: TaskbarCfg,
+    /// Explicit full-config opt-in: only neutral stock Casino Start art.
+    arcade_start: bool,
     notes_entry: bool,
     todo_entry: bool,
     todo_icon: Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap1>,
@@ -437,6 +449,7 @@ fn run(job: Deferred) {
     }
     enter(|slot| match job {
         Deferred::Sync(cfg, dev, tx) => sync_slot(slot, &cfg, &dev, &tx),
+        Deferred::PreviewMetric(sample) => slot.iter_mut().for_each(|h| h.preview_metric(sample)),
         Deferred::Foreground => slot.iter_mut().for_each(Host::on_foreground),
         Deferred::Palette(t) => {
             if let Some(h) = slot.as_mut() {
@@ -445,8 +458,9 @@ fn run(job: Deferred) {
             }
         }
         Deferred::NotesIcon => slot.iter_mut().for_each(Host::redraw_all),
-        Deferred::OwnedNotesSample(w, generation) => slot.iter_mut().for_each(|h| h.sample_owned_notes(w, generation)),
-        Deferred::OwnedNotesClosed(w, generation) => slot.iter_mut().for_each(|h| h.close_owned_notes(w, generation)),
+        Deferred::OwnedDetachedSample(w, generation) => slot.iter_mut().for_each(|h| h.sample_owned_detached(w, generation)),
+        Deferred::OwnedDetachedClosed(w, generation) => slot.iter_mut().for_each(|h| h.close_owned_detached(w, generation)),
+        Deferred::OwnedDetachedCancel(w,generation) => slot.iter_mut().for_each(|h| if crate::window::notes::open_generation(HWND(w as *mut _))==Some(generation) {h.cancel_owned_open(w);h.retire_detached_effects(w);}),
         Deferred::DockArtReady => slot.iter_mut().for_each(Host::pump_dock_art),
         Deferred::Displays => slot.iter_mut().for_each(Host::on_displays_changed),
         Deferred::Shutdown => drop(slot.take()),
@@ -476,6 +490,7 @@ fn run(job: Deferred) {
         Deferred::Tray => slot.iter_mut().for_each(Host::on_tray_changed),
         Deferred::Explorer => slot.iter_mut().for_each(Host::check_explorer),
         Deferred::AppbarPosition => slot.iter_mut().for_each(Host::schedule_appbar_position),
+        Deferred::PresentationCheck => slot.iter_mut().for_each(Host::refresh_hiding),
         Deferred::Notifications(all) => slot.iter_mut().for_each(|h| h.on_notifications(&all)),
         Deferred::Number(n, new) => slot.iter_mut().for_each(|h| h.on_number(n, new)),
         Deferred::StartKey(seq, ext_seq) => slot.iter_mut().for_each(|h| h.on_start_key(seq, ext_seq)),
@@ -527,6 +542,10 @@ pub(crate) fn todo_dock_keyboard_origin(source: isize, window: HWND) -> bool {
 
 pub(crate) fn update_palette(theme: Theme) { run(Deferred::Palette(theme)); }
 
+pub(crate) fn preview_metric(sample: Option<crate::settings::dock_preview::Sample>) {
+    run(Deferred::PreviewMetric(sample));
+}
+
 pub fn sync(cfg: &Config, dev: &RenderDevice, tx: &EventSender) {
     run(Deferred::Sync(Box::new(cfg.clone()), dev.clone(), tx.clone()));
 }
@@ -540,26 +559,43 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
         && Some(h.mode) == want
         && same_bars(&h.cfg, &cfg.taskbar)
     {
-        let geometry_changed = !same_layout(&h.cfg, &cfg.taskbar);
+        let metrics_previewed = h.bars.iter().any(|b| b.previewing);
+        let layout_changed = !same_layout(&h.cfg, &cfg.taskbar);
+        let geometry_changed = layout_changed || metrics_previewed;
         let reserve_changed = h.cfg.keeps_room() != cfg.taskbar.keeps_room()
-            || (geometry_changed && cfg.taskbar.keeps_room());
+            || (layout_changed && cfg.taskbar.keeps_room());
         if reserve_changed && h.takeover.is_some() {
             h.work_guard.begin_transition(&h.bars.iter().map(|b| b.monitor.rect).collect::<Vec<_>>());
         }
         let pins_changed = h.cfg.pinned != cfg.taskbar.pinned;
+        // Ordinary hover/lens motion may move the accepted launcher pixels
+        // during local feedback. A committed launcher configuration change
+        // retires that acknowledgment before rebuilding its slots; no late
+        // art at a moved/reassigned pin and no replay of native actions.
+        let notes_entry = crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Notes);
+        let todo_entry = crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Todo);
+        if pins_changed||h.cfg.zoom!=cfg.taskbar.zoom||h.cfg.zoom_size!=cfg.taskbar.zoom_size
+            ||h.notes_entry!=notes_entry||h.todo_entry!=todo_entry {
+            h.release_open_motion();
+        }
         let (was_sound, was_mic) = (h.cfg.sound, h.cfg.mic);
+        let effect_changed=h.cfg.window_effect!=cfg.taskbar.window_effect;
         h.cfg = cfg.taskbar.clone();
-        h.notes_entry = crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Notes);
-        h.todo_entry = crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Todo);
+        h.arcade_start = cfg.notch_arcade_ace();
+        h.notes_entry = notes_entry;
+        h.todo_entry = todo_entry;
         numkeys::set_start_key(h.takeover.is_some() && h.cfg.start_menu);
         if !h.cfg.start_menu {
             h.cancel_pending_start();
         }
         PACE.with(|p| p.set(h.cfg.speed.pace()));
+        if effect_changed {h.cancel_card();}
+        h.sync_popup_motion();
         if geometry_changed {
             h.cancel_layout_interaction();
             for b in &mut h.bars {
-                if let Err(e) = b.reconfigure(&h.dev, &h.cfg) {
+                let result = if b.previewing { b.preview_geometry(&h.dev, &h.cfg, false) } else { b.reconfigure(&h.dev, &h.cfg) };
+                if let Err(e) = result {
                     log::debug(&format!("taskbar layout change failed; restoring Explorer: {e}"));
                     shutdown();
                     return;
@@ -567,10 +603,10 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
             }
         }
         h.bars.iter_mut().for_each(|b| {
-            b.visual.set_pace(h.cfg.speed.pace());
+            b.set_motion_pace(h.cfg.speed.pace());
             b.style = bar::Style::of(&h.cfg);
             if !h.cfg.zoom {
-                b.lens = lens::Lens::default();
+                b.lens = lens::Lens::default(); b.lens_tick=None;
             }
         });
         if pins_changed {
@@ -594,7 +630,20 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
             }
         }
         h.sync_native_motion();
-        h.set_theme(&cfg.island_dock_theme());
+        let theme = cfg.island_dock_theme();
+        let theme_changed = h.theme != theme;
+        h.set_theme(&theme);
+        // Live style change keeps the same HWND and exact selected app or
+        // result. Different hand/list geometry retires stale pointer hits.
+        let arcade = h.arcade_start;
+        let casino = h.cfg.icon_style == crate::config::IconStyle::Casino;
+        let cat = &h.catalog;
+        let changed_start_style = h.flyout.as_mut().is_some_and(|f| {
+            let changed = f.start.as_mut().is_some_and(|m| m.set_style(casino, arcade, cat));
+            if changed { f.flyout.show_hover(None, &h.theme); }
+            changed
+        });
+        if changed_start_style || theme_changed { h.draw_start(); }
         h.refresh_tray();
         // No foreground transition is required for a config edit. Classify
         // fullscreen before publishing a new frame; negotiate the actual
@@ -708,6 +757,15 @@ pub fn route(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
             QUEUE.with_borrow_mut(|q| q.push_back(Deferred::StartKey(wp.0, lp.0 as usize)));
             return Some(LRESULT(0));
         }
+        if is_appbar_fullscreen(msg, wp) {
+            crate::window::foreground::request_recheck();
+            QUEUE.with_borrow_mut(|q| {
+                if !q.iter().any(|job| matches!(job, Deferred::PresentationCheck)) {
+                    q.push_back(Deferred::PresentationCheck);
+                }
+            });
+            return Some(LRESULT(0));
+        }
         if is_appbar_position(msg, wp) {
             QUEUE.with_borrow_mut(|q| {
                 if !q.iter().any(|job| matches!(job, Deferred::AppbarPosition)) {
@@ -751,6 +809,7 @@ impl Host {
             mode,
             side: geometry::resolve_side(cfg.taskbar.edge, explorer::windows_side()),
             cfg: cfg.taskbar.clone(),
+            arcade_start: cfg.notch_arcade_ace(),
             notes_entry: crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Notes),
             todo_entry: crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Todo),
             todo_icon: crate::window::notes::todo_icon(dev).ok(),
@@ -878,6 +937,7 @@ impl Host {
             Ok(takeover) => {
                 self.takeover = Some(takeover);
                 self.explorer = explorer::explorer_main_tray().map(|t| t.0 as isize);
+                self.work_guard.begin_transition(&self.bars.iter().map(|b| b.monitor.rect).collect::<Vec<_>>());
                 self.keep_space();
                 self.watch_numbers();
             }
@@ -901,6 +961,17 @@ impl Host {
             let _ = unsafe { KillTimer(Some(hwnd), TIMER_DOCK_POINTER) };
             return;
         }
+        let now = buttons::now_ms();
+        // Video playback, borderless mode changes and secondary-monitor
+        // presentations can change without a foreground or shell task event.
+        // Recheck at the existing slow layer cadence, before pointer/raise.
+        if now >= self.next_layer_check {
+            self.next_layer_check = now.saturating_add(DOCK_TOP_CHECK_MS);
+            self.refresh_hiding();
+            if self.takeover.is_some() {
+                self.bars.iter().for_each(Bar::raise_if_covered);
+            }
+        }
         self.pump_dock_art();
         if self.bars.iter().any(|b| b.hiding.place() == Place::Tucked) {
             let mut pt = POINT::default();
@@ -908,11 +979,7 @@ impl Host {
                 self.on_cursor(pt.x, pt.y);
             }
         }
-        let now = buttons::now_ms();
-        if self.takeover.is_some() && now >= self.next_layer_check {
-            self.next_layer_check = now + DOCK_TOP_CHECK_MS;
-            self.bars.iter().for_each(Bar::raise_if_covered);
-        }
+
     }
 
     fn pump_dock_art(&mut self) {
@@ -946,6 +1013,7 @@ impl Host {
     }
 
     fn add_bars(&mut self, mons: Vec<MonitorInfo>) {
+        let presentations = crate::window::foreground::scan_windows();
         for m in mons {
             match Bar::new(&self.dev, &m, &self.cfg, self.side) {
                 Ok(mut b) => {
@@ -953,9 +1021,21 @@ impl Host {
                         log::debug(&format!("taskbar theme failed: {e}"));
                         continue;
                     }
+                    // Never publish the initial topmost frame over an already
+                    // presenting app (also applies when a monitor is added).
+                    let on_screen: Vec<_> = crate::window::foreground::screen_windows(&presentations, m.rect).into_iter().map(|w| w.app).collect();
+                    let hidden = crate::window::foreground::screen_state(&on_screen, m.rect).0;
+                    if hidden {
+                        b.hiding = b.hiding.set_cover(hide::Cover::Fullscreen, false);
+                    }
                     let i = self.bars.len();
                     self.bars.push(b);
-                    if !self.draw_bar(i) {
+                    let painted = if hidden {
+                        // Allocate the real surface and dock geometry without publishing Gone pixels.
+                        let scene = self.scene(i);
+                        self.bars[i].draw(&self.dev, &self.text, &self.theme, scene)
+                    } else { self.draw_bar(i) };
+                    if !painted {
                         log::debug(&format!("taskbar: first paint failed for {}", m.id));
                         self.bars.pop();
                     }
@@ -1018,6 +1098,7 @@ impl Host {
 
     fn draw_bar(&mut self, i: usize) -> bool {
         if self.bars[i].hiding.place() != Place::Out {
+            self.validate_local_reveal();
             return false;
         }
         let scene = self.scene(i);
@@ -1030,6 +1111,7 @@ impl Host {
         if self.tray_bar() == Some(i) {
             self.publish_tray_rects();
         }
+        self.validate_local_reveal();
         painted
     }
 
@@ -1099,6 +1181,25 @@ impl Host {
         }
     }
 
+    fn preview_metric(&mut self, sample: Option<crate::settings::dock_preview::Sample>) {
+        let active = self.bars.iter().any(|b| b.previewing);
+        let preview = sample.and_then(|s| s.apply(&self.cfg));
+        if preview.is_none() && !active { return; }
+        if !active { self.cancel_layout_interaction(); }
+        self.refresh_hiding();
+        let cfg = preview.as_ref().unwrap_or(&self.cfg);
+        for b in &mut self.bars {
+            if let Err(e) = b.preview_geometry(&self.dev, cfg, preview.is_some()) {
+                log::debug(&format!("dock live resize failed; restoring Explorer: {e}"));
+                shutdown();
+                return;
+            }
+        }
+        self.redraw_all();
+        self.refresh_hiding();
+        self.place_tray();
+    }
+
     fn cancel_layout_interaction(&mut self) {
         use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
         self.press = None;
@@ -1163,7 +1264,8 @@ impl Host {
             if let Some(m) = wanted.iter().find(|m| m.id == b.monitor.id) {
                 b.monitor = m.clone();
             }
-            match b.place(dev) {
+            let placed = if b.previewing { b.reconfigure(dev, &self.cfg) } else { b.place(dev) };
+            match placed {
                 Ok(()) => true,
                 Err(e) => {
                     log::debug(&format!("taskbar place failed: {e}"));
@@ -1231,6 +1333,7 @@ impl Host {
         let turned = next.on != b.lens.on;
         b.lens = next;
         if turned {
+            b.lens_tick=Some(buttons::now_ms());
             unsafe {
                 SetTimer(Some(b.hwnd), TIMER_LENS, lens::FRAME_MS, None);
             }
@@ -1252,6 +1355,10 @@ impl Host {
             return;
         }
         self.bars[i].start_motion(who, kind, unsafe { windows::Win32::System::SystemInformation::GetTickCount64() } + delay);
+        self.arm_icon_motion(i);
+    }
+
+    fn arm_icon_motion(&mut self, i: usize) {
         unsafe {
             SetTimer(Some(self.bars[i].hwnd), TIMER_MOTION, motion::FRAME_MS, None);
         }
@@ -1260,17 +1367,11 @@ impl Host {
 
     /// Bounces the clicked Start button or app icon.
     fn bounce(&mut self, i: usize, part: BarHit) {
-        let who = match part {
-            BarHit::Start => None,
-            BarHit::Task(g) => match self.bars[i].key_of(g) {
-                Some(key) => Some(key),
-                None => return,
-            },
-            _ => return,
-        };
-        // In the casino an app's icon turns over like a card; Start still bounces.
-        let kind = if who.is_some() && self.bars[i].style.casino { motion::Kind::Flip } else { motion::Kind::Bounce };
-        self.move_icon(i, who, kind);
+        if !self.motion || self.bars[i].hiding.place() != Place::Out { return; }
+        let Some(cell) = self.bars[i].click_motion_cell(part) else { return; };
+        let kind = if part != BarHit::Start && self.bars[i].style.casino { motion::Kind::Flip } else { motion::Kind::Bounce };
+        self.bars[i].start_cell_motion(cell, kind, buttons::now_ms());
+        self.arm_icon_motion(i);
     }
 
     fn on_motion_timer(&mut self, i: usize) {
@@ -1313,7 +1414,9 @@ impl Host {
 
     fn on_lens_timer(&mut self, i: usize) {
         let out = self.bars[i].can_zoom();
-        match self.bars[i].lens.step(self.cfg.speed.pace()).filter(|_| out) {
+        let now=buttons::now_ms();
+        let elapsed=self.bars[i].lens_tick.replace(now).map_or(u64::from(lens::FRAME_MS),|last|now.saturating_sub(last));
+        match self.bars[i].lens.step_elapsed(self.cfg.speed.pace(),elapsed).filter(|_| out) {
             Some(l) => {
                 self.bars[i].lens = l;
                 self.bars[i].draw_lens(&self.dev, &self.text, &self.theme);
@@ -1322,6 +1425,7 @@ impl Host {
                 }
             }
             None => unsafe {
+                self.bars[i].lens_tick=None;
                 let _ = KillTimer(Some(self.bars[i].hwnd), TIMER_LENS);
             },
         }
@@ -1414,8 +1518,12 @@ impl Drop for Host {
     fn drop(&mut self) {
         self.net_watch = None;
         self.pending_takeover = None;
-        self.release_open_motion();
-        crate::window::notes::sync_custom_motion(false);
+        // Host destruction retires the short local acknowledgment; there is
+        // no pending native focus/restore action at teardown.
+        self.cancel_open_motion();
+        for app in [crate::window::notes::DetachedApp::Notes, crate::window::notes::DetachedApp::Todo] {
+            crate::window::notes::sync_custom_motion(app, false);
+        }
         self.reset_native_motion();
         numkeys::set_start_key(false);
         self.number_keys = None;

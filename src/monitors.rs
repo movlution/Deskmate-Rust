@@ -102,6 +102,36 @@ pub(crate) fn presents_fullscreen(rect: RectI, screen: RectI, class: &str, zoome
     !zoomed || (game_popup && rect == screen && matches!(class, "UnityWndClass" | "UnrealWindow"))
 }
 
+/// Monitor work area in the same physical coordinates as the outer frame.
+/// A separate query keeps MonitorInfo's public layout unchanged.
+pub(crate) fn physical_workarea(h:HMONITOR)->Option<RectI> {
+    unsafe {
+        let mut mi=MONITORINFOEXW::default();
+        mi.monitorInfo.cbSize=size_of::<MONITORINFOEXW>() as u32;
+        if !GetMonitorInfoW(h,&mut mi as *mut _ as *mut _).as_bool(){return None;}
+        let r=mi.monitorInfo.rcWork;
+        Some(RectI{left:r.left,top:r.top,right:r.right,bottom:r.bottom})
+    }
+}
+
+/// True physical fullscreen is not the same as WS_MAXIMIZE. Browsers may
+/// retain both WS_MAXIMIZE and WS_MAXIMIZEBOX when entering web fullscreen.
+/// Exact native and client bounds without a frame distinguish that transition
+/// from ordinary native maximize with resize-border overhang. A retained frame
+/// with maximized style instead requires a real reserved strip crossed by the
+/// client. Do not infer fullscreen from missing work-area evidence.
+pub(crate) fn client_presents_fullscreen(visible:RectI,outer:Option<RectI>,client:Option<RectI>,screen:RectI,work:Option<RectI>,class:&str,zoomed:bool,framed:bool,game_popup:bool)->bool {
+    if !is_fullscreen(visible,screen,class) || client.is_some_and(|r| !is_fullscreen(r,screen,class)) { return false; }
+    if zoomed {
+        if client!=Some(screen)||visible!=screen {return false;}
+        let reserved=work.is_some_and(|r| r!=screen && r.width()>0 && r.height()>0 && is_fullscreen(screen,r,""));
+        // Retain the previous exact popup exception; extend it to any exact
+        // frameless native window, independently of WS_POPUP/MAXIMIZEBOX.
+        return (reserved && outer==Some(screen)) || (!framed && (outer==Some(screen)||game_popup));
+    }
+    if framed {return visible==screen && client==Some(screen);}
+    true
+}
 /// The monitor under the mouse cursor, if any.
 pub fn cursor_monitor() -> Option<MonitorInfo> {
     use windows::Win32::Foundation::POINT;
@@ -178,6 +208,34 @@ mod tests {
         assert!(presents_fullscreen(surrounds, screen, "Game", false, false, false));
     }
 
+    #[test]
+    fn physical_client_distinguishes_retained_frame_and_ordinary_maximize(){
+        let r=RectI{left:-1920,top:-140,right:0,bottom:940};
+        let work=RectI{bottom:890,..r};
+        let oversized=RectI{left:r.left-8,right:r.right+8,..r};
+        assert!(client_presents_fullscreen(r,Some(r),Some(r),r,None,"Chromium",false,true,false));
+        assert!(client_presents_fullscreen(r,Some(r),Some(r),r,None,"AnyGame",true,false,true));
+        assert!(!client_presents_fullscreen(r,Some(r),Some(r),r,None,"Chromium",true,true,false));
+        assert!(!client_presents_fullscreen(r,Some(r),Some(work),r,None,"Game",false,false,true));
+        assert!(!client_presents_fullscreen(oversized,Some(oversized),Some(r),r,None,"Editor",false,true,false));
+        assert!(!client_presents_fullscreen(r,Some(r),None,r,None,"Editor",false,true,false));
+        assert!(!client_presents_fullscreen(r,Some(r),Some(r),r,None,"WorkerW",false,false,true));
+        // Chromium-like web fullscreen entered from maximize: no WS_POPUP,
+        // WS_MAXIMIZEBOX retained, actual native/visible/client match monitor.
+        assert!(client_presents_fullscreen(r,Some(r),Some(r),r,Some(r),"Browser",true,false,false));
+        // Retained framed maximize needs genuinely distinct work area.
+        assert!(client_presents_fullscreen(r,Some(r),Some(r),r,Some(work),"Browser",true,true,false));
+        assert!(!client_presents_fullscreen(r,Some(r),Some(r),r,Some(r),"Editor",true,true,false));
+        // Ordinary custom-titlebar maximized with no reservation still has
+        // native overhang, even when DWM visible and client equal the monitor.
+        assert!(!client_presents_fullscreen(r,Some(oversized),Some(r),r,Some(r),"Editor",true,false,false));
+        // Adding an appbar reservation does not instantly resize every
+        // maximized client; stale native overhang must still reflow.
+        assert!(!client_presents_fullscreen(r,Some(oversized),Some(r),r,Some(work),"Editor",true,false,false));
+        assert!(!client_presents_fullscreen(r,Some(oversized),Some(r),r,Some(work),"Editor",true,true,false));
+        assert!(!client_presents_fullscreen(r,Some(r),Some(work),r,Some(work),"Editor",true,false,false));
+        assert!(!client_presents_fullscreen(work,Some(oversized),Some(work),r,Some(work),"Editor",true,true,false));
+    }
     #[test]
     fn fullscreen_requires_full_cover_and_ignores_desktop() {
         let m = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };

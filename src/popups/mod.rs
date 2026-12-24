@@ -43,6 +43,7 @@ pub enum PopupKind {
     },
     Notification {
         id: u32,
+        at_ms: i64,
         aumid: String,
         app: String,
         title: String,
@@ -65,6 +66,15 @@ const REMINDER_MS: u64 = 12_000;
 const LONG_MS: u64 = 3000;
 
 impl PopupKind {
+    pub(crate) fn notification_item(&self) -> Option<crate::notifications::store::NotifItem> {
+        match self {
+            Self::Notification { id, at_ms, aumid, app, title, body } => Some(crate::notifications::store::NotifItem {
+                id: *id, at_ms: *at_ms, aumid: aumid.clone(), app: app.clone(),
+                title: title.clone(), body: body.clone(),
+            }),
+            _ => None,
+        }
+    }
     /// How long this kind shows; `configured` is `popups.duration_ms`.
     fn duration(&self, configured: u64) -> u64 {
         match self {
@@ -112,55 +122,85 @@ impl PopupKind {
 /// waiting popup's time starts when the one before it ends.
 #[derive(Default)]
 pub struct PopupQueue {
-    showing: Option<(PopupKind, u64)>,
-    waiting: VecDeque<(PopupKind, u64)>,
+    showing: Option<QueuedPopup>,
+    waiting: VecDeque<QueuedPopup>,
+    generation: u64,
+}
+
+/// Receipt belongs to this exact queue generation, not the currently
+/// painted size class or a global flag. Before admission `when` is a
+/// duration; once showing it is the absolute expiry.
+struct QueuedPopup {
+    kind: PopupKind,
+    when: u64,
+    generation: u64,
+    earned: bool,
 }
 
 impl PopupQueue {
     pub fn push(&mut self, k: PopupKind, now_ms: u64, duration_ms: u64) {
-        let dur = k.duration(duration_ms);
-        if let Some((cur, deadline)) = &mut self.showing {
-            if cur.same_variant(&k) {
-                *cur = k;
-                *deadline = now_ms + dur;
-                return;
-            }
-        } else {
-            self.showing = Some((k, now_ms + dur));
+        self.generation = self.generation.wrapping_add(1);
+        let mut next=QueuedPopup{earned:k.celebrates(),when:k.duration(duration_ms),kind:k,generation:self.generation};
+        if self.showing.as_ref().is_none_or(|cur|cur.kind.same_variant(&next.kind)) {
+            next.when=now_ms.saturating_add(next.when);
+            self.showing=Some(next);
             return;
         }
-        if let Some(slot) = self.waiting.iter_mut().find(|(w, _)| w.same_variant(&k)) {
-            *slot = (k, dur);
+        if let Some(slot) = self.waiting.iter_mut().find(|w|w.kind.same_variant(&next.kind)) {
+            *slot=next;
         } else {
-            self.waiting.push_back((k, dur));
+            self.waiting.push_back(next);
         }
     }
 
     /// The popup to show at `now_ms`, advancing past expired ones.
     pub fn current(&mut self, now_ms: u64) -> Option<&PopupKind> {
-        while let Some((_, deadline)) = self.showing {
+        while let Some(deadline) = self.deadline() {
             if now_ms < deadline {
                 break;
             }
-            self.showing = self.waiting.pop_front().map(|(k, d)| (k, deadline + d));
+            self.showing = self.waiting.pop_front().map(|mut next| {
+                next.when=deadline.saturating_add(next.when);
+                next
+            });
         }
-        self.showing.as_ref().map(|(k, _)| k)
+        self.peek()
     }
 
     /// The currently active popup without advancing or mutating the queue.
     pub fn peek(&self) -> Option<&PopupKind> {
-        self.showing.as_ref().map(|(k, _)| k)
+        self.showing.as_ref().map(|p|&p.kind)
+    }
+
+    /// Exact visual owner, including replacements of the same kind.
+    pub fn generation(&self)->Option<u64>{
+        self.showing.as_ref().map(|p|p.generation)
+    }
+
+    /// Consume once, only after successfully placing the same current
+    /// popup. Wrong/stale generations cannot spend a later result's
+    /// receipt; redraw/expiry never earns a new one.
+    pub fn take_celebration(&mut self,generation:u64)->bool{
+        self.showing.as_mut().filter(|p|p.generation==generation&&p.kind.celebrates())
+            .is_some_and(|p|std::mem::take(&mut p.earned))
+    }
+
+    /// Hide/pause/reduced-motion handling cannot bank an unseen burst for
+    /// a later unrelated reveal. Leave real messages and queue order intact.
+    pub fn discard_celebrations(&mut self){
+        if let Some(p)=&mut self.showing{p.earned=false;}
+        for p in &mut self.waiting{p.earned=false;}
     }
 
     /// When the showing popup ends (for arming a one-shot timer).
     pub fn deadline(&self) -> Option<u64> {
-        self.showing.as_ref().map(|(_, d)| *d)
+        self.showing.as_ref().map(|p|p.when)
     }
 
     /// Empties it; those that hadn't shown yet and must be seen come back.
     pub fn clear(&mut self) -> Vec<PopupKind> {
         self.showing = None;
-        self.waiting.drain(..).map(|(k, _)| k).filter(PopupKind::can_wait).collect()
+        self.waiting.drain(..).map(|p|p.kind).filter(PopupKind::can_wait).collect()
     }
 }
 
@@ -278,7 +318,20 @@ pub fn draw(p: &mut Painter, r: RectF, k: &PopupKind, app_icon: Option<&ID2D1Bit
     let theme = p.theme.clone();
     let accent = if matches!(k, PopupKind::Error(_)) { Rgba(0xFF, 0x6B, 0x6B, 0xFF) } else { theme.accent };
     let tile = RectF { x: r.x + 12.0, y: r.y + (r.h - 40.0) / 2.0, w: 40.0, h: 40.0 };
-    if let (PopupKind::Notification { .. }, Some(icon)) = (k, app_icon) {
+    if p.notch_arcade() && matches!(k, PopupKind::Notification { .. }) {
+        use crate::ui::tabs::arcade_notch as ace;
+        ace::stock(p, tile, 12.0, ace::INDIGO, ace::EDGE);
+        if let Some(icon) = app_icon {
+            p.scaled_image(icon, tile.inset(6.0));
+        } else {
+            p.icon(c.glyph, tile, 18.0, theme.text);
+        }
+        // This ink stays in the reserved right padding. It does not cover
+        // the app's identity or become another action.
+        if r.w > 72.0 && r.h > 20.0 {
+            p.round_rect(RectF { x: r.x + r.w - 8.0, y: r.y + 10.0, w: 1.5, h: r.h - 20.0 }, 0.5, ace::GOLD);
+        }
+    } else if let (PopupKind::Notification { .. }, Some(icon)) = (k, app_icon) {
         p.round_rect(tile, 12.0, Rgba(theme.text.0, theme.text.1, theme.text.2, 0x14));
         p.scaled_image(icon, tile.inset(6.0));
     } else {
@@ -319,7 +372,7 @@ mod tests {
 
     #[test]
     fn notification_keeps_the_sender_and_normalizes_the_message() {
-        let kind = PopupKind::Notification { id: 1, aumid: String::new(), app: "ChatGPT".into(), title: "Primus".into(), body: "Halo\n  Build sudah selesai.".into() };
+        let kind = PopupKind::Notification { id: 1, at_ms: 0, aumid: String::new(), app: "ChatGPT".into(), title: "Primus".into(), body: "Halo\n  Build sudah selesai.".into() };
         let shown = popup_content(&kind);
         assert_eq!(shown.title, "ChatGPT");
         assert_eq!(shown.detail, "Primus");
@@ -329,7 +382,7 @@ mod tests {
     #[test]
     fn notification_does_not_repeat_the_title_or_lose_body_only_messages() {
         let render =
-            |app: &str, title: &str, body: &str| popup_content(&PopupKind::Notification { id: 2, aumid: String::new(), app: app.into(), title: title.into(), body: body.into() });
+            |app: &str, title: &str, body: &str| popup_content(&PopupKind::Notification { id: 2, at_ms: 0, aumid: String::new(), app: app.into(), title: title.into(), body: body.into() });
         for (app, title, body) in [("Mail", "", "Hi"), ("Mail", "Mail", "Hi"), ("Mail", "Hi", ""), ("Mail", "Hi", "Hi")] {
             let shown = render(app, title, body);
             assert_eq!((shown.title.as_str(), shown.detail.as_str(), shown.message), ("Mail", "Hi", None));
@@ -343,7 +396,7 @@ mod tests {
         use crate::ui::painter::shot;
         let dev = shot::device();
         let area = RectF { x: 0.0, y: 0.0, w: 340.0, h: 60.0 };
-        let kind = PopupKind::Notification { id: 1, aumid: "Sample.App".into(), app: "Mail".into(), title: "Ready".into(), body: "Build finished without errors.".into() };
+        let kind = PopupKind::Notification { id: 1, at_ms: 0, aumid: "Sample.App".into(), app: "Mail".into(), title: "Ready".into(), body: "Build finished without errors.".into() };
         let render = |with_icon: bool| {
             shot::drawn(&dev, (340, 60), 1.0, (0, 0), Rgba(32, 32, 34, 255), |p| {
                 let icon = with_icon.then(|| shot::app_icon(p, 32, '\u{E715}', Rgba(30, 110, 210, 255)));
@@ -364,7 +417,7 @@ mod tests {
         let area = RectF { x: 0.0, y: 0.0, w: 340.0, h: 60.0 };
         let kind = PopupKind::Notification {
             id: 1,
-            aumid: "Sample.App".into(),
+            at_ms: 0, aumid: "Sample.App".into(),
             app: "ChatGPT".into(),
             title: "Primus".into(),
             body: "Ikon notifikasi sudah dipasang. Pengaturan lama tetap utuh.".into(),
@@ -396,6 +449,60 @@ mod tests {
         assert_eq!(popup_content(&PopupKind::Caps(true)).detail, "On");
         assert_eq!(popup_content(&PopupKind::Mic(true)).glyph, '\u{EC54}');
         assert_eq!(popup_content(&PopupKind::Brightness(70)).level, Some(0.7));
+    }
+
+    #[test]
+    fn award_receipt_follows_queued_success_and_is_consumed_once(){
+        let mut q=PopupQueue::default();
+        q.push(PopupKind::Caps(true),0,1000);
+        let caps=q.generation().unwrap();
+        q.push(PopupKind::Timer{secs:60},10,1000);
+        assert!(!q.take_celebration(caps));
+        assert_eq!(q.current(1001),Some(&PopupKind::Timer{secs:60}));
+        let timer=q.generation().unwrap();
+        assert_ne!(timer,caps);
+        assert!(!q.take_celebration(caps));
+        assert!(q.take_celebration(timer));
+        assert!(!q.take_celebration(timer));
+        q.push(PopupKind::Note{glyph:DONE_GLYPH,title:"Converted".into(),detail:"1 file".into()},1002,1000);
+        assert!(!q.take_celebration(timer),"new queued result cannot re-award old timer");
+        assert!(matches!(q.current(9001),Some(PopupKind::Note{..})));
+        let converted=q.generation().unwrap();
+        assert!(q.take_celebration(converted));
+        assert!(!q.take_celebration(converted));
+    }
+
+    #[test]
+    fn award_receipt_discards_replaced_expired_hidden_and_dismissed_results(){
+        let ok=||PopupKind::Note{glyph:DONE_GLYPH,title:"Converted".into(),detail:"1 file".into()};
+        let failed=||PopupKind::Note{glyph:'\u{E7BA}',title:"Not converted".into(),detail:String::new()};
+        let mut q=PopupQueue::default();
+        q.push(ok(),0,1000);
+        let first=q.generation().unwrap();
+        q.push(failed(),10,1000);
+        assert!(!q.take_celebration(first));
+        assert!(!q.take_celebration(q.generation().unwrap()));
+        q.push(ok(),20,1000);
+        let fresh=q.generation().unwrap();
+        assert!(q.take_celebration(fresh));
+        q.push(ok(),30,1000);
+        let replaced=q.generation().unwrap();
+        assert!(!q.take_celebration(fresh));
+        assert!(q.take_celebration(replaced),"new successful result is not a redraw");
+        q.push(ok(),40,1000);
+        q.push(PopupKind::Timer{secs:60},50,1000);
+        q.discard_celebrations();
+        assert!(!q.take_celebration(q.generation().unwrap()));
+        assert_eq!(q.current(3041),Some(&PopupKind::Timer{secs:60}));
+        assert!(!q.take_celebration(q.generation().unwrap()));
+        q.push(ok(),3042,1000);
+        q.clear();
+        assert_eq!(q.generation(),None);
+        assert!(!q.take_celebration(replaced));
+        q.push(ok(),4000,1000);
+        let unseen=q.generation().unwrap();
+        assert!(q.current(7001).is_none());
+        assert!(!q.take_celebration(unseen));
     }
 
     #[test]
@@ -478,9 +585,9 @@ mod tests {
     fn peek_reads_showing_popup_without_advancing_expired_queue() {
         let mut q = PopupQueue::default();
         assert_eq!(q.peek(), None);
-        q.push(PopupKind::Notification { id: 7, aumid: "Discord".into(), app: "Discord".into(), title: "Hi".into(), body: "Ada pesan baru.".into() }, 0, 1000);
+        q.push(PopupKind::Notification { id: 7, at_ms: 0, aumid: "Discord".into(), app: "Discord".into(), title: "Hi".into(), body: "Ada pesan baru.".into() }, 0, 1000);
         q.push(PopupKind::Caps(true), 100, 1000);
-        assert_eq!(q.peek(), Some(&PopupKind::Notification { id: 7, aumid: "Discord".into(), app: "Discord".into(), title: "Hi".into(), body: "Ada pesan baru.".into() }));
+        assert_eq!(q.peek(), Some(&PopupKind::Notification { id: 7, at_ms: 0, aumid: "Discord".into(), app: "Discord".into(), title: "Hi".into(), body: "Ada pesan baru.".into() }));
         // Calling current() after expiry advances; peek() did not.
         assert_eq!(q.current(LONG_MS + 1), Some(&PopupKind::Caps(true)));
         assert_eq!(q.peek(), Some(&PopupKind::Caps(true)));

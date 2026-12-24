@@ -27,9 +27,15 @@ thread_local! {
     static LOCAL: std::cell::RefCell<Option<EventSender>> = const { std::cell::RefCell::new(None) };
 }
 
+pub(crate) fn wake_dock_preview() {
+    LOCAL.with_borrow(|tx| {
+        if let Some(tx) = tx { tx.send(AppEvent::DockMetricPreview); }
+    });
+}
+
 pub(crate) fn saved() {
     LOCAL.with_borrow(|tx| {
-        if let Some(tx) = tx { tx.send(AppEvent::ConfigChanged); }
+        if let Some(tx) = tx { tx.send_urgent(AppEvent::ConfigChanged); }
     });
 }
 

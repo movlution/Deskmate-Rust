@@ -205,7 +205,7 @@ Hide the dock	Masquer le dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Masque la barre des tâches Windows quand activé. Clic droit sur le dock pour Afficher la barre des tâches Windows.
 Hold it down and drag	Maintenez enfoncé et faites glisser
 Hotspot	Point d’accès
-How fast the dock moves	Vitesse de déplacement du dock
+How fast the Dock and Notch animate	Vitesse des animations du Dock et du Notch
 How long the pointer rests before it opens	Durée de survol avant l'ouverture
 How long volume, caps lock… popups stay	Durée d'affichage des popups (volume, Verr. Maj…)
 How quickly the island opens and closes	Vitesse d'ouverture et de fermeture de l'îlot
@@ -224,7 +224,6 @@ Install update	Installer la mise à jour
 Installed apps	Applications installées
 Installing. Windows asks for your permission for notifications…	Installation. Windows vous demande l'autorisation pour les notifications…
 Installing…	Installation…
-Into Word it needs Office or LibreOffice	Pour Word, Office ou LibreOffice est nécessaire
 Into another format	Vers un autre format
 Island	Îlot
 Island in the music's colour	Îlot aux couleurs de la musique
@@ -457,8 +456,6 @@ Deskmate Settings	Paramètres de Deskmate
 Deskmate Setup	Installation de Deskmate
 Deskmate is removed	Deskmate a été supprimé
 Deskmate is running	Deskmate est en cours d'exécution
-Deskmate is still in use: {}	Deskmate est toujours utilisé : {}
-Deskmate is still running and couldn't be closed: {}	Deskmate est toujours en cours d'exécution et n'a pas pu être fermé : {}
 Deskmate isn't in that folder any more	Deskmate n'est plus dans ce dossier
 Deskmate needs Windows 10 version 2004 or later.	Deskmate nécessite Windows 10 version 2004 ou ultérieure.
 Deskmate's own dock	Le dock de Deskmate
@@ -854,3 +851,26 @@ Overdue	En retard
 Upcoming	À venir
 Todo has an unsaved draft. Save or cancel it first.	Une tâche contient un brouillon non enregistré. Enregistrez-le ou annulez-le d’abord.
 Discard the unsaved Todo draft and continue?	Abandonner le brouillon de tâche non enregistré et continuer ?
+Checking file formats...	Vérification des formats de fichiers...
+Choose files of the same type	Choisissez des fichiers du même type
+Only single-frame pictures are supported	Seules les images à une seule trame sont prises en charge
+This picture is too large	Cette image est trop grande
+This batch is too large	Ce lot est trop volumineux
+No compatible output format	Aucun format de sortie compatible
+PDF to Word may change layout	PDF vers Word peut modifier la mise en page
+Stopping...	Arrêt en cours...
+Merge PDFs	Fusionner PDF
+Split PDF	Diviser PDF
+Text (no OCR)	Texte (sans OCR)
+MP4 Low bitrate	MP4 débit faible
+Protected or signed PDF cannot be rewritten	Impossible de réécrire un PDF protégé ou signé
+No embedded text found	Aucun texte intégré trouvé
+Advanced converter	Convertisseur avancé
+Merge uses selected order	Fusion dans l’ordre de sélection
+More options	Plus d’options
+This notification has no direct target.	Notification sans destination directe.
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	Le programme d’installation ne peut pas fermer cette version en toute sécurité. Quittez Deskmate depuis le menu de son icône dans la zone de notification, puis réessayez.
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate enregistre encore des modifications ou un éditeur nécessite votre attention. Attendez la fin de l’enregistrement ou fermez le brouillon, puis réessayez.
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	L’instance de Deskmate en cours d’exécution n’a pas pu être vérifiée ou est en train de redémarrer. Le programme d’installation ne l’a pas remplacée.
+Another copy of Deskmate is running from a different folder. Setup did not close it.	Une autre copie de Deskmate s’exécute depuis un autre dossier. Le programme d’installation ne l’a pas fermée.
+The previous Deskmate process closed safely. No replacement was installed.	Le processus Deskmate précédent s’est fermé en toute sécurité. Aucune nouvelle version n’a été installée.

@@ -147,8 +147,6 @@ Deskmate Setup	Deskmate Kurulumu
 Deskmate Setup is already running	Deskmate kurulumu zaten çalışıyor
 Deskmate is removed	Deskmate kaldırıldı
 Deskmate is running	Deskmate çalışıyor
-Deskmate is still in use: {}	Deskmate hâlâ kullanımda: {}
-Deskmate is still running and couldn't be closed: {}	Deskmate hâlâ çalışıyor ve kapatılamadı: {}
 Deskmate isn't in that folder any more	Deskmate artık o klasörde değil
 Deskmate needs Windows 10 version 2004 or later.	Deskmate için Windows 10 sürüm 2004 veya üzeri gerekir.
 Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate artık görev çubuğunun yerini almıyor ancak bu ayar kaydedilemedi.
@@ -234,7 +232,7 @@ Hotspot	Etkin nokta
 Hover	Üzerine gelme
 Hover look	Üzerine gelince görünüm
 Hover rests the pointer on it; a click lets it pass over	Üzerine gelme modunda imleci bekletmek açar; tıklama modunda imleç açmadan geçebilir
-How fast the dock moves	Dock'un ne kadar hızlı hareket ettiği
+How fast the Dock and Notch animate	Dock ve Notch animasyonlarının hızı
 How large an icon grows under the pointer	İmlecin altındaki simgenin ne kadar büyüyeceği
 How long the line is over maximised windows	Ekranı kaplayan pencerelerin üzerindeki çizginin uzunluğu
 How long the pointer rests before it opens	Açılmadan önce işaretçinin ne kadar bekleyeceği
@@ -256,7 +254,6 @@ Install update	Güncellemeyi yükle
 Installed apps	Yüklü uygulamalar
 Installing. Windows asks for your permission for notifications…	Yükleniyor. Windows bildirimler için izninizi istiyor…
 Installing…	Yükleniyor…
-Into Word it needs Office or LibreOffice	Word'e dönüştürmek için Office veya LibreOffice gerekir
 Into another format	Başka bir biçime
 Island	Ada
 Island in the music's colour	Müziğin renginde ada
@@ -848,3 +845,26 @@ Overdue	Gecikmiş
 Upcoming	Yaklaşan
 Todo has an unsaved draft. Save or cancel it first.	Kaydedilmemiş bir taslak var. Önce kaydedin veya iptal edin.
 Discard the unsaved Todo draft and continue?	Kaydedilmemiş görev taslağı atılsın ve devam edilsin mi?
+Checking file formats...	Dosya biçimleri denetleniyor...
+Choose files of the same type	Aynı türde dosyalar seçin
+Only single-frame pictures are supported	Yalnızca tek kareli görseller desteklenir
+This picture is too large	Bu görsel çok büyük
+This batch is too large	Bu toplu işlem çok büyük
+No compatible output format	Uyumlu çıktı biçimi yok
+PDF to Word may change layout	PDF'den Word'e dönüştürme düzeni değiştirebilir
+Stopping...	Durduruluyor...
+Merge PDFs	PDF birleştir
+Split PDF	PDF böl
+Text (no OCR)	Metin (OCR yok)
+MP4 Low bitrate	MP4 düşük bit hızı
+Protected or signed PDF cannot be rewritten	Korumalı veya imzalı PDF yeniden yazılamaz
+No embedded text found	Gömülü metin bulunamadı
+Advanced converter	Gelişmiş dönüştürücü
+Merge uses selected order	Birleştirme seçim sırasını kullanır
+More options	Daha fazla seçenek
+This notification has no direct target.	Bu bildirimin doğrudan bir hedefi yok.
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	Kurulum programı bu sürümü güvenli bir şekilde kapatamıyor. Bildirim alanındaki simgenin menüsünden Deskmate’ten çıkın ve yeniden deneyin.
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate hâlâ kaydediyor veya bir düzenleyicide işlem yapmanız gerekiyor. Kaydın bitmesini bekleyin ya da taslağı kapatıp yeniden deneyin.
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	Çalışan Deskmate örneği doğrulanamadı veya yeniden başlatılıyor. Kurulum programı onu değiştirmedi.
+Another copy of Deskmate is running from a different folder. Setup did not close it.	Deskmate’in başka bir kopyası farklı bir klasörden çalışıyor. Kurulum programı bu kopyayı kapatmadı.
+The previous Deskmate process closed safely. No replacement was installed.	Önceki Deskmate işlemi güvenli bir şekilde kapandı. Yeni bir sürüm yüklenmedi.

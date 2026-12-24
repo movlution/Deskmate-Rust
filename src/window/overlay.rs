@@ -16,7 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, Result, w};
 
 use crate::app::App;
-use crate::events::{WM_APP_EVENT, WM_APP_QUIT};
+use crate::events::{self, WM_APP_EVENT, WM_APP_QUIT, WM_APP_SETUP_CLOSE_QUERY, WM_APP_SETUP_CLOSE_REQUEST,
+    SETUP_CLOSE_READY, SETUP_CLOSE_BUSY, SETUP_CLOSE_BLOCKED, SETUP_CLOSE_ACCEPTED};
 use super::notch_access;
 
 /// Private synchronous startup handoff. The first ShowWindow must run through
@@ -30,6 +31,8 @@ thread_local! {
     static BUSY: Cell<bool> = const { Cell::new(false) };
     /// Events arrived while busy; drain them once the outer call returns.
     static PENDING_DRAIN: Cell<bool> = const { Cell::new(false) };
+    static PENDING_URGENT: Cell<bool> = const { Cell::new(false) };
+    static PENDING_FOREGROUND: Cell<bool> = const { Cell::new(false) };
     static PENDING_ACCESS: Cell<bool> = const { Cell::new(false) };
     static PENDING_SHAPE: Cell<Option<usize>> = const { Cell::new(None) };
     /// Asked to quit while busy: destroying the window frees the `App`.
@@ -94,6 +97,36 @@ fn is_being_closed(msg: u32, wparam: WPARAM, lparam: LPARAM) -> bool {
     msg == WM_ENDSESSION && wparam.0 != 0 && lparam.0 as u32 & ENDSESSION_CLOSEAPP != 0
 }
 
+fn setup_deadline_live(deadline: usize, now: usize) -> bool {
+    (1..=5_000).contains(&deadline.wrapping_sub(now))
+}
+
+/// The installer owns the sole original handle to a fresh count-one semaphore.
+/// No receiver handle survives the slow save: if setup exits or cancels, the
+/// second open fails or finds the credit consumed. Only setup or this request
+/// can claim the ticket, never both. No pointers or caller-supplied handles.
+fn setup_gate(deadline: usize, claim: bool) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::System::SystemInformation::GetTickCount64;
+    use windows::Win32::System::Threading::{GetCurrentProcessId, OpenSemaphoreW, SYNCHRONIZATION_SYNCHRONIZE, WaitForSingleObject};
+    unsafe {
+        if !setup_deadline_live(deadline, GetTickCount64() as usize) { return false; }
+        let name = events::setup_close_gate_name(GetCurrentProcessId(), deadline);
+        let Ok(h) = OpenSemaphoreW(SYNCHRONIZATION_SYNCHRONIZE, false, &name) else { return false };
+        let available = !claim || WaitForSingleObject(h, 0) == WAIT_OBJECT_0;
+        let _ = CloseHandle(h);
+        available && setup_deadline_live(deadline, GetTickCount64() as usize)
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn qa_setup_with_busy<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(bool);
+    impl Drop for Reset { fn drop(&mut self) { BUSY.set(self.0); } }
+    let _reset = Reset(BUSY.replace(true));
+    f()
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         let app = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
@@ -119,6 +152,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(MA_NOACTIVATE as isize);
         }
 
+        let setup = matches!(msg, WM_APP_SETUP_CLOSE_QUERY | WM_APP_SETUP_CLOSE_REQUEST);
+        if setup {
+            use windows::Win32::UI::WindowsAndMessaging::{InSendMessageEx, ISMEX_SEND};
+            // Never defer or latch a setup request received during a modal call.
+            if app.is_null() || BUSY.get() || PENDING_QUIT.get() {
+                return LRESULT(SETUP_CLOSE_BUSY as isize);
+            }
+            if InSendMessageEx(None) != ISMEX_SEND || lparam.0 != 0
+                || (msg == WM_APP_SETUP_CLOSE_QUERY && wparam.0 != 0) {
+                return LRESULT(SETUP_CLOSE_BLOCKED as isize);
+            }
+        }
+
         if msg == WM_APP_QUIT || is_being_closed(msg, wparam, lparam) {
             if BUSY.get() {
                 PENDING_QUIT.set(true);
@@ -128,6 +174,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return LRESULT(0);
         }
 
+        if app.is_null() && msg == crate::events::WM_APP_FOREGROUND {
+            // A COM/native loop may deliver a hook notification before attach.
+            // Acknowledge its latch and request a fresh state after PRESENT.
+            super::foreground::received();
+            PENDING_FOREGROUND.set(true);
+            return LRESULT(0);
+        }
         if !app.is_null() {
             if BUSY.get() {
                 if msg == crate::events::WM_APP_ANIM_DONE {
@@ -141,15 +194,44 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     PENDING_ACCESS.set(true);
                     return LRESULT(0);
                 }
+                if msg == crate::events::WM_APP_FOREGROUND {
+                    PENDING_FOREGROUND.set(true);
+                    return LRESULT(0);
+                }
                 if msg == WM_APP_EVENT {
                     PENDING_DRAIN.set(true);
+                    if wparam.0 == 1 { PENDING_URGENT.set(true); }
                     return LRESULT(0);
                 }
             } else {
                 BUSY.set(true);
-                let handled = (*app).handle_message(msg, wparam, lparam);
+                let handled = if setup {
+                    // No other mutable App reference may exist across any of these calls.
+                    // REQUEST either destroys synchronously in this call or does nothing.
+                    let status = if !(*app).setup_idle() {
+                        SETUP_CLOSE_BUSY
+                    } else if msg == WM_APP_SETUP_CLOSE_QUERY {
+                        SETUP_CLOSE_READY
+                    } else if !setup_gate(wparam.0, false) || !(*app).prepare_setup_close() {
+                        SETUP_CLOSE_BLOCKED
+                    } else if PENDING_QUIT.get() || !(*app).setup_idle() {
+                        SETUP_CLOSE_BUSY
+                    } else if !setup_gate(wparam.0, true) {
+                        SETUP_CLOSE_BLOCKED
+                    } else if DestroyWindow(hwnd).is_ok() {
+                        // WM_DESTROY has reclaimed the App; do not touch its pointer.
+                        BUSY.set(false);
+                        return LRESULT(SETUP_CLOSE_ACCEPTED as isize);
+                    } else {
+                        SETUP_CLOSE_BLOCKED
+                    };
+                    Some(LRESULT(status as isize))
+                } else {
+                    (*app).handle_message(msg, wparam, lparam)
+                };
                 while !PENDING_QUIT.get() {
                     let events = PENDING_DRAIN.replace(false);
+                    let urgent = PENDING_URGENT.replace(false);
                     let access = PENDING_ACCESS.replace(false);
                     let shape = PENDING_SHAPE.take();
                     if !events && !access && shape.is_none() { break; }
@@ -157,13 +239,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         (*app).handle_message(crate::events::WM_APP_ANIM_DONE, WPARAM(seq), LPARAM(0));
                     }
                     if events {
-                        (*app).handle_message(WM_APP_EVENT, WPARAM(0), LPARAM(0));
+                        (*app).handle_message(WM_APP_EVENT, WPARAM(usize::from(urgent)), LPARAM(0));
                     }
                     if access {
                         (*app).handle_message(notch_access::ACT, WPARAM(0), LPARAM(0));
                     }
                 }
                 BUSY.set(false);
+                if PENDING_FOREGROUND.replace(false) && !PENDING_QUIT.get() {
+                    super::foreground::repost();
+                }
                 if PENDING_QUIT.replace(false) {
                     let _ = DestroyWindow(hwnd);
                     return handled.unwrap_or_default();
@@ -232,6 +317,16 @@ pub fn set_click_through(hwnd: HWND, on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_deadline_rejects_abandoned_far_future_and_expired_requests() {
+        assert!(setup_deadline_live(4_100, 100));
+        assert!(!setup_deadline_live(100, 100));
+        assert!(!setup_deadline_live(99, 100));
+        assert!(!setup_deadline_live(5_101, 100));
+        assert!(setup_deadline_live(1, usize::MAX));
+        assert_ne!(WM_APP_SETUP_CLOSE_REQUEST, WM_APP_QUIT);
+    }
 
     #[test]
     fn an_uninstall_closes_the_app_but_signing_out_does_not() {

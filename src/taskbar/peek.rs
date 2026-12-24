@@ -18,7 +18,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, PCWSTR, Result, w};
 
-use super::flyout::pop_origin;
 use super::geometry::{self, Side};
 use crate::config::{Rgba, Theme};
 use crate::layout::{RectF, RectI};
@@ -183,6 +182,7 @@ pub struct Peek {
     cards: Vec<Card>,
     visual: IslandVisual,
     scale: f32,
+    motion: bool,
     /// Dropped before the window they are on.
     thumbs: Vec<Option<Thumb>>,
 }
@@ -195,8 +195,6 @@ pub struct PeekOf<'a> {
     pub monitor: &'a MonitorInfo,
     pub side: Side,
     pub windows: Vec<isize>,
-    /// Springs out of its button (rather than replacing one already up).
-    pub pops: bool,
 }
 
 impl Peek {
@@ -218,10 +216,10 @@ impl Peek {
             visual.set_theme(theme)?;
             visual.resize_content(dev, w as f32, h as f32)?;
             visual.set_shape(Vector2 { x: w as f32, y: h as f32 }, Vector2 { x: 0.0, y: 0.0 }, RADIUS * s, None, 0.0, false)?;
-            if of.pops {
-                let (x, y) = pop_origin(rect, of.anchor);
-                visual.pop(Vector2 { x, y }, true)?;
-            }
+            // Live DWM thumbnails are independent of the composition tree.
+            // Scaling or fading the chrome alone separates image, title and
+            // hit coordinates. Present the complete card at its final frame.
+            visual.snap_pop(true)?;
             Ok(visual)
         })();
         let visual = match built {
@@ -246,10 +244,23 @@ impl Peek {
             cards,
             visual,
             scale: s,
+            motion: crate::window::motion::enabled(),
             thumbs: Vec::new(),
         };
         peek.add_pictures();
         Ok(peek)
+    }
+
+    pub(super) fn set_motion(&mut self, enabled: bool, pace: f32) {
+        self.visual.set_pace(pace);
+        if self.motion && !enabled { self.snap_motion(); }
+        self.motion = enabled;
+    }
+
+    pub(super) fn snap_motion(&mut self) {
+        self.motion = false;
+        let _ = self.visual.snap_pop(true);
+        let _ = self.visual.finish_highlight();
     }
 
     fn add_pictures(&mut self) {
@@ -303,7 +314,7 @@ impl Peek {
         let s = self.scale;
         let px = r.map(|r| RectF { x: r.x * s, y: r.y * s, w: r.w * s, h: r.h * s });
         let c = Rgba(theme.text.0, theme.text.1, theme.text.2, HOVER_ALPHA);
-        if let Err(e) = self.visual.set_highlight(px, CARD_RADIUS * s, c) {
+        if let Err(e) = self.visual.set_notch_highlight(px, CARD_RADIUS * s, c, self.motion) {
             log::debug(&format!("taskbar preview hover failed: {e}"));
         }
     }

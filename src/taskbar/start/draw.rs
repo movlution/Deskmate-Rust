@@ -12,7 +12,80 @@ const SUITS: [(&str, bool); 4] = [("\u{2660}", false), ("\u{2665}", true), ("\u{
 /// The table under the casino's menu, on dark glass and on light.
 const FELT_DARK: Rgba = Rgba(0x13, 0x3A, 0x2B, 0xF0);
 const FELT_LIGHT: Rgba = Rgba(0xCF, 0xE3, 0xD3, 0xF2);
+const ACE_NAVY: Rgba = Rgba(0x17, 0x1A, 0x29, 0xE8);
+const ACE_CHERRY: Rgba = Rgba(0x85, 0x37, 0x4B, 0xFF);
+const ACE_INDIGO: Rgba = Rgba(0x43, 0x52, 0x78, 0xFF);
+const ACE_GOLD: Rgba = Rgba(0xD2, 0xAB, 0x6A, 0xFF);
+const ACE_PAPER: Rgba = Rgba(0xF4, 0xE8, 0xCC, 0xFF);
+const ACE_INK: Rgba = Rgba(0x24, 0x30, 0x4A, 0xFF);
 const EMPTY_HAND: &str = k!("No cards to deal");
+
+/// Keep the outline and corner stamps inside the *clipped* hit. A thin
+/// visible sliver may keep the outline but not the larger check mark.
+fn press_geometry(r: RectF) -> Option<(RectF, Option<[RectF; 2]>)> {
+    if r.w < 8.0 || r.h < 8.0 { return None; }
+    let edge = RectF { x: r.x + 1.0, y: r.y + 1.0, w: r.w - 2.0, h: r.h - 2.0 };
+    let stamp = (r.w >= 12.0 && r.h >= 10.0).then(|| {
+        let x = edge.x + edge.w - 6.0;
+        let y = edge.y + edge.h - 5.0;
+        [RectF { x: x - 4.0, y, w: 5.0, h: 2.0 }, RectF { x: x - 1.0, y: y - 3.0, w: 2.0, h: 3.0 }]
+    });
+    Some((edge, stamp))
+}
+
+/// A printed outline rather than a flash. Keep the cue on its target.
+fn press_print(p: &mut Painter, r: RectF) {
+    let Some((edge, stamp)) = press_geometry(r) else { return };
+    p.round_rect_stroke(edge, 4.0, 1.5, ACE_GOLD);
+    for tick in stamp.into_iter().flatten() { p.round_rect(tick, 0.0, ACE_GOLD); }
+}
+
+#[cfg(test)]
+#[test]
+fn arcade_press_geometry_keeps_corner_ink_inside_every_clipped_hit() {
+    // Include sub-DIP clip edges and exact threshold sizes.
+    for wi in 0..=40 {
+        for hi in 0..=40 {
+            let hit=RectF{x:0.25,y:7.75,w:wi as f32*0.5,h:hi as f32*0.5};
+            if let Some((edge, stamp))=press_geometry(hit) {
+                let inside=|r:RectF| r.w>0.0 && r.h>0.0 && r.x>=hit.x && r.y>=hit.y
+                    && r.x+r.w<=hit.x+hit.w && r.y+r.h<=hit.y+hit.h;
+                assert!(inside(edge),"{hit:?} outline {edge:?}");
+                assert_eq!(stamp.is_some(),hit.w>=12.0 && hit.h>=10.0);
+                for tick in stamp.into_iter().flatten() { assert!(inside(tick),"{hit:?} stamp {tick:?}"); }
+            } else { assert!(hit.w<8.0 || hit.h<8.0); }
+        }
+    }
+}
+
+/// The back of Start's original printed cards: fixed-cost ink stamps and
+/// stepped lozenge. No individual bitmap allocation or borrowed game art.
+fn ace_back(p: &mut Painter, r: RectF, k: usize) {
+    let inset = RectF { x: r.x + 3.0, y: r.y + 3.0, w: r.w - 6.0, h: r.h - 6.0 };
+    let ink = if k % 2 == 0 { ACE_INDIGO } else { ACE_CHERRY };
+    p.round_rect(r, 3.0, ACE_GOLD);
+    p.round_rect(inset, 1.0, ACE_INK);
+    let unit = 8.0;
+    let (x0, y0) = (r.x + (r.w - 5.0*unit)*0.5, r.y + (r.h - 7.0*unit)*0.5);
+    for j in 0..7 {
+        for i in 0..5 {
+            if (i+j)%2 == 0 {
+                p.round_rect(RectF { x: x0+i as f32*unit, y: y0+j as f32*unit, w: unit, h: unit }, 0.0, fade(ink, 0xC0));
+            }
+        }
+    }
+    let (x,y) = (r.x+r.w/2.0, r.y+r.h/2.0);
+    let u = 3.0;
+    for (dy, dx) in [(0., 3.),(1.,2.),(2.,1.),(3.,0.)] {
+        for sign in [-1., 1.] {
+            let yy = y + dy*u*sign;
+            let xx = dx*u;
+            p.round_rect(RectF { x: x-xx-u*0.5, y: yy-u*0.5, w: u, h: u }, 0.0, ACE_GOLD);
+            p.round_rect(RectF { x: x+xx-u*0.5, y: yy-u*0.5, w: u, h: u }, 0.0, ACE_GOLD);
+        }
+    }
+    p.round_rect(RectF { x: x-u*0.5, y: y-u*0.5, w: u, h: u }, 0.0, ACE_PAPER);
+}
 const PINS_INSTEAD: &str = k!("No recent apps yet \u{00B7} dealing your pinned apps");
 const OPEN_HINT: &str = k!("Enter to open");
 
@@ -30,23 +103,39 @@ fn draw_tile(p: &mut Painter, r: RectF, f: &Found, icon: Option<&ID2D1Bitmap1>, 
 /// An app as an upright playing card in `card`, turned `turn` of the way
 /// face up (1 is flat): its face, a suit in two corners, its picture and
 /// name. The picked one is edged in gold.
-fn draw_card(p: &mut Painter, card: RectF, turn: f32, k: usize, f: &Found, icon: Option<&ID2D1Bitmap1>, here: bool, failed: bool) {
+fn draw_card(p: &mut Painter, card: RectF, turn: f32, k: usize, f: &Found, icon: Option<&ID2D1Bitmap1>, here: bool, failed: bool, arcade: bool, revealing: bool) {
     let (suit, red) = SUITS[k % SUITS.len()];
     let cx = card.x + card.w / 2.0;
-    p.squeezed(cx, turn, |p| {
+    let width = if arcade { hand::arcade_width(turn) } else { turn };
+    p.squeezed(cx, width, |p| {
+        if arcade && turn <= 0.5 {
+            ace_back(p, card, k);
+            return;
+        }
         p.round_rect(RectF { y: card.y + if here { 4.0 } else { 3.0 }, ..card }, 8.0, Rgba(0, 0, 0, if here { 0x58 } else { 0x48 }));
-        p.round_rect(card, 8.0, CARD_FACE);
-        p.round_rect_stroke(card, 8.0, if here { 2.0 } else { 1.0 }, if here { GOLD } else { Rgba(0, 0, 0, 0x26) });
-        let pip = TextStyle { size: 11.0, color: if red { SUIT_RED } else { SUIT_BLACK }, align: Align::Center, ..TextStyle::default() };
+        p.round_rect(card, if arcade { 3.0 } else { 8.0 }, if arcade { ACE_PAPER } else { CARD_FACE });
+        p.round_rect_stroke(card, if arcade { 3.0 } else { 8.0 }, if here { 2.0 } else { 1.0 },
+            if arcade { if here { ACE_CHERRY } else { ACE_GOLD } } else if here { GOLD } else { Rgba(0, 0, 0, 0x26) });
+        if arcade {
+            let alpha = if here { 0xFF } else if revealing { (hand::arcade_reveal(turn) * 0xA0 as f32) as u8 } else { 0 };
+            if alpha > 0 {
+                let y = card.y + card.h - 5.0;
+                let x = cx - 5.0;
+                p.round_rect(RectF { x, y, w: 10.0, h: 2.0 }, 0.0, fade(ACE_CHERRY, alpha));
+                p.round_rect(RectF { x: x-3.0, y, w: 2.0, h: 2.0 }, 0.0, fade(ACE_GOLD, alpha));
+                p.round_rect(RectF { x: x+11.0, y, w: 2.0, h: 2.0 }, 0.0, fade(ACE_GOLD, alpha));
+            }
+        }
+        let pip = TextStyle { size: 11.0, color: if arcade { if red { ACE_CHERRY } else { ACE_INK } } else if red { SUIT_RED } else { SUIT_BLACK }, align: Align::Center, ..TextStyle::default() };
         p.text(suit, RectF { x: card.x + 3.0, y: card.y + 3.0, w: 13.0, h: 14.0 }, &pip);
         p.rotated(card.x + card.w - 9.5, card.y + card.h - 10.0, 180.0, |p| p.text(suit, RectF { x: card.x + card.w - 16.0, y: card.y + card.h - 17.0, w: 13.0, h: 14.0 }, &pip));
         let i = RectF { x: cx - 16.0, y: card.y + 17.0, w: 32.0, h: 32.0 };
         match icon {
             Some(b) => p.scaled_image(b, i),
-            None => p.icon(GLYPH_APP, i, 18.0, SUIT_BLACK),
+            None => p.icon(GLYPH_APP, i, 18.0, if arcade { ACE_INK } else { SUIT_BLACK }),
         }
         let name = if failed { "Couldn't open" } else { f.name.as_str() };
-        let st = TextStyle { size: 10.5, weight: 600, color: if failed { SUIT_RED } else { SUIT_BLACK }, align: Align::Center, ..TextStyle::default() };
+        let st = TextStyle { size: 10.5, weight: 600, color: if failed { SUIT_RED } else if arcade { ACE_INK } else { SUIT_BLACK }, align: Align::Center, ..TextStyle::default() };
         p.text(name, RectF { x: card.x + 4.0, y: card.y + 56.0, w: card.w - 8.0, h: 16.0 }, &st);
     });
 }
@@ -63,12 +152,12 @@ fn draw_coin(p: &mut Painter, b: RectF, open: bool) {
 impl StartMenu {
     /// What marks the selection and the focus: gold in the casino.
     fn mark(&self, theme: &Theme) -> Rgba {
-        if self.casino { gold::on_glass(theme) } else { theme.accent }
+        if self.arcade_feedback() { ACE_GOLD } else if self.casino { gold::on_glass(theme) } else { theme.accent }
     }
 
     /// A dividing line: gold in the casino.
     fn rule(&self, theme: &Theme, a: u8) -> Rgba {
-        if self.casino { fade(gold::on_glass(theme), a + 0x10) } else { fade(theme.subtext, a) }
+        if self.casino { fade(self.mark(theme), a.saturating_add(0x10)) } else { fade(theme.subtext, a) }
     }
 
     pub fn draw(&mut self, p: &mut Painter, cat: &mut Catalog) {
@@ -77,14 +166,25 @@ impl StartMenu {
         if self.casino {
             // The table: green felt in a thin gold edge.
             let all = RectF { x: 0.0, y: 0.0, w: WIDTH, h: self.height };
-            p.round_rect(all, 12.0, if gold::light_text(&theme) { FELT_DARK } else { FELT_LIGHT });
-            p.round_rect_stroke(all, 12.0, 1.0, fade(CARD_GOLD, 0xB0));
+            if self.arcade_feedback() {
+                // Same panel, title, list and footer. No layout or glass
+                // changes; a subdued navy print field with a fine rim.
+                p.round_rect(all, 12.0, ACE_NAVY);
+                p.round_rect_stroke(all, 12.0, 1.0, fade(ACE_INDIGO, 0xE4));
+                let rule = RectF { x: 15.0, y: 3.0, w: WIDTH-30.0, h: 1.0 };
+                p.round_rect(RectF { w: rule.w*0.31, ..rule }, 0.0, fade(ACE_CHERRY, 0xC8));
+                p.round_rect(RectF { x: rule.x+rule.w*0.31, w: rule.w*0.69, ..rule }, 0.0, fade(ACE_INDIGO, 0xC8));
+            } else {
+                p.round_rect(all, 12.0, if gold::light_text(&theme) { FELT_DARK } else { FELT_LIGHT });
+                p.round_rect_stroke(all, 12.0, 1.0, fade(CARD_GOLD, 0xB0));
+            }
         }
         self.draw_header(p, cat, &theme);
         self.draw_box(p, &theme);
         self.draw_list(p, cat, &theme);
         self.draw_foot(p, &theme);
         self.draw_power(p, &theme);
+        if let Some(rect) = self.pressed_at() { press_print(p, rect); }
     }
 
     fn draw_header(&mut self, p: &mut Painter, cat: &Catalog, theme: &Theme) {
@@ -182,11 +282,16 @@ impl StartMenu {
             }
             if tile || here {
                 let back = if tile { RectF { x: r.x + 2.0, y: r.y + 3.0, w: r.w - 4.0, h: r.h - 6.0 } } else { r };
-                p.round_rect(back, 8.0, fade(theme.text, if here { 0x25 } else { 0x0D }));
+                p.round_rect(back, 8.0, if here && self.arcade_feedback() { fade(ACE_CHERRY, 0x69) }
+                    else { fade(theme.text, if here { 0x25 } else { 0x0D }) });
             }
             if here && self.casino && !tile {
                 // A chip beside the selected row.
-                p.circle(r.x + 5.0, r.y + r.h / 2.0, 3.5, self.mark(theme));
+                if self.arcade_feedback() {
+                    p.round_rect(RectF { x: r.x+3.0, y: r.y+(r.h-14.0)/2.0, w:2.0, h:14.0 }, 0., self.mark(theme));
+                } else {
+                    p.circle(r.x + 5.0, r.y + r.h / 2.0, 3.5, self.mark(theme));
+                }
             } else if here {
                 p.round_rect(RectF { x: r.x + 3.0, y: r.y + (r.h - 14.0) / 2.0, w: 2.0, h: 14.0 }, 1.0, theme.accent);
             }
@@ -225,7 +330,7 @@ impl StartMenu {
         let n = cards.len();
         let recent = cat.recent_apps().len();
         let fell = self.hand_set == HandSet::Recent && recent == 0;
-        let gold = gold::on_glass(theme);
+        let gold = self.mark(theme);
         // The sets, side by side in one bar, each with how many cards it holds.
         let bar = RectF { x: r.x, y: r.y, w: r.w, h: hand::TABS_H };
         p.round_rect(bar, 9.0, fade(theme.text, 0x12));
@@ -234,9 +339,15 @@ impl StartMenu {
             let on = set == self.hand_set;
             let b = RectF { x: bar.x + 3.0 + k as f32 * (seg_w + 4.0), y: bar.y + 3.0, w: seg_w, h: bar.h - 6.0 };
             if on {
-                p.round_rect(b, 7.0, gold);
+                if self.arcade_feedback() {
+                    p.round_rect(b, 7.0, ACE_CHERRY);
+                    p.round_rect_stroke(b, 7.0, 1.0, gold);
+                    p.round_rect(RectF { x: b.x+6.0, y:b.y+b.h-3.0, w:8.0, h:1.0 }, 0.0, gold);
+                } else {
+                    p.round_rect(b, 7.0, gold);
+                }
             }
-            let ink = if on { COIN_TEXT } else { theme.text };
+            let ink = if on && self.arcade_feedback() { ACE_PAPER } else if on { COIN_TEXT } else { theme.text };
             let count = hand::hand_count(set, recent, &self.pins, &cat.apps);
             let st = TextStyle { size: 12.0, weight: 600, color: ink, ..TextStyle::default() };
             let small = TextStyle { size: 10.5, color: fade(ink, 0xCC), ..TextStyle::default() };
@@ -251,15 +362,17 @@ impl StartMenu {
         }
         // The row slides to keep the picked card in view.
         let (now, moving) = (self.now, self.moving);
-        let since = move |t: u64| now.saturating_sub(t) as f32;
+        let flip_pace = self.flip_pace;
+        let since = move |t: u64| paced_elapsed(now, t, flip_pace);
         let picked = self.sel.filter(|s| *s < n);
         let focus = picked.unwrap_or(self.hand_focus).min(n.saturating_sub(1));
         let target = hand::first_shown(focus, n, r.w) as f32;
-        let place = move |s: (f32, f32, u64)| if moving { hand::slid(s.0, s.1, since(s.2)) } else { s.1 };
+        let place = |s: (f32, f32, u64), pace: f32| if moving { hand::slid(s.0, s.1, paced_elapsed(now, s.2, pace)) } else { s.1 };
         if target != self.slide.1 {
-            self.slide = (place(self.slide), target, self.now);
+            self.slide = (place(self.slide, self.slide_pace), target, self.now);
+            self.slide_pace = self.pace;
         }
-        let first = place(self.slide);
+        let first = place(self.slide, self.slide_pace);
         // Turning over: the old set face down first, then the new face up.
         let seen = hand::seen(r.w);
         let down = if self.going.is_empty() { 0.0 } else { hand::flip_ms(seen) };
@@ -277,21 +390,21 @@ impl StartMenu {
                 let turn = 1.0 - hand::flip_progress(wave(i, self.going_first), ms);
                 let c = hand::card_rect(i, self.going_first, r.w, false);
                 let icon = cat.icon(&going[i].target);
-                draw_card(p, RectF { x: r.x + c.x, y: r.y + c.y, ..c }, turn, i, &going[i], icon.as_ref(), false, false);
+                draw_card(p, RectF { x: r.x + c.x, y: r.y + c.y, ..c }, turn, i, &going[i], icon.as_ref(), false, false, self.arcade_feedback(), false);
             }
             self.going = going;
         } else {
             let lifted = self.hover_card.filter(|h| *h < n).or(picked);
             for i in span(first, n) {
                 let turn = flipping.map_or(1.0, |ms| hand::flip_progress(wave(i, first), ms - down));
-                if turn <= 0.0 {
+                if turn <= 0.0 && !self.arcade_feedback() {
                     continue;
                 }
                 let c = hand::card_rect(i, first, r.w, Some(i) == lifted);
                 let card = RectF { x: r.x + c.x, y: r.y + c.y, ..c };
                 let here = picked == Some(i);
                 let icon = cat.icon(&cards[i].target);
-                draw_card(p, card, turn, i, &cards[i], icon.as_ref(), here, here && self.failed);
+                draw_card(p, card, turn, i, &cards[i], icon.as_ref(), here, here && self.failed, self.arcade_feedback(), flipping.is_some());
                 if turn > 0.5 {
                     // From where it stands up to where it rests, so the
                     // pointer doesn't slip off the card it lifted.

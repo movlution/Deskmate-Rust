@@ -205,7 +205,7 @@ Hide the dock	डॉक छिपाएँ
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	चालू होने पर Windows का टास्कबार छिपाता है। Windows टास्कबार दिखाएँ के लिए डॉक पर राइट-क्लिक करें।
 Hold it down and drag	दबाए रखें और खींचें
 Hotspot	हॉटस्पॉट
-How fast the dock moves	डॉक कितनी तेज़ी से चलता है
+How fast the Dock and Notch animate	Dock और Notch की ऐनिमेशन गति
 How long the pointer rests before it opens	खुलने से पहले पॉइंटर कितनी देर रुके
 How long volume, caps lock… popups stay	वॉल्यूम, Caps Lock… पॉपअप कितनी देर दिखें
 How quickly the island opens and closes	आइलैंड कितनी जल्दी खुलता और बंद होता है
@@ -224,7 +224,6 @@ Install update	अपडेट इंस्टॉल करें
 Installed apps	इंस्टॉल किए गए ऐप्स
 Installing. Windows asks for your permission for notifications…	इंस्टॉल हो रहा है। Windows सूचनाओं के लिए आपकी अनुमति माँगेगा…
 Installing…	इंस्टॉल हो रहा है…
-Into Word it needs Office or LibreOffice	Word में बदलने के लिए Office या LibreOffice चाहिए
 Into another format	दूसरे फ़ॉर्मेट में
 Island	आइलैंड
 Island in the music's colour	संगीत के रंग में आइलैंड
@@ -457,8 +456,6 @@ Deskmate Settings	Deskmate सेटिंग्स
 Deskmate Setup	Deskmate सेटअप
 Deskmate is removed	Deskmate हटा दिया गया
 Deskmate is running	Deskmate चल रहा है
-Deskmate is still in use: {}	Deskmate अभी भी उपयोग में है: {}
-Deskmate is still running and couldn't be closed: {}	Deskmate अभी भी चल रहा है और बंद नहीं हो सका: {}
 Deskmate isn't in that folder any more	Deskmate अब उस फ़ोल्डर में नहीं है
 Deskmate needs Windows 10 version 2004 or later.	Deskmate के लिए Windows 10 संस्करण 2004 या उसके बाद का चाहिए।
 Deskmate's own dock	Deskmate का अपना डॉक
@@ -854,3 +851,26 @@ Overdue	समय सीमा पार
 Upcoming	आगामी
 Todo has an unsaved draft. Save or cancel it first.	एक असहेजा ड्राफ़्ट है। पहले इसे सहेजें या रद्द करें।
 Discard the unsaved Todo draft and continue?	असहेजे कार्य ड्राफ़्ट को हटाकर आगे बढ़ें?
+Checking file formats...	फ़ाइल प्रारूप जाँचे जा रहे हैं...
+Choose files of the same type	एक ही प्रकार की फ़ाइलें चुनें
+Only single-frame pictures are supported	केवल एक फ़्रेम वाली छवियाँ समर्थित हैं
+This picture is too large	यह छवि बहुत बड़ी है
+This batch is too large	यह बैच बहुत बड़ा है
+No compatible output format	कोई संगत आउटपुट प्रारूप नहीं
+PDF to Word may change layout	PDF से Word में लेआउट बदल सकता है
+Stopping...	रोका जा रहा है...
+Merge PDFs	PDF मिलाएँ
+Split PDF	PDF विभाजित करें
+Text (no OCR)	पाठ (OCR नहीं)
+MP4 Low bitrate	MP4 कम बिटरेट
+Protected or signed PDF cannot be rewritten	सुरक्षित या हस्ताक्षरित PDF फिर से नहीं लिखी जा सकती
+No embedded text found	कोई अंतर्निहित पाठ नहीं मिला
+Advanced converter	उन्नत कन्वर्टर
+Merge uses selected order	मिलाने में चयन क्रम का उपयोग होता है
+More options	और विकल्प
+This notification has no direct target.	इस सूचना का कोई सीधा लक्ष्य नहीं है।
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	इंस्टॉलर इस संस्करण को सुरक्षित रूप से बंद नहीं कर सकता। सूचना क्षेत्र में Deskmate के आइकन के मेनू से ऐप बंद करें, फिर दोबारा कोशिश करें।
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate अभी बदलाव सहेज रहा है या किसी संपादक में आपकी कार्रवाई चाहिए। बदलाव सहेजे जाने तक प्रतीक्षा करें या ड्राफ़्ट बंद करें, फिर दोबारा कोशिश करें।
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	चल रहे Deskmate की पुष्टि नहीं हो सकी या वह फिर से शुरू हो रहा है। इंस्टॉलर ने उसे नहीं बदला।
+Another copy of Deskmate is running from a different folder. Setup did not close it.	Deskmate की एक और प्रति किसी दूसरे फ़ोल्डर से चल रही है। इंस्टॉलर ने उसे बंद नहीं किया।
+The previous Deskmate process closed safely. No replacement was installed.	Deskmate की पिछली प्रक्रिया सुरक्षित रूप से बंद हो गई। कोई नया संस्करण इंस्टॉल नहीं किया गया।

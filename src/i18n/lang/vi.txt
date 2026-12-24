@@ -147,8 +147,6 @@ Deskmate Setup	Trình cài đặt Deskmate
 Deskmate Setup is already running	Trình cài đặt Deskmate đang chạy
 Deskmate is removed	Deskmate đã được gỡ
 Deskmate is running	Deskmate đang chạy
-Deskmate is still in use: {}	Deskmate vẫn đang được sử dụng: {}
-Deskmate is still running and couldn't be closed: {}	Deskmate vẫn đang chạy và không thể đóng: {}
 Deskmate isn't in that folder any more	Deskmate không còn ở trong thư mục đó nữa
 Deskmate needs Windows 10 version 2004 or later.	Deskmate yêu cầu Windows 10 phiên bản 2004 trở lên.
 Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate không còn thay thế thanh tác vụ, nhưng không thể lưu cài đặt này.
@@ -234,7 +232,7 @@ Hotspot	Điểm phát sóng
 Hover	Di chuột
 Hover look	Hiệu ứng khi di chuột
 Hover rests the pointer on it; a click lets it pass over	Chọn di chuột để mở khi con trỏ dừng ở đây; chọn nhấp để con trỏ có thể đi qua mà không mở
-How fast the dock moves	Tốc độ di chuyển của dock
+How fast the Dock and Notch animate	Tốc độ hiệu ứng động của Dock và Notch
 How large an icon grows under the pointer	Mức phóng to biểu tượng dưới con trỏ
 How long the line is over maximised windows	Độ dài vạch khi hiển thị trên cửa sổ phóng to
 How long the pointer rests before it opens	Thời gian con trỏ dừng trước khi mở
@@ -256,7 +254,6 @@ Install update	Cài đặt bản cập nhật
 Installed apps	Ứng dụng đã cài đặt
 Installing. Windows asks for your permission for notifications…	Đang cài đặt. Windows sẽ xin phép bạn cho thông báo…
 Installing…	Đang cài đặt…
-Into Word it needs Office or LibreOffice	Để chuyển sang Word cần có Office hoặc LibreOffice
 Into another format	Sang định dạng khác
 Island	Island
 Island in the music's colour	Đổi màu island theo nhạc
@@ -848,3 +845,26 @@ Overdue	Quá hạn
 Upcoming	Sắp tới
 Todo has an unsaved draft. Save or cancel it first.	Có bản nháp chưa lưu. Hãy lưu hoặc hủy trước.
 Discard the unsaved Todo draft and continue?	Bỏ bản nháp việc cần làm chưa lưu và tiếp tục?
+Checking file formats...	Đang kiểm tra định dạng tệp...
+Choose files of the same type	Chọn các tệp cùng loại
+Only single-frame pictures are supported	Chỉ hỗ trợ ảnh một khung hình
+This picture is too large	Ảnh này quá lớn
+This batch is too large	Lô tệp này quá lớn
+No compatible output format	Không có định dạng đầu ra tương thích
+PDF to Word may change layout	Chuyển PDF sang Word có thể thay đổi bố cục
+Stopping...	Đang dừng...
+Merge PDFs	Gộp PDF
+Split PDF	Tách PDF
+Text (no OCR)	Văn bản (không OCR)
+MP4 Low bitrate	MP4 bitrate thấp
+Protected or signed PDF cannot be rewritten	Không thể ghi lại PDF được bảo vệ hoặc ký
+No embedded text found	Không tìm thấy văn bản nhúng
+Advanced converter	Bộ chuyển đổi nâng cao
+Merge uses selected order	Gộp theo thứ tự đã chọn
+More options	Thêm tùy chọn
+This notification has no direct target.	Thông báo này không có đích mở trực tiếp.
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	Trình cài đặt không thể đóng phiên bản này một cách an toàn. Hãy thoát Deskmate từ trình đơn của biểu tượng trong khay hệ thống, rồi thử lại.
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate vẫn đang lưu hoặc một trình chỉnh sửa cần bạn xử lý. Hãy chờ lưu xong hoặc đóng bản nháp, rồi thử lại.
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	Không thể xác minh phiên bản Deskmate đang chạy hoặc ứng dụng đang khởi động lại. Trình cài đặt không thay thế phiên bản này.
+Another copy of Deskmate is running from a different folder. Setup did not close it.	Một bản Deskmate khác đang chạy từ thư mục khác. Trình cài đặt không đóng bản đó.
+The previous Deskmate process closed safely. No replacement was installed.	Tiến trình Deskmate trước đó đã đóng an toàn. Không có phiên bản mới nào được cài đặt.

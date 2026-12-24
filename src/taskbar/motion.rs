@@ -19,7 +19,7 @@ impl super::Host {
 
         for bar in &mut self.bars {
             bar.stop_motions();
-            bar.lens = super::lens::Lens::default();
+            bar.lens = super::lens::Lens::default(); bar.lens_tick=None;
             unsafe {
                 let _ = KillTimer(Some(bar.hwnd), super::TIMER_MOTION);
                 let _ = KillTimer(Some(bar.hwnd), super::TIMER_LENS);
@@ -27,6 +27,7 @@ impl super::Host {
         }
         self.drop_faded();
         self.tip.snap();
+        if let Some(p)=&mut self.peek {p.snap_motion();}
         if let Some(f) = &mut self.flyout {
             f.flyout.snap_shown();
             if let Some(start) = &mut f.start {
@@ -174,9 +175,11 @@ pub fn pose(kind: Kind, elapsed: u64) -> Option<Pose> {
         Kind::Pin => Pose { scale: along(&[(0.0, 0.6), (0.45, 1.18), (0.75, 0.97), (1.0, 1.0)], t), gleam: along(&[(0.0, 0.0), (0.3, 1.0), (1.0, 0.0)], t), ..rest },
         Kind::Gulp => Pose { scale: along(&[(0.0, 1.0), (0.14, 1.2), (0.36, 0.86), (0.62, 1.06), (1.0, 1.0)], t), gleam: along(&[(0.0, 0.0), (0.12, 0.7), (1.0, 0.0)], t), ..rest },
         Kind::Flip => Pose {
-            // Gives under the finger, turns face down, rests a moment, turns up.
-            flip: along(&[(0.0, 0.0), (0.12, 0.0), (0.45, 180.0), (0.6, 180.0), (1.0, 360.0)], t),
-            scale: along(&[(0.0, 1.0), (0.12, 0.88), (0.45, 1.08), (1.0, 1.0)], t),
+            // Press → readable back → face reveal → small overshoot. Keep
+            // the icon's normal position, native window action and duration.
+            flip: along(&[(0.0, 0.0), (0.13, 0.0), (0.38, 180.0), (0.51, 180.0), (0.79, 360.0), (1.0, 360.0)], t),
+            scale: along(&[(0.0, 1.0), (0.13, 0.86), (0.38, 1.02), (0.62, 0.98), (0.8, 1.11), (0.91, 0.98), (1.0, 1.0)], t),
+            turn: along(&[(0.0, 0.0), (0.38, -3.0), (0.62, 2.0), (0.8, -1.8), (1.0, 0.0)], t),
             ..rest
         },
         Kind::Glint => {
@@ -184,12 +187,13 @@ pub fn pose(kind: Kind, elapsed: u64) -> Option<Pose> {
             Pose { sweep: pass(0.05, 0.5).or_else(|| pass(0.55, 1.0)), ..rest }
         }
         Kind::Deal => Pose {
-            // Thrown in from above and the side, spinning, face down; turned up once landed.
+            // Dealt face down into the slot, then flipped face up. A
+            // deliberate lean rather than the old disorienting 200° spin.
             lift: along(&[(0.0, 46.0), (0.6, 0.0), (1.0, 0.0)], t),
             shift: along(&[(0.0, 30.0), (0.6, 0.0), (1.0, 0.0)], t),
-            turn: along(&[(0.0, -200.0), (0.6, 0.0), (1.0, 0.0)], t),
+            turn: along(&[(0.0, -24.0), (0.42, -8.0), (0.6, 0.0), (0.82, 3.0), (1.0, 0.0)], t),
             flip: along(&[(0.0, 180.0), (0.62, 180.0), (0.95, 360.0), (1.0, 360.0)], t),
-            scale: along(&[(0.0, 1.3), (0.6, 1.0), (0.75, 1.08), (1.0, 1.0)], t),
+            scale: along(&[(0.0, 1.16), (0.48, 1.0), (0.6, 0.94), (0.84, 1.10), (1.0, 1.0)], t),
             ..rest
         },
         Kind::Leave => Pose {
@@ -202,6 +206,20 @@ pub fn pose(kind: Kind, elapsed: u64) -> Option<Pose> {
     })
 }
 
+/// A one-shot visual owns its pace at dispatch. Future receipt times remain
+/// in real milliseconds; no animation is sampled before its intended start.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Timing { pub at:u64, pace:f32 }
+impl Timing {
+    pub fn new(at:u64,pace:f32)->Self {Self{at,pace:if pace.is_finite(){pace.max(0.1)}else{1.0}}}
+    pub fn pose(self,kind:Kind,now:u64)->Option<Pose>{
+        let elapsed=now.checked_sub(self.at)?;
+        pose(kind,(elapsed as f64 / f64::from(self.pace)).floor() as u64)
+    }
+    pub fn active(self,kind:Kind,now:u64)->bool{
+        now<self.at||self.pose(kind,now).is_some()
+    }
+}
 /// What the dock shows of one app, to tell what changed between two scenes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Seen {
@@ -233,6 +251,22 @@ pub fn badge_count(label: Option<&str>) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_shots_capture_pace_and_future_receipts_are_inert() {
+        for pace in [0.6,1.0,1.5] {
+            let timing=Timing::new(1000,pace);
+            assert!(timing.active(Kind::Gulp,999));
+            assert!(timing.pose(Kind::Gulp,999).is_none());
+            assert_eq!(timing.pose(Kind::Gulp,1000),Some(Pose::REST));
+            let end=(440.0*pace).ceil() as u64;
+            assert!(timing.active(Kind::Gulp,1000+end-1));
+            assert!(!timing.active(Kind::Gulp,1000+end+1));
+            let ghost=Timing::new(1000,pace);
+            assert!(ghost.pose(Kind::Leave,1000).is_some());
+            assert!(!ghost.active(Kind::Leave,1000+(640.0*pace).ceil() as u64+1));
+        }
+    }
 
     #[test]
     fn replaced_glide_cancels_only_its_future_icon_impact() {

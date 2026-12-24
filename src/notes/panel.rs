@@ -794,6 +794,8 @@ impl Panel for NotesPanel {
         self.scroll = 0.0;
     }
 
+    fn setup_blocks_close(&self) -> bool { self.ime_composing || self.pending_image.is_some() }
+
     fn prepare_remove(&mut self) -> bool {
         self.written();
         if !self.dirty || self.recovered_revision == Some(self.revision) {

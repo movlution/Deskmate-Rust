@@ -22,6 +22,63 @@ pub(super) const NOTIFY: u32 = WM_APP + 75;
 mod tests {
     use super::*;
 
+    fn fixture_view(theme: &str) -> View {
+        let pages = pages();
+        let page = pages.iter().position(|p| p.title == "Appearance").unwrap();
+        let cfg = config::parse(&format!("theme = \"{theme}\"\n")).unwrap();
+        View { notice: None, pages, page, cfg, scroll: 0.0, nav_scroll: 0.0,
+            measured: Default::default(), drag: None, provider: 0, ptr: Pointer::default(), size: (700.0, 540.0) }
+    }
+
+    #[test]
+    fn same_value_theme_switch_retires_old_providers_and_pending_actions() {
+        let mut view = fixture_view("balatro");
+        let index = view.pages[view.page].rows.iter().position(|r|
+            matches!(r.control, Control::Slider { table: "island", key: "collapsed_w", .. })).unwrap();
+        let r = RectF { x: 280.0, y: TOP + 10.0, w: 150.0, h: 30.0 };
+        let slider = Hit::Slider(index, r);
+        let access = Access::new(HWND::default());
+        let controls = [(r, slider)];
+        access.sync(&view, 1.25, &controls, None);
+        let old = access.0.lock().unwrap().elements[0].id;
+        let provider: IRawElementProviderSimple = Provider { snapshot: Arc::downgrade(&access.0), id: old }.into();
+        assert!(access.0.lock().unwrap().name.contains("Balatro"));
+        assert!(access.0.lock().unwrap().elements[0].name.contains("Balatro"));
+        access.sync(&view, 1.25, &controls, None);
+        assert_eq!(access.0.lock().unwrap().elements[0].id, old);
+        access.0.lock().unwrap().pending.push((old, Action::Slide(230.0)));
+        let delayed = access.drain();
+        access.0.lock().unwrap().pending.push((old, Action::Slide(240.0)));
+        let was = view.cfg.island.collapsed_w;
+        view.cfg.select_preview_theme("light");
+        assert_eq!(view.cfg.island.collapsed_w, was);
+        access.sync(&view, 1.25, &controls, None);
+        assert!(access.drain().is_empty());
+        assert!(delayed.iter().all(|(id, _)| access.hit(*id).is_none()));
+        assert!(access.hit(old).is_none());
+        assert_eq!(unsafe { provider.GetPropertyValue(UIA_NamePropertyId) }.unwrap_err().code(), gone().code());
+        assert!(access.0.lock().unwrap().elements[0].name.contains(&view::theme_name("light")));
+        assert_ne!(access.0.lock().unwrap().elements[0].id, old);
+    }
+
+    #[test]
+    fn dormant_rows_are_readable_information_not_an_action_target() {
+        let view = fixture_view("balatro");
+        let index = view.pages[view.page].rows.iter().position(|r|
+            matches!(r.control, Control::Slider { table: "island", key: "top_offset", .. })).unwrap();
+        assert!(!view.pages[view.page].rows[index].control.available(&view.cfg));
+        let r = RectF { x: 280.0, y: TOP + 10.0, w: 220.0, h: 54.0 };
+        let access = Access::new(HWND::default());
+        access.sync(&view, 1.25, &[(r, Hit::Unavailable(index))], None);
+        let (id, name) = { let s = access.0.lock().unwrap(); (s.elements[0].id, s.elements[0].name.clone()) };
+        assert!(name.contains(tr("Not available")));
+        assert!(name.contains(tr("Floating shape only")));
+        assert!(access.hit(id).is_none());
+        let p: IRawElementProviderSimple = Provider { snapshot: Arc::downgrade(&access.0), id }.into();
+        assert!(!bool::try_from(&unsafe { p.GetPropertyValue(UIA_IsEnabledPropertyId) }.unwrap()).unwrap());
+        assert_eq!(i32::try_from(&unsafe { p.GetPropertyValue(UIA_ControlTypePropertyId) }.unwrap()).unwrap(), UIA_TextControlTypeId.0);
+    }
+
     #[test]
     fn settings_automation_exposes_toggle_and_rejects_stale_controls() {
         let access = Access::new(HWND::default());
@@ -48,6 +105,7 @@ pub(super) enum Action {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
+    Information,
     Button { selected: bool },
     Toggle(bool),
     Slider { value: f32, min: f32, max: f32, step: f32 },
@@ -69,6 +127,8 @@ struct Snapshot {
     size: (f32, f32),
     next_id: i32,
     name: String,
+    profile: String,
+    page: Option<usize>,
     elements: Vec<Element>,
     focus: Option<i32>,
     notify_focus: bool,
@@ -87,6 +147,8 @@ impl Access {
             size: (0.0, 0.0),
             next_id: 1,
             name: String::new(),
+            profile: String::new(),
+            page: None,
             elements: Vec::new(),
             focus: None,
             notify_focus: false,
@@ -105,12 +167,28 @@ impl Access {
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let mut old = std::mem::take(&mut s.elements);
         let old_ids: Vec<_> = old.iter().map(|e| e.id).collect();
+        let profile = view.cfg.theme_profile_id();
+        if s.profile != profile || s.page != Some(view.page) {
+            // A provider ID belongs to the exact profile/page it displayed.
+            // A UIA callback may already have posted ACT, so clear both
+            // retired identities and pending actions, even for equal values.
+            old.clear();
+            s.pending.clear();
+            s.values.clear();
+            s.profile = profile.to_owned();
+            s.page = Some(view.page);
+        }
         s.scale = scale;
         s.size = view.size;
-        s.name = view.window_name();
+        let theme = view::theme_name(profile);
+        let page_scoped = view.pages[view.page].rows.iter().any(|r| r.control.theme_scoped());
+        s.name = if page_scoped { format!("{} · {}: {}", view.window_name(), tr("Theme"), theme) } else { view.window_name() };
         let previous_focus = s.focus.take();
         for (r, hit) in controls {
-            let (name, kind, enabled) = describe(view, hit);
+            let (mut name, kind, enabled) = describe(view, hit);
+            if hit_theme_scoped(view, hit) {
+                name = format!("{name} · {}: {theme}", tr("This theme"));
+            }
             let id = if let Some(i) = old.iter().position(|e| e.name == name && e.hit.same_control(hit)) {
                 let element = old.swap_remove(i);
                 if clients && element.kind != kind {
@@ -126,7 +204,7 @@ impl Access {
                 s.next_id = s.next_id.checked_add(1).unwrap_or(1);
                 id
             };
-            if focus.is_some_and(|f| f.same_control(hit)) {
+            if enabled && focus.is_some_and(|f| f.same_control(hit)) {
                 s.focus = Some(id);
             }
             s.elements.push(Element { id, hit: hit.clone(), name, kind, rect: view.clip_hit(*r, hit), enabled });
@@ -204,6 +282,14 @@ impl Notifications {
 
 type Description = (String, Kind, bool);
 
+fn hit_theme_scoped(v: &View, hit: &Hit) -> bool {
+    match hit {
+        Hit::Toggle(table, key, _) | Hit::Choice(table, key, _) => Config::is_theme_visual_key(table, key),
+        Hit::Slider(i, _) | Hit::Unavailable(i) => v.pages[v.page].rows.get(*i).is_some_and(|r| r.control.theme_scoped()),
+        _ => false,
+    }
+}
+
 fn describe(v: &View, hit: &Hit) -> Description {
     use Hit::*;
     let rows = &v.pages[v.page].rows;
@@ -232,7 +318,12 @@ fn describe(v: &View, hit: &Hit) -> Description {
             let (_, _, min, max, step, value) = v.slider_info(*i).unwrap_or(("", "", 0., 1., 1., 0.));
             (tr(rows[*i].label).to_owned(), Kind::Slider { value, min, max, step }, true)
         }
-        Theme(theme) => choice(view::theme_name(theme), v.cfg.theme == *theme),
+        Unavailable(i) => {
+            let row = &rows[*i];
+            let why = v.row_description(row);
+            (format!("{} · {} · {why}", tr(row.label), tr("Not available")), Kind::Information, false)
+        }
+        Theme(theme) => choice(view::theme_name(theme), v.cfg.theme_profile_id() == theme),
         Language(code) => {
             choice(languages().into_iter().find(|(k, _)| k == code).map_or(*code, |(_, label)| tr(label)).to_owned(), chosen_language(&v.cfg.general.language) == *code)
         }
@@ -341,6 +432,7 @@ impl IRawElementProviderSimple_Impl for Provider_Impl {
                     Some(Kind::Toggle(_)) => UIA_CheckBoxControlTypeId.0,
                     Some(Kind::Slider { .. }) => UIA_SliderControlTypeId.0,
                     Some(Kind::Button { .. }) => UIA_ButtonControlTypeId.0,
+                    Some(Kind::Information) => UIA_TextControlTypeId.0,
                     None => UIA_PaneControlTypeId.0,
                 }),
                 UIA_IsEnabledPropertyId => VARIANT::from(e.is_none_or(|e| e.enabled)),

@@ -99,6 +99,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 pub struct Picker {
     hwnd: HWND,
     shade: Shade,
+    // Frozen with the screenshot and selection session. An external
+    // theme edit cannot mix the old selection border with new label ink.
+    palette:Theme,
     shot: Shot,
     windows: Vec<RectI>,
     screens: Vec<MonitorInfo>,
@@ -129,8 +132,8 @@ impl Picker {
             let prev = GetForegroundWindow();
             // From here on dropping it destroys the window.
             let mut p =
-                Picker { hwnd, shade, shot, windows, screens, from: None, at: (pt.x, pt.y), shown: None, prev };
-            p.draw(dev, text, theme)?;
+                Picker { hwnd, shade, palette:theme.clone(),shot, windows, screens, from: None, at: (pt.x, pt.y), shown: None, prev };
+            p.draw(dev, text)?;
             SetWindowPos(hwnd, Some(HWND_TOPMOST), all.left, all.top, w, h, SWP_SHOWWINDOW)?;
             let _ = SetForegroundWindow(hwnd);
             let _ = SetFocus(Some(hwnd));
@@ -146,7 +149,7 @@ impl Picker {
     }
 
     /// `Some` once something (or nothing) was picked.
-    pub fn on_signal(&mut self, s: Signal, lp: LPARAM, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Option<Picked> {
+    pub fn on_signal(&mut self, s: Signal, lp: LPARAM, dev: &RenderDevice, text: &TextCache) -> Option<Picked> {
         let here = ((lp.0 & 0xFFFF) as i16 as i32 + self.shot.at.left, ((lp.0 >> 16) & 0xFFFF) as i16 as i32 + self.shot.at.top);
         match s {
             Signal::Cancel => return Some(Picked::Nothing),
@@ -166,7 +169,7 @@ impl Picker {
                 }
             }
         }
-        if let Err(e) = self.draw(dev, text, theme) {
+        if let Err(e) = self.draw(dev, text) {
             crate::log::debug(&format!("picker redraw failed: {e}"));
             // A device loss must not leave a stale or blank topmost selector over the desktop.
             return Some(Picked::Nothing);
@@ -178,7 +181,7 @@ impl Picker {
         Some(self.shot.cut(r).map_or(Picked::Nothing, Picked::Part))
     }
 
-    fn draw(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<()> {
+    fn draw(&mut self, dev: &RenderDevice, text: &TextCache) -> Result<()> {
         let all = self.shot.at;
         let local = |r: RectI| RectF { x: (r.left - all.left) as f32, y: (r.top - all.top) as f32, w: r.width() as f32, h: r.height() as f32 };
         let screen = self.screens.iter().find(|m| m.rect.contains(self.at.0, self.at.1));
@@ -186,7 +189,7 @@ impl Picker {
         let look = Look { part: local(self.part()), screen: local(screen), scale, hint: self.from.is_none() };
         if self.shown != Some(look) {
             self.shown = None;
-            self.shade.show(&look, dev, text, theme)?;
+            self.shade.show(&look, dev, text, &self.palette)?;
             self.shown = Some(look);
         }
         Ok(())

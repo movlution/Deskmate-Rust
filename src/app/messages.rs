@@ -248,6 +248,7 @@ impl App {
                 self.refresh_windows_accent();
                 // Transparency effects switched on/off: glass or dense tint.
                 self.set_island_theme();
+                self.sync_preview_visual_theme();
                 if !windows_animates() {
                     let _ = self.visual.finish_notch_decorations();
                     self.popups.discard_celebrations();

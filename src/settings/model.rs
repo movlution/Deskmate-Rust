@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use crate::config::{
-    Rgba, BarApps, BatteryOpens, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, HoverLook, IconStyle, RunningMarks, WindowEffect, DOCK_MAX, DOCK_MIN, Dodge,
+    Rgba, BarApps, BatteryOpens, BarEdge, BarHide, BarMonitors, BarShape, BarSpeed, Config, ProfileWindowEffect, DOCK_MAX, DOCK_MIN, Dodge,
     FollowMode, Idle, OpenOn, PANELS, Shape, SortBy, with_panel,
 };
 use crate::i18n::Lang;
@@ -93,6 +93,9 @@ const NOT_IN_SETTINGS: &[(&str, &str)] = &[
     ("theme_profiles", "managed per selected theme by existing visual and animation controls"),
     ("panels_version", "kept by the app itself"),
     ("taskbar.preview", "for checking the dock's look while developing"),
+    ("taskbar.hover", "the selected theme owns its hover style; legacy explicit overrides remain readable"),
+    ("taskbar.icon_style", "the selected theme owns its icon style; legacy explicit overrides remain readable"),
+    ("taskbar.marks", "the selected theme owns its running marks; legacy explicit overrides remain readable"),
     ("taskbar.search", "ignored: the button was taken out"),
     ("taskbar.icons", "ignored: zoom_size took its place"),
     ("taskbar.pinned", "pinned, unpinned and ordered on the dock itself"),
@@ -112,6 +115,36 @@ impl Control {
             Control::Muted => vec!["notifications.muted_apps".into()],
             Control::Language => vec!["general.language".into()],
             Control::DataFolder | Control::Updates | Control::Calendars => Vec::new(),
+        }
+    }
+
+    /// Exact persistence scope; never infer it from a page's title or label.
+    pub fn theme_scoped(&self) -> bool {
+        match self {
+            Self::Toggle { table, key, .. } | Self::Choice { table, key, .. } | Self::Slider { table, key, .. } =>
+                Config::is_theme_visual_key(table, key),
+            _ => false,
+        }
+    }
+
+    /// Preserve dormant preferences without offering an action that has no
+    /// visible effect in the current mode. The row still explains why.
+    pub fn available(&self, cfg: &Config) -> bool {
+        let (table, key) = match self {
+            Self::Toggle { table, key, .. } | Self::Choice { table, key, .. } | Self::Slider { table, key, .. } => (*table, *key),
+            _ => return true,
+        };
+        match (table, key) {
+            ("island", "top_offset") => cfg.island.shape == Shape::Floating,
+            ("island", "slim_w" | "slim_h") => cfg.island.dodge == Dodge::Slim || cfg.island.idle == Idle::Line || cfg.island.music_line,
+            ("island", "hover_delay_ms") => cfg.island.open_on == OpenOn::Hover,
+            ("taskbar", "vertical_align") => !matches!(cfg.taskbar.edge, BarEdge::Top | BarEdge::Bottom),
+            ("taskbar", "gap") => cfg.taskbar.shape == BarShape::Island,
+            ("taskbar", "zoom_size") => cfg.taskbar.zoom,
+            ("taskbar", "desktop_line") => cfg.taskbar.desktop,
+            ("taskbar", "hide") => cfg.taskbar.hiding() != BarHide::Off,
+            ("taskbar", "under") => cfg.taskbar.hiding() == BarHide::Off,
+            _ => true,
         }
     }
 
@@ -144,6 +177,7 @@ pub fn cards(rows: &[Row]) -> Vec<Range<usize>> {
             let prev = &rows[i - 1];
             let tab = |c: &Control| matches!(c, Control::Panel(_));
             !r.apart && !r.control.is_block() && !prev.control.is_block() && tab(&r.control) == tab(&prev.control)
+                && r.control.theme_scoped() == prev.control.theme_scoped()
         };
         match out.last_mut() {
             Some(card) if joins => card.end = i + 1,
@@ -206,12 +240,12 @@ pub fn pages() -> Vec<Page> {
                 ),
                 row(
                     k!("Thin line thickness"),
-                    k!("How thick the line is over maximised windows"),
+                    k!("When the island is a thin line"),
                     slider("island", "slim_h", SLIM_H_MIN, SLIM_H_MAX, 1.0, "", |c| c.island.slim_h.clamp(SLIM_H_MIN, SLIM_H_MAX)),
                 ),
                 row(
                     k!("Thin line length"),
-                    k!("How long the line is over maximised windows"),
+                    k!("When the island is a thin line"),
                     slider("island", "slim_w", SLIM_W_MIN, SLIM_W_MAX, 10.0, "", |c| c.island.slim_w.clamp(SLIM_W_MIN, SLIM_W_MAX)),
                 ),
                 row(
@@ -244,6 +278,34 @@ pub fn pages() -> Vec<Page> {
             colour: Rgba(0xC9, 0x4F, 0xE0, 0xFF),
             rows: vec![
                 row(k!("Theme"), k!("Design, palette and animation per theme"), Control::Themes),
+                row(
+                    k!("Animation speed"),
+                    k!("Animation speed for this theme"),
+                    Control::Choice {
+                        table: "taskbar",
+                        key: "speed",
+                        options: &[("calm", k!("Calm")), ("normal", k!("Normal")), ("quick", k!("Quick"))],
+                        get: |c| match c.taskbar.speed {
+                            BarSpeed::Calm => "calm",
+                            BarSpeed::Normal => "normal",
+                            BarSpeed::Quick => "quick",
+                        },
+                    },
+                ),
+                row(
+                    k!("Window animations"),
+                    k!("Follows Windows animation settings"),
+                    Control::Choice {
+                        table: "taskbar",
+                        key: "window_effect",
+                        options: &[("theme", k!("Theme")), ("off", k!("Off"))],
+                        get: |c| match c.profile_window_effect_mode() {
+                            ProfileWindowEffect::Theme => "theme",
+                            ProfileWindowEffect::Off => "off",
+                            _ => "", // Fixed legacy effect is shown explicitly in the row's description.
+                        },
+                    },
+                ),
                 row(k!("Windows accent colour"), k!("Themes without an accent of their own use it, and follow when it changes"),
                     toggle("general", "windows_accent", |c| c.general.windows_accent)),
                 row(k!("Opacity"), k!("Lower shows more of what is behind the island and the dock"),
@@ -333,6 +395,28 @@ pub fn pages() -> Vec<Page> {
                     },
                 )
                 .apart(),
+                row(k!("Size"), k!("How thick the dock is"), slider("taskbar", "height", DOCK_MIN, DOCK_MAX, 2.0, "", |c| c.taskbar.height_set())),
+                row(k!("Gap from edge"), k!("Space between an island dock and the screen edge"), slider("taskbar", "gap", 0.0, 24.0, 1.0, "", |c| c.taskbar.gap.clamp(0.0, 24.0))),
+                row(
+                    k!("Icons on a side dock"),
+                    k!("Start at the top and add below, or centred along the side"),
+                    Control::Choice {
+                        table: "taskbar",
+                        key: "vertical_align",
+                        options: &[("centre", k!("Centred")), ("top", k!("From the top"))],
+                        get: |c| match c.taskbar.vertical_align {
+                            crate::config::VerticalAlign::Centre => "centre",
+                            crate::config::VerticalAlign::Top => "top",
+                        },
+                    },
+                ),
+                row(k!("Icon zoom"), k!("Icons grow under the pointer"), toggle("taskbar", "zoom", |c| c.taskbar.zoom)).apart(),
+                row(
+                    k!("Zoom size"),
+                    k!("How large an icon grows under the pointer"),
+                    slider("taskbar", "zoom_size", 110.0, 200.0, 5.0, "%", |c| c.taskbar.zoom_size.clamp(110.0, 200.0)),
+                ),
+                row(k!("Line on Show desktop"), k!("Without it, the strip lights up only under the pointer"), toggle("taskbar", "desktop_line", |c| c.taskbar.desktop_line)),
                 row(
                     k!("Side"),
                     k!("The dock sits in the middle of this edge"),
@@ -346,19 +430,6 @@ pub fn pages() -> Vec<Page> {
                             BarEdge::Left => "left",
                             BarEdge::Right => "right",
                             BarEdge::Top => "top",
-                        },
-                    },
-                ),
-                row(
-                    k!("Icons on a side dock"),
-                    k!("Start at the top and add below, or centred along the side"),
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "vertical_align",
-                        options: &[("centre", k!("Centred")), ("top", k!("From the top"))],
-                        get: |c| match c.taskbar.vertical_align {
-                            crate::config::VerticalAlign::Centre => "centre",
-                            crate::config::VerticalAlign::Top => "top",
                         },
                     },
                 ),
@@ -430,82 +501,6 @@ pub fn pages() -> Vec<Page> {
                 row(k!("Clock on the dock"), k!("Shows time and date; click opens the calendar"), toggle("taskbar", "clock", |c| c.taskbar.clock)),
                 row(k!("Volume with the wheel"), k!("Scroll over the dock to turn the volume"), toggle("taskbar", "wheel_volume", |c| c.taskbar.wheel_volume)),
                 row(k!("Show desktop"), k!("A thin strip at the end of the dock"), toggle("taskbar", "desktop", |c| c.taskbar.desktop)),
-                row(k!("Line on Show desktop"), k!("Without it, the strip lights up only under the pointer"), toggle("taskbar", "desktop_line", |c| c.taskbar.desktop_line)),
-                row(k!("Icon zoom"), k!("Icons grow under the pointer"), toggle("taskbar", "zoom", |c| c.taskbar.zoom)).apart(),
-                row(
-                    k!("Hover look"),
-                    k!("Cards lift and fan out, or icons only grow"),
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "hover",
-                        options: &[("cards", k!("Cards")), ("zoom", k!("Zoom"))],
-                        get: |c| match c.taskbar.hover {
-                            HoverLook::Cards => "cards",
-                            HoverLook::Zoom => "zoom",
-                        },
-                    },
-                ),
-                row(
-                    k!("Zoom size"),
-                    k!("How large an icon grows under the pointer"),
-                    slider("taskbar", "zoom_size", 110.0, 200.0, 5.0, "%", |c| c.taskbar.zoom_size.clamp(110.0, 200.0)),
-                ),
-                row(
-                    k!("Animation speed"),
-                    k!("Animation speed for this theme"),
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "speed",
-                        options: &[("calm", k!("Calm")), ("normal", k!("Normal")), ("quick", k!("Quick"))],
-                        get: |c| match c.taskbar.speed {
-                            BarSpeed::Calm => "calm",
-                            BarSpeed::Normal => "normal",
-                            BarSpeed::Quick => "quick",
-                        },
-                    },
-                ),
-                row(
-                    k!("Window effect"),
-                    k!("What plays when an app's window opens or closes"),
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "window_effect",
-                        options: &[("casino", k!("Casino")), ("glide", k!("Glide")), ("off", k!("Off"))],
-                        get: |c| match c.taskbar.window_effect {
-                            WindowEffect::Casino => "casino",
-                            WindowEffect::Glide => "glide",
-                            WindowEffect::Off => "off",
-                        },
-                    },
-                ),
-                row(
-                    k!("Icon style"),
-                    k!("Cards, coins and gold, or the plain look"),
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "icon_style",
-                        options: &[("casino", k!("Casino")), ("plain", k!("Plain"))],
-                        get: |c| match c.taskbar.icon_style {
-                            IconStyle::Casino => "casino",
-                            IconStyle::Plain => "plain",
-                        },
-                    },
-                ),
-                row(
-                    k!("Running marks"),
-                    k!("What shows under an app that runs"),
-                    Control::Choice {
-                        table: "taskbar",
-                        key: "marks",
-                        options: &[("chips", k!("Chips")), ("lines", k!("Lines"))],
-                        get: |c| match c.taskbar.marks {
-                            RunningMarks::Chips => "chips",
-                            RunningMarks::Lines => "lines",
-                        },
-                    },
-                ),
-                row(k!("Size"), k!("How thick the dock is"), slider("taskbar", "height", DOCK_MIN, DOCK_MAX, 2.0, "", |c| c.taskbar.height_set())),
-                row(k!("Gap from edge"), k!("Space between an island dock and the screen edge"), slider("taskbar", "gap", 0.0, 24.0, 1.0, "", |c| c.taskbar.gap.clamp(0.0, 24.0))),
             ],
         },
         Page {
@@ -724,7 +719,8 @@ mod tests {
                     Control::Slider { table, key, step, get, .. } => (table, key, slider_toml(get(&c), step)),
                     _ => continue,
                 };
-                let text = set_value("", table, key, &value);
+                let section = if Config::is_theme_visual_key(table, key) { format!("theme_profiles.glass.{table}") } else { table.to_owned() };
+                let text = set_value("", &section, key, &value);
                 let parsed = crate::config::parse(&text);
                 assert!(parsed.is_ok(), "{table}.{key} = {value}: {:?}", parsed.err());
                 if key == "opacity" {
@@ -733,7 +729,7 @@ mod tests {
                     assert_eq!(new.active_theme(), c.active_theme());
                     continue;
                 }
-                assert_eq!(parsed.unwrap(), c, "{table}.{key} default must round-trip");
+                assert!(parsed.unwrap().same_effective_settings(&c), "{table}.{key} default must round-trip");
             }
         }
     }
@@ -749,39 +745,11 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(
-            keys,
-            [
-                "enabled",
-                "shape",
-                "edge",
-                "vertical_align",
-                "autohide",
-                "hide",
-                "under",
-                "monitors",
-                "apps",
-                "badges",
-                "start_menu",
-                "mic",
-                "wifi",
-                "sound",
-                "battery",
-                "clock",
-                "wheel_volume",
-                "desktop",
-                "desktop_line",
-                "zoom",
-                "hover",
-                "zoom_size",
-                "speed",
-                "window_effect",
-                "icon_style",
-                "marks",
-                "height",
-                "gap"
-            ]
-        );
+        assert_eq!(keys, [
+            "enabled", "shape", "height", "gap", "vertical_align", "zoom", "zoom_size", "desktop_line",
+            "edge", "autohide", "hide", "under", "monitors", "apps", "badges", "start_menu", "mic", "wifi",
+            "sound", "battery", "clock", "wheel_volume", "desktop",
+        ]);
     }
 
     #[test]
@@ -790,7 +758,8 @@ mod tests {
             for r in page.rows {
                 if let Control::Choice { table, key, options, .. } = r.control {
                     for (v, _) in options {
-                        assert!(crate::config::parse(&set_value("", table, key, &toml_string(v))).is_ok(), "{table}.{key} = {v}");
+                        let section = if Config::is_theme_visual_key(table, key) { format!("theme_profiles.glass.{table}") } else { table.to_owned() };
+                        assert!(crate::config::parse(&set_value("", &section, key, &toml_string(v))).is_ok(), "{table}.{key} = {v}");
                     }
                 }
             }
@@ -827,14 +796,72 @@ mod tests {
 
     #[test]
     fn rows_are_grouped_into_cards() {
-        assert_eq!(cards_of("General"), [0..3, 3..8, 8..10, 10..11]);
-        // The theme cards stand alone; sizes and corners each have their own card.
-        assert_eq!(cards_of("Appearance"), [0..1, 1..5, 5..9, 9..12]);
+        // Shared cards may never mix global and visual profile controls.
+        for page in pages() {
+            for group in cards(&page.rows) {
+                let scope = page.rows[group.start].control.theme_scoped();
+                assert!(group.clone().all(|i| page.rows[i].control.theme_scoped() == scope), "{}: {group:?}", page.title);
+            }
+        }
+        assert_eq!(cards_of("General"), [0..3, 3..6, 6..8, 8..10, 10..11]);
+        assert_eq!(cards_of("Appearance"), [0..1, 1..3, 3..4, 4..7, 7..11, 11..14]);
         let behaviour = cards_of("Behaviour");
         assert_eq!((behaviour.len(), behaviour[0].clone()), (1, 0..4));
         assert_eq!(cards_of("Data & about"), [0..1, 1..2]);
         let tabs = cards_of("Tabs");
         assert_eq!(tabs[0], 0..PANELS.len(), "tabs on and off share the first card");
+    }
+
+    #[test]
+    fn native_motion_choices_and_dependent_rows_are_truthful() {
+        let all = pages();
+        let appearance = all.iter().find(|p| p.title == "Appearance").unwrap();
+        let motion = appearance.rows.iter().find_map(|r| match r.control {
+            Control::Choice { table: "taskbar", key: "window_effect", options, get } => Some((options, get)),
+            _ => None,
+        }).unwrap();
+        assert_eq!(motion.0.iter().map(|(v, _)| *v).collect::<Vec<_>>(), ["theme", "off"]);
+        for (input, expected) in [
+            ("theme = \"balatro\"", "theme"),
+            ("theme = \"glass\"", "theme"),
+            ("theme = \"balatro\"\n[theme_profiles.balatro.taskbar]\nwindow_effect = \"off\"", "off"),
+            ("theme = \"balatro\"\n[theme_profiles.balatro.taskbar]\nwindow_effect = \"glide\"", ""),
+            ("theme = \"balatro\"\n[theme_profiles.balatro.taskbar]\nwindow_effect = \"casino\"", ""),
+        ] {
+            assert_eq!((motion.1)(&crate::config::parse(input).unwrap()), expected, "{input}");
+        }
+        let default = Config::default();
+        let explicitly_inactive = [
+            ("island", "top_offset"), ("taskbar", "vertical_align"),
+        ];
+        let lookup = |table, key| all.iter().flat_map(|p| p.rows.iter()).find(|r| match r.control {
+            Control::Toggle { table: t, key: k, .. } | Control::Choice { table: t, key: k, .. } | Control::Slider { table: t, key: k, .. } => (t, k) == (table, key),
+            _ => false,
+        }).unwrap();
+        assert!(!lookup(explicitly_inactive[0].0, explicitly_inactive[0].1).control.available(&default));
+        let mut cfg = default;
+        cfg.taskbar.edge = BarEdge::Bottom;
+        cfg.taskbar.zoom = false;
+        cfg.taskbar.desktop = false;
+        cfg.island.open_on = OpenOn::Click;
+        assert!(!lookup(explicitly_inactive[1].0, explicitly_inactive[1].1).control.available(&cfg));
+        assert!(!lookup("taskbar", "zoom_size").control.available(&cfg));
+        assert!(!lookup("taskbar", "desktop_line").control.available(&cfg));
+        assert!(!lookup("island", "hover_delay_ms").control.available(&cfg));
+        assert!(lookup("taskbar", "height").control.available(&cfg));
+        assert!(lookup("taskbar", "speed").control.available(&cfg));
+        cfg.island.dodge = Dodge::Off;
+        cfg.island.idle = Idle::Clock;
+        cfg.island.music_line = false;
+        assert!(!lookup("island", "slim_w").control.available(&cfg));
+        cfg.island.idle = Idle::Line;
+        assert!(lookup("island", "slim_h").control.available(&cfg));
+        cfg.island.idle = Idle::Clock;
+        cfg.island.music_line = true;
+        assert!(lookup("island", "slim_h").control.available(&cfg));
+        cfg.island.music_line = false;
+        cfg.island.dodge = Dodge::Slim;
+        assert!(lookup("island", "slim_w").control.available(&cfg));
     }
 
     #[test]

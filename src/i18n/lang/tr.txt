@@ -18,6 +18,7 @@ Airplane mode	Uçak modu
 All	Tümü
 All apps	Tüm uygulamalar
 All day	Tüm gün
+All themes	Tüm temalar
 Allow it in Windows Settings › Privacy & security › Notifications	Windows Ayarları › Gizlilik ve güvenlik › Bildirimler bölümünden izin verin
 Alt+Space	Alt+Space
 Always	Her zaman
@@ -58,9 +59,6 @@ Camera	Kamera
 Can't be read	Okunamıyor
 Cancel	İptal
 Caps Lock	Caps Lock
-Cards	Kartlar
-Cards lift and fan out, or icons only grow	Kartlar yükselip yelpaze gibi açılır ya da yalnızca simgeler büyür
-Cards, coins and gold, or the plain look	Kartlar, paralar ve altın tonları ya da sade görünüm
 Casino	Kumarhane
 Cast	Yayınla
 Change	Değiştir
@@ -69,7 +67,6 @@ Changing…	Değiştiriliyor…
 Check for updates	Güncellemeleri denetle
 Checking the link…	Bağlantı denetleniyor…
 Checklist	Yapılacaklar listesi
-Chips	Fişler
 Choose files	Dosya seçin
 City	Şehir
 Clear	Temizle
@@ -99,6 +96,7 @@ Closing…	Kapatılıyor…
 Cloudy	Bulutlu
 Color filters	Renk filtreleri
 Colors	Renkler
+Custom effect: {}	Özel efekt: {}
 Design, palette and animation per theme	Temaya özel tasarım, renk paleti ve animasyon
 Connect	Bağlan
 Connected	Bağlı
@@ -190,6 +188,7 @@ Folder with 1 item	1 öğe içeren klasör
 Folder with 10,000 items or more	10.000 veya daha fazla öğe içeren klasör
 Folder with {} items	{} öğe içeren klasör
 Follow mouse	Fareyi izle
+Follows Windows animation settings	Windows animasyon ayarlarına uyar
 Fonts	Yazı tipleri
 For the weather in the Widgets tab	Pencere öğeleri sekmesindeki hava durumu için
 Force end	Zorla sonlandır
@@ -230,17 +229,13 @@ Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	
 Hold it down and drag	Basılı tutup sürükleyin
 Hotspot	Etkin nokta
 Hover	Üzerine gelme
-Hover look	Üzerine gelince görünüm
 Hover rests the pointer on it; a click lets it pass over	Üzerine gelme modunda imleci bekletmek açar; tıklama modunda imleç açmadan geçebilir
 Animation speed for this theme	Bu temanın animasyon hızı
 How large an icon grows under the pointer	İmlecin altındaki simgenin ne kadar büyüyeceği
-How long the line is over maximised windows	Ekranı kaplayan pencerelerin üzerindeki çizginin uzunluğu
 How long the pointer rests before it opens	Açılmadan önce işaretçinin ne kadar bekleyeceği
 How long volume, caps lock… popups stay	Ses düzeyi, Caps Lock… açılır pencerelerinin ekranda kalma süresi
 How quickly the island opens and closes	Adanın ne kadar hızlı açılıp kapandığı
 How thick the dock is	Dock'un kalınlığı
-How thick the line is over maximised windows	Ekranı kaplayan pencerelerin üstündeki çizginin kalınlığı
-Icon style	Simge stili
 Icon zoom	Simge yakınlaştırma
 Icons grow under the pointer	Simgeler işaretçinin altında büyür
 Image unavailable	Görsel kullanılamıyor
@@ -281,7 +276,6 @@ LibreOffice isn't there any more	LibreOffice artık yüklü değil
 LibreOffice took too long	LibreOffice çok uzun sürdü
 Light	Açık
 Line on Show desktop	“Masaüstünü göster” çizgisi
-Lines	Çizgiler
 Links	Bağlantılar
 Live captions	Canlı altyazılar
 Loading controls…	Denetimler yükleniyor…
@@ -459,7 +453,6 @@ Pin clipboard item	Pano öğesini sabitle
 Pin to taskbar	Görev çubuğuna sabitle
 Pinned	Sabitlenenler
 Pinned items are always kept	Sabitlenen öğeler her zaman saklanır
-Plain	Sade
 Play or pause	Oynat veya duraklat
 Playback position	Oynatma konumu
 Popup time	Açılır pencere süresi
@@ -507,7 +500,6 @@ Retry	Yeniden dene
 Retrying Clipboard history…	Pano geçmişi yeniden deneniyor…
 Right	Sağ
 Rose	Gül
-Running marks	Çalışan uygulama işaretleri
 Same as Windows	Windows ile aynı
 Saved as {}	{} olarak kaydedildi
 Saved just now	Az önce kaydedildi
@@ -630,6 +622,7 @@ This is Deskmate {}	Bu, Deskmate {}
 This is the newest	En yeni sürümü kullanıyorsunuz
 This needs Microsoft Office or LibreOffice	Bunun için Microsoft Office veya LibreOffice gerekir
 This note is too long to preview. Select Edit to read all of it.	Bu not önizleme için çok uzun. Tamamını okumak için Düzenle'yi seçin.
+This theme	Bu tema
 Thunderstorm	Gök gürültülü fırtına
 Time's up	Süre doldu
 Timer	Zamanlayıcı
@@ -685,13 +678,12 @@ Wallpaper	Duvar kağıdı
 Wallpapers	Duvar kağıtları
 Weather	Hava durumu
 What drops down from the island	Adadan aşağı açılanlar
-What plays when an app's window opens or closes	Bir uygulama penceresi açıldığında veya kapandığında gösterilen efekt
-What shows under an app that runs	Çalışan uygulamanın altında ne gösterileceği
 What the closed island shows	Kapalı adanın gösterdiği
 What you copy, kept for later	Kopyaladıklarınız, sonrası için saklanır
 Whatever you start shows up here	Başlattığınız her şey burada görünür
 When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	LRCLIB'de bulunamazsa NetEase Cloud Music'te aynı parça ve sanatçı adıyla aranır
 When nothing is playing	Hiçbir şey çalmıyorken
+When the island is a thin line	Ada ince bir çizgi olduğunda
 Where Deskmate goes	Deskmate yükleme konumu
 Where things are kept, and the version	Verilerin saklandığı yer ve sürüm
 Which monitor shows the island	Adanın gösterileceği monitör
@@ -701,7 +693,7 @@ Wi-Fi	Wi-Fi
 Wi-Fi is off	Wi-Fi kapalı
 Wi-Fi on the dock	Dock'ta Wi-Fi
 Widgets	Pencere öğeleri
-Window effect	Pencere efekti
+Window animations	Pencere animasyonları
 Windows	Windows
 Windows Security	Windows Güvenliği
 Windows Update	Windows Update
@@ -745,7 +737,6 @@ Your notes	Notlarınız
 Your {} minute timer	{} dakikalık zamanlayıcınız
 Your {} timer	{} zamanlayıcınız
 Yours	Sizinki
-Zoom	Yakınlaştırma
 Zoom size	Yakınlaştırma boyutu
 admin	yönetici
 min	dk

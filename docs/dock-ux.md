@@ -24,9 +24,14 @@ safely, rather than jumping to a different point in the animation.
 
 ## Window card feedback
 
-`[taskbar] window_effect` (Settings: Window effect) chooses `casino` (the
-default), `glide`, or `off`. Casino also gives feedback for native window
-controls, without taking over the action from Windows.
+The active theme owns its default effect: `casino` for stock Balatro and
+`glide` for neutral themes. Settings writes `window_effect = "theme"` to
+`[theme_profiles.<id>.taskbar]` for following that design or `"off"` for
+native-only motion. Fixed `"casino"` and `"glide"` remain readable as legacy
+advanced overrides; historical `[taskbar]` choices are only the baseline.
+The Settings control shows a fixed legacy effect as custom instead of falsely
+claiming it follows the theme. Casino adds feedback for native window controls
+without taking over the action from Windows.
 
 **Casino**: a click-through overlay adds feedback to actual native window
 actions (`taskbar/card/title_motion.rs`). It never moves, hides, resizes or
@@ -147,8 +152,8 @@ anything moves the icons are drawn in the click-through window over the dock
 (`bar/pop.rs`), so dealt and leaving cards can go past its glass. With
 animations off only the still parts show: chips, coins and gold.
 
-The Start menu follows the same key (`StartMenu::casino`, `start/hand.rs`,
-`start/draw.rs`). Stock neutral-dark Casino uses the Arcade Ace print theme:
+The Start menu follows the effective style (`StartMenu::casino`, `start/hand.rs`,
+`start/draw.rs`). Stock Balatro with Casino uses the Arcade Ace print theme:
 navy card stock, restrained matte-gold selection, a local pressed cue, and
 back-to-edge-to-face card reveal. Other Casino theme choices retain their
 existing felt treatment; Plain stays Plain. Theme/style reloads preserve the

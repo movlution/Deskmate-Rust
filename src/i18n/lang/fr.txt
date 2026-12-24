@@ -22,6 +22,7 @@ Airplane mode	Mode Avion
 All	Tout
 All apps	Toutes les applications
 All day	Toute la journée
+All themes	Tous les thèmes
 Allow it in Windows Settings › Privacy & security › Notifications	Autorisez-le dans Paramètres Windows › Confidentialité et sécurité › Notifications
 Alt+Space	Alt+Espace
 Always	Toujours
@@ -93,6 +94,7 @@ Closing…	Fermeture…
 Cloudy	Nuageux
 Color filters	Filtres de couleur
 Colors	Couleurs
+Custom effect: {}	Effet personnalisé : {}
 Design, palette and animation per theme	Design, palette et animations par thème
 Connect	Se connecter
 Connected	Connecté
@@ -168,6 +170,7 @@ Folder with 1 item	Dossier contenant 1 élément
 Folder with 10,000 items or more	Dossier contenant 10 000 éléments ou plus
 Folder with {} items	Dossier contenant {} éléments
 Follow mouse	Suivre la souris
+Follows Windows animation settings	Respecte les paramètres d’animation de Windows
 Fonts	Polices
 For the weather in the Widgets tab	Pour la météo de l'onglet Widgets
 Force end	Forcer l'arrêt
@@ -210,7 +213,6 @@ How long the pointer rests before it opens	Durée de survol avant l'ouverture
 How long volume, caps lock… popups stay	Durée d'affichage des popups (volume, Verr. Maj…)
 How quickly the island opens and closes	Vitesse d'ouverture et de fermeture de l'îlot
 How thick the dock is	Épaisseur du dock
-How thick the line is over maximised windows	Épaisseur de la ligne sur les fenêtres agrandies
 Icon zoom	Zoom des icônes
 Icons grow under the pointer	Les icônes grossissent sous le pointeur
 Image unavailable	Image indisponible
@@ -385,6 +387,7 @@ Table shown as rows	Tableau affiché ligne par ligne
 That audio session changed. Select the app again.	Cette session audio a changé. Sélectionnez à nouveau l’application.
 The app volume mixer is unavailable.	Le mélangeur de volume par application est indisponible.
 This note is too long to preview. Select Edit to read all of it.	Cette note est trop longue pour l’aperçu. Sélectionnez Modifier pour la lire en entier.
+This theme	Ce thème
 Toggle {}	Activer ou désactiver {}
 Undo	Annuler
 Uninstall	Désinstaller
@@ -393,6 +396,8 @@ Settings, pause and quit; without it, open Settings from the Start menu	Paramèt
 Removed	Retiré
 Unmute {}	Rétablir le son de {}
 Unpin clipboard item	Désépingler un élément du presse-papiers
+When the island is a thin line	Lorsque l’île est une ligne fine
+Window animations	Animations des fenêtres
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows ne peut pas rétablir un fond vide sur un seul de ces écrans. Aucun fond d’écran n’a été modifié.
 Windows could not change this app's audio.	Windows n’a pas pu modifier le son de cette application.
 Your notes	Vos notes
@@ -750,22 +755,9 @@ Click	Clic
 Full width	Pleine largeur
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	Votre minuteur de {}
-Window effect	Effet de fenêtre
-What plays when an app's window opens or closes	Ce qui se joue quand la fenêtre d'une app s'ouvre ou se ferme
 Casino	Casino
 Glide	Glisser
 Zoom size	Taille du zoom
-Hover look	Aspect au survol
-Cards lift and fan out, or icons only grow	Les cartes se soulèvent en éventail, ou les icônes grandissent
-Cards	Cartes
-Zoom	Zoom
-Icon style	Style des icônes
-Cards, coins and gold, or the plain look	Cartes, pièces et or, ou l'aspect simple
-Plain	Simple
-Running marks	Marques d'exécution
-What shows under an app that runs	Ce qui s'affiche sous une app en cours
-Chips	Jetons
-Lines	Traits
 How large an icon grows under the pointer	Jusqu'où une icône grandit sous le pointeur
 No cards to deal	Aucune carte à distribuer
 No recent apps yet · dealing your pinned apps	Pas encore d'apps récentes · vos apps épinglées sont distribuées
@@ -790,7 +782,6 @@ Remove calendar	Retirer le calendrier
 Retry	Réessayer
 Unmute	Rétablir le son
 Thin line length	Longueur de la ligne fine
-How long the line is over maximised windows	Longueur de la ligne sur les fenêtres agrandies
 Device Manager	Gestionnaire de périphériques
 Disk Management	Gestion des disques
 Environment variables	Variables d’environnement

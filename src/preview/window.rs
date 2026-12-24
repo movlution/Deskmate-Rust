@@ -20,7 +20,7 @@ use windows::core::{BOOL, PCWSTR, Result, w};
 
 use super::Signal;
 use super::content::{Body, Loaded, Item, FOLDER_ROWS};
-use crate::config::{Rgba, Theme};
+use crate::config::{Backdrop,Rgba, Theme};
 use crate::events::WM_APP_PREVIEW;
 use crate::layout::RectF;
 use crate::log;
@@ -92,6 +92,13 @@ fn lines(text: &str, cols: usize) -> Vec<String> {
 fn dense(theme: &Theme) -> Theme {
     let t = theme.tint;
     Theme { tint: Rgba(t.0, t.1, t.2, t.3.max(DENSE)), ..theme.clone() }
+}
+
+fn effective_blur(theme:&Theme,available:bool)->bool {
+    theme.backdrop==Backdrop::Glass&&available
+}
+fn preview_blurs(theme:&Theme)->bool {
+    effective_blur(theme,theme.backdrop==Backdrop::Glass&&crate::render::blur_available())
 }
 
 /// The header's buttons for a window `w` DIP wide: open, close.
@@ -279,6 +286,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 pub struct PreviewWindow {
     hwnd: HWND,
     visual: IslandVisual,
+    // Last palette whose backdrop and complete content both succeeded.
+    palette: Theme,
+    backdrop_blurs:bool,
     file: Loaded,
     picture: Option<ID2D1Bitmap1>,
     lines: Vec<String>,
@@ -290,7 +300,7 @@ pub struct PreviewWindow {
 }
 
 impl PreviewWindow {
-    pub fn open(file: Loaded, explorer: HWND, island: HWND, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<PreviewWindow> {
+    pub fn open(file: Loaded, explorer: HWND, island: HWND, dev: &RenderDevice, text: &TextCache, theme: &Theme, pace:f32) -> Result<PreviewWindow> {
         register_class();
         let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let hwnd = unsafe { CreateWindowExW(ex, CLASS, w!("Deskmate preview"), WS_POPUP, 0, 0, 16, 16, None, None, Some(GetModuleHandleW(None)?.into()), None)? };
@@ -304,7 +314,8 @@ impl PreviewWindow {
             let _ = DestroyWindow(hwnd);
         })?;
         // From here on dropping it destroys the window.
-        let mut w = PreviewWindow { hwnd, visual, file, picture: None, lines: Vec::new(), top: 0, back:false, size: LEAST, scale: 1.0 };
+        let mut w = PreviewWindow { hwnd, visual, palette:theme.clone(),backdrop_blurs:preview_blurs(theme), file, picture: None, lines: Vec::new(), top: 0, back:false, size: LEAST, scale: 1.0 };
+        w.visual.set_pace(pace);
         w.visual.set_theme(&dense(theme))?;
         w.refresh(explorer, dev, text, theme)?;
         let middle = Vector2 { x: w.size.0 * w.scale / 2.0, y: w.size.1 * w.scale / 2.0 };
@@ -318,6 +329,12 @@ impl PreviewWindow {
     }
 
     pub(super) fn redraw_header(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme) {
+        if &self.palette!=theme {
+            // A palette change needs the backdrop and every content pixel,
+            // not just the two header buttons on the previous theme.
+            if let Err(e)=self.draw(dev,text,theme){log::debug(&format!("preview palette redraw failed: {e}"));}
+            return;
+        }
         // Repaint only two buttons; an image or long text preview is retained untouched.
         let w = self.size.0;
         let s = self.scale;
@@ -332,6 +349,25 @@ impl PreviewWindow {
         if let Err(e) = draw_part(self.visual.content_surface(), part, &dev.dwrite, text, theme, s, |p| draw_buttons(p, open, close, theme, spot)) {
             log::debug(&format!("preview header redraw failed: {e}"));
         }
+    }
+
+    /// Change art on the same file presentation, with no reposition,
+    /// native activation, reload, scroll reset or new input generation.
+    pub(super) fn sync_visual_theme(&mut self,dev:&RenderDevice,text:&TextCache,theme:&Theme,pace:f32,settle:bool)->Result<()> {
+        self.visual.set_pace(pace);
+        if settle{self.visual.snap_pop(true)?;}
+        if &self.palette!=theme{self.draw(dev,text,theme)?;}
+        else {
+            // Transparency effects is an OS preference, not a Theme
+            // field. Rebind only the existing glass backdrop if it changed;
+            // the retained file and content surface need no repaint.
+            let blur=preview_blurs(theme);
+            if self.backdrop_blurs!=blur{
+                self.visual.set_theme(&dense(theme))?;
+                self.backdrop_blurs=blur;
+            }
+        }
+        Ok(())
     }
 
     pub fn file(&self) -> &Loaded {
@@ -402,6 +438,9 @@ impl PreviewWindow {
         let last = count.saturating_sub(self.page());
         let top = self.top.saturating_add_signed(by as isize).min(last);
         if top == self.top {
+            if &self.palette!=theme {
+                if let Err(e)=self.draw(dev,text,theme){log::debug(&format!("preview palette redraw failed: {e}"));}
+            }
             return;
         }
         self.top = top;
@@ -412,6 +451,11 @@ impl PreviewWindow {
     }
 
     fn draw(&mut self, dev: &RenderDevice, text: &TextCache, theme: &Theme) -> Result<()> {
+        if &self.palette!=theme{
+            let blur=preview_blurs(theme);
+            self.visual.set_theme(&dense(theme))?;
+            self.backdrop_blurs=blur;
+        }
         let spot = Pointer::unpack(unsafe { GetWindowLongPtrW(self.hwnd, POINTER_STATE) }).spot();
         let body = self.body_rect();
         let mono = TextStyle { size: TEXT, color: theme.text, mono: true, ..TextStyle::default() };
@@ -436,7 +480,9 @@ impl PreviewWindow {
                 }
                 _ => {}
             }
-        })
+        })?;
+        self.palette=theme.clone();
+        Ok(())
     }
 }
 
@@ -502,6 +548,86 @@ mod tests {
         Body::Picture(Pixels { size: (w, h), data: Vec::new() })
     }
 
+    #[test]
+    #[ignore="owned preview only on guarded isolated non-input desktop"]
+    fn owned_preview_theme_switch_preserves_presentation_and_scroll(){
+        use std::ffi::c_void;
+        use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow,GetWindowRect};
+        #[link(name="user32")]
+        unsafe extern "system"{
+            fn GetThreadDesktop(id:u32)->*mut c_void;
+            fn OpenInputDesktop(flags:u32,inherit:i32,access:u32)->*mut c_void;
+            fn CloseDesktop(h:*mut c_void)->i32;
+            fn GetUserObjectInformationW(h:*mut c_void,index:i32,data:*mut c_void,len:u32,needed:*mut u32)->i32;
+        }
+        let desk_name=|h:*mut c_void|{
+            assert!(!h.is_null());
+            let mut name=[0u16;128];
+            let mut n=0;
+            assert_ne!(unsafe{GetUserObjectInformationW(h,2,name.as_mut_ptr().cast(),size_of_val(&name) as u32,&mut n)},0);
+            String::from_utf16_lossy(&name[..name.iter().position(|x|*x==0).unwrap_or(name.len())])
+        };
+        let expected=std::env::var("DESKMATE_QA_NONINPUT_DESKTOP").expect("private desktop");
+        assert!(expected.starts_with("DotDeskmateQa-Notes-"));
+        let own=unsafe{GetThreadDesktop(windows::Win32::System::Threading::GetCurrentThreadId())};
+        let input=unsafe{OpenInputDesktop(0,0,1)};
+        let original=desk_name(input);
+        unsafe{CloseDesktop(input)};
+        assert_eq!(desk_name(own),expected);
+        assert_ne!(original,expected);
+        let _queue=crate::ui_thread().unwrap();
+        let dev=RenderDevice::new().unwrap();
+        let text=TextCache::default();
+        struct Own(HWND);
+        impl Drop for Own{fn drop(&mut self){let _=unsafe{DestroyWindow(self.0)};}}
+        let explorer=Own(crate::window::overlay::create().unwrap());
+        let island=Own(crate::window::overlay::create().unwrap());
+        let file=|name:&str|Loaded{path:format!("fixture-{name}"),name:name.into(),facts:"synthetic dataset".into(),
+            body:Body::Folder((0..100).map(|n|Item{name:format!("fixture-{n}"),folder:n%2==0}).collect())};
+        let dark=crate::config::parse("theme=\"balatro\"").unwrap();
+        let light=crate::config::parse("theme=\"light\"").unwrap();
+        let rect=|hwnd:HWND|{
+            let mut r=RECT::default();unsafe{GetWindowRect(hwnd,&mut r)}.unwrap();
+            (r.left,r.top,r.right,r.bottom)
+        };
+        let mut w=PreviewWindow::open(file("first"),explorer.0,island.0,&dev,&text,dark.active_theme(),0.6).unwrap();
+        assert_eq!(w.visual.motion_pace(),0.6);
+        w.scroll(-120,&dev,&text,dark.active_theme());
+        assert!(w.top>0);
+        let before=(w.target_ids(),rect(w.hwnd),w.top,w.size,w.scale);
+        let foreground=unsafe{GetForegroundWindow()};
+        w.sync_visual_theme(&dev,&text,light.active_theme(),1.5,true).unwrap();
+        assert_eq!(&w.palette,light.active_theme());
+        assert_eq!(w.visual.motion_pace(),1.5);
+        assert_eq!((w.target_ids(),rect(w.hwnd),w.top,w.size,w.scale),before);
+        assert_eq!(unsafe{GetForegroundWindow()},foreground);
+        // The header-only route cannot introduce another mixed palette.
+        w.redraw_header(&dev,&text,dark.active_theme());
+        assert_eq!(&w.palette,dark.active_theme());
+        assert_eq!((w.target_ids(),rect(w.hwnd),w.top,w.size,w.scale),before);
+        // Reusing the real preview for new content still receives the
+        // fresh backdrop, and only the actual file replacement changes id.
+        w.show(file("second"),false,explorer.0,&dev,&text,light.active_theme()).unwrap();
+        assert_eq!(&w.palette,light.active_theme());
+        assert_eq!(w.target_ids().0,(before.0).0);
+        assert_ne!(w.target_ids().1,(before.0).1);
+        assert_eq!(w.top,0);
+        drop(w);
+        let input=unsafe{OpenInputDesktop(0,0,1)};
+        assert_eq!(desk_name(input),original);
+        unsafe{CloseDesktop(input)};
+    }
+
+    #[test]
+    fn transparency_preference_changes_only_the_effective_glass_backdrop(){
+        let glass=Theme{backdrop:Backdrop::Glass,..Theme::default()};
+        let solid=Theme{backdrop:Backdrop::Solid,..Theme::default()};
+        assert!(effective_blur(&glass,true));
+        assert!(!effective_blur(&glass,false));
+        assert!(!effective_blur(&solid,true));
+        assert!(!effective_blur(&solid,false));
+        assert_eq!(dense(&glass).backdrop,Backdrop::Glass);
+    }
     #[test]
     fn pictures_keep_their_shape_and_fit_the_screen() {
         let (w, h) = body_size(&picture(4000, 3000), SCREEN, 1.25);

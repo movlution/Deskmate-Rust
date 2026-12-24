@@ -98,6 +98,9 @@ enum Hit {
     Choice(&'static str, &'static str, &'static str),
     Language(&'static str),
     Slider(usize, RectF),
+    /// A visible, noninteractive description for an inactive preference.
+    /// UI Automation can read its reason; mouse/keyboard never activate it.
+    Unavailable(usize),
     Panel(&'static str, bool),
     /// A tab one place up (-1) or down (1).
     MoveTab(&'static str, i32),
@@ -184,6 +187,13 @@ fn released_action(start: Option<Hit>, end: Option<Hit>) -> Option<Hit> {
 /// inherited opacity can display 100% without an explicit profile override.
 fn unchanged_visual_slider(table: &str, key: &str, value: f32, base: f32) -> bool {
     Config::is_theme_visual_key(table, key) && value == base
+}
+
+/// Repeated arrow keys can edit a slider, but only within the profile
+/// that received the initial key-down. A theme switch retires this token.
+fn slider_key_repeat(owner: &mut Option<String>, theme: &str, repeat: bool) -> bool {
+    if repeat { owner.as_deref() == Some(theme) }
+    else { *owner = Some(theme.to_owned()); true }
 }
 
 fn contact_duration(speed: crate::config::BarSpeed) -> u64 {
@@ -279,6 +289,18 @@ mod impact_tests {
     }
 
     #[test]
+    fn held_slider_keys_cannot_cross_an_accepted_theme_switch() {
+        let mut key = None;
+        assert!(slider_key_repeat(&mut key, "balatro", false));
+        assert!(slider_key_repeat(&mut key, "balatro", true));
+        assert!(!slider_key_repeat(&mut key, "glass", true));
+        key = None; // replace_view_config / accepted theme selection cancels it
+        assert!(!slider_key_repeat(&mut key, "balatro", true));
+        assert!(slider_key_repeat(&mut key, "glass", false));
+        assert!(slider_key_repeat(&mut key, "glass", true));
+    }
+
+    #[test]
     fn equal_displayed_visual_slider_does_not_freeze_an_inherited_value() {
         let cfg = config::parse("theme = \"balatro\"").unwrap();
         assert!(cfg.island.opacity.is_none());
@@ -348,6 +370,7 @@ struct Win {
     /// Stable selected profile for the entire slider gesture, including
     /// the period before the first queued Dock preview sample.
     drag_theme: Option<String>,
+    key_theme: Option<String>,
     /// A finger down: where, its last height, and whether it has dragged.
     finger: Option<((f32, f32), f32, bool)>,
     /// Windows will say when the mouse leaves.
@@ -638,6 +661,7 @@ impl Win {
             settle: None,
             last_dock_preview: None,
             drag_theme: None,
+            key_theme: None,
             finger: None,
             tracking: false,
             scale,
@@ -655,7 +679,9 @@ impl Win {
                 || cfg.taskbar.monitors != self.view.cfg.taskbar.monitors
                 || cfg.taskbar.enabled != self.view.cfg.taskbar.enabled
                 || cfg.taskbar.preview != self.view.cfg.taskbar.preview);
-        if theme_changed || changed { self.cancel_press(true); }
+        let deactivated = self.view.drag.is_some_and(|(i, _, _)| self.view.pages[self.view.page].rows.get(i)
+            .is_none_or(|r| !r.control.available(&cfg)));
+        if theme_changed || changed || deactivated { self.cancel_press(true); }
         if theme_changed || !self.view.cfg.same_effective_settings(&cfg) { self.settle = None; }
         self.view.set_cfg(cfg);
     }
@@ -862,10 +888,11 @@ impl Win {
         if let Err(e) = res {
             log::debug(&format!("settings draw failed: {e}"));
         }
-        self.hits = hits.iter().filter_map(|(r, hit)| view.clip_hit(*r, hit).map(|r| (r, hit.clone()))).collect();
+        let interactive = |h: &Hit| !matches!(h, Hit::Unavailable(_));
+        self.hits = hits.iter().filter(|(_, h)| interactive(h)).filter_map(|(r, hit)| view.clip_hit(*r, hit).map(|r| (r, hit.clone()))).collect();
         self.access.sync(view, self.scale, &hits, focus);
         self.view.clamp_scroll();
-        self.controls = hits;
+        self.controls = hits.into_iter().filter(|(_, h)| interactive(h)).collect();
     }
 
     fn access_action(&mut self, id: i32, action: access::Action) {
@@ -893,6 +920,10 @@ impl Win {
     }
 
     fn on_key(&mut self, key: VIRTUAL_KEY, lparam: LPARAM) -> bool {
+        if matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN | VK_HOME | VK_END)
+            && !slider_key_repeat(&mut self.key_theme, self.view.cfg.theme_profile_id(), lparam.0 & (1 << 30) != 0) {
+            return true;
+        }
         let current = self.focus.as_ref().and_then(|focus| self.controls.iter().position(|(_, h)| h.same_control(focus)));
         match key {
             VK_ESCAPE if self.cancel_press(true) => self.redraw(),
@@ -966,6 +997,7 @@ impl Win {
         // No commit on capture loss. Restore the last confirmed slider value.
         let had = self.pressed.take().is_some() | self.finger.take().is_some() | self.view.drag.take().is_some() | self.view.ptr.down;
         self.drag_theme = None;
+        self.key_theme = None;
         self.view.ptr.down = false;
         self.end_dock_preview(false);
         if release { release_owned_capture(self.hwnd); }
@@ -1020,6 +1052,7 @@ impl Win {
             Hit::CheckUpdate => crate::update::check_now(),
             Hit::InstallUpdate => crate::update::ask_install(),
             Hit::Uninstall => uninstall(),
+            Hit::Unavailable(_) => return,
             Hit::Slider(i, track) => {
                 let Some(x) = pointer_x else { return };
                 if unsafe { GetCapture() } != self.hwnd { return; }
@@ -1172,6 +1205,7 @@ impl Win {
             Ok(receipt) => {
                 let changed=receipt.changed;
                 let c=receipt.config;
+                if self.view.cfg.theme_profile_id() != c.theme_profile_id() { self.key_theme = None; }
                 // The words change at once; the island follows when it reads the file.
                 let lang = crate::i18n::apply(&c.general.language);
                 let recovered = self.view.notice.take().is_some();

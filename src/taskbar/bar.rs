@@ -260,6 +260,8 @@ pub fn seen(tasks: &[TaskCell]) -> Vec<Seen> {
 pub struct Style {
     /// Cards turned on a click, coins, gold, cards dealt and taken out.
     pub casino: bool,
+    /// New original Arcade Ace artwork, not an alias for Casino behavior.
+    pub arcade: bool,
     /// Icons under the pointer lifted and fanned out like cards.
     pub cards: bool,
     /// Chips under running apps.
@@ -267,9 +269,12 @@ pub struct Style {
 }
 
 impl Style {
-    pub fn of(cfg: &TaskbarCfg) -> Style {
+    pub fn of(cfg: &TaskbarCfg) -> Style { Self::for_theme(cfg,false) }
+
+    pub fn for_theme(cfg: &TaskbarCfg, balatro: bool) -> Style {
         use crate::config::{HoverLook, IconStyle, RunningMarks};
-        Style { casino: cfg.icon_style == IconStyle::Casino, cards: cfg.hover == HoverLook::Cards, chips: cfg.marks == RunningMarks::Chips }
+        let casino=cfg.icon_style == IconStyle::Casino;
+        Style { casino, arcade: balatro && casino, cards: cfg.hover == HoverLook::Cards, chips: cfg.marks == RunningMarks::Chips }
     }
 }
 
@@ -1651,7 +1656,7 @@ fn clock(p: &mut Painter, cell: RectF, theme: &Theme, (time, date): &(String, St
 #[cfg(test)]
 pub(super) fn paint_card_arrival_sample(p: &mut Painter, since: f32) {
     let theme = Theme::default();
-    let style = Style { casino:true, chips:true, cards:true };
+    let style = Style { casino:true, arcade:true, chips:true, cards:true };
     let inks = [(0xE8B7,Rgba(226,163,51,255)),(0xE715,Rgba(38,155,145,255)),(0xE774,Rgba(73,119,208,255)),
                 (0xE8D6,Rgba(217,104,83,255)),(0xE91B,Rgba(145,101,193,255))];
     let mut apps=Vec::new();
@@ -2482,7 +2487,7 @@ mod tests {
     #[ignore = "a picture of the casino's dock"]
     fn picture_dock_casino() {
         use motion::{Kind, pose};
-        let style = Style { casino: true, cards: true, chips: true };
+        let style = Style { casino: true, arcade:true, cards: true, chips: true };
         picture_moving(
             "dock-casino",
             THICK + 70.0,
@@ -2562,7 +2567,7 @@ pub(super) fn deck_visual_baseline(dev:&windows::Win32::Graphics::Direct2D::ID2D
         let tasks=[('\u{E8B7}',Rgba(0xea,0xb3,0x08,255)),('\u{E774}',Rgba(0x3b,0x82,0xf6,255)),('\u{E715}',Rgba(0x0e,0xa5,0xa5,255))]
             .into_iter().enumerate().map(|(i,(glyph,c))|TaskCell{key:format!("deck-fixture-{i}"),pin_entry:None,icon:Some(shot::app_icon(p,40,glyph,c)),badge:None,running:i!=1,grouped:false,active:false,flashing:false}).collect();
         let scene=BarScene{notes:None,notes_icon:None,todo:None,todo_icon:None,clock:None,accent:theme.accent,hover:None,start_open:false,mic:None,wifi:None,volume:None,battery:None,tasks,tray:vec![],chevron:None,desktop:false,desktop_line:false};
-        let look=Look{theme:&theme,side,lens:Lens::default(),hair:1.0/dpi,poses:Vec::new(),lifted:false,style:Style{casino:true,cards:true,chips:true}};
+        let look=Look{theme:&theme,side,lens:Lens::default(),hair:1.0/dpi,poses:Vec::new(),lifted:false,style:Style{casino:true,arcade:true,cards:true,chips:true}};
         paint(p,&parts,body,&scene,&look);
     });
     (px,screen,anchor)
@@ -2572,7 +2577,7 @@ pub(super) fn deck_visual_baseline(dev:&windows::Win32::Graphics::Direct2D::ID2D
 #[cfg(test)]
 mod arcade_palette_qa {
     use super::*;
-    use crate::config::{Config, HoverLook, IconStyle, RunningMarks};
+    use crate::config::{HoverLook, IconStyle, RunningMarks};
     use crate::ui::painter::shot;
 
     #[test]
@@ -2580,14 +2585,17 @@ mod arcade_palette_qa {
     fn picture_arcade_dock_style_matrix() {
         let out = std::path::PathBuf::from(std::env::var_os("NP_SHOTS").expect("fixture output"));
         assert!(out.is_dir());
-        let config = Config::default();
         for (theme_name, side, thick, dpi, label) in [
-            ("glass", Side::Bottom, 28.0_f32, 1.0_f32, "bottom28-100"),
+            ("balatro", Side::Bottom, 28.0_f32, 1.0_f32, "bottom28-100"),
+            ("balatro", Side::Top, 48.0, 1.25, "top48-125"),
+            ("balatro", Side::Left, 48.0, 1.5, "left48-150"),
+            ("glass", Side::Bottom, 28.0, 1.0, "bottom28-100"),
             ("light", Side::Right, 28.0, 1.5, "right28-150"),
-            ("light", Side::Top, 48.0, 1.25, "top48-125"),
-            ("glass", Side::Left, 48.0, 1.5, "left48-150"),
         ] {
-            let theme = &config.themes[theme_name];
+            let config=crate::config::parse(&format!("theme = \"{theme_name}\"")).unwrap();
+            let theme = config.active_theme();
+            let stock=config.is_stock_balatro();
+            assert_eq!(stock,theme_name=="balatro");
             let vertical = side.is_vertical();
             let (w,h) = if vertical { (96_u32,384_u32) } else { (384,96) };
             let (pw,ph) = ((w as f32*dpi).round() as usize, (h as f32*dpi).round() as usize);
@@ -2616,7 +2624,10 @@ mod arcade_palette_qa {
                     cfg.icon_style=if mask&1!=0 {IconStyle::Casino} else {IconStyle::Plain};
                     cfg.hover=if mask&2!=0 {HoverLook::Cards} else {HoverLook::Zoom};
                     cfg.marks=if mask&4!=0 {RunningMarks::Chips} else {RunningMarks::Lines};
-                    let style=Style::of(&cfg);
+                    // Same production gate as the Host, not a hand-set
+                    // decorative flag. Manual Casino stays legacy elsewhere.
+                    let style=Style::for_theme(&cfg,stock);
+                    assert_eq!(style.arcade,stock && mask&1!=0);
                     assert_eq!((style.casino,style.cards,style.chips),(mask&1!=0,mask&2!=0,mask&4!=0));
                     let state=if hover {"hover"} else {"rest"};
                     let name=format!("arcade-dock-{theme_name}-{label}-{state}-{mask}");
@@ -2650,7 +2661,11 @@ mod arcade_palette_qa {
                 // Hover/marks never change the rail, even when selected independently.
                 assert_eq!(&frames[i][gutter..gutter+4],&frames[i&1][gutter..gutter+4],"{label}: rail linked to hover or mark");
             }
-            assert_ne!(&frames[0][gutter..gutter+4],&frames[1][gutter..gutter+4],"{label}: casino rail absent");
+            if stock {
+                assert_ne!(&frames[0][gutter..gutter+4],&frames[1][gutter..gutter+4],"{label}: Balatro rail absent");
+            } else {
+                assert_eq!(&frames[0][gutter..gutter+4],&frames[1][gutter..gutter+4],"{label}: non-Balatro Casino has leaked the rail");
+            }
             for base in [0usize,1,4,5] {
                 assert!(frames[base]==frames[base|2],"{label}: hover-only cards changed resting paint");
                 assert!(frames[base|8]!=frames[base|10],"{label}: cards preference had no effect under pointer");

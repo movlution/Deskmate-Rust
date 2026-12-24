@@ -22,6 +22,7 @@ Airplane mode	機内モード
 All	すべて
 All apps	すべてのアプリ
 All day	終日
+All themes	すべてのテーマ
 Allow it in Windows Settings › Privacy & security › Notifications	Windows の設定 › プライバシーとセキュリティ › 通知 で許可してください
 Alt+Space	Alt+Space
 Always	常に
@@ -93,6 +94,7 @@ Closing…	閉じています…
 Cloudy	くもり
 Color filters	カラー フィルター
 Colors	色
+Custom effect: {}	カスタム効果: {}
 Design, palette and animation per theme	テーマごとのデザイン、配色、アニメーション
 Connect	接続
 Connected	接続済み
@@ -168,6 +170,7 @@ Folder with 1 item	フォルダー（1 個の項目）
 Folder with 10,000 items or more	フォルダー（10,000 個以上の項目）
 Folder with {} items	フォルダー（{} 個の項目）
 Follow mouse	マウスに追従
+Follows Windows animation settings	Windows のアニメーション設定に従います
 Fonts	フォント
 For the weather in the Widgets tab	ウィジェット タブの天気用
 Force end	強制終了
@@ -210,7 +213,6 @@ How long the pointer rests before it opens	開くまでポインターを置い�
 How long volume, caps lock… popups stay	音量や Caps Lock などのポップアップの表示時間
 How quickly the island opens and closes	アイランドが開閉する速さ
 How thick the dock is	ドックの太さ
-How thick the line is over maximised windows	最大化ウィンドウ上での線の太さ
 Icon zoom	アイコンの拡大
 Icons grow under the pointer	ポインターの下のアイコンが大きくなります
 Image unavailable	画像を表示できません
@@ -385,6 +387,7 @@ Table shown as rows	行ごとに表示
 That audio session changed. Select the app again.	オーディオ セッションが変更されました。アプリを選び直してください。
 The app volume mixer is unavailable.	アプリの音量ミキサーは使用できません。
 This note is too long to preview. Select Edit to read all of it.	このノートは長すぎてプレビューできません。全文を読むには「編集」を選んでください。
+This theme	このテーマ
 Toggle {}	{}のオン／オフを切り替え
 Undo	元に戻す
 Uninstall	アンインストール
@@ -393,6 +396,8 @@ Settings, pause and quit; without it, open Settings from the Start menu	設定�
 Removed	外しました
 Unmute {}	{} のミュートを解除
 Unpin clipboard item	クリップボード項目のピン留めを解除
+When the island is a thin line	アイランドが細い線になっている時
+Window animations	ウィンドウのアニメーション
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows では、このうち 1 台のモニターだけ背景を空白に戻すことはできません。壁紙は変更されていません。
 Windows could not change this app's audio.	Windows でこのアプリの音声設定を変更できませんでした。
 Your notes	自分のノート
@@ -750,22 +755,9 @@ Click	クリック
 Full width	全幅
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	{} のタイマー
-Window effect	ウィンドウ効果
-What plays when an app's window opens or closes	アプリのウィンドウが開いたり閉じたりするときに再生される効果
 Casino	カジノ
 Glide	グライド
 Zoom size	拡大の大きさ
-Hover look	ホバー時の見た目
-Cards lift and fan out, or icons only grow	カードが持ち上がって広がるか、アイコンが大きくなるだけ
-Cards	カード
-Zoom	ズーム
-Icon style	アイコンのスタイル
-Cards, coins and gold, or the plain look	カード、コイン、金色、またはシンプル
-Plain	シンプル
-Running marks	実行中のしるし
-What shows under an app that runs	実行中のアプリの下に表示するもの
-Chips	チップ
-Lines	線
 How large an icon grows under the pointer	ポインターの下でアイコンがどれだけ大きくなるか
 No cards to deal	配るカードがありません
 No recent apps yet · dealing your pinned apps	最近使ったアプリはまだありません · ピン留めしたアプリを配ります
@@ -790,7 +782,6 @@ Remove calendar	カレンダーを削除
 Retry	再試行
 Unmute	ミュート解除
 Thin line length	細い線の長さ
-How long the line is over maximised windows	最大化ウィンドウ上での線の長さ
 Device Manager	デバイス マネージャー
 Disk Management	ディスクの管理
 Environment variables	環境変数

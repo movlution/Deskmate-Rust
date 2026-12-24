@@ -22,7 +22,7 @@ use windows::core::{HSTRING, Interface, Result};
 
 use super::{
     Side,
-    deck::{H, W, arcade_surface, arcade_brush, PRINT_GOLD},
+    deck::{H, W, card_surface, arcade_brush, PRINT_GOLD},
     glide::{Keys, Rect, bounds, color, inward, out_cubic, v2},
     make_overlay,
 };
@@ -487,6 +487,7 @@ pub(super) struct TitleMotion {
     front: SpriteVisual,
     back: SpriteVisual,
     textures: Option<Textures>,
+    arcade: bool,
     prepared: RefCell<Option<PreparedPlate>>,
     landing: RefCell<Option<LandingBatch>>,
     timer: usize,
@@ -654,6 +655,7 @@ impl TitleMotion {
                 front,
                 back,
                 textures: None,
+                arcade: true,
                 prepared: RefCell::new(None),
                 landing: RefCell::new(None),
                 timer: 0,
@@ -669,6 +671,15 @@ impl TitleMotion {
 
     pub(super) fn landing(&self) -> Option<std::sync::Weak<AtomicU64>> {
         self.landing.borrow().as_ref().map(|l| Arc::downgrade(&l.stamp))
+    }
+
+    pub(super) fn set_arcade(&mut self,arcade:bool) {
+        if self.arcade!=arcade {
+            self.hide();
+            self.textures=None;
+            self.three.set_arcade(arcade);
+            self.arcade=arcade;
+        }
     }
 
     pub(super) fn hide(&self) {
@@ -984,8 +995,8 @@ impl TitleMotion {
         let tex = (3.0 * dpi * 4.0).ceil() / 4.0;
         let (w, h) = ((W * tex).ceil(), (H * tex).ceil());
         if self.textures.is_none() {
-            let front=arcade_surface(dev,text,theme,1,true)?;
-            let back=arcade_surface(dev,text,theme,1,false)?;
+            let front=card_surface(dev,text,theme,1,true,self.arcade)?;
+            let back=card_surface(dev,text,theme,1,false,self.arcade)?;
             let c=&dev.compositor;
             self.front.SetBrush(&arcade_brush(c,&front)?)?;
             self.back.SetBrush(&arcade_brush(c,&back)?)?;

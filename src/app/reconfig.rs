@@ -4,6 +4,19 @@
 use super::*;
 use crate::window::hotkeys::Hotkey;
 
+/// A config update that changes the visual/input owner of the Notch. A
+/// captured slider remembers a DIP rectangle, not just its action, so even
+/// equal-size profile switches invalidate a pending gesture. Unrelated
+/// changes must not interrupt editing or pointer input.
+fn notch_visual_boundary(previous:&Config,next:&Config)->bool {
+    previous.theme_profile_id()!=next.theme_profile_id()
+        || previous.island!=next.island
+        || previous.taskbar.speed!=next.taskbar.speed
+        || previous.notch_arcade_ace()!=next.notch_arcade_ace()
+        || previous.notch_theme()!=next.notch_theme()
+        || previous.panels!=next.panels
+}
+
 fn search_key(enabled: bool, paused: bool, presence: Presence, configured: Hotkey) -> Hotkey {
     if enabled && can_open_tab(paused, presence) { configured } else { Hotkey::default() }
 }
@@ -77,7 +90,14 @@ impl App {
         if !self.cfg.current.preview.enabled {
             self.preview = None;
         } else if self.preview.is_none() {
-            self.preview = Some(Preview::start(self.tx.clone(), TIMER_PREVIEW));
+            self.preview = Some(Preview::start(self.tx.clone(), TIMER_PREVIEW,self.cfg.current.taskbar.speed.pace()));
+        }
+        self.sync_preview_visual_theme();
+    }
+
+    pub(super) fn sync_preview_visual_theme(&mut self){
+        if let Some(preview)=&mut self.preview{
+            preview.sync_visual_theme(&self.dev,self.cfg.current.active_theme(),self.cfg.current.taskbar.speed.pace());
         }
     }
 
@@ -154,6 +174,7 @@ impl App {
     }
 
     fn try_reload_config(&mut self) {
+        let previous=self.cfg.current.clone();
         match self.cfg.reload_file(config::read_text()) {
             Err(error) => self.config_failed(error),
             Ok(changed) => {
@@ -163,7 +184,7 @@ impl App {
                     self.waiting.retain(|kind| !matches!(kind, PopupKind::Error(text) if text == &previous));
                 }
                 if changed {
-                    self.apply_config();
+                    self.apply_config(&previous);
                     self.apply_autostart();
                     self.look_at_wallpaper(false);
                 }
@@ -193,8 +214,9 @@ impl App {
 
     /// The desktop's picture has other colours: the config means them now.
     pub(super) fn on_wallpaper_colours(&mut self) {
+        let previous=self.cfg.current.clone();
         if self.cfg.refresh_wallpaper_theme() {
-            self.apply_config();
+            self.apply_config(&previous);
         }
         crate::settings::window::reread();
     }
@@ -224,7 +246,14 @@ impl App {
     }
 
     pub(super) fn refresh_windows_accent(&mut self) {
+        let previous=self.cfg.current.notch_theme();
         if self.cfg.refresh_accent() {
+            if previous!=self.cfg.current.notch_theme(){
+                // System colour-only changes leave pointer geometry alone.
+                // Do retire visual receipts using the superseded pigment.
+                self.retire_notch_decorations();
+                self.sync_motion_pace();
+            }
             self.set_island_theme();
             if !self.taskbar_released {
                 taskbar::update_palette(self.cfg.current.island_dock_theme());
@@ -232,6 +261,7 @@ impl App {
             self.redraw();
             self.redraw_notes_window(false);
             self.redraw_todo_window(false);
+            self.sync_preview_visual_theme();
             crate::settings::window::reread();
         }
     }
@@ -266,7 +296,27 @@ impl App {
         for panel in &mut self.panels { panel.set_motion_pace(self.cfg.current.taskbar.speed.pace()); }
     }
 
-    fn apply_config(&mut self) {
+    fn retire_notch_decorations(&mut self){
+        self.clear_notch_ack();
+        // Retire a previous palette's hover immediately, not with its
+        // own outgoing ink during the next theme's first frame.
+        let _=self.visual.set_notch_highlight(None,0.0,Rgba(0,0,0,0),false);
+        self.popups.discard_celebrations();
+        let _=self.visual.finish_notch_decorations();
+    }
+
+    /// Cancel previous-theme input/visual ownership without closing a panel,
+    /// changing keyboard focus, or mutating its editor draft.
+    pub(super) fn retire_notch_visual_boundary(&mut self){
+        self.cancel_click_open();
+        self.cancel_pointer_interaction();
+        self.retire_notch_decorations();
+    }
+
+    fn apply_config(&mut self, previous:&Config) {
+        if notch_visual_boundary(previous,&self.cfg.current){
+            self.retire_notch_visual_boundary();
+        }
         // Before the tabs may change places.
         self.finish_switch();
         self.sync_motion_pace();
@@ -354,6 +404,24 @@ fn compact_panel_after_reload(order: &[PanelId], previous: Option<PanelId>, note
 #[cfg(test)]
 mod reload_tests {
     use super::*;
+    #[test]
+    fn canonical_visual_boundary_retires_stale_gesture_even_at_same_size(){
+        let balatro=config::parse("theme=\"balatro\"").unwrap();
+        let glass=config::parse("theme=\"glass\"").unwrap();
+        assert_eq!(balatro.island.expanded_w,glass.island.expanded_w);
+        assert!(notch_visual_boundary(&balatro,&glass));
+        assert!(notch_visual_boundary(&glass,&balatro));
+        assert!(!notch_visual_boundary(&balatro,&balatro));
+        let mut unrelated=balatro.clone();
+        unrelated.general.updates=!unrelated.general.updates;
+        assert!(!notch_visual_boundary(&balatro,&unrelated));
+        let mut width=balatro.clone();
+        width.island.expanded_w+=20.0;
+        assert!(notch_visual_boundary(&balatro,&width));
+        let mut speed=balatro.clone();
+        speed.taskbar.speed=crate::config::BarSpeed::Calm;
+        assert!(notch_visual_boundary(&balatro,&speed));
+    }
     #[test]
     fn replacing_the_active_compact_tab_never_reattaches_open_full_notes() {
         let order = [PanelId::Notes, PanelId::Calendar, PanelId::Music];

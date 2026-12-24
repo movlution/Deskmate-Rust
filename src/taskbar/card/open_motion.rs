@@ -339,6 +339,7 @@ impl Host {
         if self.card.local_open.is_none(){self.card.local_open=TitleMotion::new(&self.dev).ok();}
         if now().saturating_sub(p.issued)>MAX_ART_START_MS{return;}
         let Some(local)=self.card.local_open.as_mut()else{return;};
+        local.set_arcade(self.arcade_theme);
         let result=local.play_local_open(&self.dev,&self.text,&self.theme,current.anchor.rect,current.screen,current.side,current.scale,self.cfg.speed.pace());
         let art_age=now().saturating_sub(p.issued);
         if result.is_err()||art_age>MAX_ART_START_MS||!unsafe{IsWindowVisible(local.overlay_hwnd())}.as_bool(){

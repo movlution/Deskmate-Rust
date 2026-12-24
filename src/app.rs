@@ -606,7 +606,7 @@ impl App {
 
     fn on_picker(&mut self, s: picker::Signal, lparam: LPARAM) {
         let Some(p) = &mut self.picker else { return };
-        let Some(end) = p.on_signal(s, lparam, &self.dev, &self.text, self.cfg.current.active_theme()) else { return };
+        let Some(end) = p.on_signal(s, lparam, &self.dev, &self.text) else { return };
         self.picker = None;
         self.sync_rest_input();
         if let Picked::Part(shot) = end {

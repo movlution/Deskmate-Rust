@@ -322,7 +322,17 @@ fn prepare_values(old: &str, table: &str, keys: &[(&str, &str)], expected_theme:
     let profile = ["theme_profiles", owner, table];
     let mut text = old.to_owned();
     let mut effective = prior.clone();
-    for (key, value) in keys {
+    // A historical hide="off" is valid, but enabling Auto-hide alone
+    // would otherwise change no behavior and leave its rule inaccessible.
+    // Repair only this explicit enable action, atomically with its pair.
+    let mut writes = keys.to_vec();
+    if table == "taskbar" && prior.taskbar.hide == crate::config::BarHide::Off
+        && keys.iter().any(|(key, value)| *key == "autohide" && parsed_value(value).ok().and_then(|v| v.as_bool()) == Some(true))
+        && !keys.iter().any(|(key, _)| *key == "hide")
+    {
+        writes.push(("hide", "\"maximized\""));
+    }
+    for (key, value) in &writes {
         let is_scoped = Config::is_theme_visual_key(table, key);
         let path = if is_scoped { &profile[..] } else { &global[..] };
         let candidate = checked_path_value(&text, path, key, value)?;
@@ -338,7 +348,13 @@ fn prepare_values(old: &str, table: &str, keys: &[(&str, &str)], expected_theme:
         text = candidate;
     }
     let config = parse(&text).map_err(|e| format!("refused {table} {keys:?}: {e}"))?;
-    let changed = exact_semantic_change(old, &text, &config);
+    let mut changed = exact_semantic_change(old, &text, &config);
+    // Choosing Theme rather than a fixed legacy engine can be a meaningful
+    // persistence change, even if today's engine is the same. Save the
+    // future-follow token and update its selector, but don't play a visual
+    // impact for a window effect that did not change.
+    if table == "taskbar" && !keys.is_empty() && keys.iter().all(|(k, _)| *k == "window_effect")
+        && prior.taskbar.window_effect == config.taskbar.window_effect { changed = false; }
     Ok(Prepared { text, config, changed })
 }
 
@@ -542,6 +558,32 @@ mod tests {
         // Refused typed values and injected sibling keys cannot be committed.
         assert!(prepare_values(source, "taskbar", &[("speed", "\"impossible\"")], Some(BALATRO_THEME), None).is_err());
         assert!(prepare_values(source, "taskbar", &[("height", "56\ngap = 0")], Some(BALATRO_THEME), None).is_err());
+    }
+
+    #[test]
+    fn legacy_hide_off_can_be_enabled_without_erasing_an_explicit_always_rule() {
+        use crate::config::BarHide;
+        let old = "[taskbar]\nautohide = false\nhide = \"off\" # legacy\n";
+        let next = prepare_values(old, "taskbar", dock_autohide_keys(true), None, None).unwrap();
+        assert!(next.changed);
+        assert_eq!(next.config.taskbar.hiding(), BarHide::Maximized);
+        assert!(next.text.contains("hide = \"maximized\" # legacy"));
+        let always = prepare_values("[taskbar]\nautohide = false\nhide = \"always\"\n", "taskbar", dock_autohide_keys(true), None, None).unwrap();
+        assert_eq!(always.config.taskbar.hiding(), BarHide::Always);
+    }
+
+    #[test]
+    fn choosing_theme_from_fixed_same_engine_persists_mode_without_false_impact() {
+        use crate::config::{ProfileWindowEffect, WindowEffect, BALATRO_THEME};
+        let old = "theme = \"balatro\"\n[theme_profiles.balatro.taskbar]\nwindow_effect = \"casino\"\n";
+        let next = prepare_values(old, "taskbar", &[("window_effect", "\"theme\"")], Some(BALATRO_THEME), None).unwrap();
+        assert_eq!(next.config.profile_window_effect_mode(), ProfileWindowEffect::Theme);
+        assert_eq!(next.config.taskbar.window_effect, WindowEffect::Casino);
+        assert!(next.text.contains("window_effect = \"theme\""));
+        assert!(!next.changed);
+        let repeated = prepare_values(&next.text, "taskbar", &[("window_effect", "\"theme\"")], Some(BALATRO_THEME), None).unwrap();
+        assert_eq!(repeated.text, next.text);
+        assert!(!repeated.changed);
     }
 
     #[test]

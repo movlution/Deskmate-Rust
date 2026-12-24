@@ -22,6 +22,7 @@ Airplane mode	Modo avión
 All	Todo
 All apps	Todas las aplicaciones
 All day	Todo el día
+All themes	Todos los temas
 Allow it in Windows Settings › Privacy & security › Notifications	Permítelo en Configuración de Windows › Privacidad y seguridad › Notificaciones
 Alt+Space	Alt+Espacio
 Always	Siempre
@@ -93,6 +94,7 @@ Closing…	Cerrando…
 Cloudy	Nublado
 Color filters	Filtros de color
 Colors	Colores
+Custom effect: {}	Efecto personalizado: {}
 Design, palette and animation per theme	Diseño, paleta y animación por tema
 Connect	Conectar
 Connected	Conectado
@@ -168,6 +170,7 @@ Folder with 1 item	Carpeta con 1 elemento
 Folder with 10,000 items or more	Carpeta con 10.000 elementos o más
 Folder with {} items	Carpeta con {} elementos
 Follow mouse	Seguir al mouse
+Follows Windows animation settings	Respeta los ajustes de animación de Windows
 Fonts	Fuentes
 For the weather in the Widgets tab	Para el tiempo en la pestaña Widgets
 Force end	Forzar cierre
@@ -210,7 +213,6 @@ How long the pointer rests before it opens	Cuánto tiempo descansa el puntero an
 How long volume, caps lock… popups stay	Cuánto duran los avisos de volumen, Bloq Mayús…
 How quickly the island opens and closes	Lo rápido que se abre y se cierra la isla
 How thick the dock is	El grosor del dock
-How thick the line is over maximised windows	El grosor de la línea sobre ventanas maximizadas
 Icon zoom	Zoom de iconos
 Icons grow under the pointer	Los iconos crecen bajo el puntero
 Image unavailable	Imagen no disponible
@@ -385,6 +387,7 @@ Table shown as rows	Tabla mostrada por filas
 That audio session changed. Select the app again.	Esa sesión de audio cambió. Vuelve a seleccionar la aplicación.
 The app volume mixer is unavailable.	El mezclador por aplicación no está disponible.
 This note is too long to preview. Select Edit to read all of it.	Esta nota es demasiado larga para la vista previa. Elige Editar para leerla completa.
+This theme	Este tema
 Toggle {}	Activar o desactivar {}
 Undo	Deshacer
 Uninstall	Desinstalar
@@ -393,6 +396,8 @@ Settings, pause and quit; without it, open Settings from the Start menu	Ajustes,
 Removed	Quitado
 Unmute {}	Volver a activar el sonido de {}
 Unpin clipboard item	Desfijar elemento del portapapeles
+When the island is a thin line	Cuando la isla es una línea fina
+Window animations	Animaciones de ventanas
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows no puede restaurar un fondo vacío en uno solo de estos monitores. No se ha cambiado ningún fondo.
 Windows could not change this app's audio.	Windows no pudo ajustar el audio de esta aplicación.
 Your notes	Tus notas
@@ -750,22 +755,9 @@ Click	Clic
 Full width	Ancho completo
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	Tu temporizador de {}
-Window effect	Efecto de ventana
-What plays when an app's window opens or closes	Lo que se reproduce cuando la ventana de una app se abre o se cierra
 Casino	Casino
 Glide	Deslizar
 Zoom size	Tamaño del zoom
-Hover look	Aspecto al pasar
-Cards lift and fan out, or icons only grow	Las cartas se elevan y se abren, o los iconos solo crecen
-Cards	Cartas
-Zoom	Zoom
-Icon style	Estilo de iconos
-Cards, coins and gold, or the plain look	Cartas, monedas y oro, o el aspecto sencillo
-Plain	Sencillo
-Running marks	Marcas de ejecución
-What shows under an app that runs	Lo que aparece bajo una app en ejecución
-Chips	Fichas
-Lines	Líneas
 How large an icon grows under the pointer	Cuánto crece un icono bajo el puntero
 No cards to deal	No hay cartas que repartir
 No recent apps yet · dealing your pinned apps	Aún no hay apps recientes · se reparten tus apps ancladas
@@ -790,7 +782,6 @@ Remove calendar	Quitar calendario
 Retry	Reintentar
 Unmute	Quitar silencio
 Thin line length	Longitud de la línea fina
-How long the line is over maximised windows	La longitud de la línea sobre ventanas maximizadas
 Device Manager	Administrador de dispositivos
 Disk Management	Administración de discos
 Environment variables	Variables de entorno

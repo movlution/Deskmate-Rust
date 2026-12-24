@@ -22,6 +22,7 @@ Airplane mode	飞行模式
 All	全部
 All apps	所有应用
 All day	全天
+All themes	所有主题
 Allow it in Windows Settings › Privacy & security › Notifications	请在 Windows 设置 › 隐私和安全性 › 通知中允许
 Alt+Space	Alt+Space
 Always	始终
@@ -93,6 +94,7 @@ Closing…	正在关闭…
 Cloudy	阴
 Color filters	颜色滤镜
 Colors	颜色
+Custom effect: {}	自定义效果：{}
 Design, palette and animation per theme	每个主题独立的设计、配色与动画
 Connect	连接
 Connected	已连接
@@ -168,6 +170,7 @@ Folder with 1 item	文件夹（1 个项目）
 Folder with 10,000 items or more	文件夹（10,000 个或更多项目）
 Folder with {} items	文件夹（{} 个项目）
 Follow mouse	跟随鼠标
+Follows Windows animation settings	遵循 Windows 动画设置
 Fonts	字体
 For the weather in the Widgets tab	用于“小组件”标签页中的天气
 Force end	强制结束
@@ -210,7 +213,6 @@ How long the pointer rests before it opens	指针停留多久后打开
 How long volume, caps lock… popups stay	音量、大写锁定等弹窗的显示时长
 How quickly the island opens and closes	灵动岛打开和关闭的速度
 How thick the dock is	程序坞的粗细
-How thick the line is over maximised windows	窗口最大化时细线的粗细
 Icon zoom	图标放大
 Icons grow under the pointer	指针下方的图标会放大
 Image unavailable	图片不可用
@@ -385,6 +387,7 @@ Table shown as rows	表格按行显示
 That audio session changed. Select the app again.	此音频会话已更改。请重新选择应用。
 The app volume mixer is unavailable.	应用音量混合器不可用。
 This note is too long to preview. Select Edit to read all of it.	这条笔记太长，无法预览。请选择“编辑”阅读全文。
+This theme	此主题
 Toggle {}	开启或关闭{}
 Undo	撤销
 Uninstall	卸载
@@ -393,6 +396,8 @@ Settings, pause and quit; without it, open Settings from the Start menu	设置�
 Removed	已移除
 Unmute {}	取消 {} 的静音
 Unpin clipboard item	取消固定剪贴板项目
+When the island is a thin line	当岛显示为细线时
+Window animations	窗口动画
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows 无法仅在其中一台显示器上恢复空白背景。未更改任何壁纸。
 Windows could not change this app's audio.	Windows 无法更改此应用的音频。
 Your notes	你的笔记
@@ -750,22 +755,9 @@ Click	点击
 Full width	全宽
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	你的 {} 计时器
-Window effect	窗口效果
-What plays when an app's window opens or closes	应用窗口打开或关闭时播放的效果
 Casino	赌场
 Glide	滑翔
 Zoom size	放大大小
-Hover look	悬停样式
-Cards lift and fan out, or icons only grow	纸牌抬起并展开，或图标仅放大
-Cards	纸牌
-Zoom	缩放
-Icon style	图标样式
-Cards, coins and gold, or the plain look	纸牌、硬币和金色，或简洁样式
-Plain	简洁
-Running marks	运行标记
-What shows under an app that runs	运行中的应用下方显示什么
-Chips	筹码
-Lines	线条
 How large an icon grows under the pointer	指针下的图标放大多少
 No cards to deal	没有可发的牌
 No recent apps yet · dealing your pinned apps	还没有最近使用的应用 · 正在发放已固定的应用
@@ -790,7 +782,6 @@ Remove calendar	移除日历
 Retry	重试
 Unmute	取消静音
 Thin line length	细线长度
-How long the line is over maximised windows	窗口最大化时细线的长度
 Device Manager	设备管理器
 Disk Management	磁盘管理
 Environment variables	环境变量

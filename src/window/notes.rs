@@ -421,6 +421,9 @@ pub(crate) struct Window {
     _target: DesktopWindowTarget,
     sprite: SpriteVisual,
     surface: Option<(CompositionDrawingSurface, i32, i32)>,
+    // Last successfully painted palette and DPI of the retained surface.
+    // Only an actual colour change may repaint a normally iconic window.
+    frame_style: Option<(Theme,f32)>,
     hits: Vec<HitRegion>,
     pressed: Option<Action>,
     hovered: Option<Action>,
@@ -484,6 +487,7 @@ impl Window {
                     _target: target,
                     sprite,
                     surface: None,
+                    frame_style: None,
                     hits: Vec::new(),
                     pressed: None,
                     hovered: None,
@@ -609,19 +613,27 @@ impl Window {
         let iconic = unsafe { IsIconic(self.hwnd) }.as_bool();
         // On re-opening a hidden iconic HWND, redraw the retained surface from
         // the current model BEFORE restore: the Notch may have edited the note.
-        // A normally minimized, still-presented app continues to skip painting.
+        // A presented minimized app normally skips painting, except when
+        // its actual palette changed. Recolour the retained surface without
+        // dispatching native restore, moving the window, enabling a tick or
+        // publishing new hit geometry for an inaccessible client.
         let preparing_iconic = iconic && self.is_open() && !unsafe { IsWindowVisible(self.hwnd) }.as_bool();
-        let (w, h) = if preparing_iconic {
+        let recoloring_iconic=iconic && self.is_open() && !preparing_iconic
+            && self.surface.is_some()
+            && self.frame_style.as_ref().is_some_and(|(previous,_)|previous!=theme);
+        let (w, h) = if preparing_iconic || recoloring_iconic {
             self.surface.as_ref().map(|(_, w, h)| (*w, *h)).filter(|(w,h)| *w > 0 && *h > 0)
                 .ok_or_else(|| windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL))?
         } else {
             (r.right - r.left, r.bottom - r.top)
         };
-        if w <= 0 || h <= 0 || (iconic && !preparing_iconic) {
+        if w <= 0 || h <= 0 || (iconic && !preparing_iconic && !recoloring_iconic) {
             self.set_tick(None);
             return Ok(());
         }
-        let scale = dpi(self.hwnd) as f32 / 96.0;
+        // Preserve the exact retained frame scale while minimized; a real
+        // restored client/DPI change is handled by normal Layout paint.
+        let scale = if recoloring_iconic { self.frame_style.as_ref().unwrap().1 } else { dpi(self.hwnd) as f32 / 96.0 };
         let area = RectF { x: 0.0, y: 0.0, w: w as f32 / scale, h: h as f32 / scale };
         let fresh = self.surface.as_ref().is_none_or(|(_, old_w, old_h)| (*old_w, *old_h) != (w, h));
         let surface = if fresh { ctx.dev.create_surface(w as f32, h as f32)? } else { self.surface.as_ref().unwrap().0.clone() };
@@ -655,6 +667,11 @@ impl Window {
             self.sprite.SetSize(Vector2 { x: w as f32, y: h as f32 })?;
             self.sprite.SetBrush(&brush)?;
             self.surface = Some((surface, w, h));
+        }
+        self.frame_style=Some((theme.clone(),scale));
+        if recoloring_iconic {
+            self.set_tick(None);
+            return Ok(());
         }
         self.key_focus = self.key_focus.take().filter(|a| hits.iter().any(|h| h.action == *a));
         self.hovered = self.hovered.take().filter(|a| hits.iter().any(|h| h.action == *a));

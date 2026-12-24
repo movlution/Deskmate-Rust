@@ -335,7 +335,10 @@ struct Host {
     cfg: TaskbarCfg,
     /// Canonical selected visual profile. Numeric equality is not identity.
     theme_profile: String,
-    /// Explicit full-config opt-in: only neutral stock Casino Start art.
+    /// Exact theme family controls new original art, independently of the
+    /// native effect engine or legacy per-theme icon preference.
+    arcade_theme: bool,
+    /// Decorative Start may also be opted out via the icon preference.
     arcade_start: bool,
     notes_entry: bool,
     todo_entry: bool,
@@ -583,8 +586,11 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
         }
         let (was_sound, was_mic) = (h.cfg.sound, h.cfg.mic);
         let effect_changed=h.cfg.window_effect!=cfg.taskbar.window_effect;
+        let art_changed=h.arcade_theme!=cfg.is_stock_balatro();
+        let style_changed=bar::Style::for_theme(&h.cfg,h.arcade_theme)!=bar::Style::for_theme(&cfg.taskbar,cfg.is_stock_balatro());
         h.theme_profile=cfg.theme_profile_id().to_owned();
         h.cfg = cfg.taskbar.clone();
+        h.arcade_theme = cfg.is_stock_balatro();
         h.arcade_start = cfg.notch_arcade_ace();
         h.notes_entry = notes_entry;
         h.todo_entry = todo_entry;
@@ -593,7 +599,8 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
             h.cancel_pending_start();
         }
         PACE.with(|p| p.set(h.cfg.speed.pace()));
-        if effect_changed || profile_changed {h.cancel_card();}
+        if profile_changed || art_changed || style_changed { h.cancel_theme_interaction(); }
+        else if effect_changed { h.cancel_card(); }
         h.sync_popup_motion();
         if geometry_changed {
             h.cancel_layout_interaction();
@@ -608,7 +615,7 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
         }
         h.bars.iter_mut().for_each(|b| {
             b.set_motion_pace(h.cfg.speed.pace());
-            b.style = bar::Style::of(&h.cfg);
+            b.style = bar::Style::for_theme(&h.cfg,h.arcade_theme);
             if !h.cfg.zoom {
                 b.lens = lens::Lens::default(); b.lens_tick=None;
             }
@@ -647,7 +654,7 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
             if changed { f.flyout.show_hover(None, &h.theme); }
             changed
         });
-        if changed_start_style || theme_changed { h.draw_start(); }
+        if changed_start_style || theme_changed || profile_changed || art_changed || style_changed { h.draw_start(); }
         h.refresh_tray();
         // No foreground transition is required for a config edit. Classify
         // fullscreen before publishing a new frame; negotiate the actual
@@ -814,6 +821,7 @@ impl Host {
             side: geometry::resolve_side(cfg.taskbar.edge, explorer::windows_side()),
             cfg: cfg.taskbar.clone(),
             theme_profile: cfg.theme_profile_id().to_owned(),
+            arcade_theme: cfg.is_stock_balatro(),
             arcade_start: cfg.notch_arcade_ace(),
             notes_entry: crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Notes),
             todo_entry: crate::panels::panel_order(&cfg.panels).contains(&crate::panels::PanelId::Todo),
@@ -1022,6 +1030,7 @@ impl Host {
         for m in mons {
             match Bar::new(&self.dev, &m, &self.cfg, self.side) {
                 Ok(mut b) => {
+                    b.style = bar::Style::for_theme(&self.cfg,self.arcade_theme);
                     if let Err(e) = b.set_theme(&self.theme) {
                         log::debug(&format!("taskbar theme failed: {e}"));
                         continue;
@@ -1210,6 +1219,44 @@ impl Host {
         self.redraw_all();
         self.refresh_hiding();
         self.place_tray();
+    }
+
+    /// Retire old visual ownership while leaving already-issued native
+    /// activation/minimize/close requests alone. For unchanged geometry
+    /// an open Start remains the same HWND and selected app.
+    fn cancel_theme_interaction(&mut self) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture};
+        self.press=None;
+        self.over=Default::default();
+        self.hover=None;
+        self.aim=None;
+        self.aim_wait=None;
+        self.tip.hide();
+        self.close_peek();
+        self.drop_faded();
+        self.cancel_card();
+        self.cancel_pending_start();
+        let capture=unsafe { GetCapture() };
+        for b in &mut self.bars {
+            b.stop_motions();
+            b.lens=lens::Lens::default();
+            b.lens_tick=None;
+            self.armed.cancel(b.hwnd);
+            self.middle.cancel(b.hwnd);
+            if capture==b.hwnd { let _=unsafe { ReleaseCapture() }; }
+            for id in [TIMER_MOTION,TIMER_LENS,peekbar::TIMER_AIM,peekbar::TIMER_PEEK] {
+                let _=unsafe { KillTimer(Some(b.hwnd),id) };
+            }
+        }
+        // The Start menu can remap selection across card/list style, but
+        // no pending old card turn/press should resume under the new ink.
+        if self.flyout.as_ref().is_some_and(|f|f.start.is_none()) {
+            self.close_flyout();
+            self.drop_faded();
+        } else if let Some(f)=&mut self.flyout {
+            if let Some(m)=&mut f.start { m.cancel_press(); m.snap_motion(); }
+            f.flyout.show_hover(None,&self.theme);
+        }
     }
 
     fn cancel_layout_interaction(&mut self) {

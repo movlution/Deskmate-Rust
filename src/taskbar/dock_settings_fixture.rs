@@ -189,6 +189,16 @@ fn wait(why:&str,mut done:impl FnMut()->bool){
 fn config_text(autohide:bool,under:bool,hide:&str,shape:&str,height:f32,gap:f32)->String{
     format!("panels = [\"notes\", \"todo\"]\npanels_version = 1\n[taskbar]\npreview = true\nenabled = false\nautohide = {autohide}\nunder = {under}\nhide = \"{hide}\"\nshape = \"{shape}\"\nheight = {height}\ngap = {gap}\nwindow_effect = \"off\"\nwifi = false\nsound = false\nmic = false\nstart_menu = false\npinned = []")
 }
+/// Match the fixture's synthetic parsed configuration on its existing private
+/// HWND. Subsequent changes use the actual production sync path.
+fn seed_config(h:&mut Host,cfg:&crate::config::Config){
+    h.cfg=cfg.taskbar.clone();
+    h.theme_profile=cfg.theme_profile_id().to_owned();
+    h.arcade_theme=cfg.is_stock_balatro();
+    h.arcade_start=cfg.notch_arcade_ace();
+    h.set_theme(&cfg.island_dock_theme());
+    for b in &mut h.bars { b.style=bar::Style::for_theme(&h.cfg,h.arcade_theme); }
+}
 fn inspect<T>(f:impl FnOnce(&Host)->T)->T{HOST.with_borrow(|s|f(s.as_ref().expect("isolated host")))}
 fn mutate<T>(f:impl FnOnce(&mut Host)->T)->T{
     enter(|s|f(s.as_mut().expect("isolated host"))).expect("private host not reentered")
@@ -254,8 +264,10 @@ fn owned_dock_settings_reload_and_fullscreen_visibility(){
         // memory, keeping its already-created layout and physical HWND.
         mutate(|h|{
             assert!(h.takeover.is_none()&&h.tray.is_none()&&h.watching.is_none());
-            h.cfg=holder.current.taskbar.clone();
-            h.theme_profile=holder.current.theme_profile_id().to_owned();
+            seed_config(h,&holder.current);
+            assert!(!h.arcade_theme&&!h.bars[0].style.arcade&&!h.bars[0].style.casino,
+                "ordinary neutral Dock fixture does not silently use Balatro");
+            assert_eq!(h.cfg.window_effect,crate::config::WindowEffect::Off);
             h.motion=false;
             assert!(h.draw_bar(0));
             h.bars[0].finish_reveal_without_notification().unwrap();
@@ -499,11 +511,14 @@ fn owned_dock_animation_paces_and_live_changes(){
     assert_eq!(desktop(ours),expected);assert_ne!(original,expected);unsafe{CloseDesktop(input);}
     let _queue=crate::ui_thread().unwrap();let dev=RenderDevice::new().unwrap();
     let sink=Own(crate::window::overlay::create().unwrap());let(tx,_rx)=EventSender::new(sink.0);
-    let settings=|speed:&str,auto:bool|format!("{}\nspeed = \"{}\"",config_text(auto,false,"maximized","notch",48.0,8.0).replace("window_effect = \"off\"","window_effect = \"casino\""),speed);
+    let settings=|speed:&str,auto:bool|format!("theme = \"balatro\"\n{}\nspeed = \"{}\"",config_text(auto,false,"maximized","notch",48.0,8.0).replace("window_effect = \"off\"","window_effect = \"casino\""),speed);
     let (mut holder,err)=ConfigHolder::startup(Ok(settings("normal",false)));assert!(err.is_none());
     notes_dock_fixture::with(&dev,&tx,|dock|{
         let bar=dock.hwnd();
-        mutate(|h|{h.cfg=holder.current.taskbar.clone();h.motion=true;assert!(h.draw_bar(0));h.bars[0].finish_reveal_without_notification().unwrap();});
+        mutate(|h|{seed_config(h,&holder.current);h.motion=true;
+            assert!(h.arcade_theme&&h.bars[0].style.arcade);
+            assert_eq!(h.cfg.window_effect,crate::config::WindowEffect::Casino);
+            assert!(h.draw_bar(0));h.bars[0].finish_reveal_without_notification().unwrap();});
         inspect(|h|safe_host(h,bar));
         let screen=dock.monitor_rect();register_dummy();
         let max=dummy(RectI{left:screen.left+60,top:screen.top+60,right:screen.left+400,bottom:screen.top+300},win::WS_OVERLAPPEDWINDOW,win::WS_EX_APPWINDOW,None);
@@ -595,7 +610,7 @@ fn owned_external_three_card_morph_exact_slots_and_immediate_native_restore(){
     assert_eq!(desktop(ours),expected);assert_ne!(original,expected);unsafe{CloseDesktop(input);}
     let _queue=crate::ui_thread().unwrap();let dev=RenderDevice::new().unwrap();
     let sink=Own(crate::window::overlay::create().unwrap());let(tx,_rx)=EventSender::new(sink.0);
-    let settings=|speed:&str|format!("{}\nspeed = \"{}\"",config_text(false,false,"maximized","notch",48.0,8.0)
+    let settings=|speed:&str|format!("theme = \"balatro\"\n{}\nspeed = \"{}\"",config_text(false,false,"maximized","notch",48.0,8.0)
         .replace("window_effect = \"off\"","window_effect = \"casino\"")
         .replace("pinned = []","pinned = [\"qa-morph-pin-a.lnk\", \"qa-morph-pin-b.lnk\"]"),speed);
     let(mut holder,err)=ConfigHolder::startup(Ok(settings("normal")));assert!(err.is_none());
@@ -607,7 +622,9 @@ fn owned_external_three_card_morph_exact_slots_and_immediate_native_restore(){
         assert!(visible(pinned.0)&&visible(unpinned.0));
         let raw1=pinned.0.0 as isize;let raw2=unpinned.0.0 as isize;
         mutate(|h|{
-            h.cfg=holder.current.taskbar.clone();h.motion=true;
+            seed_config(h,&holder.current);h.motion=true;
+            assert!(h.arcade_theme&&h.bars[0].style.arcade);
+            assert_eq!(h.cfg.window_effect,crate::config::WindowEffect::Casino);
             h.tasks.set_pins(vec![
                 tasks::PinKeys{aumid:None,exe:Some("qa-morph-twins".into())},
                 tasks::PinKeys{aumid:Some("qa-morph-twins".into()),exe:Some("qa-pinned-window.exe".into())},

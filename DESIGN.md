@@ -51,11 +51,25 @@ cards; body text is not pixelated.
 
 ### Theme profiles: isolated design, animation and palette
 
-Theme is a visual design profile, not merely a tint. A stock theme has its
-own named palette and can own its animation language, decorative motifs and
-visual feedback. Balatro is the current completed design family; other
-themes retain their own palettes and existing selectable motion options until
-their individual redesigns are approved.
+Theme is a complete visual design profile, not merely a tint. A stock theme
+has its named palette, default motion, decorative motifs, and visual feedback.
+Balatro owns the original Arcade Ace design; other stock and custom themes
+retain their palettes and neutral default appearance and motion until their
+individual redesigns are approved. Do not spread the latest theme's ornament,
+print palette, cards, or result effects to unrelated themes. Explicit legacy
+profile choices remain compatible; distinguish these from the built-in design
+family rather than silently migrating custom themes or discarding settings.
+
+**Settings presentation:** choose a theme in Appearance, then customize only
+its meaningful controls (e.g. animation pace/effect, geometry, opacity and
+zoom). The built-in style, decorative icon art, hover language and running
+marks are design decisions belonging to that theme, not a list of unrelated
+presets in the normal Settings flow. Keep native/Off and OS accessibility
+choices available. Mark scoped groups with their current theme, distinguish
+all-theme functional groups, and show dependent controls only as applicable
+or disabled with a clear reason; saved preferences must survive switches.
+Keep controls readable and keyboard/UI Automation accessible across themes,
+scales, and languages. The Settings preview must use the effective profile.
 
 Store the selected theme's visual configuration independently under
 `[theme_profiles.<theme>.taskbar]`, `[theme_profiles.<theme>.island]`, and `[theme_profiles.<theme>.music]` (tint only).
@@ -63,21 +77,31 @@ Visual controls including Dock shape, height/gap, zoom amount, hover, running
 marks, icon style, window effect and animation speed, and Notch shape,
 sizes, corners, offset, opacity, solid/idle appearance, line mode and music tint resolve
 from that theme. Editing one theme must never rewrite another theme or the
-legacy global baseline. Older configurations inherit their existing values
-until a theme-specific override is saved; a new theme may define different
-defaults without resetting a user's deliberately saved overrides. Preserve
-custom palette definitions and user Windows accent/reduced-motion preference.
+legacy global baseline. Geometry, pace and other compatible visual values
+inherit the existing baseline. Historical global Casino/Cards/Chips/Casino
+(default values) no longer select the design for every theme: those defaults
+resolve to the named design family. Divergent legacy preferences, including
+motion Off, and explicit theme profile fields remain effective; the raw file
+is not rewritten. A new theme may define different defaults without resetting
+deliberately saved overrides. Preserve custom palette definitions and user
+Windows accent/reduced-motion preference.
 
 Operational settings are not visual profile data: monitor selection, edge,
 auto-hide/overlap, fullscreen/dodge, opening input policy, pins, app visibility,
 notifications permissions, keyboard shortcuts, data and service options remain
 global and independent. A change of theme may update physical geometry and
 appearance only through existing safe placement and reservation paths.
-Never let an interaction started under one theme (especially a slider drag
-or queued preview) write or temporarily apply to another theme, even when
-their values happen to be equal. Capture the canonical theme identity; reject
-stale saves and previews. Settings reads the effective active profile, and
-theme switching preserves each profile's previous values.
+Never let an interaction started under one theme (especially a slider drag,
+queued preview, keyboard or accessibility action) write or temporarily apply
+to another theme, even when their values happen to be equal. Capture the
+canonical theme identity; reject stale saves, provider actions and previews.
+Theme switching must retire stale decorative tracks and pending visual
+acknowledgements without replaying or undoing genuine native actions. The
+open and minimized detached Notes/Todo surfaces must not retain a previous
+palette on restore. Settings reads the effective active profile, and switching
+preserves each profile's previous values. For every future visual change,
+audit all consumers of the same style/pacing keys and compare the target
+theme, a neutral theme, a custom theme, and reduced motion before shipping.
 
 ### Gamification and motion
 

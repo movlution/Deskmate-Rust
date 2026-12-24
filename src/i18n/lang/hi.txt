@@ -22,6 +22,7 @@ Airplane mode	हवाई जहाज़ मोड
 All	सभी
 All apps	सभी ऐप्स
 All day	पूरे दिन
+All themes	सभी थीम
 Allow it in Windows Settings › Privacy & security › Notifications	इसे Windows सेटिंग्स › गोपनीयता और सुरक्षा › सूचनाएँ में अनुमति दें
 Alt+Space	Alt+Space
 Always	हमेशा
@@ -93,6 +94,7 @@ Closing…	बंद हो रहा है…
 Cloudy	बादल
 Color filters	रंग फ़िल्टर
 Colors	रंग
+Custom effect: {}	कस्टम इफ़ेक्ट: {}
 Design, palette and animation per theme	हर थीम का डिज़ाइन, रंग-पैलेट और ऐनिमेशन
 Connect	कनेक्ट करें
 Connected	कनेक्ट है
@@ -168,6 +170,7 @@ Folder with 1 item	1 आइटम वाला फ़ोल्डर
 Folder with 10,000 items or more	10,000 या अधिक आइटम वाला फ़ोल्डर
 Folder with {} items	{} आइटम वाला फ़ोल्डर
 Follow mouse	माउस के साथ
+Follows Windows animation settings	Windows की ऐनिमेशन सेटिंग का पालन करता है
 Fonts	फ़ॉन्ट
 For the weather in the Widgets tab	विजेट टैब में मौसम के लिए
 Force end	ज़बरदस्ती बंद करें
@@ -210,7 +213,6 @@ How long the pointer rests before it opens	खुलने से पहले �
 How long volume, caps lock… popups stay	वॉल्यूम, Caps Lock… पॉपअप कितनी देर दिखें
 How quickly the island opens and closes	आइलैंड कितनी जल्दी खुलता और बंद होता है
 How thick the dock is	डॉक कितना मोटा हो
-How thick the line is over maximised windows	अधिकतम विंडो पर लाइन कितनी मोटी हो
 Icon zoom	आइकन ज़ूम
 Icons grow under the pointer	पॉइंटर के नीचे आइकन बड़े होते हैं
 Image unavailable	चित्र उपलब्ध नहीं है
@@ -385,6 +387,7 @@ Table shown as rows	तालिका पंक्तियों में द
 That audio session changed. Select the app again.	वह ऑडियो सत्र बदल गया है। ऐप को फिर से चुनें।
 The app volume mixer is unavailable.	ऐप का वॉल्यूम मिक्सर उपलब्ध नहीं है।
 This note is too long to preview. Select Edit to read all of it.	यह नोट पूर्वावलोकन के लिए बहुत लंबा है। पूरा पढ़ने के लिए संपादित करें चुनें।
+This theme	यह थीम
 Toggle {}	{} चालू या बंद करें
 Undo	पूर्ववत करें
 Uninstall	अनइंस्टॉल करें
@@ -393,6 +396,8 @@ Settings, pause and quit; without it, open Settings from the Start menu	से�
 Removed	हटाया गया
 Unmute {}	{} का म्यूट हटाएँ
 Unpin clipboard item	क्लिपबोर्ड आइटम अनपिन करें
+When the island is a thin line	जब आइलैंड एक पतली रेखा हो
+Window animations	विंडो ऐनिमेशन
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows इनमें से सिर्फ़ एक मॉनिटर पर खाली बैकग्राउंड बहाल नहीं कर सकता। कोई वॉलपेपर नहीं बदला गया।
 Windows could not change this app's audio.	Windows इस ऐप का ऑडियो नहीं बदल सका।
 Your notes	आपके नोट्स
@@ -750,22 +755,9 @@ Click	क्लिक
 Full width	पूरी चौड़ाई
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	आपका {} का टाइमर
-Window effect	विंडो इफ़ेक्ट
-What plays when an app's window opens or closes	किसी ऐप की विंडो खुलने या बंद होने पर क्या चलता है
 Casino	कैसीनो
 Glide	ग्लाइड
 Zoom size	ज़ूम का आकार
-Hover look	होवर रूप
-Cards lift and fan out, or icons only grow	पत्ते उठकर फैलते हैं, या आइकन केवल बड़े होते हैं
-Cards	पत्ते
-Zoom	ज़ूम
-Icon style	आइकन शैली
-Cards, coins and gold, or the plain look	पत्ते, सिक्के और सोना, या सादा रूप
-Plain	सादा
-Running marks	चलने के निशान
-What shows under an app that runs	चल रहे ऐप के नीचे क्या दिखे
-Chips	चिप्स
-Lines	रेखाएँ
 How large an icon grows under the pointer	पॉइंटर के नीचे आइकन कितना बड़ा होता है
 No cards to deal	बाँटने के लिए कोई कार्ड नहीं
 No recent apps yet · dealing your pinned apps	अभी कोई हाल के ऐप नहीं · आपके पिन किए गए ऐप बाँटे जा रहे हैं
@@ -790,7 +782,6 @@ Remove calendar	कैलेंडर हटाएँ
 Retry	फिर से कोशिश करें
 Unmute	म्यूट हटाएँ
 Thin line length	पतली लाइन की लंबाई
-How long the line is over maximised windows	अधिकतम विंडो पर लाइन कितनी लंबी हो
 Device Manager	डिवाइस मैनेजर
 Disk Management	डिस्क प्रबंधन
 Environment variables	एनवायरनमेंट वैरिएबल

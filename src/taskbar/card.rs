@@ -334,6 +334,7 @@ impl Host {
             None => (0..decks.len()).min_by_key(|&i| decks[i].until()).unwrap_or(0),
         };
         let b = &self.bars[bar];
+        decks[slot].set_arcade(self.arcade_theme);
         if let Err(e) = decks[slot].play(&self.dev, &self.text, &self.theme, anchor, b.monitor.rect, b.monitor.scale, deck::card_size(self.cfg.height_set()), b.side, opening, now, owner, pace)
         {
             decks[slot].hide();
@@ -537,6 +538,7 @@ impl Host {
             }
         }
         if let Some(native) = slot {
+            native.set_arcade(self.arcade_theme);
             self.card.detached_lanes.retain(|_,layer| *layer != native.overlay_hwnd());
             let result = if let Some(upper) = upper {
                 native.play_ranked(&self.dev, &self.text, &self.theme, action, screens, scale, self.cfg.speed.pace(), Some(upper))
@@ -1187,7 +1189,7 @@ mod tests {
         let slot=b.part_on_screen(BarHit::Task(2)).unwrap();let bar=b.hwnd;
         let (tx,_rx)=crate::events::EventSender::new(bar);
         let mut host=Host{
-            mode:crate::taskbar::Mode::Preview,side,cfg,theme_profile:crate::config::Config::default().theme_profile_id().to_owned(),arcade_start:false,notes_entry:false,todo_entry:false,notes_icon:None,todo_icon:None,theme:theme.clone(),dev:dev.clone(),tx,text:TextCache::default(),
+            mode:crate::taskbar::Mode::Preview,side,cfg,theme_profile:crate::config::Config::default().theme_profile_id().to_owned(),arcade_theme:true,arcade_start:false,notes_entry:false,todo_entry:false,notes_icon:None,todo_icon:None,theme:theme.clone(),dev:dev.clone(),tx,text:TextCache::default(),
             bars:vec![b],takeover:None,pending_takeover:None,explorer:None,explorer_looks:0,appbar_timer:None,next_layer_check:0,blur_available:false,dead_looks:0,
             work_guard:Default::default(),held:vec![],hover:None,motion:true,mic:None,audio:None,volume:None,output_name:None,wheel_vol:0,net_watch:None,
             net_status:Default::default(),battery:None,quick_was_open:false,quick_brightness:None,power:vec![],tasks:crate::taskbar::tasks::TaskList::new(),front:Some(hwnd),

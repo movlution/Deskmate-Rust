@@ -59,6 +59,98 @@ fn desktop_name(handle: *mut c_void) -> String {
 }
 
 #[test]
+#[ignore = "only creates its own Windows on a verified isolated non-input QA desktop"]
+fn owned_detached_theme_recolors_retained_surface_while_iconic(){
+    use crate::panels::PanelId;
+    use crate::ui::painter::Painter;
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow,GetWindowPlacement,WINDOWPLACEMENT};
+    let expected=std::env::var("DESKMATE_QA_NONINPUT_DESKTOP").expect("isolated private desktop");
+    assert!(expected.starts_with("DotDeskmateQa-Notes-"));
+    let own=unsafe{GetThreadDesktop(windows::Win32::System::Threading::GetCurrentThreadId())};
+    let input=unsafe{OpenInputDesktop(0,0,0x0001)};
+    let original=desktop_name(input);
+    unsafe{CloseDesktop(input)};
+    assert_eq!(desktop_name(own),expected);
+    assert_ne!(original,expected);
+    let _queue=crate::ui_thread().unwrap();
+    let dev=RenderDevice::new().unwrap();
+    let monitor=crate::monitors::enumerate().into_iter().find(|m|m.primary).unwrap();
+    let(tx,_rx)=EventSender::new(HWND::default());
+    let text=TextCache::default();
+    let dark=crate::config::parse("theme=\"balatro\"").unwrap();
+    let light=crate::config::parse("theme=\"light\"").unwrap();
+    assert_ne!(dark.active_theme(),light.active_theme());
+
+    // Use a synthetic model so actual HWND/render code can be tested
+    // without opening either user's protected Notes/Todo store.
+    struct Probe{app:PanelId,draws:u32,palette:Option<Theme>}
+    impl Panel for Probe{
+        fn id(&self)->PanelId{self.app}
+        fn on_open(&mut self,_:&mut Ctx){}
+        fn on_close(&mut self,_:&mut Ctx){}
+        fn draw(&mut self,p:&mut Painter,_:RectF,_:&mut Vec<HitRegion>){self.draws+=1;self.palette=Some(p.theme.clone());}
+        fn on_action(&mut self,_:&Action,_:&mut Ctx)->bool{false}
+        fn on_event(&mut self,_:&AppEvent,_:&mut Ctx)->bool{false}
+        fn tick_ms(&self)->Option<u32>{Some(30_000)}
+    }
+    let placement=|hwnd:HWND|{
+        let mut p=WINDOWPLACEMENT{length:size_of::<WINDOWPLACEMENT>() as u32,..Default::default()};
+        unsafe{GetWindowPlacement(hwnd,&mut p)}.unwrap();
+        (p.rcNormalPosition.left,p.rcNormalPosition.top,p.rcNormalPosition.right,p.rcNormalPosition.bottom,p.showCmd)
+    };
+    for app in [DetachedApp::Notes,DetachedApp::Todo]{
+        let mut w=match app{
+            DetachedApp::Notes=>Window::create(&dev,&monitor,tx.clone()).unwrap(),
+            DetachedApp::Todo=>Window::create_todo(&dev,&monitor,tx.clone()).unwrap(),
+        };
+        let hwnd=w.hwnd;
+        let mut panel=Probe{app:if app==DetachedApp::Notes{PanelId::Notes}else{PanelId::Todo},draws:0,palette:None};
+        let ctx_dark=Ctx{cfg:&dark,tx:&tx,hwnd,dev:&dev};
+        let ctx_light=Ctx{cfg:&light,tx:&tx,hwnd,dev:&dev};
+        w.prepare(&monitor);
+        w.paint(&ctx_dark,&text,dark.active_theme(),&mut panel).unwrap();
+        assert_eq!(panel.draws,1);
+        assert_eq!(w.frame_style.as_ref().map(|(t,_)|t),Some(dark.active_theme()));
+        assert_eq!(w.tick,Some(30_000));
+        let _=unsafe{ShowWindow(hwnd,SW_SHOWNOACTIVATE)};
+        let _=unsafe{ShowWindow(hwnd,SW_SHOWMINNOACTIVE)};
+        assert!(unsafe{IsIconic(hwnd)}.as_bool()&&unsafe{IsWindowVisible(hwnd)}.as_bool());
+        let before=placement(hwnd);
+        let foreground=unsafe{GetForegroundWindow()};
+        let retained=w.surface.as_ref().unwrap().0.as_raw();
+        // Unchanged palette skips work; accepted theme change repaints
+        // the exact existing surface, still iconic and without a UI tick.
+        w.paint(&ctx_dark,&text,dark.active_theme(),&mut panel).unwrap();
+        assert_eq!(panel.draws,1);
+        assert_eq!(w.tick,None);
+        w.paint(&ctx_light,&text,light.active_theme(),&mut panel).unwrap();
+        assert_eq!(panel.draws,2);
+        assert_eq!(panel.palette.as_ref(),Some(light.active_theme()));
+        assert_eq!(w.frame_style.as_ref().map(|(t,_)|t),Some(light.active_theme()));
+        assert_eq!(w.surface.as_ref().unwrap().0.as_raw(),retained);
+        assert_eq!(w.tick,None);
+        assert_eq!(placement(hwnd),before);
+        assert_eq!(unsafe{GetForegroundWindow()},foreground);
+        // Repeated redraw request does no work while minimized.
+        w.paint(&ctx_light,&text,light.active_theme(),&mut panel).unwrap();
+        assert_eq!(panel.draws,2);
+        // Native restore plus normal layout repaint chooses real bounds
+        // and restarts ordinary panel tick; still the exact same HWND.
+        let _=unsafe{ShowWindow(hwnd,SW_SHOWNOACTIVATE)};
+        assert!(!unsafe{IsIconic(hwnd)}.as_bool());
+        w.paint(&ctx_light,&text,light.active_theme(),&mut panel).unwrap();
+        assert_eq!(panel.draws,3);
+        assert_eq!(w.hwnd,hwnd);
+        assert_eq!(w.tick,Some(30_000));
+        w.hide();
+        eprintln!("owned {app:?}: same iconic HWND/placement/focus, retained themed surface repainted only on palette change, restore paint resumed");
+    }
+    let input=unsafe{OpenInputDesktop(0,0,0x0001)};
+    assert_eq!(desktop_name(input),original);
+    unsafe{CloseDesktop(input)};
+}
+
+#[test]
 #[ignore = "only creates its own HWND on a verified isolated non-input QA desktop"]
 fn owned_notes_window_reuses_the_native_hwnd_across_minimize_close_and_reopen() {
     let expected = std::env::var("DESKMATE_QA_NONINPUT_DESKTOP").expect("must run in the isolated QA desktop");

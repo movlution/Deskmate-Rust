@@ -20,6 +20,7 @@ Airplane mode
 All
 All apps
 All day
+All themes
 Allow it in Windows Settings › Privacy & security › Notifications
 Alt+Space
 Always
@@ -63,9 +64,6 @@ Camera
 Can't be read
 Cancel
 Caps Lock
-Cards
-Cards lift and fan out, or icons only grow
-Cards, coins and gold, or the plain look
 Casino
 Cast
 Centred
@@ -76,7 +74,6 @@ Check for updates
 Checking file formats...
 Checking the link…
 Checklist
-Chips
 Choose files
 Choose files of the same type
 City
@@ -143,6 +140,7 @@ Counts an app's new notifications on its icon
 Ctrl+Print Screen
 Ctrl+Shift+S
 Ctrl+Space
+Custom effect: {}
 DISK
 Daily
 Data & about
@@ -209,6 +207,7 @@ Folder with 1 item
 Folder with 10,000 items or more
 Folder with {} items
 Follow mouse
+Follows Windows animation settings
 Fonts
 For the weather in the Widgets tab
 Force end
@@ -254,16 +253,12 @@ Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.
 Hold it down and drag
 Hotspot
 Hover
-Hover look
 Hover rests the pointer on it; a click lets it pass over
 How large an icon grows under the pointer
-How long the line is over maximised windows
 How long the pointer rests before it opens
 How long volume, caps lock… popups stay
 How quickly the island opens and closes
 How thick the dock is
-How thick the line is over maximised windows
-Icon style
 Icon zoom
 Icons grow under the pointer
 Icons on a side dock
@@ -305,7 +300,6 @@ LibreOffice isn't there any more
 LibreOffice took too long
 Light
 Line on Show desktop
-Lines
 Links
 Live captions
 Loading controls…
@@ -507,7 +501,6 @@ Pin clipboard item
 Pin to taskbar
 Pinned
 Pinned items are always kept
-Plain
 Play or pause
 Playback position
 Popup time
@@ -558,7 +551,6 @@ Retry
 Retrying Clipboard history…
 Right
 Rose
-Running marks
 Same as Windows
 Save
 Saved as {}
@@ -699,6 +691,7 @@ This needs Microsoft Office or LibreOffice
 This note is too long to preview. Select Edit to read all of it.
 This notification has no direct target.
 This picture is too large
+This theme
 This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.
 Thunderstorm
 Time's up
@@ -760,13 +753,12 @@ Wallpapers
 Weather
 Website name
 What drops down from the island
-What plays when an app's window opens or closes
-What shows under an app that runs
 What the closed island shows
 What you copy, kept for later
 Whatever you start shows up here
 When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist
 When nothing is playing
+When the island is a thin line
 Where Deskmate goes
 Where things are kept, and the version
 Which monitor shows the island
@@ -776,7 +768,7 @@ Wi-Fi
 Wi-Fi is off
 Wi-Fi on the dock
 Widgets
-Window effect
+Window animations
 Windows
 Windows Security
 Windows Update
@@ -823,7 +815,6 @@ Your notes
 Your {} minute timer
 Your {} timer
 Yours
-Zoom
 Zoom size
 admin
 min

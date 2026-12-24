@@ -90,12 +90,14 @@ pub struct Preview {
     waiting: bool,
     window: Option<PreviewWindow>,
     text: TextCache,
+    pace:f32,
+    motion_enabled:bool,
     trail: Vec<String>,
     navigating: bool,
 }
 
 impl Preview {
-    pub fn start(tx: EventSender, timer: usize) -> Preview {
+    pub fn start(tx: EventSender, timer: usize, pace:f32) -> Preview {
         let (ask, asked) = channel::<Ask>();
         let answer = tx.clone();
         let spawned = std::thread::Builder::new().name("preview".into()).spawn(move || {
@@ -121,7 +123,19 @@ impl Preview {
             log::debug(&format!("preview thread failed: {e}"));
         }
         let keys = Keys::start(tx.hwnd()).inspect_err(|e| log::debug(e)).ok();
-        Preview { tx, timer, ask, _keys: keys, explorer: None, session: 0, waiting: false, window: None, text: TextCache::default(), trail: Vec::new(), navigating: false }
+        Preview { tx, timer, ask, _keys: keys, explorer: None, session: 0, waiting: false, window: None, text: TextCache::default(), pace, motion_enabled:crate::window::motion::enabled(), trail: Vec::new(), navigating: false }
+    }
+
+    pub(crate) fn sync_visual_theme(&mut self,dev:&RenderDevice,theme:&Theme,pace:f32){
+        let motion=crate::window::motion::enabled();
+        let settle=self.pace!=pace || (self.motion_enabled&&!motion);
+        self.pace=pace;
+        self.motion_enabled=motion;
+        if let Some(w)=&mut self.window{
+            if let Err(e)=w.sync_visual_theme(dev,&self.text,theme,pace,settle){
+                log::debug(&format!("preview visual theme failed: {e}"));
+            }
+        }
     }
 
     pub fn on_signal(&mut self, s: Signal, lp: LPARAM, dev: &RenderDevice, theme: &Theme) {
@@ -230,7 +244,7 @@ impl Preview {
         let explorer = HWND(self.explorer.unwrap_or_default() as *mut _);
         let shown = match &mut self.window {
             Some(w) => w.show(*file, !self.trail.is_empty(), explorer, dev, &self.text, theme),
-            None => PreviewWindow::open(*file, explorer, self.tx.hwnd(), dev, &self.text, theme).map(|w| self.window = Some(w)),
+            None => PreviewWindow::open(*file, explorer, self.tx.hwnd(), dev, &self.text, theme,self.pace).map(|w| self.window = Some(w)),
         };
         match shown {
             Ok(()) => keys::set_open(true),

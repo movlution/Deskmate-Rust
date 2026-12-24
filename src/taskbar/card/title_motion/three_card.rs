@@ -4,7 +4,7 @@ use windows::Foundation::Numerics::Vector3;
 use windows::UI::Composition::{CompositionDrawingSurface, Compositor, ContainerVisual, SpriteVisual};
 use windows::core::{HSTRING, Result};
 use super::{Keys, Rect, Side, color, lerp, inward, v2};
-use super::super::deck::{arcade_brush,arcade_surface,PRINT_GOLD,PRINT_EDGE};
+use super::super::deck::{arcade_brush,card_surface,PRINT_GOLD,PRINT_EDGE};
 #[cfg(test)]
 use super::super::deck::{paint_arcade_card,ARCADE_PIPS};
 use crate::{config::{Rgba,Theme}, layout::{RectF,RectI}, render::device::RenderDevice, ui::painter::{Painter,TextCache,draw_on}};
@@ -187,7 +187,7 @@ fn paint_tick(p:&mut Painter,r:RectF){
 struct Card { group:ContainerVisual,front:SpriteVisual,back:SpriteVisual,edge:SpriteVisual,tick:SpriteVisual }
 struct Textures { fronts:[CompositionDrawingSurface;3],backs:[CompositionDrawingSurface;3],tick:CompositionDrawingSurface }
 pub(super) struct Morph {
-    root:ContainerVisual,cards:ContainerVisual,ticks:ContainerVisual,leaves:[Card;3],textures:Option<Textures>,
+    root:ContainerVisual,cards:ContainerVisual,ticks:ContainerVisual,leaves:[Card;3],textures:Option<Textures>,arcade:bool,
 }
 impl Morph {
     pub(super) fn new(c:&Compositor,parent:&ContainerVisual)->Result<Self>{
@@ -204,11 +204,15 @@ impl Morph {
         for i in ORDER{cards.Children()?.InsertAtTop(&leaves[i].group)?;ticks.Children()?.InsertAtTop(&leaves[i].tick)?;}
         root.Children()?.InsertAtTop(&cards)?;root.Children()?.InsertAtTop(&ticks)?;
         root.SetIsVisible(false)?;parent.Children()?.InsertAtTop(&root)?;
-        Ok(Self{root,cards,ticks,leaves,textures:None})
+        Ok(Self{root,cards,ticks,leaves,textures:None,arcade:true})
     }
     pub(super) fn hide(&self){let _=self.root.SetIsVisible(false);}
     pub(super) fn count(&self)->Option<u32>{self.cards.Children().and_then(|c|c.Count()).ok().map(|n|n as u32)}
     #[allow(clippy::too_many_arguments)]
+    pub(super) fn set_arcade(&mut self,arcade:bool){
+        if self.arcade!=arcade {self.hide();self.textures=None;self.arcade=arcade;}
+    }
+
     pub(super) fn play(&mut self,k:&Keys,dev:&RenderDevice,text:&TextCache,theme:&Theme,cell:Rect,
         side:Side,dpi:f32,unit:f32,opening:bool,view:Rect)->Result<()> {
         self.hide();
@@ -217,10 +221,12 @@ impl Morph {
         let tex_dpi=dpi.clamp(0.75,3.0);
         let tw=(W*tex_dpi).ceil();let th=(H*tex_dpi).ceil();
         if self.textures.is_none(){
-            let fronts=[arcade_surface(dev,text,theme,0,true)?,arcade_surface(dev,text,theme,1,true)?,arcade_surface(dev,text,theme,2,true)?];
-            let backs=[arcade_surface(dev,text,theme,0,false)?,arcade_surface(dev,text,theme,1,false)?,arcade_surface(dev,text,theme,2,false)?];
+            let fronts=[card_surface(dev,text,theme,0,true,self.arcade)?,card_surface(dev,text,theme,1,true,self.arcade)?,card_surface(dev,text,theme,2,true,self.arcade)?];
+            let backs=[card_surface(dev,text,theme,0,false,self.arcade)?,card_surface(dev,text,theme,1,false,self.arcade)?,card_surface(dev,text,theme,2,false,self.arcade)?];
             let tick=dev.create_surface(4.0,4.0)?;
-            draw_on(&tick,&dev.dwrite,text,theme,1.0,|p|paint_tick(p,RectF{x:0.0,y:0.0,w:4.0,h:4.0}))?;
+            draw_on(&tick,&dev.dwrite,text,theme,1.0,|p|{
+                if self.arcade {paint_tick(p,RectF{x:0.0,y:0.0,w:4.0,h:4.0});}
+            })?;
             self.textures=Some(Textures{fronts,backs,tick});
         }
         let tex=self.textures.as_ref().unwrap();let size=v2(view.w,view.h);

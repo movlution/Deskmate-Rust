@@ -237,7 +237,7 @@ impl View {
 
     fn scroll_limit(&self) -> f32 {
         let page = &self.pages[self.page];
-        let (_, rows) = stack(&self.row_heights(), &cards(&page.rows));
+        let (_, rows) = scoped_stack(page, &self.row_heights(), &cards(&page.rows));
         let total = Self::preview_room(page) + rows;
         (total - (self.size.1 - TOP) + BOTTOM_ROOM).max(0.0)
     }
@@ -266,13 +266,18 @@ impl View {
         }
         let heights = self.row_heights();
         let groups = cards(&page.rows);
-        let (ys, _) = stack(&heights, &groups);
+        let (ys, _) = scoped_stack(page, &heights, &groups);
         let shows = |r: RectF| r.y + r.h > view.y && r.y < view.y + view.h;
         for g in groups {
             let last = g.end - 1;
-            let c = RectF { x, y: y + ys[g.start], w, h: ys[last] + heights[last] - ys[g.start] };
+            let head = scope_room(page, g.start);
+            let c = RectF { x, y: y + ys[g.start] - head, w, h: ys[last] + heights[last] - ys[g.start] + head };
             if shows(c) {
                 widgets::card(p, c);
+                if head > 0.0 {
+                    let band = RectF { h: head, ..c };
+                    self.draw_scope(p, band, page.rows[g.start].control.theme_scoped());
+                }
             }
             for i in g.clone() {
                 let r = RectF { x, y: y + ys[i], w, h: heights[i] };
@@ -285,14 +290,27 @@ impl View {
         p.pop_clip();
     }
 
+    fn draw_scope(&self, p: &mut Painter, r: RectF, scoped: bool) {
+        let label = if scoped {
+            format!("{} · {}", tr("This theme"), theme_name(self.cfg.theme_profile_id()))
+        } else { tr("All themes").to_owned() };
+        let x = r.x + INSET;
+        let ink = if scoped {
+            crate::config::readable_ink(self.cfg.active_theme().accent, Rgba(32, 36, 44, 255))
+        } else { faint(0x9A) };
+        p.circle(x + 3.0, r.y + r.h / 2.0 + 1.0, 2.5, ink);
+        p.text(&label, RectF { x: x + 13.0, y: r.y + 2.0, w: (r.w - 2.0 * INSET - 13.0).max(0.0), h: r.h - 2.0 },
+            &TextStyle { size: 11.5, weight: 600, color: ink, ..TextStyle::default() });
+    }
+
     /// Approximate the physical glass over two identical little desktop
     /// swatches using live size/shape rules. This stays visual-only; the
     /// Settings window never samples the user's wallpaper for this card.
     fn draw_preview(&self, p: &mut Painter, r: RectF) {
-        use crate::config::{Backdrop, Shape};
+        use crate::config::Shape;
         use crate::layout::SizeClass;
         widgets::card(p, r);
-        let theme = self.cfg.active_theme();
+        let theme = self.cfg.notch_theme();
         let isl = &self.cfg.island;
         let (slots, bodies, scale) = preview_geometry(r, isl);
         for (i, (slot, body)) in slots.into_iter().zip(bodies).enumerate() {
@@ -304,9 +322,7 @@ impl View {
             }
             let closed = i == 0;
             let kind = if closed { SizeClass::Collapsed } else { SizeClass::Expanded };
-            let Rgba(red, green, blue, opacity) = theme.tint;
-            let opaque = theme.backdrop == Backdrop::Solid || closed && isl.solid;
-            let ink = Rgba(red, green, blue, if opaque { 255 } else { opacity });
+            let ink = preview_tint(&theme, isl, closed);
             let radius = ((if closed { isl.radius_collapsed } else { isl.radius_expanded }) * scale).min(body.h * 0.5);
             let shoulder = crate::layout::shoulder_dip(isl, kind) * scale;
             let body = RectF { x: body.x + shoulder, w: (body.w - 2.0 * shoulder).max(1.0), ..body };
@@ -328,6 +344,40 @@ impl View {
         }
     }
 
+    /// Report a real legacy custom motion without pretending the new Theme
+    /// option is selected. Dormant controls explain which mode enables them.
+    pub(super) fn row_description(&self, row: &Row) -> String {
+        let mut desc = tr(row.desc).to_owned();
+        let control = match row.control {
+            Control::Toggle { table, key, .. } | Control::Choice { table, key, .. } | Control::Slider { table, key, .. } => Some((table, key)),
+            _ => None,
+        };
+        let extra = if control == Some(("taskbar", "window_effect"))
+            && !matches!(self.cfg.profile_window_effect_mode(), config::ProfileWindowEffect::Off | config::ProfileWindowEffect::Theme)
+        {
+            let style = match self.cfg.taskbar.window_effect {
+                config::WindowEffect::Casino => tr("Casino"),
+                config::WindowEffect::Glide => tr("Glide"),
+                config::WindowEffect::Off => tr("Off"),
+            };
+            Some(crate::i18n::trf("Custom effect: {}", &[&style]))
+        } else if !row.control.available(&self.cfg) {
+            match control {
+                Some(("island", "slim_w" | "slim_h")) => Some(format!("{}: {}", tr("Thin line"), tr("Off"))),
+                Some(("island", "hover_delay_ms")) => Some(format!("{}: {}", tr("Open with"), tr("Click"))),
+                Some(("taskbar", "zoom_size")) => Some(format!("{}: {}", tr("Icon zoom"), tr("Off"))),
+                Some(("taskbar", "desktop_line")) => Some(format!("{}: {}", tr("Show desktop"), tr("Off"))),
+                Some(("taskbar", "vertical_align")) => Some(format!("{}: {}", tr("Side"), if self.cfg.taskbar.edge == config::BarEdge::Top { tr("Top") } else { tr("Bottom") })),
+                _ => None, // The original description already states its required mode.
+            }
+        } else { None };
+        if let Some(extra) = extra {
+            if !desc.is_empty() { desc.push_str(" · "); }
+            desc.push_str(&extra);
+        }
+        desc
+    }
+
     fn row_metrics(&self, p: &Painter, row: &Row, w: f32) -> RowMetrics {
         let available = (w - 2.0 * INSET).max(24.0);
         if row.control.is_block() {
@@ -335,15 +385,17 @@ impl View {
                 if matches!(row.control, Control::Muted) { self.muted_chips(p, w).last().map_or(100.0, |r| r.y + r.h + 14.0) } else { row_height(row, w, self.cfg.themes.len()) };
             return RowMetrics { text_w: available, title_h: 18.0, desc_h: if row.desc.is_empty() { 0.0 } else { 17.0 }, stacked: false, height };
         }
-        let room = self.control_w(p, row, available);
+        let enabled = row.control.available(&self.cfg);
+        let room = if enabled { self.control_w(p, row, available) }
+            else { (p.text_width(tr("Not available"), &description_style()).ceil() + 8.0).min(available) };
         let normal = (available - if room > 0.0 { room + 16.0 } else { 0.0 }).max(1.0);
         let stacked = room > 0.0 && normal < 150.0;
         let text_w = if stacked { available } else { normal };
         let title_h = settings_text_height(p, tr(row.label), text_w, &label_style());
-        let desc_h = settings_text_height(p, tr(row.desc), text_w, &description_style());
+        let desc_h = settings_text_height(p, &self.row_description(row), text_w, &description_style());
         let mut result = RowMetrics { text_w, title_h, desc_h, stacked, height: 0.0 };
         let text_h = result.text_h();
-        let controls_h = if let Control::Choice { options, .. } = &row.control { wrapped_choices(p, &labels(options), available).len().max(1) as f32 * 34.0 - 4.0 } else { 30.0 };
+        let controls_h = if enabled && let Control::Choice { options, .. } = &row.control { wrapped_choices(p, &labels(options), available).len().max(1) as f32 * 34.0 - 4.0 } else { 30.0 };
         result.height = if stacked { 12.0 + text_h + 8.0 + controls_h + 10.0 } else { (text_h + 22.0).max(controls_h + 16.0) };
         result.height = result.height.max(row_height(row, w, self.cfg.themes.len()));
         result
@@ -365,7 +417,8 @@ impl View {
 
     fn draw_row(&self, p: &mut Painter, r: RectF, i: usize, row: &Row, metrics: RowMetrics, hits: &mut Vec<(RectF, Hit)>) {
         // A switch's whole row is pressed to flip it, so the whole row lights up.
-        let flips = matches!(row.control, Control::Toggle { .. } | Control::Panel(_));
+        let enabled = row.control.available(&self.cfg);
+        let flips = enabled && matches!(row.control, Control::Toggle { .. } | Control::Panel(_));
         let look = if flips { self.ptr.look(r) } else { Look::Idle };
         if look != Look::Idle {
             p.round_rect(r.inset(4.0), R_CARD - 4.0, lit(0x00, look));
@@ -373,6 +426,13 @@ impl View {
         self.draw_label(p, r, row, metrics);
         let cy = if metrics.stacked { r.y + 12.0 + metrics.text_h() + 23.0 } else { r.y + r.h / 2.0 };
         let right = r.x + r.w - INSET;
+        if !enabled {
+            let st = TextStyle { size: 11.5, color: faint(0xA0), align: Align::Right, ..TextStyle::default() };
+            let w = (p.text_width(tr("Not available"), &st).ceil() + 8.0).min((r.w - 2.0 * INSET).max(24.0));
+            p.text(tr("Not available"), RectF { x: right - w, y: cy - 10.0, w, h: 20.0 }, &st);
+            hits.push((r, Hit::Unavailable(i)));
+            return; // Visible information only; Win excludes it from mouse/keyboard.
+        }
         match &row.control {
             Control::Toggle { table, key, get } => {
                 let on = get(&self.cfg);
@@ -428,7 +488,7 @@ impl View {
         let top = if row.control.is_block() || m.desc_h > 0.0 || m.stacked { r.y + 12.0 } else { r.y + (r.h - m.title_h) / 2.0 };
         p.text(tr(row.label), RectF { x: r.x + INSET, y: top, w: m.text_w, h: m.title_h }, &label_style());
         if m.desc_h > 0.0 {
-            p.text(tr(row.desc), RectF { x: r.x + INSET, y: top + m.title_h + 3.0, w: m.text_w, h: m.desc_h }, &description_style());
+            p.text(&self.row_description(row), RectF { x: r.x + INSET, y: top + m.title_h + 3.0, w: m.text_w, h: m.desc_h }, &description_style());
         }
     }
 
@@ -460,7 +520,7 @@ impl View {
             let card = RectF { x, y: r.y + 60.0 + (i / in_row) as f32 * SWATCH_STEP, w: SWATCH_W, h: 62.0 };
             let look = self.ptr.look(card);
             let ring = RectF { x: card.x - 3.5, y: card.y - 3.5, w: card.w + 7.0, h: card.h + 7.0 };
-            if *name == self.cfg.theme {
+            if name == self.cfg.theme_profile_id() {
                 p.round_rect_stroke(ring, R_CARD + 2.0, 2.0, p.theme.accent);
             } else if look != Look::Idle {
                 p.round_rect_stroke(ring, R_CARD + 2.0, 1.5, lit(0x40, look));
@@ -542,7 +602,9 @@ impl View {
     }
 
     pub(super) fn slider_info(&self, i: usize) -> Option<(&'static str, &'static str, f32, f32, f32, f32)> {
-        match self.pages[self.page].rows.get(i)?.control {
+        let row = self.pages[self.page].rows.get(i)?;
+        if !row.control.available(&self.cfg) { return None; }
+        match row.control {
             Control::Slider { table, key, min, max, step, get, .. } => Some((table, key, min, max, step, get(&self.cfg))),
             _ => None,
         }
@@ -600,6 +662,12 @@ const LANG_H: f32 = 42.0;
 const LANG_GAP: f32 = 10.0;
 
 const LANG_STEP: f32 = LANG_H + LANG_GAP;
+
+fn preview_tint(theme: &config::Theme, island: &config::IslandCfg, closed: bool) -> Rgba {
+    let Rgba(r, g, b, opacity) = theme.tint;
+    let opaque = theme.backdrop == config::Backdrop::Solid || closed && island.solid;
+    Rgba(r, g, b, if opaque { 255 } else { opacity })
+}
 
 fn preview_geometry(r: RectF, cfg: &config::IslandCfg) -> ([RectF; 2], [RectF; 2], f32) {
     use crate::layout::{SizeClass, island_size_dip};
@@ -740,13 +808,30 @@ fn capitalise(s: &str) -> String {
 
 /// Where each row starts below the top of the page's content, and how tall
 /// it all is: the rows of a card touch, and cards stand `CARD_GAP` apart.
+fn scope_room(page: &Page, start: usize) -> f32 {
+    // Only mixed/visual pages need scope headings. Theme selection itself
+    // already names the active theme. No repeated banners on ordinary pages.
+    if !matches!(page.rows[start].control, Control::Themes)
+        && page.rows.iter().any(|r| r.control.theme_scoped()) { 23.0 } else { 0.0 }
+}
+
+fn scoped_stack(page: &Page, heights: &[f32], cards: &[Range<usize>]) -> (Vec<f32>, f32) {
+    stack_with_headers(heights, cards, |i| scope_room(page, i))
+}
+
+#[cfg(test)]
 fn stack(heights: &[f32], cards: &[Range<usize>]) -> (Vec<f32>, f32) {
+    stack_with_headers(heights, cards, |_| 0.0)
+}
+
+fn stack_with_headers(heights: &[f32], cards: &[Range<usize>], head: impl Fn(usize) -> f32) -> (Vec<f32>, f32) {
     let mut ys = vec![0.0; heights.len()];
     let mut y = 0.0;
     for (k, card) in cards.iter().enumerate() {
         if k > 0 {
             y += CARD_GAP;
         }
+        y += head(card.start);
         for i in card.clone() {
             ys[i] = y;
             y += heights[i];
@@ -883,6 +968,101 @@ mod tests {
             assert_eq!(theme_name("studio custom"), "Studio custom");
         }
         set(previous);
+    }
+
+    #[test]
+    fn preview_uses_profile_opacity_and_closed_solid_override() {
+        use crate::ui::painter::shot;
+        let sample = |opacity| config::parse(&format!("theme = \"balatro\"\n[theme_profiles.balatro.island]\nopacity = {opacity}\nsolid = true\n")).unwrap();
+        let mut v = view("Appearance", Pointer::default());
+        let mut frames = Vec::new();
+        for opacity in [40, 80] {
+            v.set_cfg(sample(opacity));
+            let theme = v.cfg.notch_theme();
+            assert_eq!(preview_tint(&theme, &v.cfg.island, false).3, (opacity as f32 * 2.55).round() as u8);
+            assert_eq!(preview_tint(&theme, &v.cfg.island, true).3, 255);
+            let settings = config::Theme { text: WHITE, subtext: faint(0x9E), accent: v.cfg.active_theme().accent, ..Default::default() };
+            frames.push(shot::themed_at(&format!("settings-theme-opacity-{opacity}"), 430, 140, 1.25, &settings, |p|
+                v.draw_preview(p, RectF { x: 0.0, y: 0.0, w: 430.0, h: 140.0 })));
+        }
+        assert_ne!(frames[0], frames[1], "real preview must change when profile opacity changes");
+    }
+
+    #[test]
+    fn responsive_theme_settings_keep_scope_and_disabled_targets_at_125_percent() {
+        use crate::ui::painter::shot;
+        let draw = |v: &View, name: &str| {
+            let theme = config::Theme { text: WHITE, subtext: faint(0x9E), accent: v.cfg.active_theme().accent, ..Default::default() };
+            let mut controls = Vec::new();
+            shot::themed_at(name, v.size.0 as u32, v.size.1 as u32, 1.25, &theme, |p| v.draw_controls(p, true, &mut controls));
+            let (w, h) = v.size;
+            assert!(!controls.is_empty());
+            for (rect, hit) in &controls {
+                if let Some(r) = v.clip_hit(*rect, hit) {
+                    assert!(r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= w + 0.01 && r.y + r.h <= h + 0.01, "{name}: {hit:?} {r:?}");
+                    assert!(r.w > 0.0 && r.h > 0.0);
+                }
+                if let Hit::Unavailable(i) = hit {
+                    assert!(!v.pages[v.page].rows[*i].control.available(&v.cfg));
+                    assert!(v.slider_info(*i).is_none(), "disabled row must not accept a slider command");
+                }
+                assert!(!matches!(hit, Hit::Choice("taskbar", "icon_style" | "marks" | "hover", _)));
+            }
+            controls
+        };
+        let mut appearance = view("Appearance", Pointer::default());
+        appearance.size = (640.0, 520.0);
+        appearance.set_cfg(config::parse("theme = \"balatro\"\n[theme_profiles.balatro.taskbar]\nwindow_effect = \"theme\"\n").unwrap());
+        let initial = draw(&appearance, "settings-theme-balatro-narrow-125");
+        let (r, h) = initial.iter().find(|(_, h)| matches!(h, Hit::Choice("taskbar", "window_effect", "theme"))).unwrap();
+        appearance.reveal(*r, h);
+        let motion = draw(&appearance, "settings-theme-balatro-motion-125");
+        assert!(motion.iter().any(|(r, h)| matches!(h, Hit::Choice("taskbar", "window_effect", "theme")) && appearance.clip_hit(*r, h).is_some()));
+        assert!(motion.iter().any(|(_, h)| matches!(h, Hit::Choice("taskbar", "window_effect", "off"))));
+        assert!(!motion.iter().any(|(_, h)| matches!(h, Hit::Choice("taskbar", "window_effect", "casino" | "glide"))));
+
+        // Explicit old fixed style is a truthful read-only caption, even
+        // if it currently resolves to the same engine as the theme.
+        let cfg = config::parse("theme = \"balatro\"\n[theme_profiles.balatro.taskbar]\nwindow_effect = \"casino\"").unwrap();
+        appearance.set_cfg(cfg);
+        let row = appearance.pages[appearance.page].rows.iter().find(|r|
+            matches!(r.control, Control::Choice { table: "taskbar", key: "window_effect", .. })).unwrap();
+        assert!(appearance.row_description(row).contains("Casino"));
+        draw(&appearance, "settings-theme-balatro-legacy-motion-125");
+
+        let mut taskbar = view("Taskbar", Pointer::default());
+        taskbar.size = (720.0, 520.0);
+        taskbar.set_cfg(config::parse("theme = \"light\"\n[taskbar]\nedge = \"bottom\"\n[theme_profiles.light.taskbar]\nshape = \"notch\"\nzoom = false\n").unwrap());
+        let controls = draw(&taskbar, "settings-theme-light-dock-125");
+        for key in ["gap", "zoom_size", "vertical_align"] {
+            let i = taskbar.pages[taskbar.page].rows.iter().position(|r| match r.control {
+                Control::Choice { table: "taskbar", key: k, .. } | Control::Slider { table: "taskbar", key: k, .. } => k == key,
+                _ => false,
+            }).unwrap();
+            assert!(controls.iter().any(|(_, h)| *h == Hit::Unavailable(i)), "{key}");
+        }
+        let size = taskbar.pages[taskbar.page].rows.iter().position(|r| matches!(r.control, Control::Slider { table: "taskbar", key: "height", .. })).unwrap();
+        assert!(controls.iter().any(|(_, h)| matches!(h, Hit::Slider(i, _) if *i == size)));
+        let mut enabled = taskbar.cfg.clone();
+        enabled.taskbar.zoom = true;
+        enabled.taskbar.shape = config::BarShape::Island;
+        taskbar.set_cfg(enabled);
+        let controls = draw(&taskbar, "settings-theme-light-dock-enabled-125");
+        for key in ["gap", "zoom_size"] {
+            let i = taskbar.pages[taskbar.page].rows.iter().position(|r|
+                matches!(r.control, Control::Slider { table: "taskbar", key: k, .. } if k == key)).unwrap();
+            assert!(controls.iter().any(|(_, h)| matches!(h, Hit::Slider(index, _) if *index == i)));
+        }
+
+        let name = "My exceptionally long custom theme name for the narrow settings preview";
+        let mut general = view("General", Pointer::default());
+        general.size = (640.0, 520.0);
+        general.set_cfg(config::parse(&format!("theme = {}\n[themes.{}]\ntint = \"#334455\"", crate::settings::edit::toml_string(name), crate::settings::edit::toml_string(name))).unwrap());
+        let general_controls = draw(&general, "settings-theme-custom-general-125");
+        let scoped = general.pages[general.page].rows.iter().position(|r| r.control.theme_scoped()).unwrap();
+        let (r, h) = general_controls.iter().find(|(_, h)| matches!(h, Hit::Slider(i, _) | Hit::Unavailable(i) if *i == scoped)).unwrap();
+        general.reveal(*r, h);
+        draw(&general, "settings-theme-custom-general-scope-125");
     }
 
     #[test]

@@ -492,6 +492,26 @@ fn owned_notch_motion_paces_live_change_and_reversal(){
     assert!(app.visual.arcade_notch_ack_visible());
     app.visual.clear_notch_ack().unwrap();
     assert!(!app.visual.arcade_notch_ack_visible());
+    // Exact production config-boundary retirement, without reading/writing
+    // settings or touching global Windows preferences. A captured stale
+    // DIP rectangle and accepted-click/reward receipt may not cross it;
+    // keyboard focus and the current compact model remain owned.
+    let action=Action::SelectTab(PanelId::Notes);
+    app.dragging=Some((mark,action.clone()));
+    app.click_press=Some(action.clone());
+    app.pending_click_open=Some((App::now_ms()+100,1));
+    app.key_focus=Some(action.clone());
+    app.popups.push(PopupKind::Timer{secs:30},App::now_ms(),1000);
+    let receipt=app.popups.generation().unwrap();
+    app.visual.notch_ack(mark,ink,false).unwrap();
+    app.retire_notch_visual_boundary();
+    assert!(app.dragging.is_none()&&app.click_press.is_none()&&app.pending_click_open.is_none());
+    assert_eq!(app.key_focus,Some(action));
+    assert!(!app.visual.arcade_notch_ack_visible()&&!app.popups.take_celebration(receipt));
+    assert_eq!(app.size,rest);
+    assert_eq!(opened.get(),0);
+    app.key_focus=None;
+    app.popups.clear();
     let frame=app.window_rect;let target=app.target_rect;
     unsafe{SetWindowPos(bg,Some(HWND_NOTOPMOST),frame.left,frame.top,frame.width(),frame.height(),SWP_NOACTIVATE|SWP_SHOWWINDOW).unwrap();}
     overlay::attach(hwnd,Box::new(app));

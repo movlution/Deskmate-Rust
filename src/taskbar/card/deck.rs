@@ -15,7 +15,7 @@ use crate::{
     config::{Rgba, Theme},
     layout::{RectF, RectI},
     render::device::RenderDevice,
-    ui::painter::{Painter, TextCache, draw_on},
+    ui::painter::{Align, Painter, TextCache, TextStyle, draw_on},
 };
 use super::{Side, make_overlay};
 
@@ -263,12 +263,38 @@ pub(super) fn paint_arcade_card(p:&mut Painter,i:usize,front:bool,r:RectF){
     }));
 }
 
-/// Fixed design-resolution raster with nearest-neighbor composition
-/// scaling. DPI/presentation geometry remains the responsibility of each
-/// existing renderer, not of the face texture.
-pub(super) fn arcade_surface(dev:&RenderDevice,text:&TextCache,theme:&Theme,i:usize,front:bool)->Result<CompositionDrawingSurface>{
+/// Legacy manual Casino remains a real card effect, but it does not get
+/// the original Balatro family's print masks or stepped wine/indigo art.
+fn paint_legacy_card(p:&mut Painter,i:usize,front:bool,r:RectF) {
+    use crate::taskbar::gold::{CARD_BACK,CARD_FACE,CARD_GOLD,SUIT_BLACK,SUIT_RED};
+    let face=RectF{x:r.x+1.0,y:r.y+1.0,w:r.w-3.0,h:r.h-4.0};
+    p.round_rect(RectF{x:face.x+1.0,y:face.y+2.0,..face},3.0,Rgba(0,0,0,80));
+    p.round_rect(face,3.0,if front {CARD_FACE} else {CARD_BACK});
+    p.round_rect_stroke(face,3.0,1.0,CARD_GOLD);
+    if front {
+        let (suit,ink)=match i%3 {0=>("\u{2660}",SUIT_BLACK),1=>("\u{2665}",SUIT_RED),_=>("\u{2666}",SUIT_RED)};
+        let label=TextStyle{color:ink,size:9.0,weight:600,align:Align::Center,..TextStyle::default()};
+        p.text("A",RectF{x:face.x+2.0,y:face.y+1.0,w:10.0,h:12.0},&label);
+        p.text(suit,RectF{x:face.x+4.0,y:face.y+11.0,w:face.w-8.0,h:face.h-21.0},
+            &TextStyle{size:22.0,..label.clone()});
+        p.rotated(face.x+face.w-7.0,face.y+face.h-7.0,180.0,|p|
+            p.text("A",RectF{x:face.x+face.w-12.0,y:face.y+face.h-13.0,w:10.0,h:12.0},&label));
+    } else {
+        let inset=RectF{x:face.x+3.0,y:face.y+3.0,w:face.w-6.0,h:face.h-6.0};
+        p.round_rect_stroke(inset,2.0,0.7,CARD_GOLD);
+        let (x,y)=(face.x+face.w/2.0,face.y+face.h/2.0);
+        p.rotated(x,y,45.0,|p|p.round_rect(RectF{x:x-5.0,y:y-5.0,w:10.0,h:10.0},1.0,CARD_GOLD));
+    }
+}
+
+/// Fixed design raster. The theme identity is supplied by the Host, never
+/// guessed from palette bytes or from opting into the legacy Casino engine.
+pub(super) fn card_surface(dev:&RenderDevice,text:&TextCache,theme:&Theme,i:usize,front:bool,arcade:bool)->Result<CompositionDrawingSurface>{
     let surface=dev.create_surface(ART_W,ART_H)?;
-    draw_on(&surface,&dev.dwrite,text,theme,1.0,|p|paint_arcade_card(p,i,front,RectF{x:0.0,y:0.0,w:ART_W,h:ART_H}))?;
+    draw_on(&surface,&dev.dwrite,text,theme,1.0,|p|{
+        let r=RectF{x:0.0,y:0.0,w:ART_W,h:ART_H};
+        if arcade {paint_arcade_card(p,i,front,r);} else {paint_legacy_card(p,i,front,r);}
+    })?;
     Ok(surface)
 }
 pub(super) fn arcade_brush(c:&Compositor,surface:&CompositionDrawingSurface)->Result<CompositionSurfaceBrush>{
@@ -325,6 +351,7 @@ pub(super) struct Deck {
     cards: [Card; 3],
     timer: usize,
     textures: Option<Textures>,
+    arcade: bool,
     anchor: RectI,
     owner: Option<Owner>,
     /// When its cards are gone (tick ms).
@@ -346,7 +373,7 @@ impl Deck {
                 Ok(Card { group, front, back })
             };
             let cards = [make_card()?, make_card()?, make_card()?];
-            Ok(Self { hwnd, _target: target, root, cards, timer: 0, textures: None, anchor: RectI::default(), owner: None, until: 0 })
+            Ok(Self { hwnd, _target: target, root, cards, timer: 0, textures: None, arcade: true, anchor: RectI::default(), owner: None, until: 0 })
         })();
         if made.is_err() {
             unsafe {
@@ -354,6 +381,15 @@ impl Deck {
             }
         }
         made
+    }
+
+    /// Art caches belong to one design identity, not the effect enum.
+    pub(super) fn set_arcade(&mut self,arcade:bool) {
+        if self.arcade!=arcade {
+            self.hide();
+            self.textures=None;
+            self.arcade=arcade;
+        }
     }
 
     /// Whether its cards are still on screen at `now`.
@@ -430,10 +466,10 @@ impl Deck {
         let Some(fit)=flight_fit(anchor,view,dpi,side)else{self.hide();return Ok(())};
         let (w, h) = ((W * dpi).ceil(), (H * dpi).ceil());
         if self.textures.is_none() {
-            let fronts=[arcade_surface(dev,text,theme,cold_suit(0),true)?,
-                arcade_surface(dev,text,theme,cold_suit(1),true)?,arcade_surface(dev,text,theme,cold_suit(2),true)?];
-            let backs=[arcade_surface(dev,text,theme,cold_suit(0),false)?,
-                arcade_surface(dev,text,theme,cold_suit(1),false)?,arcade_surface(dev,text,theme,cold_suit(2),false)?];
+            let fronts=[card_surface(dev,text,theme,cold_suit(0),true,self.arcade)?,
+                card_surface(dev,text,theme,cold_suit(1),true,self.arcade)?,card_surface(dev,text,theme,cold_suit(2),true,self.arcade)?];
+            let backs=[card_surface(dev,text,theme,cold_suit(0),false,self.arcade)?,
+                card_surface(dev,text,theme,cold_suit(1),false,self.arcade)?,card_surface(dev,text,theme,cold_suit(2),false,self.arcade)?];
             self.textures=Some(Textures{fronts,backs});
         }
         let textures = self.textures.as_ref().unwrap();
@@ -624,6 +660,40 @@ mod tests {
         crate::ui::painter::shot::take("dock-suit-cards", 136, 68, |p| {
             for i in 0..ARCADE_PIPS.len() {
                 paint(p, i, 7.0 + i as f32 * 44.0, 10.0);
+            }
+        });
+    }
+
+    #[test]
+    fn legacy_card_art_is_distinct_from_balatro_on_every_face() {
+        use crate::ui::painter::shot;
+        let dev=shot::device();
+        let rect=RectF{x:0.0,y:0.0,w:ART_W,h:ART_H};
+        for i in 0..3 {
+            for front in [true,false]{
+                let art=|arcade|shot::drawn(&dev,(ART_W as u32,ART_H as u32),1.0,(0,0),Rgba(0,0,0,0),|p|{
+                    if arcade {paint_arcade_card(p,i,front,rect);} else {paint_legacy_card(p,i,front,rect);}
+                });
+                let a=art(true);let b=art(false);
+                assert_eq!(a.len(),b.len());
+                assert_ne!(a,b,"legacy manual Casino must never use Balatro's print");
+                assert!(b.chunks_exact(4).filter(|p|p[3]>128).count()>800,"legacy face remains legible");
+                assert!(a.chunks_exact(4).filter(|p|p[3]>128).count()>800,"Balatro face remains legible");
+            }
+        }
+    }
+
+    /// Single sheet of both faces/backs for comparison with the actual
+    /// production card surfaces. It shows no private app or OS content.
+    #[test]
+    #[ignore = "serial WARP card identity sample"]
+    fn picture_card_theme_identity() {
+        crate::ui::painter::shot::take("theme-card-identity",272,132,|p|{
+            for (j,arcade) in [false,true].into_iter().enumerate() {
+                for i in 0..3 {for (k,front) in [true,false].into_iter().enumerate() {
+                    let rect=RectF{x:8.0+(i*2+k) as f32*44.0,y:6.0+j as f32*64.0,w:ART_W,h:ART_H};
+                    if arcade {paint_arcade_card(p,i,front,rect);} else {paint_legacy_card(p,i,front,rect);}
+                }}
             }
         });
     }

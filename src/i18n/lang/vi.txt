@@ -18,6 +18,7 @@ Airplane mode	Chế độ máy bay
 All	Tất cả
 All apps	Tất cả ứng dụng
 All day	Cả ngày
+All themes	Mọi chủ đề
 Allow it in Windows Settings › Privacy & security › Notifications	Cho phép trong Cài đặt Windows › Quyền riêng tư & bảo mật › Thông báo
 Alt+Space	Alt+Space
 Always	Luôn luôn
@@ -58,9 +59,6 @@ Camera	Máy ảnh
 Can't be read	Không đọc được
 Cancel	Hủy
 Caps Lock	Caps Lock
-Cards	Lá bài
-Cards lift and fan out, or icons only grow	Lá bài nhấc lên và xòe ra, hoặc chỉ phóng to biểu tượng
-Cards, coins and gold, or the plain look	Lá bài, đồng xu và sắc vàng, hoặc giao diện đơn giản
 Casino	Sòng bài
 Cast	Truyền
 Change	Đổi
@@ -69,7 +67,6 @@ Changing…	Đang đổi…
 Check for updates	Kiểm tra cập nhật
 Checking the link…	Đang kiểm tra liên kết…
 Checklist	Danh sách kiểm tra
-Chips	Phỉnh
 Choose files	Chọn tệp
 City	Thành phố
 Clear	Xóa
@@ -99,6 +96,7 @@ Closing…	Đang đóng…
 Cloudy	Nhiều mây
 Color filters	Bộ lọc màu
 Colors	Màu sắc
+Custom effect: {}	Hiệu ứng tùy chỉnh: {}
 Design, palette and animation per theme	Thiết kế, bảng màu và hoạt ảnh theo từng chủ đề
 Connect	Kết nối
 Connected	Đã kết nối
@@ -190,6 +188,7 @@ Folder with 1 item	Thư mục có 1 mục
 Folder with 10,000 items or more	Thư mục có từ 10.000 mục trở lên
 Folder with {} items	Thư mục có {} mục
 Follow mouse	Theo chuột
+Follows Windows animation settings	Tuân theo cài đặt hiệu ứng chuyển động của Windows
 Fonts	Phông chữ
 For the weather in the Widgets tab	Dùng để xem thời tiết trong tab Tiện ích
 Force end	Buộc kết thúc
@@ -230,17 +229,13 @@ Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	
 Hold it down and drag	Giữ và kéo
 Hotspot	Điểm phát sóng
 Hover	Di chuột
-Hover look	Hiệu ứng khi di chuột
 Hover rests the pointer on it; a click lets it pass over	Chọn di chuột để mở khi con trỏ dừng ở đây; chọn nhấp để con trỏ có thể đi qua mà không mở
 Animation speed for this theme	Tốc độ hoạt ảnh của chủ đề này
 How large an icon grows under the pointer	Mức phóng to biểu tượng dưới con trỏ
-How long the line is over maximised windows	Độ dài vạch khi hiển thị trên cửa sổ phóng to
 How long the pointer rests before it opens	Thời gian con trỏ dừng trước khi mở
 How long volume, caps lock… popups stay	Thời gian hiện các popup âm lượng, caps lock…
 How quickly the island opens and closes	Tốc độ island mở và đóng
 How thick the dock is	Độ dày của dock
-How thick the line is over maximised windows	Độ dày của đường kẻ trên các cửa sổ phóng to
-Icon style	Kiểu biểu tượng
 Icon zoom	Phóng to biểu tượng
 Icons grow under the pointer	Biểu tượng phóng to dưới con trỏ
 Image unavailable	Hình ảnh không khả dụng
@@ -281,7 +276,6 @@ LibreOffice isn't there any more	LibreOffice không còn ở đó nữa
 LibreOffice took too long	LibreOffice mất quá nhiều thời gian
 Light	Sáng
 Line on Show desktop	Đường kẻ khi Hiện màn hình nền
-Lines	Vạch
 Links	Liên kết
 Live captions	Phụ đề trực tiếp
 Loading controls…	Đang tải các điều khiển…
@@ -459,7 +453,6 @@ Pin clipboard item	Ghim mục trong bảng tạm
 Pin to taskbar	Ghim vào thanh tác vụ
 Pinned	Đã ghim
 Pinned items are always kept	Các mục đã ghim luôn được giữ lại
-Plain	Đơn giản
 Play or pause	Phát hoặc tạm dừng
 Playback position	Vị trí phát
 Popup time	Thời gian hiện popup
@@ -507,7 +500,6 @@ Retry	Thử lại
 Retrying Clipboard history…	Đang thử lại lịch sử bảng tạm…
 Right	Phải
 Rose	Hồng
-Running marks	Dấu hiệu đang chạy
 Same as Windows	Giống Windows
 Saved as {}	Đã lưu thành {}
 Saved just now	Vừa lưu xong
@@ -630,6 +622,7 @@ This is Deskmate {}	Đây là Deskmate {}
 This is the newest	Bạn đang dùng phiên bản mới nhất
 This needs Microsoft Office or LibreOffice	Cần có Microsoft Office hoặc LibreOffice
 This note is too long to preview. Select Edit to read all of it.	Ghi chú quá dài để xem trước. Chọn Chỉnh sửa để đọc toàn bộ.
+This theme	Chủ đề này
 Thunderstorm	Dông
 Time's up	Hết giờ
 Timer	Hẹn giờ
@@ -685,13 +678,12 @@ Wallpaper	Hình nền
 Wallpapers	Hình nền
 Weather	Thời tiết
 What drops down from the island	Những gì trượt xuống từ island
-What plays when an app's window opens or closes	Hiệu ứng khi mở hoặc đóng cửa sổ ứng dụng
-What shows under an app that runs	Dấu hiển thị bên dưới ứng dụng đang chạy
 What the closed island shows	Những gì island hiển thị khi đóng
 What you copy, kept for later	Những gì bạn sao chép, được lưu để dùng sau
 Whatever you start shows up here	Bất cứ thứ gì bạn khởi chạy sẽ hiện ở đây
 When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	Nếu LRCLIB không có lời bài hát, tìm trên NetEase Cloud Music bằng cùng tên bài và nghệ sĩ
 When nothing is playing	Khi không phát gì
+When the island is a thin line	Khi đảo hiển thị dưới dạng đường mảnh
 Where Deskmate goes	Nơi Deskmate xuất hiện
 Where things are kept, and the version	Nơi lưu dữ liệu và phiên bản
 Which monitor shows the island	Màn hình nào hiển thị island
@@ -701,7 +693,7 @@ Wi-Fi	Wi-Fi
 Wi-Fi is off	Wi-Fi đang tắt
 Wi-Fi on the dock	Wi-Fi trên thanh Dock
 Widgets	Tiện ích
-Window effect	Hiệu ứng cửa sổ
+Window animations	Hiệu ứng cửa sổ
 Windows	Windows
 Windows Security	Bảo mật Windows
 Windows Update	Windows Update
@@ -745,7 +737,6 @@ Your notes	Ghi chú của bạn
 Your {} minute timer	Hẹn giờ {} phút của bạn
 Your {} timer	Bộ đếm giờ {} của bạn
 Yours	Của bạn
-Zoom	Thu phóng
 Zoom size	Kích thước phóng to
 admin	quản trị
 min	phút

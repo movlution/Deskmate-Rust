@@ -111,12 +111,16 @@ cross-feature links; do not expand them merely to avoid touching an interface.
   alias, not a forced config rewrite; custom Graphite and other theme choices
   remain intact. The Settings tile and active theme are the same identity.
 - **Theme profile ownership:** `Config` resolves the selected visual profile
-  into the existing effective island/taskbar settings. Sparse typed overrides
-  are keyed by theme identity, with legacy top-level settings as baseline.
-  Central settings writes bind the active theme and update its own table only;
-  behavior/data keys stay global. A queued Dock slider preview or release is
+  into the existing effective island/taskbar settings. Named design defaults
+  separate the stock Balatro/Arcade Ace family from neutral themes; sparse
+  typed overrides are keyed by canonical theme identity and retain legacy
+  top-level preference compatibility. Central settings writes bind the active
+  theme and update only its table; behavior/data keys stay global. Settings
+  distinguishes visual groups from all-theme functional settings. A queued
+  Dock slider preview, pointer gesture, accessibility action or release is
   valid only for its original profile even when dimensions match. Switching
-  uses existing config sync and native reflow, with no stale art or value bleed.
+  uses existing config sync and native reflow and retires stale decoration,
+  without cancelling unrelated native actions or rewriting other profiles.
 - **Notch Arcade Ace:** stock Balatro with Casino icon style derives
   a dedicated Notch paint/compositing palette. The compact Notch entry points
   explicitly tag their painter and renderer; shared panels, detached windows,

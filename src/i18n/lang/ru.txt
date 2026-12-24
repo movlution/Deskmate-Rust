@@ -22,6 +22,7 @@ Airplane mode	Режим «в самолете»
 All	Все
 All apps	Все приложения
 All day	Весь день
+All themes	Все темы
 Allow it in Windows Settings › Privacy & security › Notifications	Разрешите в разделе Параметры Windows › Конфиденциальность и защита › Уведомления
 Alt+Space	Alt+Пробел
 Always	Всегда
@@ -93,6 +94,7 @@ Closing…	Закрытие…
 Cloudy	Облачно
 Color filters	Цветовые фильтры
 Colors	Цвета
+Custom effect: {}	Другой эффект: {}
 Design, palette and animation per theme	Дизайн, палитра и анимация для каждой темы
 Connect	Подключиться
 Connected	Подключено
@@ -168,6 +170,7 @@ Folder with 1 item	Папка: 1 элемент
 Folder with 10,000 items or more	Папка: 10 000 элементов и больше
 Folder with {} items	Папка, элементов: {}
 Follow mouse	Следовать за мышью
+Follows Windows animation settings	Учитывает настройки анимации Windows
 Fonts	Шрифты
 For the weather in the Widgets tab	Для погоды на вкладке «Виджеты»
 Force end	Завершить принудительно
@@ -210,7 +213,6 @@ How long the pointer rests before it opens	Сколько держать ука�
 How long volume, caps lock… popups stay	Сколько видны окна громкости, Caps Lock…
 How quickly the island opens and closes	Как быстро остров открывается и закрывается
 How thick the dock is	Толщина дока
-How thick the line is over maximised windows	Толщина линии над развернутыми окнами
 Icon zoom	Увеличение значков
 Icons grow under the pointer	Значки увеличиваются под указателем
 Image unavailable	Изображение недоступно
@@ -385,6 +387,7 @@ Table shown as rows	Таблица показана по строкам
 That audio session changed. Select the app again.	Этот аудиосеанс изменился. Выберите приложение снова.
 The app volume mixer is unavailable.	Микшер громкости приложений недоступен.
 This note is too long to preview. Select Edit to read all of it.	Заметка слишком длинная для предпросмотра. Чтобы прочитать её целиком, выберите «Редактировать».
+This theme	Эта тема
 Toggle {}	Включить или выключить {}
 Undo	Отменить
 Uninstall	Удалить
@@ -393,6 +396,8 @@ Settings, pause and quit; without it, open Settings from the Start menu	Наст
 Removed	Убрано
 Unmute {}	Включить звук: {}
 Unpin clipboard item	Открепить элемент буфера обмена
+When the island is a thin line	Когда остров показан тонкой линией
+Window animations	Анимация окон
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows не может восстановить пустой фон только на одном из этих мониторов. Обои не были изменены.
 Windows could not change this app's audio.	Windows не удалось изменить звук этого приложения.
 Your notes	Ваши заметки
@@ -750,22 +755,9 @@ Click	Щелчком
 Full width	Во всю ширину
 10, 1:30, 2h	10, 1:30, 2h
 Your {} timer	Ваш таймер на {}
-Window effect	Эффект окна
-What plays when an app's window opens or closes	Что показывается, когда окно приложения открывается или закрывается
 Casino	Казино
 Glide	Скольжение
 Zoom size	Размер увеличения
-Hover look	Вид при наведении
-Cards lift and fan out, or icons only grow	Карты поднимаются веером или значки просто растут
-Cards	Карты
-Zoom	Увеличение
-Icon style	Стиль значков
-Cards, coins and gold, or the plain look	Карты, монеты и золото или простой вид
-Plain	Простой
-Running marks	Метки запуска
-What shows under an app that runs	Что видно под запущенным приложением
-Chips	Фишки
-Lines	Черточки
 How large an icon grows under the pointer	Насколько значок увеличивается под указателем
 No cards to deal	Нет карт для раздачи
 No recent apps yet · dealing your pinned apps	Недавних приложений пока нет · раздаются закреплённые
@@ -790,7 +782,6 @@ Remove calendar	Убрать календарь
 Retry	Повторить попытку
 Unmute	Включить звук
 Thin line length	Длина тонкой линии
-How long the line is over maximised windows	Длина линии над развернутыми окнами
 Device Manager	Диспетчер устройств
 Disk Management	Управление дисками
 Environment variables	Переменные среды

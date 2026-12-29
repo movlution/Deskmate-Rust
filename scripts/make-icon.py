@@ -1,67 +1,31 @@
-# Draws the app icon: a blue-violet glass tile with a black island pill near
-# the top (a small cyan light at its right end). Writes res/deskmate.ico
-# (every size Windows asks for, each drawn on its own so small ones stay
-# crisp) and the package logos.
-#
+# Regenerate the Windows executable and package icons with Pillow.
 #   python scripts/make-icon.py
 import os
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
-SS = 8  # supersampling
-
-TOP = (98, 132, 255)
-BOTTOM = (124, 66, 246)
-PILL = (10, 10, 16)
-LIGHT = (54, 227, 240)
 
 
-def lerp(a, b, t):
-    return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
+def artwork():
+    image = Image.open(os.path.join(ROOT, "res", "deskmate.png")).convert("RGBA")
+    # Suppress faint glow outside the ribbon before fitting it to small icons.
+    alpha = image.getchannel("A").point(lambda a: max(0, (a - 80) * 255 / 175))
+    image.putalpha(alpha)
+    return image.crop(alpha.getbbox())
+
+
+MARK = artwork()
 
 
 def draw(size):
-    n = size * SS
-    pad = max(1, round(size * 0.06)) * SS if size >= 24 else SS // 2
-    tile = (pad, pad, n - pad, n - pad)
-    w = tile[2] - tile[0]
-    radius = round(w * 0.24)
-
-    # Diagonal gradient, clipped to the rounded tile.
-    grad = Image.new("RGBA", (n, n))
-    px = grad.load()
-    for y in range(n):
-        for x in range(n):
-            px[x, y] = lerp(TOP, BOTTOM, (x + y) / (2 * n)) + (255,)
-    mask = Image.new("L", (n, n), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(tile, radius, fill=255)
-    img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-    img.paste(grad, (0, 0), mask)
-
-    # Glass sheen over the top half.
-    sheen = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sheen)
-    half = tile[1] + w // 2
-    for y in range(tile[1], half):
-        a = round(46 * (1 - (y - tile[1]) / (half - tile[1])))
-        sd.line([(tile[0], y), (tile[2], y)], fill=(255, 255, 255, a))
-    clipped = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-    clipped.paste(sheen, (0, 0), mask)
-    img = Image.alpha_composite(img, clipped)
-
-    # The island: a black pill hanging near the top, with its light.
-    d = ImageDraw.Draw(img)
-    pw, ph = round(w * 0.58), max(round(w * 0.19), 3 * SS)
-    px0 = tile[0] + (w - pw) // 2
-    py0 = tile[1] + round(w * 0.17)
-    d.rounded_rectangle((px0, py0, px0 + pw, py0 + ph), ph // 2, fill=PILL + (255,))
-    if size >= 20:
-        r = round(ph * 0.26)
-        cx, cy = px0 + pw - ph // 2, py0 + ph // 2
-        d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=LIGHT + (255,))
-    return img.resize((size, size), Image.LANCZOS)
+    icon = Image.new("RGBA", (size, size))
+    height = size if size < 24 else size - 2 * round(size * 0.04)
+    width = 2 * round(height * MARK.width / (2 * MARK.height))
+    mark = MARK.resize((width, height), Image.Resampling.LANCZOS)
+    icon.paste(mark, ((size - width) // 2, (size - height) // 2))
+    return icon
 
 
 def main():

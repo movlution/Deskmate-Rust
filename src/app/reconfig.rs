@@ -339,6 +339,8 @@ impl App {
         if !self.taskbar_released {
             taskbar::sync(cfg, &self.dev, &self.tx);
         }
+        self.sync_theme_surfaces();
+        let cfg = &self.cfg.current;
         let mut new_order = panel_ids(cfg);
         let old_order: Vec<PanelId> = self.panels.iter().map(|p| p.id()).collect();
         if !new_order.contains(&PanelId::Notes)
@@ -378,6 +380,7 @@ impl App {
         }
         self.update_foreground_watch();
         self.tell_tabs();
+        self.route_to_panels(&AppEvent::ConfigChanged);
         // refresh_monitor selects the new output before evaluating its
         // fullscreen presence, sizing the notch, or showing it.
         self.refresh_monitor();

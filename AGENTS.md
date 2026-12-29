@@ -48,3 +48,46 @@ source of truth; tool-specific instruction files only point here.
    stands for, show none chosen rather than a wrong one. When a feature's
    behaviour changes, check that the Settings text describing it is still
    true.
+9. Enforce the strict 5-layer dependency direction documented in
+   [docs/architecture.md](docs/architecture.md):
+   - **Layer 0 (Core):** `log`, `hex`, `i18n`, `support`, `store`, `time`,
+     `net`, `autostart`, `layout`, `presence`, `kept` never depend on UI,
+     rendering, windowing, shell hosts, or features (`kept` may use
+     `platform::dpapi`; `layout` and `presence` may use `config`).
+   - **Layer 1 (OS Adapters):** `platform/` (`clock`, `dpapi`, `dwm`,
+     `explorer`, `keyhook`, `process`, `registry`, `shell`, `win_facts`)
+     depends only on Layer 0 primitives—never on `config`, `events`,
+     `monitors`, `panels`, UI, rendering, hosts, or features.
+   - **Layer 2 (Display, Rendering, Windowing & UI):** `monitors`, `render`,
+     `window`, `ui` must not add reverse dependencies to `taskbar`, `app`,
+     `settings`, `setup`, `update`, or features outside documented seams.
+   - **Layer 3 (Features):** feature modules never depend on `app`, `taskbar`,
+     or `update`, and must not add new cross-feature imports; extract shared
+     Windows capabilities to `platform/` or pure utilities to Layer 0 instead.
+   - **Layer 4 (Shell Hosts & Composition):** `main`, `app`, `taskbar`,
+     `settings`, `setup`, `update`.
+10. Preserve the single-owner Windows replacement and non-conflict contracts
+    so Deskmate replaces default Windows surfaces cleanly without colliding
+    with Explorer or breaking system input:
+    - Never run raw `FindWindowW`/`FindWindowExW` for `Shell_TrayWnd` or
+      `Shell_SecondaryTrayWnd` outside `platform/explorer.rs` (and
+      `taskbar/tray/host.rs`, the sole creator of our `Shell_TrayWnd`).
+      Deskmate's own `TrayHost` sits topmost, so raw lookups hit our own PID.
+    - All `WH_KEYBOARD_LL` hooks go through `platform/keyhook.rs` on a
+      dedicated thread with its own message pump and clean `Drop` teardown.
+    - All DWM attribute and backdrop calls (`DwmSetWindowAttribute`,
+      `DwmGetWindowAttribute`, `DwmExtendFrameIntoClientArea`) go through
+      `platform/dwm.rs` with explicit Windows 10/11 build gating.
+    - `SHAppBarMessage` belongs only to `taskbar/appbar.rs` and
+      `taskbar/explorer.rs`; `SPI_SETWORKAREA` writes belong only to
+      `taskbar/workarea.rs`; `taskbar-hidden.txt` belongs only to
+      `taskbar/explorer.rs` and `taskbar/watchdog.rs`; `RtlGetVersion`
+      belongs only to `support.rs`.
+    - Keep every HWND's `WM_TIMER` IDs and `WM_APP_*` message IDs distinct,
+      and unregister every hook, raw-input device, shell hook, or power
+      notification on drop/shutdown.
+11. Keep the automated architecture guard suite (`src/arch_tests.rs`, plus
+    timer-uniqueness tests in `app.rs`, `taskbar/mod.rs`, and
+    `settings/window.rs`) green in both standalone and Store builds. Fix
+    boundary violations at the source instead of widening allowlists without
+    documenting a justified seam in [docs/architecture.md](docs/architecture.md).

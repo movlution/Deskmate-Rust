@@ -3,7 +3,7 @@
 
 use windows::core::{HSTRING, PCWSTR, w};
 
-use crate::controls::registry::read_number;
+use crate::platform::registry::read_number;
 
 /// Where Windows keeps them, one key per app under it.
 const SETTINGS: &str = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";

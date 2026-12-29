@@ -27,7 +27,7 @@ use super::settings::{IconSetting, read_look};
 use super::wide_handle;
 use crate::events::WM_APP_TRAY;
 use crate::log;
-use crate::taskmgr::sys;
+use crate::platform::process as sys;
 use windows::core::{Result, w};
 
 /// How long Explorer gets to answer each question.

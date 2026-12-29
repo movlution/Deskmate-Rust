@@ -229,7 +229,7 @@ fn label(control: &IAudioSessionControl2, instance: &str, active: bool) -> Label
         let name = info.DisplayInfo().ok()?.DisplayName().ok()?;
         clean_name(&name.to_string_lossy())
     };
-    let described = || crate::taskmgr::sys::file_description(executable.as_deref()?).as_deref().and_then(clean_name);
+    let described = || crate::platform::process::file_description(executable.as_deref()?).as_deref().and_then(clean_name);
     let stem = || Path::new(executable.as_deref()?).file_stem()?.to_str().and_then(clean_name);
     let name = packaged().or_else(described).or(display).or_else(stem).unwrap_or_else(|| crate::i18n::tr("Audio session").into());
     Label { app, name }

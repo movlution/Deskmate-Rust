@@ -2,16 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GdiFlush, GetDC, ReleaseDC, SRCCOPY,
     SelectObject,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetClassNameW, GetSystemMetrics, GetWindowLongPtrW, IsIconic, IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, WS_EX_TRANSPARENT,
+    EnumWindows, GWL_EXSTYLE, GetSystemMetrics, GetWindowLongPtrW, IsIconic, IsWindowVisible, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    WS_EX_TRANSPARENT,
 };
 use windows::core::{BOOL, Error, Result};
 
@@ -144,17 +143,12 @@ fn edges(h: HWND) -> Option<RectI> {
         if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || GetWindowLongPtrW(h, GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 as isize != 0 {
             return None;
         }
-        let mut cloaked = 0u32;
-        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size_of::<u32>() as u32);
-        let mut name = [0u16; 32];
-        let n = GetClassNameW(h, &mut name).max(0) as usize;
         // The desktop itself: a click there means the whole screen.
-        if cloaked != 0 || matches!(String::from_utf16_lossy(&name[..n]).as_str(), "Progman" | "WorkerW") {
+        if crate::platform::dwm::is_cloaked(h) || crate::platform::explorer::is_desktop_class(&crate::platform::win_facts::class_of(h)) {
             return None;
         }
-        let mut r = RECT::default();
-        DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut r).cast(), size_of::<RECT>() as u32).ok()?;
-        (r.right - r.left > 8 && r.bottom - r.top > 8).then_some(RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+        let r = crate::platform::dwm::extended_frame_bounds(h)?;
+        (r.width() > 8 && r.height() > 8).then_some(r)
     }
 }
 

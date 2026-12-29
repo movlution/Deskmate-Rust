@@ -3,22 +3,7 @@
 use std::collections::HashMap;
 
 use crate::config::SortBy;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct ProcId {
-    pub pid: u32,
-    pub create_time: u64,
-}
-
-#[derive(Clone, Debug)]
-pub struct ProcRaw {
-    pub id: ProcId,
-    pub image: String,
-    /// Verified full image path from the same process creation identity.
-    pub path: Option<String>,
-    pub cpu_100ns: u64,
-    pub private_ws: u64,
-}
+pub use crate::platform::process::{ProcId, ProcRaw, image_display_name as display_fallback};
 
 #[derive(Clone, Debug)]
 pub struct AppRow {
@@ -73,14 +58,6 @@ pub fn group(prev: &HashMap<ProcId, u64>, cur: &[ProcRaw], elapsed_100ns: u64, c
 }
 
 /// The image name without a trailing `.exe`, used until a FileDescription is known.
-pub fn display_fallback(image: &str) -> String {
-    let lower = image.to_ascii_lowercase();
-    match lower.strip_suffix(".exe") {
-        Some(_) => image[..image.len() - 4].to_string(),
-        None => image.to_string(),
-    }
-}
-
 pub fn top_n(mut rows: Vec<AppRow>, sort: SortBy, n: usize) -> Vec<AppRow> {
     rows.sort_by(|a, b| {
         let primary = match sort {

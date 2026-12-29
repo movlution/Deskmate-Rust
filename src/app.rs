@@ -37,8 +37,9 @@ use crate::preview::{Preview, Signal};
 use crate::presence::{HoverDwell, Presence, hover_zone, presence, rest_size};
 use crate::render::device::RenderDevice;
 use crate::render::island::IslandVisual;
+use crate::platform::clock;
 use crate::search::panel::SearchAction;
-use crate::taskbar::{self, clock};
+use crate::taskbar;
 use crate::tools::{
     self, News, capture,
     picker::{self, Picked, Picker},
@@ -109,6 +110,7 @@ const TIMER_FRAMES: usize = 15;
 const TIMER_CONFIG_RETRY: usize = 16;
 const TIMER_EVENT_RETRY: usize = 17;
 const TIMER_CLICK_OPEN_RETRY: usize = 34;
+const TIMER_ALT_TAB: usize = 35;
 const CONFIG_RETRY_MS: u32 = 350;
 const CONFIG_READ_RETRIES: u8 = 3;
 const DAILY_MS: u32 = 30 * 60_000;
@@ -244,6 +246,7 @@ pub struct App {
     caps_registered: bool,
     hotkeys: Hotkeys,
     refused: Refused,
+    switcher: taskbar::Switcher,
     preview: Option<Preview>,
     picker: Option<Picker>,
     /// The screenshot waiting for the island to close is of the whole screen.
@@ -516,6 +519,7 @@ impl App {
             caps_registered: false,
             hotkeys: Hotkeys::default(),
             refused: Refused::default(),
+            switcher: taskbar::Switcher::default(),
             preview: None,
             picker: None,
             shot_whole: None,
@@ -540,7 +544,9 @@ impl App {
         app.resize_content()?;
         overlay::set_click_through(hwnd, true);
         taskbar::sync(&app.cfg.current, &app.dev, &app.tx);
+        app.sync_theme_surfaces();
         app.update_foreground_watch();
+        app.route_to_panels(&AppEvent::ConfigChanged);
         app.presence = app.compute_presence();
         app.place(app.rest_size(), false)?;
         app.redraw();
@@ -689,6 +695,12 @@ impl App {
         unsafe { GetTickCount64() }
     }
 
+    fn sync_theme_surfaces(&mut self) {
+        crate::window::cursor::sync(&self.cfg.current, self.paused);
+        taskbar::desktop::sync(&self.cfg.current, self.paused || self.taskbar_released, &self.dev);
+        self.switcher.sync(&self.cfg.current, self.paused, self.hwnd(), TIMER_ALT_TAB, &self.dev);
+    }
+
     fn hwnd(&self) -> HWND {
         self.tx.hwnd()
     }
@@ -696,6 +708,7 @@ impl App {
     /// Redraws the content surface for the current state.
     fn redraw(&mut self) {
         let size = self.size;
+        if size != SizeClass::Expanded || self.switch.is_some() { crate::window::cursor::working(self.hwnd(), false); }
         // Below the open island's tab row, what a tab draws can switch on its own.
         let split = if size == SizeClass::Expanded { tab_split(self.monitor.scale) } else { 0.0 };
         if let Err(e) = self.visual.set_split(split) {
@@ -775,6 +788,7 @@ impl App {
         if let Err(e) = res {
             log::debug(&format!("redraw failed: {e}"));
         }
+        if size == SizeClass::Expanded { crate::window::cursor::working(self.hwnd(), self.panels[active].working()); }
         self.replace_notch_hits(hits);
         self.sync_notch_access();
         self.keep_frames(size);
@@ -829,6 +843,12 @@ impl App {
             let notes_hwnd = detached.filter(|_| p.id() == PanelId::Notes);
             let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd: notes_hwnd.unwrap_or(hwnd), dev: &self.dev };
             let panel_changed = p.on_event(e, &mut ctx);
+            // A cancelled request can finish without changing any pixels.
+            if let Some(window) = notes_hwnd {
+                crate::window::cursor::working(window, p.working());
+            } else if self.size == SizeClass::Expanded && i == self.active && self.switch.is_none() {
+                crate::window::cursor::working(hwnd, p.working());
+            }
             if notes_hwnd.is_some() {
                 notes_changed |= panel_changed;
             } else {
@@ -958,7 +978,11 @@ impl App {
     fn with_active<R>(&mut self, f: impl FnOnce(&mut dyn Panel, &mut Ctx) -> R) -> R {
         let hwnd = self.tx.hwnd();
         let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd, dev: &self.dev };
-        f(self.panels[self.active].as_mut(), &mut ctx)
+        let result = f(self.panels[self.active].as_mut(), &mut ctx);
+        if self.size == SizeClass::Expanded && self.switch.is_none() {
+            crate::window::cursor::working(hwnd, self.panels[self.active].working());
+        }
+        result
     }
 
     /// The dock's battery was clicked: the notch's Quick Controls, or
@@ -1093,6 +1117,7 @@ impl App {
             AppEvent::Start(news) => return taskbar::on_start(news),
             e => e,
         };
+        let cal_waiting_open = matches!(e, AppEvent::NotificationOpenUnavailable) && taskbar::calendar_waiting_notification_open();
         taskbar::on_event(&e);
         // The Quick Controls tab shows these too.
         if matches!(e, AppEvent::Volume { .. } | AppEvent::MicMuted(_) | AppEvent::Brightness(_)) {
@@ -1131,9 +1156,19 @@ impl App {
                 }
             }
             AppEvent::CloseIsland => self.collapse(),
-            AppEvent::NotificationOpenUnavailable => self.push_popup(PopupKind::Error(
-                tr("This notification has no direct target.").into()
-            )),
+            AppEvent::NotificationOpened(key) => {
+                self.route_to_panels(&AppEvent::NotificationOpened(key));
+                if self.size == SizeClass::Expanded && self.panels[self.active].id() == PanelId::Notifications {
+                    self.collapse();
+                }
+            }
+            AppEvent::NotificationOpenUnavailable => {
+                let panel_showing = self.size == SizeClass::Expanded && self.panels[self.active].id() == PanelId::Notifications;
+                self.route_to_panels(&AppEvent::NotificationOpenUnavailable);
+                if !panel_showing && !cal_waiting_open {
+                    self.show_action_error(tr("This notification has no direct target.").into());
+                }
+            }
             AppEvent::Tool(n) => {
                 self.on_tool(&n);
                 self.route_to_panels(&AppEvent::Tool(n));
@@ -1195,6 +1230,7 @@ impl App {
             | AppEvent::ClipboardReady
             | AppEvent::NotesReady
             | AppEvent::Notifications(_)
+            | AppEvent::RefreshNotifications
             | AppEvent::NotificationAccess(_)
             | AppEvent::NotificationIcon(_)
             | AppEvent::NotificationDismissed { .. }
@@ -1303,6 +1339,7 @@ impl App {
             TrayCommand::Update => self.install_update(),
             TrayCommand::ShowWindowsTaskbar => {
                 self.taskbar_released = true;
+                taskbar::desktop::stop();
                 taskbar::shutdown();
                 match crate::settings::edit::save_key("taskbar", "enabled", "false") {
                     Ok(_) => self.reload_config(),
@@ -1372,10 +1409,17 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        crate::window::cursor::sync(&self.cfg.current, true);
+        taskbar::desktop::stop();
+        self.switcher.stop();
         taskbar::shutdown();
         tools::convert::end();
         foreground::stop();
         popup::osd::stop();
+        if self.caps_registered {
+            sources::unregister_caps_lock();
+            self.caps_registered = false;
+        }
         if let Some(h) = self.brightness.take() {
             sources::unregister_brightness(h);
         }
@@ -1746,6 +1790,35 @@ mod tests {
             assert!((sh - sh.round()).abs() < 1e-3, "scale {scale}: shoulder {sh}");
         }
         assert_eq!(shape_of(&cfg, SizeClass::Slim, 1.25).2, 0.0);
+    }
+
+    #[test]
+    fn overlay_timer_ids_are_distinct() {
+        let ids = [
+            crate::window::cursor::TIMER,
+            TIMER_COLLAPSE,
+            TIMER_POLL,
+            TIMER_POPUP,
+            TIMER_TICK,
+            TIMER_CLIP,
+            TIMER_IDLE,
+            TIMER_DAILY,
+            TIMER_PREVIEW,
+            TIMER_SHOT,
+            TIMER_KEYS,
+            TIMER_SETTLE,
+            TIMER_DWELL,
+            TIMER_CONTENT,
+            TIMER_SWITCH,
+            TIMER_FRAMES,
+            TIMER_CONFIG_RETRY,
+            TIMER_EVENT_RETRY,
+            TIMER_CLICK_OPEN_RETRY,
+            TIMER_ALT_TAB,
+        ];
+        let unique: std::collections::HashSet<usize> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "duplicate overlay HWND timer IDs");
+        assert!(ids.iter().all(|&id| id != 0), "Win32 timer IDs must be non-zero");
     }
 
     #[test]

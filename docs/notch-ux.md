@@ -29,7 +29,7 @@ configurations (custom Graphite is preserved). Functional accent and opacity fol
 
 Press Ctrl+Alt+Space to open the notch and take keyboard focus deliberately. Hover still does not take focus. Use Tab or Shift+Tab to move among the visible tabs and controls, Enter or Space to activate the outlined item, and Escape or Ctrl+Alt+Space again to close. When editing text, Escape leaves the editor first. Use the arrow keys to adjust the selected volume, brightness, or playback position; Home and End go to the ends of those ranges.
 
-Windows UI Automation exposes the visible tab selectors and named actions in Notes, Clipboard, Calendar, Widgets, Search, and the supported audio/display controls. It can focus the editor without exposing note bodies or clipboard contents as accessible names or values. Other panels may have keyboard actions without corresponding UI Automation labels.
+Windows UI Automation exposes the visible tab selectors and named actions in Notes, Todo, Clipboard, Calendar, Notifications, Widgets, Search, and the supported audio/display controls. It can focus the editor without exposing note bodies, clipboard contents, or notification messages as accessible names or values. Other panels may have keyboard actions without corresponding UI Automation labels.
 
 ## Opening
 

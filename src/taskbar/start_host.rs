@@ -16,9 +16,10 @@ use super::power;
 use super::start::{self, Keyed, StartAction, StartMenu};
 use super::start_context::{self, Choice as StartContextChoice};
 use super::{Host, WM_MOUSELEAVE, point};
-use crate::controls::system::{open, send_keys};
 use crate::log;
 use crate::net;
+use crate::platform::shell::open_target as open;
+use crate::platform::win_facts::send_keys;
 use crate::search;
 
 /// Redraws the Start menu while the casino's cards turn over or their row
@@ -113,6 +114,7 @@ impl Host {
         let Some(m) = f.start.as_mut() else { return };
         let cat = &mut self.catalog;
         m.now = now_ms();
+        crate::window::cursor::working(f.flyout.hwnd, cat.loading());
         if let Err(e) = f.flyout.draw(&self.dev, &self.text, &self.theme, |p| m.draw(p, cat)) {
             log::debug(&format!("taskbar start menu draw failed: {e}"));
         }

@@ -14,9 +14,8 @@ use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Shell::{ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_SHOW, FindWindowExW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, OBJID_WINDOW, SW_HIDE, SW_SHOWNA, ShowWindow, WINEVENT_OUTOFCONTEXT,
+    EVENT_OBJECT_SHOW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, OBJID_WINDOW, SW_HIDE, SW_SHOWNA, ShowWindow, WINEVENT_OUTOFCONTEXT,
 };
-use windows::core::{PCWSTR, w};
 
 use super::geometry::{Side, side_from_abe};
 use super::watchdog::{Owner, Readiness, ShellLock, Watchdog};
@@ -94,32 +93,8 @@ fn remove_marker(path: &Path) -> io::Result<()> {
     }
 }
 
-fn windows_of_class(class: PCWSTR) -> Vec<HWND> {
-    let me = std::process::id();
-    let mut out = Vec::new();
-    let mut after: Option<HWND> = None;
-    unsafe {
-        while let Ok(h) = FindWindowExW(None, after, class, None) {
-            if h.is_invalid() {
-                break;
-            }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(h, Some(&mut pid));
-            if pid != me {
-                out.push(h);
-            }
-            after = Some(h);
-        }
-    }
-    out
-}
-
 /// Windows' taskbar windows (main and per-monitor), never ours.
-pub fn explorer_trays() -> Vec<HWND> {
-    let mut all = windows_of_class(w!("Shell_TrayWnd"));
-    all.extend(windows_of_class(w!("Shell_SecondaryTrayWnd")));
-    all
-}
+pub use crate::platform::explorer::{explorer_main_tray, explorer_trays};
 
 /// Where Windows' taskbars are (screen px), only those shown or hidden.
 fn tray_rects(shown: bool) -> Vec<RectI> {
@@ -138,11 +113,6 @@ fn tray_rects(shown: bool) -> Vec<RectI> {
 /// as taken.
 pub fn hidden_tray_rects() -> Vec<RectI> {
     tray_rects(false)
-}
-
-/// Windows' main taskbar window (Explorer's `Shell_TrayWnd`), never ours.
-pub fn explorer_main_tray() -> Option<HWND> {
-    windows_of_class(w!("Shell_TrayWnd")).into_iter().next()
 }
 
 fn appbar_data(hwnd: HWND, lparam: isize) -> APPBARDATA {
@@ -259,7 +229,7 @@ impl Takeover {
 
 /// Whether a window of that class is a taskbar of Windows'.
 fn is_tray_class(class: &str) -> bool {
-    matches!(class, "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+    crate::platform::explorer::is_explorer_tray_class(class)
 }
 
 /// Hides Windows' taskbar the moment Explorer shows it, for as long as this

@@ -30,7 +30,7 @@ const FAMILY: u128 = 0x9c5b_7db6_1ce4_c182_4229_23e3;
 const MIC: u32 = 0x7820_ae82;
 const LOCATION: u32 = 0x7820_ae77;
 
-pub const MIC_SETTINGS: &str = "ms-settings:sound-defaultinputproperties";
+pub use crate::platform::explorer::MIC_SETTINGS;
 
 /// "Microphone in use".
 pub fn is_mic_sign(id: parse::TrayId) -> bool {

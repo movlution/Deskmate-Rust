@@ -481,6 +481,7 @@ pub fn pages() -> Vec<Page> {
                     k!("From the Start button and the Windows key unless another app takes it; off opens Windows' own"),
                     toggle("taskbar", "start_menu", |c| c.taskbar.start_menu),
                 ),
+                row(k!("Desktop launcher"), k!("App cards on the primary desktop with the Balatro dock"), toggle("taskbar", "desktop_launcher", |c| c.taskbar.desktop_launcher)),
                 row(k!("Microphone on the dock"), k!("Shows when it's muted or in use; a click opens its settings"), toggle("taskbar", "mic", |c| c.taskbar.mic)),
                 row(k!("Wi-Fi on the dock"), k!("Shows network status; click opens Quick Settings"), toggle("taskbar", "wifi", |c| c.taskbar.wifi)),
                 row(k!("Sound on the dock"), k!("Shows volume; click opens Quick Settings, scroll adjusts volume"), toggle("taskbar", "sound", |c| c.taskbar.sound)),
@@ -747,7 +748,7 @@ mod tests {
             .collect();
         assert_eq!(keys, [
             "enabled", "shape", "height", "gap", "vertical_align", "zoom", "zoom_size", "desktop_line",
-            "edge", "autohide", "hide", "under", "monitors", "apps", "badges", "start_menu", "mic", "wifi",
+            "edge", "autohide", "hide", "under", "monitors", "apps", "badges", "start_menu", "desktop_launcher", "mic", "wifi",
             "sound", "battery", "clock", "wheel_volume", "desktop",
         ]);
     }

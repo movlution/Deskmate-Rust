@@ -152,6 +152,9 @@ pub struct StripIndicator {
 /// One tab of the expanded island. Bool returns mean "needs redraw".
 pub trait Panel {
     fn id(&self) -> PanelId;
+
+    /// Visible foreground work only. Background refreshes stay quiet.
+    fn working(&self) -> bool { false }
     /// Decorative motion only, not data polling or model time.
     fn set_motion_pace(&mut self, _pace: f32) {}
     fn on_open(&mut self, ctx: &mut Ctx);

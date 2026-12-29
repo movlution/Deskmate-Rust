@@ -5,7 +5,7 @@
 use windows::Win32::Foundation::{HWND,RECT,E_FAIL};
 use windows::Win32::Graphics::Dwm::{
     DWM_THUMBNAIL_PROPERTIES,DWM_TNP_OPACITY,DWM_TNP_RECTDESTINATION,DWM_TNP_RECTSOURCE,DWM_TNP_SOURCECLIENTAREAONLY,DWM_TNP_VISIBLE,
-    DWMWA_CLOAKED,DwmGetWindowAttribute,DwmQueryThumbnailSourceSize,DwmRegisterThumbnail,DwmUnregisterThumbnail,DwmUpdateThumbnailProperties,
+    DwmQueryThumbnailSourceSize,DwmRegisterThumbnail,DwmUnregisterThumbnail,DwmUpdateThumbnailProperties,
 };
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -46,8 +46,7 @@ fn affinity(hwnd:HWND)->Option<bool>{
 }
 fn eligible(hwnd:HWND,known_affinity:bool)->bool{
     if hwnd.is_invalid()||!unsafe{IsWindow(Some(hwnd))}.as_bool()||!unsafe{IsWindowVisible(hwnd)}.as_bool()||unsafe{GetAncestor(hwnd,GA_ROOT)}!=hwnd{return false}
-    let mut cloaked=0u32;
-    if unsafe{DwmGetWindowAttribute(hwnd,DWMWA_CLOAKED,(&mut cloaked as *mut u32).cast(),size_of::<u32>() as u32)}.is_err()||cloaked!=0{return false}
+    if crate::platform::dwm::cloaked_state(hwnd) != Some(false) {return false}
     match affinity(hwnd){
         Some(allowed)=>allowed,
         // DWM thumbnails are OS-managed in the current desktop. Unknown

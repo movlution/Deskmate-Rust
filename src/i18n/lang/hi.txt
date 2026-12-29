@@ -10,6 +10,7 @@
 +{} more	+{} और
 0 min	0 मिनट
 1 event	1 इवेंट
+10, 1:30, 2h	10, 1:30, 2h
 7 days	7 दिन
 A note before events	इवेंट से पहले रिमाइंडर
 A thin strip at the end of the dock	डॉक के अंत में एक पतली पट्टी
@@ -17,8 +18,14 @@ AI	AI
 About this PC	इस PC के बारे में
 Accessibility	पहुँच-योग्यता
 Activation	सक्रियण
+Add	जोड़ें
+Add a custom HTTPS website	कस्टम HTTPS वेबसाइट जोड़ें
+Add a task, e.g. Pay rent friday	कार्य जोड़ें, जैसे किराया भरना 18:00
 Add a time, like 6pm or tomorrow	समय जोड़ें, जैसे 6pm या tomorrow
+Add website	वेबसाइट जोड़ें
+Advanced converter	उन्नत कन्वर्टर
 Airplane mode	हवाई जहाज़ मोड
+Alerts ({})	अलर्ट ({})
 All	सभी
 All apps	सभी ऐप्स
 All day	पूरे दिन
@@ -26,9 +33,15 @@ All themes	सभी थीम
 Allow it in Windows Settings › Privacy & security › Notifications	इसे Windows सेटिंग्स › गोपनीयता और सुरक्षा › सूचनाएँ में अनुमति दें
 Alt+Space	Alt+Space
 Always	हमेशा
+An earlier update backup is still present. Deskmate did not overwrite it.	पिछले अपडेट की बैकअप कॉपी अब भी मौजूद है। Deskmate ने उसे नहीं बदला।
 Animation speed	एनिमेशन गति
+Animation speed for this theme	इस थीम की ऐनिमेशन गति
 Anime	एनीमे
+Another copy of Deskmate is running from a different folder. Setup did not close it.	Deskmate की एक और प्रति किसी दूसरे फ़ोल्डर से चल रही है। इंस्टॉलर ने उसे बंद नहीं किया।
 App	ऐप
+App banners muted	ऐप के बैनर म्यूट किए गए
+App banners unmuted	ऐप बैनर अनम्यूट किए गए
+App cards on the primary desktop with the Balatro dock	Balatro डॉक के साथ मुख्य डेस्कटॉप पर ऐप कार्ड
 Appearance	रूप
 Apps	ऐप्स
 Apps listed in the Task Manager tab	कार्य प्रबंधक टैब में दिखने वाले ऐप्स
@@ -40,6 +53,7 @@ Auto	स्वतः
 Auto-hide	स्वतः छिपाएँ
 Back	वापस
 Background	पृष्ठभूमि
+Backup lyrics source	बोल का बैकअप स्रोत
 Battery opens	बैटरी क्लिक पर खुले
 Behaviour	व्यवहार
 Black	काला
@@ -51,6 +65,7 @@ Bold	बोल्ड
 Bottom	नीचे
 Brightness	चमक
 Brightness can't be changed on this screen	इस स्क्रीन पर चमक नहीं बदली जा सकती
+Built-in screen	बिल्ट-इन स्क्रीन
 Bulleted list	बुलेट सूची
 Busy	व्यस्त
 CPU	CPU
@@ -60,14 +75,18 @@ Camera	कैमरा
 Can't be read	पढ़ा नहीं जा सकता
 Cancel	रद्द करें
 Caps Lock	Caps Lock
+Casino	कैसीनो
 Cast	कास्ट करें
+Centred	केंद्रित
 Change	बदलें
 Change temperature unit	तापमान की इकाई बदलें
 Changing…	बदला जा रहा है…
 Check for updates	अपडेट की जाँच करें
+Checking file formats...	फ़ाइल प्रारूप जाँचे जा रहे हैं...
 Checking the link…	लिंक जाँचा जा रहा है…
 Checklist	जाँच सूची
 Choose files	फ़ाइलें चुनें
+Choose files of the same type	एक ही प्रकार की फ़ाइलें चुनें
 City	शहर
 Clear	साफ़ करें
 Clear all	सभी साफ़ करें
@@ -75,6 +94,7 @@ Clear all?	सभी साफ़ करें?
 Clear sky	साफ़ आसमान
 Clear unpinned?	अनपिन किए गए साफ़ करें?
 Clear?	साफ़ करें?
+Click	क्लिक
 Clicking an item also pastes it where you were typing	आइटम पर क्लिक करने से वह वहीं पेस्ट भी हो जाता है जहाँ आप टाइप कर रहे थे
 Clipboard	क्लिपबोर्ड
 Clipboard history	क्लिपबोर्ड इतिहास
@@ -84,6 +104,7 @@ Clipboard settings	क्लिपबोर्ड सेटिंग्स
 Clock	घड़ी
 Clock on the dock	डॉक पर घड़ी
 Close	बंद करें
+Close Deskmate and reopen it without administrator rights to install the update.	अपडेट इंस्टॉल करने के लिए Deskmate बंद करें और उसे व्यवस्थापक अधिकारों के बिना फिर से खोलें।
 Close after leaving	हटने के बाद बंद करें
 Close all windows	सभी विंडो बंद करें
 Close window	विंडो बंद करें
@@ -94,8 +115,7 @@ Closing…	बंद हो रहा है…
 Cloudy	बादल
 Color filters	रंग फ़िल्टर
 Colors	रंग
-Custom effect: {}	कस्टम इफ़ेक्ट: {}
-Design, palette and animation per theme	हर थीम का डिज़ाइन, रंग-पैलेट और ऐनिमेशन
+Completed	पूरे हुए
 Connect	कनेक्ट करें
 Connected	कनेक्ट है
 Connected, secured	कनेक्ट है, सुरक्षित
@@ -103,6 +123,7 @@ Controls	नियंत्रण
 Convert	कन्वर्ट करें
 Convert files	फ़ाइलें कन्वर्ट करें
 Converted	कन्वर्ट हो गया
+Copied	कॉपी हुआ
 Copied, and kept in the Tools tab	कॉपी हुआ और टूल्स टैब में रखा गया
 Copied; paste failed	कॉपी हो गया; पेस्ट का शॉर्टकट नहीं भेजा जा सका
 Copy	कॉपी करें
@@ -112,16 +133,26 @@ Copy text, links, pictures or files and they show up here	टेक्स्ट,
 Copy the ICS link, then press Paste link.	ICS लिंक कॉपी करें, फिर लिंक पेस्ट करें दबाएँ।
 Copy the link, then press Paste link.	लिंक कॉपी करें, फिर लिंक पेस्ट करें दबाएँ।
 Copy “Secret address in iCal format”, then press Paste link.	“Secret address in iCal format” कॉपी करें, फिर लिंक पेस्ट करें दबाएँ।
+Could not mute app	ऐप को म्यूट नहीं किया जा सका
+Could not open the app	ऐप नहीं खुल सका
 Couldn't be opened	खोला नहीं जा सका
+Couldn't copy	कॉपी नहीं हो सका
 Couldn't keep a copy of your own wallpaper, so nothing was changed	आपके अपने वॉलपेपर की कॉपी नहीं रखी जा सकी, इसलिए कुछ नहीं बदला गया
 Couldn't open the Notes window.	नोट्स विंडो नहीं खुल सकी।
+Couldn't open the Todo window.	कार्य विंडो नहीं खुल सकी।
 Couldn't paste image	चित्र चिपकाया नहीं जा सका
+Couldn't read settings	सेटिंग्स पढ़ी नहीं जा सकीं
+Couldn't read the settings file.	सेटिंग्स की फ़ाइल नहीं पढ़ी जा सकी।
+Couldn't restart Deskmate. It is still running.	Deskmate को फिर से शुरू नहीं किया जा सका। यह अब भी चल रहा है।
+Couldn't save settings	सेटिंग्स सहेजी नहीं जा सकीं
 Couldn't save the picture	चित्र सहेजा नहीं जा सका
 Couldn't save the picture: {}	चित्र सहेजा नहीं जा सका: {}
+Couldn't update the task.	कार्य अपडेट नहीं हो सका।
 Counts an app's new notifications on its icon	ऐप के आइकन पर उसकी नई सूचनाओं की गिनती दिखाता है
 Ctrl+Print Screen	Ctrl+Print Screen
 Ctrl+Shift+S	Ctrl+Shift+S
 Ctrl+Space	Ctrl+Space
+Custom effect: {}	कस्टम इफ़ेक्ट: {}
 DISK	डिस्क
 Daily	रोज़ाना
 Data & about	डेटा और परिचय
@@ -132,7 +163,23 @@ Default apps	डिफ़ॉल्ट ऐप्स
 Delete it?	हटाएँ?
 Delete note	नोट मिटाएँ
 Delete settings and history too	सेटिंग्स और इतिहास भी हटाएँ
+Deleted	हटाया गया
+Design, palette and animation per theme	हर थीम का डिज़ाइन, रंग-पैलेट और ऐनिमेशन
+Deskmate Settings	Deskmate सेटिंग्स
+Deskmate Setup	Deskmate सेटअप
+Deskmate Setup is already running	Deskmate का इंस्टॉलर पहले से चल रहा है
+Deskmate is removed	Deskmate हटा दिया गया
+Deskmate is running	Deskmate चल रहा है
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate अभी बदलाव सहेज रहा है या किसी संपादक में आपकी कार्रवाई चाहिए। बदलाव सहेजे जाने तक प्रतीक्षा करें या ड्राफ़्ट बंद करें, फिर दोबारा कोशिश करें।
+Deskmate isn't in that folder any more	Deskmate अब उस फ़ोल्डर में नहीं है
+Deskmate needs Windows 10 version 2004 or later.	Deskmate के लिए Windows 10 संस्करण 2004 या उसके बाद का चाहिए।
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate अब टास्कबार की जगह नहीं ले रहा है, लेकिन यह सेटिंग सेव नहीं हो सकी।
+Deskmate's own dock	Deskmate का अपना डॉक
+Desktop launcher	डेस्कटॉप लॉन्चर
+Device Manager	डिवाइस मैनेजर
+Discard the unsaved Todo draft and continue?	असहेजे कार्य ड्राफ़्ट को हटाकर आगे बढ़ें?
 Disconnect	डिस्कनेक्ट करें
+Disk Management	डिस्क प्रबंधन
 Display	डिस्प्ले
 Dock	डॉक
 Documents	दस्तावेज़
@@ -153,14 +200,19 @@ End task	कार्य समाप्त करें
 Energy saver	ऊर्जा बचतकर्ता
 Enter	एंटर
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter: खोलें  ·  Ctrl+Enter: फ़ोल्डर दिखाएँ  ·  Esc: बंद करें
+Enter to open	खोलने के लिए Enter
+Entertainment	मनोरंजन
+Environment variables	एनवायरनमेंट वैरिएबल
 Esc	Esc
 Events from the calendars you use	आपके कैलेंडर के इवेंट
 Every screen	हर स्क्रीन
 Extend	विस्तारित करें
+Favorites	पसंदीदा
 Fetched from LRCLIB using only the song title and artist	केवल गाने के शीर्षक और कलाकार से LRCLIB से लाए गए
 File Explorer	फ़ाइल एक्सप्लोरर
 File shelf	फ़ाइल शेल्फ़
 Files	फ़ाइलें
+Filter	फ़िल्टर
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	“Calendar Subscription URL” (या किसी प्रोजेक्ट का “Project calendar feed”) ढूँढें।
 Floating	तैरता हुआ
 Floating shape only	केवल तैरते आकार के लिए
@@ -178,8 +230,11 @@ Forest	वन
 Formatting commands	फ़ॉर्मैट कमांड
 Found 1 event in {} ✓	{} में 1 इवेंट मिला ✓
 Found {} events in {} ✓	{1} में {0} इवेंट मिले ✓
+Frequent	बार-बार
 From the Start button and the Windows key unless another app takes it; off opens Windows' own	स्टार्ट बटन या Windows कुंजी से खोलें, जब कोई दूसरा ऐप उस कुंजी का उपयोग न कर रहा हो। बंद करने पर Windows का स्टार्ट मेनू खुलता है।
 From the section you switch "Daily" on for in the Wallpapers tab	वॉलपेपर टैब में जिस अनुभाग के लिए आप "रोज़ाना" चालू करते हैं, उससे
+From the top	ऊपर से
+Full width	पूरी चौड़ाई
 GPU	GPU
 Game Mode	गेम मोड
 Games and videos get the whole screen	गेम और वीडियो को पूरी स्क्रीन मिलती है
@@ -191,8 +246,11 @@ Getting today's pictures…	आज के चित्र लाए जा र�
 Ghibli	Ghibli
 GitHub couldn't be asked	GitHub से पूछा नहीं जा सका
 Glass	ग्लास
+Glide	ग्लाइड
 Google Calendar, Outlook or Todoist, by their secret link	Google Calendar, Outlook या Todoist, उनके गुप्त लिंक से
 Graphite	ग्रेफ़ाइट
+Group Policy	समूह नीति
+HTTPS address	HTTPS पता
 Hang from the edge like the notch, float above it, or fill the whole edge	नॉच की तरह किनारे से लटकाएँ, उसके ऊपर तैराएँ या पूरे किनारे पर फैलाएँ
 Hanging	लटका हुआ
 Hanging joins the top edge like a laptop notch	लटका हुआ आकार लैपटॉप नॉच की तरह ऊपरी किनारे से जुड़ता है
@@ -203,18 +261,22 @@ Heading 3	शीर्षक 3
 Heavy rain	भारी बारिश
 Hidden (password). Click to copy it again.	छिपा है (पासवर्ड)। फिर से कॉपी करने के लिए क्लिक करें।
 Hidden on screen and encrypted for your Windows account	स्क्रीन पर छिपा और आपके Windows खाते के लिए एन्क्रिप्ट किया हुआ
+Hide	छिपाएँ
 Hide in fullscreen	फ़ुल स्क्रीन में छिपाएँ
 Hide the dock	डॉक छिपाएँ
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	चालू होने पर Windows का टास्कबार छिपाता है। Windows टास्कबार दिखाएँ के लिए डॉक पर राइट-क्लिक करें।
 Hold it down and drag	दबाए रखें और खींचें
 Hotspot	हॉटस्पॉट
-Animation speed for this theme	इस थीम की ऐनिमेशन गति
+Hover	होवर
+Hover rests the pointer on it; a click lets it pass over	होवर में पॉइंटर रुकने पर खुलता है; क्लिक में पॉइंटर ऊपर से गुज़र सकता है
+How large an icon grows under the pointer	पॉइंटर के नीचे आइकन कितना बड़ा होता है
 How long the pointer rests before it opens	खुलने से पहले पॉइंटर कितनी देर रुके
 How long volume, caps lock… popups stay	वॉल्यूम, Caps Lock… पॉपअप कितनी देर दिखें
 How quickly the island opens and closes	आइलैंड कितनी जल्दी खुलता और बंद होता है
 How thick the dock is	डॉक कितना मोटा हो
 Icon zoom	आइकन ज़ूम
 Icons grow under the pointer	पॉइंटर के नीचे आइकन बड़े होते हैं
+Icons on a side dock	किनारे के डॉक पर आइकन
 Image unavailable	चित्र उपलब्ध नहीं है
 Images	चित्र
 Import	इंपोर्ट करें
@@ -256,8 +318,11 @@ Line on Show desktop	डेस्कटॉप दिखाएँ पर ला�
 Links	लिंक
 Live captions	लाइव कैप्शन
 Loading controls…	नियंत्रण लोड हो रहे हैं…
+Loading frequent items...	अक्सर इस्तेमाल किए जाने वाले आइटम लोड हो रहे हैं...
 Loading image	चित्र लोड हो रहा है
+Loading notes…	नोट्स लोड हो रहे हैं…
 Loading recent items...	हाल के आइटम लोड हो रहे हैं…
+Local Security Policy	स्थानीय सुरक्षा नीति
 Location	स्थान
 Lock screen	लॉक स्क्रीन
 Look for updates	अपडेट देखें
@@ -266,16 +331,22 @@ Looking for lyrics…	बोल खोजे जा रहे हैं…
 Looking outside…	बाहर का मौसम देखा जा रहा है…
 Looking…	खोजा जा रहा है…
 Looking… Windows may ask for your location first	खोजा जा रहा है… Windows पहले आपका स्थान पूछ सकता है
+Lower shows more of what is behind the island and the dock	कम करने पर आइलैंड और डॉक के पीछे का ज़्यादा दिखता है
 Lyrics and colours while something plays	कुछ चलने पर बोल और रंग
+MP4 Low bitrate	MP4 कम बिटरेट
 Magnifier	आवर्धक
 Main screen	मुख्य स्क्रीन
 Make it…	इसे बनाएँ…
 Make them… (one PDF for all)	इन्हें बनाएँ… (सभी का एक PDF)
+Manage	प्रबंधित करें
+Manage assistants	सहायक प्रबंधित करें
 Mark task complete	काम को पूरा चिह्नित करें
 Mark task incomplete	काम को अधूरा चिह्नित करें
 Master volume	मुख्य वॉल्यूम
 Measuring…	मापा जा रहा है…
 Memory	मेमोरी
+Merge PDFs	PDF मिलाएँ
+Merge uses selected order	मिलाने में चयन क्रम का उपयोग होता है
 Microphone	माइक्रोफ़ोन
 Microphone in use	माइक्रोफ़ोन उपयोग में है
 Microphone is muted	माइक्रोफ़ोन म्यूट है
@@ -294,9 +365,12 @@ More accessibility settings	अधिक पहुँच-योग्यता �
 More apps	अधिक ऐप्स
 More display settings	अधिक डिस्प्ले सेटिंग्स
 More files	अधिक फ़ाइलें
+More options	और विकल्प
 Mostly clear	अधिकतर साफ़
 Mouse	माउस
 Move	ले जाएँ
+Move down	नीचे ले जाएँ
+Move up	ऊपर ले जाएँ
 Multitasking	मल्टीटास्किंग
 Music	संगीत
 Mute or unmute	आवाज़ म्यूट या अनम्यूट करें
@@ -304,12 +378,15 @@ Mute {}	{} को म्यूट करें
 Muted	म्यूट
 Muted apps	म्यूट किए गए ऐप्स
 NET	नेटवर्क
+NPU	NPU
+Name	नाम
 Narrator	कथावाचक
 Nature	प्रकृति
 Nearby sharing	आस-पास साझाकरण
 Needs Office or LibreOffice (free)	Office या LibreOffice (निःशुल्क) चाहिए
 Needs a password: opening Windows' Wi-Fi list	पासवर्ड चाहिए: Windows की Wi-Fi सूची खोली जा रही है
 Network and internet	नेटवर्क और इंटरनेट
+Network connections	नेटवर्क कनेक्शन
 New InPrivate window	नई InPrivate विंडो
 New incognito window	नई गुप्त विंडो
 New note	नया नोट
@@ -327,13 +404,21 @@ Night light	रात्रि प्रकाश
 Night light can't be changed on this Windows build	इस Windows बिल्ड पर रात्रि प्रकाश नहीं बदला जा सकता
 No Wi-Fi adapter	कोई Wi-Fi एडैप्टर नहीं
 No apps have audio sessions yet.	अभी किसी ऐप का ऑडियो सत्र नहीं है।
+No assistants selected	कोई सहायक नहीं चुना गया
+No cards to deal	बाँटने के लिए कोई कार्ड नहीं
+No compatible output format	कोई संगत आउटपुट प्रारूप नहीं
+No date	कोई तारीख नहीं
+No embedded text found	कोई अंतर्निहित पाठ नहीं मिला
+No frequent items	अक्सर इस्तेमाल किए जाने वाले आइटम नहीं हैं
 No lyrics for this track	इस गाने के बोल नहीं हैं
 No matches	कोई मिलान नहीं
+No matching apps	कोई मेल खाता ऐप नहीं
 No more fit	और जगह नहीं
 No networks found	कोई नेटवर्क नहीं मिला
 No output device	कोई आउटपुट डिवाइस नहीं
 No paired devices	कोई युग्मित डिवाइस नहीं
 No place by that name	इस नाम की कोई जगह नहीं
+No recent apps yet · dealing your pinned apps	अभी कोई हाल के ऐप नहीं · आपके पिन किए गए ऐप बाँटे जा रहे हैं
 No recent items	कोई हाल का आइटम नहीं
 No screenshot	कोई स्क्रीनशॉट नहीं
 No sound device	कोई ध्वनि डिवाइस नहीं
@@ -347,74 +432,32 @@ Not converted	कन्वर्ट नहीं हुआ
 Not converted: {}	कन्वर्ट नहीं हुआ: {}
 Not converted: {} and {} more	कन्वर्ट नहीं हुए: {} और {} अन्य
 Not read yet	अभी पढ़ा नहीं गया
+Not saved yet	अभी सेव नहीं हुआ
 Not set up	सेट अप नहीं है
 Not supported on this Windows build	इस Windows बिल्ड पर समर्थित नहीं
 Not there now	अब यहाँ नहीं है
 Notch	नॉच
 Notes	नोट्स
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	डिस्क पर नोट्स की फ़ाइल बदल गई है। Deskmate बंद करने से पहले सेव न किए गए बदलाव कॉपी कर लें।
+Notes could not be read. The original file has not been changed.	नोट्स नहीं पढ़े जा सके। मूल फ़ाइल में कोई बदलाव नहीं किया गया है।
 Notes could not be saved. An encrypted recovery copy was kept.	नोट्स सहेजे नहीं जा सके। रिकवरी के लिए एक एन्क्रिप्ट की गई कॉपी सुरक्षित रखी गई।
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	नोट्स सेव नहीं हो सके। फिर से कोशिश करें या Deskmate बंद करने से पहले बदलाव कॉपी कर लें।
 Nothing came out of that file	उस फ़ाइल से कुछ नहीं निकला
-Copied	कॉपी हुआ
-Couldn't copy	कॉपी नहीं हो सका
-Deleted	हटाया गया
-Numbered list	क्रमांकित सूची
-Open full Notes window	नोट्स की पूरी विंडो खोलें
-Open link	लिंक खोलें
-Page {}	पेज {}
-Partly muted	आंशिक रूप से म्यूट
-Paste shortcut sent	पेस्ट का शॉर्टकट भेज दिया गया
-Pasting image...	चित्र चिपकाया जा रहा है...
-Pause or resume recording	रिकॉर्डिंग पॉज़ करें या जारी रखें
-Pause or resume timer	टाइमर पॉज़ करें या जारी रखें
-Pin clipboard item	क्लिपबोर्ड आइटम पिन करें
-Play or pause	चलाएँ या पॉज़ करें
-Playback position	प्लेबैक की स्थिति
-Preview	पूर्वावलोकन
-Previous month	पिछला महीना
-Previous page	पिछला पेज
-Previous track	पिछला ट्रैक
-Recovered notes are available as separate copies.	रिकवर किए गए नोट्स अलग कॉपियों के रूप में उपलब्ध हैं।
-Recovered notes are available. Make space to import them.	रिकवर किए गए नोट्स उपलब्ध हैं। उन्हें इंपोर्ट करने के लिए जगह खाली करें।
-Remove clipboard item	क्लिपबोर्ड आइटम हटाएँ
-Remove reminder	रिमाइंडर हटाएँ
-Retrying Clipboard history…	क्लिपबोर्ड इतिहास फिर से सहेजने की कोशिश जारी है…
-Scroll to view image	चित्र देखने के लिए स्क्रॉल करें
-Selected	चयनित
-Stop timer	टाइमर बंद करें
-System Sounds	सिस्टम की ध्वनियाँ
-Table	तालिका
-Table shown as rows	तालिका पंक्तियों में दिखाई गई
-That audio session changed. Select the app again.	वह ऑडियो सत्र बदल गया है। ऐप को फिर से चुनें।
-The app volume mixer is unavailable.	ऐप का वॉल्यूम मिक्सर उपलब्ध नहीं है।
-This note is too long to preview. Select Edit to read all of it.	यह नोट पूर्वावलोकन के लिए बहुत लंबा है। पूरा पढ़ने के लिए संपादित करें चुनें।
-This theme	यह थीम
-Toggle {}	{} चालू या बंद करें
-Undo	पूर्ववत करें
-Uninstall	अनइंस्टॉल करें
-Tray icon	ट्रे आइकन
-Settings, pause and quit; without it, open Settings from the Start menu	सेटिंग्स, रोकें और बंद करें; इसके बिना, सेटिंग्स स्टार्ट मेनू से खोलें
-Removed	हटाया गया
-Unmute {}	{} का म्यूट हटाएँ
-Unpin clipboard item	क्लिपबोर्ड आइटम अनपिन करें
-When the island is a thin line	जब आइलैंड एक पतली रेखा हो
-Window animations	विंडो ऐनिमेशन
-Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows इनमें से सिर्फ़ एक मॉनिटर पर खाली बैकग्राउंड बहाल नहीं कर सकता। कोई वॉलपेपर नहीं बदला गया।
-Windows could not change this app's audio.	Windows इस ऐप का ऑडियो नहीं बदल सका।
-Your notes	आपके नोट्स
-{} removed	{} हटाए गए
-Reminder deleted	रिमाइंडर हटाया गया
 Nothing copied yet	अभी तक कुछ कॉपी नहीं किया गया
 Nothing counted here yet	अभी तक यहाँ कुछ गिना नहीं गया
 Nothing on this day	इस दिन कुछ नहीं
 Nothing playing	कुछ नहीं चल रहा
+Nothing to do	कोई कार्य नहीं
 Notification access is off	सूचना पहुँच बंद है
 Notifications	सूचनाएँ
+Notifications are turned off	सूचनाएँ बंद हैं
 Notifications aren't set up: {}. You can do it later in the Notifications tab.	सूचनाएँ सेट अप नहीं हैं: {}। आप इसे बाद में सूचनाएँ टैब में कर सकते हैं।
 Notifications couldn't be set up: {}	सूचनाएँ सेट अप नहीं की जा सकीं: {}
 Notifications in the island	आइलैंड में सूचनाएँ
 Notifications need your permission	सूचनाओं के लिए आपकी अनुमति चाहिए
 Notifications: not set up yet: see the Notifications tab	सूचनाएँ: अभी सेट अप नहीं: सूचनाएँ टैब देखें
 Notifications: set up	सूचनाएँ: सेट अप हैं
+Numbered list	क्रमांकित सूची
 Ocean	समुद्र
 Of the words in the island, the dock and Settings	आइलैंड, डॉक और सेटिंग्स में दिखने वाले शब्दों की
 Off	बंद
@@ -428,51 +471,72 @@ On the island, 10 minutes before each one starts	आइलैंड पर, ह�
 On the left, under “Settings for my calendars”, pick a calendar.	बाईं ओर, “Settings for my calendars” के नीचे एक कैलेंडर चुनें।
 One moment	एक क्षण
 Only read: Deskmate never changes your calendar.	केवल पढ़ता है: Deskmate आपका कैलेंडर कभी नहीं बदलता।
+Only single-frame pictures are supported	केवल एक फ़्रेम वाली छवियाँ समर्थित हैं
 Only that screen's	केवल उस स्क्रीन के
+Opacity	अपारदर्शिता
 Open	खोलें
+Open Deskmate when you sign in	साइन इन करने पर Deskmate खोलें
 Open Google Calendar's settings with the button below.	नीचे दिए बटन से Google Calendar की सेटिंग्स खोलें।
 Open Outlook's shared calendar settings with the button below.	नीचे दिए बटन से Outlook की साझा कैलेंडर सेटिंग्स खोलें।
-Open Deskmate when you sign in	साइन इन करने पर Deskmate खोलें
 Open Todoist's integration settings with the button below.	नीचे दिए बटन से Todoist की इंटीग्रेशन सेटिंग्स खोलें।
 Open after hovering	होवर करने के बाद खोलें
 Open config file	कॉन्फ़िग फ़ाइल खोलें
 Open corners	खुलने पर कोने
 Open data folder	डेटा फ़ोल्डर खोलें
+Open full Notes window	नोट्स की पूरी विंडो खोलें
+Open full Todo window	पूरी कार्य विंडो खोलें
 Open height	खुलने पर ऊँचाई
+Open link	लिंक खोलें
 Open network	खुला नेटवर्क
+Open settings	सेटिंग्स खोलें
 Open width	खुलने पर चौड़ाई
+Open with	खोलने का तरीका
 Open {}	{} खोलें
+Opening…	खोला जा रहा है…
 Opens the Search tab from any app	किसी भी ऐप से खोज टैब खोलता है
 Over maximised windows	अधिकतम विंडो पर
+Overdue	समय सीमा पार
 Own Start menu	डॉक का स्टार्ट मेनू
 PC screen only	केवल PC स्क्रीन
+PDF to Word may change layout	PDF से Word में लेआउट बदल सकता है
+Page	पृष्ठ
+Page {}	पेज {}
 Paired	युग्मित
 Partly cloudy	आंशिक बादल
+Partly muted	आंशिक रूप से म्यूट
 Paste link	लिंक पेस्ट करें
 Paste on click	क्लिक पर पेस्ट करें
+Paste shortcut sent	पेस्ट का शॉर्टकट भेज दिया गया
+Pasting image...	चित्र चिपकाया जा रहा है...
 Pause notch	नॉच रोकें
+Pause or resume recording	रिकॉर्डिंग पॉज़ करें या जारी रखें
+Pause or resume timer	टाइमर पॉज़ करें या जारी रखें
 Paused	रुका हुआ
 Permission wasn't given	अनुमति नहीं दी गई
 Photos	फ़ोटो
 Pick an area or a window, from any app	किसी भी ऐप से क्षेत्र या विंडो चुनें
+Pin clipboard item	क्लिपबोर्ड आइटम पिन करें
 Pin to taskbar	टास्कबार पर पिन करें
+Pinned	पिन किए गए
 Pinned items are always kept	पिन किए गए आइटम हमेशा रखे जाते हैं
-Deskmate Settings	Deskmate सेटिंग्स
-Deskmate Setup	Deskmate सेटअप
-Deskmate is removed	Deskmate हटा दिया गया
-Deskmate is running	Deskmate चल रहा है
-Deskmate isn't in that folder any more	Deskmate अब उस फ़ोल्डर में नहीं है
-Deskmate needs Windows 10 version 2004 or later.	Deskmate के लिए Windows 10 संस्करण 2004 या उसके बाद का चाहिए।
-Deskmate's own dock	Deskmate का अपना डॉक
+Play or pause	चलाएँ या पॉज़ करें
+Playback position	प्लेबैक की स्थिति
 Popup time	पॉपअप समय
 Popups	पॉपअप
 Power and battery	पावर और बैटरी
+Power plans	पावर प्लान
 Press Enter to save	सहेजने के लिए Enter दबाएँ
+Preview	पूर्वावलोकन
 Preview files with Space	Space से फ़ाइलों का पूर्वावलोकन
+Previous month	पिछला महीना
+Previous page	पिछला पेज
+Previous track	पिछला ट्रैक
 Printers and scanners	प्रिंटर और स्कैनर
 Privacy and security	गोपनीयता और सुरक्षा
+Programs and Features	प्रोग्राम और सुविधाएँ
 Project	प्रोजेक्ट
 Project page	प्रोजेक्ट पेज
+Protected or signed PDF cannot be rewritten	सुरक्षित या हस्ताक्षरित PDF फिर से नहीं लिखी जा सकती
 Push the pointer against the edge to bring the dock back	डॉक वापस लाने के लिए पॉइंटर को किनारे पर ले जाएँ
 Quick	तेज़
 Quick Controls	त्वरित नियंत्रण
@@ -483,40 +547,61 @@ Rain	बारिश
 Ready to paste; each one is kept in the data folder too	पेस्ट के लिए तैयार; हर एक डेटा फ़ोल्डर में भी रखा जाता है
 Recent	हाल के
 Recent items	हाल के आइटम
+Recovered notes are available as separate copies.	रिकवर किए गए नोट्स अलग कॉपियों के रूप में उपलब्ध हैं।
+Recovered notes are available. Make space to import them.	रिकवर किए गए नोट्स उपलब्ध हैं। उन्हें इंपोर्ट करने के लिए जगह खाली करें।
 Recovery	पुनर्प्राप्ति
+Refresh	रीफ़्रेश
 Reminder	रिमाइंडर
+Reminder deleted	रिमाइंडर हटाया गया
 Remote Desktop	रिमोट डेस्कटॉप
+Removal not confirmed	हटाने की पुष्टि नहीं हुई
 Remove	हटाएँ
 Remove Deskmate	Deskmate हटाएँ
 Remove Deskmate from this PC?	इस PC से Deskmate हटाएँ?
+Remove calendar	कैलेंडर हटाएँ
+Remove clipboard item	क्लिपबोर्ड आइटम हटाएँ
+Remove reminder	रिमाइंडर हटाएँ
+Removed	हटाया गया
+Removing notifications…	सूचनाएँ हटाई जा रही हैं…
 Removing. Windows may ask for your permission…	हटाया जा रहा है। Windows आपकी अनुमति माँग सकता है…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.	इसे खोलने के लिए स्क्रीन के ऊपर आइलैंड पर पॉइंटर रखें। यह Windows के साथ शुरू होता है; यह और बाकी सब इसकी सेटिंग्स में है।
 Restart	पुनः प्रारंभ करें
+Retry	फिर से कोशिश करें
+Retrying Clipboard history…	क्लिपबोर्ड इतिहास फिर से सहेजने की कोशिश जारी है…
 Right	दाएँ
 Rose	गुलाबी
 Same as Windows	Windows के समान
+Save	सहेजें
 Saved as {}	{} के रूप में सहेजा गया
 Saved just now	अभी सहेजा गया
 Saved {} ago	{} पहले सहेजा गया
 Say Yes when Windows asks	Windows पूछे तो हाँ चुनें
 Screen	स्क्रीन
 Screen time	स्क्रीन टाइम
+Screen {}	स्क्रीन {}
 Screens	स्क्रीन
 Screenshot	स्क्रीनशॉट
 Screenshot key	स्क्रीनशॉट कुंजी
 Screenshot taken	स्क्रीनशॉट लिया गया
 Scroll over the dock to turn the volume	वॉल्यूम बदलने के लिए डॉक पर स्क्रॉल करें
+Scroll to view image	चित्र देखने के लिए स्क्रॉल करें
 Search	खोज
 Search key	खोज कुंजी
 Search the web for “{}”	वेब पर “{}” खोजें
 Second screen only	केवल दूसरी स्क्रीन
 Secured	सुरक्षित
+Select	चुनें
+Select an assistant to change its order	क्रम बदलने के लिए कोई सहायक चुनें
+Selected	चयनित
 Set up	सेट अप करें
 Setting up	सेट अप हो रहा है
 Settings	सेटिंग्स
 Settings and clipboard history live here	सेटिंग्स और क्लिपबोर्ड इतिहास यहाँ रहते हैं
+Settings changed. Try again.	सेटिंग्स बदल गई हैं। फिर कोशिश करें।
 Settings error	सेटिंग्स त्रुटि
+Settings, pause and quit; without it, open Settings from the Start menu	सेटिंग्स, रोकें और बंद करें; इसके बिना, सेटिंग्स स्टार्ट मेनू से खोलें
 Shape	आकृति
+Show	दिखाएँ
 Show Windows taskbar	Windows टास्कबार दिखाएँ
 Show Windows' taskbar	Windows का टास्कबार दिखाएँ
 Show desktop	डेस्कटॉप दिखाएँ
@@ -538,22 +623,31 @@ Snow	बर्फ़
 Solid when closed	बंद होने पर ठोस
 Some files are still in use: {}	कुछ फ़ाइलें अभी भी उपयोग में हैं: {}
 Sound	ध्वनि
+Sound devices	साउंड डिवाइस
 Sound on the dock	डॉक में ध्वनि
 Sound output	ध्वनि आउटपुट
 Space	अंतरिक्ष
 Space between an island dock and the screen edge	आइलैंड डॉक और स्क्रीन के किनारे के बीच की दूरी
 Speakers	स्पीकर
+Split PDF	PDF विभाजित करें
 Start	प्रारंभ
+Start at the top and add below, or centred along the side	ऊपर से शुरू करें और नीचे जोड़ें, या किनारे के साथ केंद्र में रखें
 Start settings	प्रारंभ सेटिंग्स
 Start with Windows	Windows के साथ प्रारंभ करें
 Startup apps	स्टार्टअप ऐप्स
 Startup, updates and where the island shows	स्टार्टअप, अपडेट और आइलैंड कहाँ दिखे
 Sticky keys	स्टिकी कुंजियाँ
 Sticky keys aren't available	स्टिकी कुंजियाँ उपलब्ध नहीं हैं
+Stop timer	टाइमर बंद करें
 Stopped; the rest wasn't converted	रोका गया; बाकी कन्वर्ट नहीं हुए
+Stopping...	रोका जा रहा है...
 Storage	संग्रहण
 Sunset	सूर्यास्त
 Synced lyrics	सिंक किए गए बोल
+System Sounds	सिस्टम की ध्वनियाँ
+System properties	सिस्टम गुण
+Table	तालिका
+Table shown as rows	तालिका पंक्तियों में दिखाई गई
 Tabs	टैब
 Task Manager	कार्य प्रबंधक
 Task Manager order	कार्य प्रबंधक क्रम
@@ -562,8 +656,10 @@ Taskbar	टास्कबार
 Taskbar settings	टास्कबार सेटिंग्स
 Temperature	तापमान
 Text	टेक्स्ट
+Text (no OCR)	पाठ (OCR नहीं)
 Text size	टेक्स्ट आकार
 That PDF can't be read	वह PDF पढ़ा नहीं जा सकता
+That audio session changed. Select the app again.	वह ऑडियो सत्र बदल गया है। ऐप को फिर से चुनें।
 That calendar is here already.	वह कैलेंडर पहले से यहाँ है।
 That device can only be connected from Windows' Bluetooth settings	वह डिवाइस केवल Windows की Bluetooth सेटिंग्स से कनेक्ट हो सकता है
 That didn't work	वह काम नहीं किया
@@ -576,11 +672,14 @@ That kind of file can't be converted	इस प्रकार की फ़ा�
 That link gives a web page, not a calendar: copy the secret (iCal) address.	वह लिंक कैलेंडर नहीं, वेब पेज देता है: गुप्त (iCal) पता कॉपी करें।
 That picture couldn't be written	वह चित्र लिखा नहीं जा सका
 That time is over	वह समय बीत चुका है
+The app volume mixer is unavailable.	ऐप का वॉल्यूम मिक्सर उपलब्ध नहीं है।
 The closed island stays a thin line; hover it to see the music	बंद आइलैंड पतली लाइन ही रहता है; संगीत देखने के लिए पॉइंटर ले जाएँ
 The dock sits in the middle of this edge	डॉक इस किनारे के बीच में रहता है
 The last ones show here	हाल की फ़ाइलें यहाँ दिखती हैं
 The link didn't answer: check the internet connection, or copy it again.	लिंक ने जवाब नहीं दिया: इंटरनेट कनेक्शन जाँचें या इसे फिर से कॉपी करें।
 The picture service didn't answer	चित्र सेवा ने जवाब नहीं दिया
+The previous Deskmate process closed safely. No replacement was installed.	Deskmate की पिछली प्रक्रिया सुरक्षित रूप से बंद हो गई। कोई नया संस्करण इंस्टॉल नहीं किया गया।
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	चल रहे Deskmate की पुष्टि नहीं हो सकी या वह फिर से शुरू हो रहा है। इंस्टॉलर ने उसे नहीं बदला।
 The shelf is full	शेल्फ़ भर गया है
 The update couldn't be put in place. Nothing has changed.	अपडेट लागू नहीं किया जा सका। कुछ नहीं बदला।
 The update is being fetched again	अपडेट फिर से लाया जा रहा है
@@ -589,6 +688,7 @@ The window couldn't be opened.	विंडो खोली नहीं जा 
 Theme	थीम
 Theme, shape and size of the island	आइलैंड की थीम, आकृति और आकार
 Themes	थीम
+Themes without an accent of their own use it, and follow when it changes	जिन थीम का अपना एक्सेंट नहीं है, वे इसे इस्तेमाल करती हैं और बदलने पर इसके साथ बदलती हैं
 Then go to another folder or app and drag them out again	फिर किसी दूसरे फ़ोल्डर या ऐप में जाकर उन्हें फिर से बाहर खींचें
 There is no room for the pictures	चित्रों के लिए जगह नहीं है
 There is no room to work in	काम करने के लिए जगह नहीं है
@@ -596,8 +696,10 @@ There is no update	कोई अपडेट नहीं है
 There is no wallpaper of your own to go back to	वापस जाने के लिए आपका अपना कोई वॉलपेपर नहीं है
 These never pop up	ये कभी पॉप अप नहीं होते
 Thin line	पतली लाइन
+Thin line length	पतली लाइन की लंबाई
 Thin line thickness	पतली लाइन की मोटाई
 Thin line while music plays	संगीत चलते समय पतली लाइन
+This batch is too large	यह बैच बहुत बड़ा है
 This file can't be made into that format	यह फ़ाइल उस फ़ॉर्मेट में नहीं बदली जा सकती
 This file can't be read: {}	यह फ़ाइल पढ़ी नहीं जा सकती: {}
 This file couldn't be converted	यह फ़ाइल कन्वर्ट नहीं हो सकी
@@ -605,6 +707,11 @@ This file isn't whole ({} names)	यह फ़ाइल पूरी नही�
 This is Deskmate {}	यह Deskmate {} है
 This is the newest	यह नवीनतम है
 This needs Microsoft Office or LibreOffice	इसके लिए Microsoft Office या LibreOffice चाहिए
+This note is too long to preview. Select Edit to read all of it.	यह नोट पूर्वावलोकन के लिए बहुत लंबा है। पूरा पढ़ने के लिए संपादित करें चुनें।
+This notification has no direct target.	इस सूचना का कोई सीधा लक्ष्य नहीं है।
+This picture is too large	यह छवि बहुत बड़ी है
+This theme	यह थीम
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	इंस्टॉलर इस संस्करण को सुरक्षित रूप से बंद नहीं कर सकता। सूचना क्षेत्र में Deskmate के आइकन के मेनू से ऐप बंद करें, फिर दोबारा कोशिश करें।
 Thunderstorm	आँधी-तूफ़ान
 Time's up	समय समाप्त
 Timer	टाइमर
@@ -613,33 +720,46 @@ To {}  ·  {}%	{} में  ·  {}%
 Today	आज
 Today {} to {}	आज {} से {}
 Today's	आज का
+Todo	कार्य सूची
+Todo has an unsaved draft. Save or cancel it first.	एक असहेजा ड्राफ़्ट है। पहले इसे सहेजें या रद्द करें।
+Toggle {}	{} चालू या बंद करें
 Tomorrow	कल
 Tools	टूल्स
 Top	ऊपर
+Total: {}	कुल: {}
 Touchpad	टचपैड
 Town or city	कस्बा या शहर
+Tray icon	ट्रे आइकन
 Troubleshoot	समस्या निवारण
 Try again	फिर से प्रयास करें
 Try another word, or another tab	कोई दूसरा शब्द या दूसरा टैब आज़माएँ
 Turn auto-hide off	स्वतः छिपाना बंद करें
 Turn auto-hide on	स्वतः छिपाना चालू करें
+Turn on	चालू करें
 Turn on location for desktop apps to see networks	नेटवर्क देखने के लिए डेस्कटॉप ऐप्स के लिए स्थान चालू करें
 Turn on the color filter shortcut in Settings once	सेटिंग्स में एक बार रंग फ़िल्टर शॉर्टकट चालू करें
 Type your town to see it here	यहाँ देखने के लिए अपना शहर लिखें
 Typing	टाइपिंग
 Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.	“Publish a calendar” के नीचे, एक कैलेंडर और “Can view all details” चुनें, फिर Publish दबाएँ।
+Undo	पूर्ववत करें
+Uninstall	अनइंस्टॉल करें
 Unknown title	अज्ञात शीर्षक
+Unmute	म्यूट हटाएँ
+Unmute {}	{} का म्यूट हटाएँ
+Unpin clipboard item	क्लिपबोर्ड आइटम अनपिन करें
 Unpin from taskbar	टास्कबार से अनपिन करें
 Unread badges	अपठित बैज
 Until {}	{} तक
 Untitled window	बिना शीर्षक की विंडो
 Up to 8 calendars can be followed.	अधिकतम 8 कैलेंडर फ़ॉलो किए जा सकते हैं।
+Upcoming	आगामी
 Update	अपडेट
 Update ready	अपडेट तैयार है
 Updated	अपडेट हो गया
 Updates	अपडेट
 Updates come from the Microsoft Store	अपडेट Microsoft Store से आते हैं
 Use Deskmate's taskbar	Deskmate का टास्कबार उपयोग करें
+Use a unique HTTPS address and a name of 1–24 characters	एक अलग HTTPS पता और 1 से 24 वर्णों वाला नाम दें
 VPN	VPN
 Version {}	संस्करण {}
 Violet	बैंगनी
@@ -651,11 +771,14 @@ Wait for this one first	पहले इसके पूरा होने क�
 Wallpaper	वॉलपेपर
 Wallpapers	वॉलपेपर
 Weather	मौसम
+Website name	वेबसाइट का नाम
 What drops down from the island	आइलैंड से क्या नीचे आता है
 What the closed island shows	बंद आइलैंड क्या दिखाता है
 What you copy, kept for later	आप जो कॉपी करते हैं, वह बाद के लिए रखा जाता है
 Whatever you start shows up here	आप जो भी चलाएँगे, वह यहाँ दिखेगा
+When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	LRCLIB में न मिलें तो उसी शीर्षक और कलाकार से NetEase Cloud Music से पूछा जाता है
 When nothing is playing	जब कुछ नहीं चल रहा हो
+When the island is a thin line	जब आइलैंड एक पतली रेखा हो
 Where Deskmate goes	Deskmate कहाँ इंस्टॉल हो
 Where things are kept, and the version	चीज़ें कहाँ रखी हैं, और संस्करण
 Which monitor shows the island	आइलैंड किस मॉनिटर पर दिखे
@@ -665,13 +788,17 @@ Wi-Fi	Wi-Fi
 Wi-Fi is off	Wi-Fi बंद है
 Wi-Fi on the dock	डॉक में Wi-Fi
 Widgets	विजेट
+Window animations	विंडो ऐनिमेशन
 Windows	Windows
 Windows Security	Windows सुरक्षा
 Windows Update	Windows अपडेट
+Windows accent colour	Windows का एक्सेंट रंग
 Windows asks for your permission once	Windows एक बार आपकी अनुमति माँगता है
 Windows asks once; Deskmate then restarts	Windows एक बार पूछता है; फिर Deskmate पुनः प्रारंभ होता है
 Windows behind don't show through; music colours still do	पीछे की विंडो नहीं झलकतीं; संगीत के रंग फिर भी दिखते हैं
 Windows can't read that picture	Windows वह चित्र नहीं पढ़ सकता
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows इनमें से सिर्फ़ एक मॉनिटर पर खाली बैकग्राउंड बहाल नहीं कर सकता। कोई वॉलपेपर नहीं बदला गया।
+Windows could not change this app's audio.	Windows इस ऐप का ऑडियो नहीं बदल सका।
 Windows couldn't join {}	Windows {} से कनेक्ट नहीं हो सका
 Windows couldn't list Wi-Fi networks	Windows Wi-Fi नेटवर्क की सूची नहीं बना सका
 Windows couldn't switch the display mode	Windows डिस्प्ले मोड नहीं बदल सका
@@ -680,6 +807,7 @@ Windows didn't change the mobile hotspot	Windows ने मोबाइल ह�
 Windows didn't take the certificate	Windows ने प्रमाणपत्र स्वीकार नहीं किया
 Windows didn't take the picture	Windows ने चित्र स्वीकार नहीं किया
 Windows didn't turn {} on	Windows ने {} चालू नहीं किया
+Windows features	Windows सुविधाएँ
 Windows go under the dock	विंडो डॉक के नीचे तक जाएँ
 Windows has no support for this file's format	Windows इस फ़ाइल के फ़ॉर्मेट का समर्थन नहीं करता
 Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.	Windows को आपके Bluetooth डिवाइस नहीं मिले। अगर उसका अपना Bluetooth पेज भी खोजता रहता है, तो Windows समस्या का पता लगा सकता है।
@@ -688,6 +816,7 @@ Windows notifications in the island	आइलैंड में Windows सू�
 Windows quick links (Win+X)	Windows त्वरित लिंक (Win+X)
 Windows refused the change	Windows ने बदलाव अस्वीकार किया
 Windows refused the change ({})	Windows ने बदलाव अस्वीकार किया ({})
+Windows tool	Windows टूल
 Windows' folder wasn't found	Windows का फ़ोल्डर नहीं मिला
 Windows' picture support is missing	Windows में चित्र समर्थन नहीं है
 Windows' search isn't running, so files are left out	Windows खोज नहीं चल रही, इसलिए फ़ाइलें छोड़ दी गई हैं
@@ -695,6 +824,7 @@ With Auto-hide off: maximised windows fill the screen	स्वतः छिप�
 With Auto-hide on	स्वतः छिपाएँ चालू होने पर
 With more than one screen	एक से अधिक स्क्रीन होने पर
 Without it, the strip lights up only under the pointer	इसके बिना पट्टी सिर्फ़ पॉइंटर के नीचे चमकती है
+Work	काम
 Working on it…	काम चल रहा है…
 Write something down…	कुछ लिखें…
 W{}	सप्ताह {}
@@ -702,8 +832,11 @@ Yesterday	बीता कल
 You're all caught up	आपने सब देख लिया
 Your calendars	आपके कैलेंडर
 Your info	आपकी जानकारी
+Your notes	आपके नोट्स
 Your {} minute timer	आपका {} मिनट का टाइमर
+Your {} timer	आपका {} का टाइमर
 Yours	आपका
+Zoom size	ज़ूम का आकार
 admin	व्यवस्थापक
 min	मिनट
 not on this PC yet	अभी इस PC पर नहीं
@@ -714,8 +847,11 @@ under 1 min	1 मिनट से कम
 {} PDFs	{} PDF
 {} a day	{} प्रतिदिन
 {} bytes	{} बाइट
+{} cleared	{} हटाई गईं
+{} cleared; others remain	{} हटाई गईं; अन्य बाकी हैं
 {} days ago	{} दिन पहले
 {} documents	{} दस्तावेज़
+{} done	{} पूरे
 {} events	{} इवेंट
 {} files saved	{} फ़ाइलें सहेजी गईं
 {} free	{} खाली
@@ -729,6 +865,7 @@ under 1 min	1 मिनट से कम
 {} on the shelf	शेल्फ़ पर {}
 {} pictures	{} चित्र
 {} presentations	{} प्रस्तुतियाँ
+{} removed	{} हटाए गए
 {} sound files	{} ध्वनि फ़ाइलें
 {} spreadsheets	{} स्प्रेडशीट
 {} videos	{} वीडियो
@@ -739,129 +876,3 @@ under 1 min	1 मिनट से कम
 {}d	{}दि
 {}h	{}घं
 {}m	{}मि
-Total: {}	कुल: {}
-App banners muted	ऐप के बैनर म्यूट किए गए
-Could not mute app	ऐप को म्यूट नहीं किया जा सका
-Removal not confirmed	हटाने की पुष्टि नहीं हुई
-Removing notifications…	सूचनाएँ हटाई जा रही हैं…
-{} cleared	{} हटाई गईं
-{} cleared; others remain	{} हटाई गईं; अन्य बाकी हैं
-Backup lyrics source	बोल का बैकअप स्रोत
-When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	LRCLIB में न मिलें तो उसी शीर्षक और कलाकार से NetEase Cloud Music से पूछा जाता है
-Open with	खोलने का तरीका
-Hover rests the pointer on it; a click lets it pass over	होवर में पॉइंटर रुकने पर खुलता है; क्लिक में पॉइंटर ऊपर से गुज़र सकता है
-Hover	होवर
-Click	क्लिक
-Full width	पूरी चौड़ाई
-10, 1:30, 2h	10, 1:30, 2h
-Your {} timer	आपका {} का टाइमर
-Casino	कैसीनो
-Glide	ग्लाइड
-Zoom size	ज़ूम का आकार
-How large an icon grows under the pointer	पॉइंटर के नीचे आइकन कितना बड़ा होता है
-No cards to deal	बाँटने के लिए कोई कार्ड नहीं
-No recent apps yet · dealing your pinned apps	अभी कोई हाल के ऐप नहीं · आपके पिन किए गए ऐप बाँटे जा रहे हैं
-Pinned	पिन किए गए
-Enter to open	खोलने के लिए Enter
-
-An earlier update backup is still present. Deskmate did not overwrite it.	पिछले अपडेट की बैकअप कॉपी अब भी मौजूद है। Deskmate ने उसे नहीं बदला।
-Close Deskmate and reopen it without administrator rights to install the update.	अपडेट इंस्टॉल करने के लिए Deskmate बंद करें और उसे व्यवस्थापक अधिकारों के बिना फिर से खोलें।
-Couldn't read the settings file.	सेटिंग्स की फ़ाइल नहीं पढ़ी जा सकी।
-Couldn't restart Deskmate. It is still running.	Deskmate को फिर से शुरू नहीं किया जा सका। यह अब भी चल रहा है।
-Deskmate Setup is already running	Deskmate का इंस्टॉलर पहले से चल रहा है
-Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate अब टास्कबार की जगह नहीं ले रहा है, लेकिन यह सेटिंग सेव नहीं हो सकी।
-Loading notes…	नोट्स लोड हो रहे हैं…
-Move down	नीचे ले जाएँ
-Move up	ऊपर ले जाएँ
-Not saved yet	अभी सेव नहीं हुआ
-Notes changed on disk. Copy unsaved edits before closing Deskmate.	डिस्क पर नोट्स की फ़ाइल बदल गई है। Deskmate बंद करने से पहले सेव न किए गए बदलाव कॉपी कर लें।
-Notes could not be read. The original file has not been changed.	नोट्स नहीं पढ़े जा सके। मूल फ़ाइल में कोई बदलाव नहीं किया गया है।
-Notes could not be saved. Retry, or copy edits before closing Deskmate.	नोट्स सेव नहीं हो सके। फिर से कोशिश करें या Deskmate बंद करने से पहले बदलाव कॉपी कर लें।
-Open settings	सेटिंग्स खोलें
-Remove calendar	कैलेंडर हटाएँ
-Retry	फिर से कोशिश करें
-Unmute	म्यूट हटाएँ
-Thin line length	पतली लाइन की लंबाई
-Device Manager	डिवाइस मैनेजर
-Disk Management	डिस्क प्रबंधन
-Environment variables	एनवायरनमेंट वैरिएबल
-Group Policy	समूह नीति
-Local Security Policy	स्थानीय सुरक्षा नीति
-Lower shows more of what is behind the island and the dock	कम करने पर आइलैंड और डॉक के पीछे का ज़्यादा दिखता है
-NPU	NPU
-Network connections	नेटवर्क कनेक्शन
-Opacity	अपारदर्शिता
-Power plans	पावर प्लान
-Programs and Features	प्रोग्राम और सुविधाएँ
-Sound devices	साउंड डिवाइस
-System properties	सिस्टम गुण
-Themes without an accent of their own use it, and follow when it changes	जिन थीम का अपना एक्सेंट नहीं है, वे इसे इस्तेमाल करती हैं और बदलने पर इसके साथ बदलती हैं
-Windows accent colour	Windows का एक्सेंट रंग
-Windows features	Windows सुविधाएँ
-Windows tool	Windows टूल
-Add a custom HTTPS website	कस्टम HTTPS वेबसाइट जोड़ें
-Add a task, e.g. Pay rent friday	कार्य जोड़ें, जैसे किराया भरना 18:00
-Add website	वेबसाइट जोड़ें
-Built-in screen	बिल्ट-इन स्क्रीन
-Centred	केंद्रित
-Couldn't read settings	सेटिंग्स पढ़ी नहीं जा सकीं
-Couldn't save settings	सेटिंग्स सहेजी नहीं जा सकीं
-Frequent	बार-बार
-From the top	ऊपर से
-HTTPS address	HTTPS पता
-Hide	छिपाएँ
-Icons on a side dock	किनारे के डॉक पर आइकन
-Loading frequent items...	अक्सर इस्तेमाल किए जाने वाले आइटम लोड हो रहे हैं...
-Manage	प्रबंधित करें
-Manage assistants	सहायक प्रबंधित करें
-Name	नाम
-No assistants selected	कोई सहायक नहीं चुना गया
-No frequent items	अक्सर इस्तेमाल किए जाने वाले आइटम नहीं हैं
-Nothing to do	कोई कार्य नहीं
-Page	पृष्ठ
-Save	सहेजें
-Screen {}	स्क्रीन {}
-Select	चुनें
-Select an assistant to change its order	क्रम बदलने के लिए कोई सहायक चुनें
-Settings changed. Try again.	सेटिंग्स बदल गई हैं। फिर कोशिश करें।
-Show	दिखाएँ
-Start at the top and add below, or centred along the side	ऊपर से शुरू करें और नीचे जोड़ें, या किनारे के साथ केंद्र में रखें
-Todo	कार्य सूची
-Use a unique HTTPS address and a name of 1–24 characters	एक अलग HTTPS पता और 1 से 24 वर्णों वाला नाम दें
-Website name	वेबसाइट का नाम
-{} done	{} पूरे
-
-Add	जोड़ें
-Completed	पूरे हुए
-Couldn't open the Todo window.	कार्य विंडो नहीं खुल सकी।
-Couldn't update the task.	कार्य अपडेट नहीं हो सका।
-Filter	फ़िल्टर
-No date	कोई तारीख नहीं
-Open full Todo window	पूरी कार्य विंडो खोलें
-Overdue	समय सीमा पार
-Upcoming	आगामी
-Todo has an unsaved draft. Save or cancel it first.	एक असहेजा ड्राफ़्ट है। पहले इसे सहेजें या रद्द करें।
-Discard the unsaved Todo draft and continue?	असहेजे कार्य ड्राफ़्ट को हटाकर आगे बढ़ें?
-Checking file formats...	फ़ाइल प्रारूप जाँचे जा रहे हैं...
-Choose files of the same type	एक ही प्रकार की फ़ाइलें चुनें
-Only single-frame pictures are supported	केवल एक फ़्रेम वाली छवियाँ समर्थित हैं
-This picture is too large	यह छवि बहुत बड़ी है
-This batch is too large	यह बैच बहुत बड़ा है
-No compatible output format	कोई संगत आउटपुट प्रारूप नहीं
-PDF to Word may change layout	PDF से Word में लेआउट बदल सकता है
-Stopping...	रोका जा रहा है...
-Merge PDFs	PDF मिलाएँ
-Split PDF	PDF विभाजित करें
-Text (no OCR)	पाठ (OCR नहीं)
-MP4 Low bitrate	MP4 कम बिटरेट
-Protected or signed PDF cannot be rewritten	सुरक्षित या हस्ताक्षरित PDF फिर से नहीं लिखी जा सकती
-No embedded text found	कोई अंतर्निहित पाठ नहीं मिला
-Advanced converter	उन्नत कन्वर्टर
-Merge uses selected order	मिलाने में चयन क्रम का उपयोग होता है
-More options	और विकल्प
-This notification has no direct target.	इस सूचना का कोई सीधा लक्ष्य नहीं है।
-This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	इंस्टॉलर इस संस्करण को सुरक्षित रूप से बंद नहीं कर सकता। सूचना क्षेत्र में Deskmate के आइकन के मेनू से ऐप बंद करें, फिर दोबारा कोशिश करें।
-Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate अभी बदलाव सहेज रहा है या किसी संपादक में आपकी कार्रवाई चाहिए। बदलाव सहेजे जाने तक प्रतीक्षा करें या ड्राफ़्ट बंद करें, फिर दोबारा कोशिश करें।
-The running Deskmate could not be verified or is restarting. Setup did not replace it.	चल रहे Deskmate की पुष्टि नहीं हो सकी या वह फिर से शुरू हो रहा है। इंस्टॉलर ने उसे नहीं बदला।
-Another copy of Deskmate is running from a different folder. Setup did not close it.	Deskmate की एक और प्रति किसी दूसरे फ़ोल्डर से चल रही है। इंस्टॉलर ने उसे बंद नहीं किया।
-The previous Deskmate process closed safely. No replacement was installed.	Deskmate की पिछली प्रक्रिया सुरक्षित रूप से बंद हो गई। कोई नया संस्करण इंस्टॉल नहीं किया गया।

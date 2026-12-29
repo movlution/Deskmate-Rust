@@ -83,7 +83,7 @@ pub fn status() -> Status {
 /// The user wants to know now.
 pub fn check_now() {
     if STORE {
-        return crate::controls::system::open("ms-windows-store://downloadsandupdates");
+        return crate::platform::shell::open_target("ms-windows-store://downloadsandupdates");
     }
     let sent = THREAD.with_borrow(|t| t.as_ref().is_some_and(|(_, ask)| ask.send(()).is_ok()));
     if sent && !matches!(status(), Status::Ready(_)) {

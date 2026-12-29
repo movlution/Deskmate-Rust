@@ -761,9 +761,10 @@ fn owned_external_three_card_morph_exact_slots_and_immediate_native_restore(){
             }
         }
 
-        // Already visible activation uses the native focus route once, not
-        // a warm reveal. Test both external slot types without foreground input.
-        for (raw,cell) in [(raw1,cell1),(raw2,cell2)] {
+        // Both external slot types get one focus dispatch. Only background
+        // windows get a reveal, with no minimize or placement change.
+        for (raw,cell,frame) in [(raw1,cell1,frame1),(raw2,cell2,frame2)] {
+            let background=window_motion::root_foreground()!=Some(raw);
             let n=dock.effects().len();
             let focus=std::rc::Rc::new(std::cell::Cell::new(0u32));let count=focus.clone();
             mutate(|h|{
@@ -771,7 +772,12 @@ fn owned_external_three_card_morph_exact_slots_and_immediate_native_restore(){
                 h.fixture_focus_with_casino(raw,0,Some(cell),move |w|{assert_eq!(w,raw);count.set(count.get()+1);});
             });
             assert_eq!(focus.get(),1);
-            assert!(clean());assert_eq!(dock.effects().len(),n);
+            if background {
+                let layer=local_cue(cell,true,450);
+                finish_cue("background activation",layer,450);
+            }
+            assert_eq!(window_motion::snapshot(raw).unwrap().frame.unwrap().rect,frame);
+            assert!(clean());assert_eq!(dock.effects().len(),n+usize::from(background));
         }
 
         // Missing real hit target, even with an existing task model:

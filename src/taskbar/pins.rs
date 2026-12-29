@@ -1,29 +1,23 @@
 //! Pinned apps: imported once from Windows' own taskbar, then kept in the
 //! config as paths or `shell:AppsFolder\<app id>` entries.
 
-use windows::Win32::Foundation::PROPERTYKEY;
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER, CLSIDFromString, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoAllowSetForegroundWindow, CoCreateInstance, CoInitializeEx,
-    CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ,
-};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile, STGM_READ};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_BINARY, RegGetValueW};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use windows::Win32::UI::Shell::{
-    AO_NONE, ApplicationActivationManager, IApplicationActivationManager, IShellItem, IShellItem2, IShellLinkW, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST,
-    SHCreateItemFromIDList, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject, SHGetKnownFolderPath, SIGDN_DESKTOPABSOLUTEPARSING, ShellExecuteExW,
-    ShellExecuteW, ShellLink,
-};
-use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
-use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
+use windows::Win32::UI::Shell::{IShellItem, IShellLinkW, SHCreateItemFromIDList, SIGDN_DESKTOPABSOLUTEPARSING, ShellLink};
+use windows::core::{HSTRING, Interface, w};
 
 use super::tasks::{PinKeys, TaskWindow};
 use super::winwatch::PKEY_APP_USER_MODEL_ID;
+pub use crate::platform::shell::{
+    ShellTarget as PinTarget, expand_known_folder, known_folder, launch_async, program_of_app, shell_target as pin_target,
+};
 pub(super) use crate::platform::shell::valid_app_id;
+use crate::platform::shell::{APPS_FOLDER_SHELL, take_shell_string};
 
 /// The Applications folder's parsing prefix (`shell:AppsFolder`).
 const APPS_FOLDER_PARSING: &str = "::{4234D49B-0245-4DF3-B780-3893943456E1}\\";
-const APPS_FOLDER_SHELL: &str = "shell:AppsFolder\\";
 /// Where Windows keeps its taskbar pins.
 const TASKBAND: windows::core::PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Taskband");
 
@@ -62,34 +56,6 @@ pub fn pin_entry(parsing: &str, parent: Option<&str>) -> String {
     if in_apps && !parsing.is_empty() { format!("{APPS_FOLDER_SHELL}{parsing}") } else { parsing.to_string() }
 }
 
-/// Replaces a leading `{known folder GUID}` with its path when `resolve`
-/// knows it. Desktop apps in the Applications folder are named this way.
-pub fn expand_known_folder(path: &str, mut resolve: impl FnMut(&str) -> Option<String>) -> String {
-    if path.starts_with('{')
-        && let Some(end) = path.find('}')
-        && let Some(dir) = resolve(&path[..=end])
-    {
-        return format!("{dir}{}", &path[end + 1..]);
-    }
-    path.to_string()
-}
-
-/// What a pin entry opens.
-#[derive(Clone, Debug, PartialEq)]
-pub enum PinTarget {
-    /// An app id in the Applications folder.
-    App(String),
-    /// A program, shortcut or file.
-    Path(String),
-}
-
-pub fn pin_target(entry: &str) -> PinTarget {
-    match entry.get(..APPS_FOLDER_SHELL.len()) {
-        Some(head) if head.eq_ignore_ascii_case(APPS_FOLDER_SHELL) => PinTarget::App(entry[APPS_FOLDER_SHELL.len()..].to_string()),
-        _ => PinTarget::Path(entry.to_string()),
-    }
-}
-
 /// The pins with `entry` added at the end, unless it's already there (in
 /// any case) or empty.
 pub fn pinned_with(list: &[String], entry: &str) -> Vec<String> {
@@ -103,22 +69,6 @@ pub fn pinned_with(list: &[String], entry: &str) -> Vec<String> {
 /// The pins without the one in slot `index`.
 pub fn pinned_without(list: &[String], index: usize) -> Vec<String> {
     list.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, e)| e.clone()).collect()
-}
-
-/// Reads a string the shell allocated, then frees it.
-unsafe fn take_shell_string(p: PWSTR) -> Option<String> {
-    let s = unsafe { p.to_string() }.ok();
-    unsafe { CoTaskMemFree(Some(p.0 as *const _)) };
-    s.filter(|s| !s.is_empty())
-}
-
-/// A known folder's path from its `{GUID}`.
-pub fn known_folder(guid: &str) -> Option<String> {
-    unsafe {
-        let id = CLSIDFromString(&HSTRING::from(guid)).ok()?;
-        let p = SHGetKnownFolderPath(&id, KF_FLAG_DEFAULT, None).ok()?;
-        take_shell_string(p)
-    }
 }
 
 fn read_favorites() -> Option<Vec<u8>> {
@@ -173,121 +123,6 @@ pub fn keys_for(entry: &str) -> PinKeys {
         PinTarget::App(id) => PinKeys { aumid: Some(id), exe: None },
         PinTarget::Path(p) if p.to_lowercase().ends_with(".lnk") => link_keys(&p),
         PinTarget::Path(p) => PinKeys { aumid: None, exe: Some(p) },
-    }
-}
-
-/// `PKEY_Link_TargetParsingPath`: the program behind a Start entry.
-const PKEY_LINK_TARGET: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0xb9b4b3fc_2b51_4a42_b5d8_324146afcf25), pid: 2 };
-
-/// The program of a desktop app known by its id.
-pub fn program_of_app(id: &str) -> Option<String> {
-    if !valid_app_id(id) {
-        return None;
-    }
-    unsafe {
-        let item: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(format!("{APPS_FOLDER_SHELL}{id}")), None).ok()?;
-        take_shell_string(item.GetString(&PKEY_LINK_TARGET).ok()?)
-    }
-}
-
-/// Opens what the shell finds at `parsing` by invoking its item directly,
-/// so nothing is ever parsed as a command line.
-fn invoke_item(parsing: &str) -> bool {
-    unsafe {
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-        let item: windows::core::Result<IShellItem> = SHCreateItemFromParsingName(&HSTRING::from(parsing), None);
-        let Ok(item) = item else { return false };
-        let Ok(pidl) = SHGetIDListFromObject(&item) else { return false };
-        let mut info = SHELLEXECUTEINFOW {
-            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-            fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
-            lpIDList: pidl.cast(),
-            nShow: SW_SHOWNORMAL.0,
-            ..Default::default()
-        };
-        let ok = ShellExecuteExW(&mut info).is_ok();
-        CoTaskMemFree(Some(pidl as *const _));
-        ok
-    }
-}
-
-fn activate_app_id(id: &str) -> bool {
-    unsafe {
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-        let Ok(mgr) = CoCreateInstance::<_, IApplicationActivationManager>(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER) else {
-            return false;
-        };
-        let _ = CoAllowSetForegroundWindow(&mgr, None);
-        mgr.ActivateApplication(&HSTRING::from(id), PCWSTR::null(), AO_NONE).is_ok()
-    }
-}
-
-fn open_path(path: &str) -> bool {
-    if path.chars().any(char::is_control) {
-        return false;
-    }
-    if invoke_item(path) {
-        return true;
-    }
-    unsafe {
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-        let h = ShellExecuteW(None, w!("open"), &HSTRING::from(path), None, None, SW_SHOWNORMAL);
-        (h.0 as isize) > 32
-    }
-}
-
-/// Opens an app by its id (packaged or desktop) from the Applications
-/// folder.
-pub fn launch_app(id: &str) -> bool {
-    if !valid_app_id(id) {
-        return false;
-    }
-    invoke_item(&format!("{APPS_FOLDER_SHELL}{id}"))
-        || activate_app_id(id)
-        || (id.starts_with('{') && open_path(&expand_known_folder(id, known_folder)))
-        || program_of_app(id).is_some_and(|p| open_path(&p))
-}
-
-/// Opens a pin (or a new window of an app). False when it couldn't.
-pub fn launch(entry: &str) -> bool {
-    let ok = match pin_target(entry) {
-        PinTarget::App(id) => launch_app(&id),
-        PinTarget::Path(p) => open_path(&p),
-    };
-    if !ok {
-        crate::log::debug("taskbar: an app failed to open");
-    }
-    ok
-}
-
-struct StaGuard(bool);
-
-impl Drop for StaGuard {
-    fn drop(&mut self) {
-        if self.0 {
-            unsafe {
-                CoUninitialize();
-            }
-        }
-    }
-}
-
-/// Opens `primary` (falling back to `fallback`) on an STA worker thread so
-/// Shell / COM activation never blocks the dock UI thread.
-pub fn launch_async(primary: String, fallback: Option<String>) {
-    unsafe {
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-    }
-    let spawned = std::thread::Builder::new().name("dock-launch".into()).spawn(move || {
-        let _com = StaGuard(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok() });
-        if !launch(&primary)
-            && let Some(fb) = fallback.filter(|s| !s.is_empty() && *s != primary)
-        {
-            launch(&fb);
-        }
-    });
-    if let Err(e) = spawned {
-        crate::log::debug(&format!("dock launch thread failed: {e}"));
     }
 }
 

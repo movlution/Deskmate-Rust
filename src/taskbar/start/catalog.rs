@@ -24,6 +24,8 @@ pub struct Catalog {
 }
 
 impl Catalog {
+    pub(crate) fn loading(&self) -> bool { self.asking && !self.loaded }
+
     /// Starts reading the apps before the menu first opens.
     pub fn prefetch(&mut self, tx: &EventSender) {
         if !self.loaded && !self.asking {

@@ -15,7 +15,7 @@ use super::dates::Day;
 use super::ics::{self, Event};
 use super::remind;
 use super::words::DAY_MIN;
-use crate::clipboard::secret;
+use crate::platform::dpapi as secret;
 use crate::config::{Rgba, data_dir};
 use crate::events::{AppEvent, EventSender};
 use crate::net::{self, Net};
@@ -386,6 +386,11 @@ pub fn feeds() -> Vec<Feed> {
 
 pub fn check() -> Check {
     state().check.clone()
+}
+
+/// A visual hint must never load the feed list or wait for the worker.
+pub(crate) fn checking() -> bool {
+    STATE.try_lock().is_ok_and(|s| s.check == Check::Checking)
 }
 
 /// Whether an event lasting from `start` to `end` is on day `d`.

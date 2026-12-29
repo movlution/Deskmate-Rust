@@ -75,18 +75,15 @@ pub fn pick_monitor<'a>(mode: FollowMode, fixed: Option<&str>, cursor_monitor: O
     preferred.or_else(|| monitors.iter().find(|m| m.primary)).or_else(|| monitors.first())
 }
 
-/// Window classes that cover the screen but are never "fullscreen apps".
-const NEVER_FULLSCREEN: [&str; 4] = ["Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow"];
-
 /// The desktop's own window. It is behind everything, until "Show desktop"
 /// lifts it before the windows that can't be minimised (games).
 pub fn is_desktop(class_name: &str) -> bool {
-    matches!(class_name, "Progman" | "WorkerW")
+    crate::platform::explorer::is_desktop_class(class_name)
 }
 
 /// True when a window covers the whole monitor and isn't the desktop or shell.
 pub fn is_fullscreen(window: RectI, monitor: RectI, class_name: &str) -> bool {
-    if NEVER_FULLSCREEN.contains(&class_name) {
+    if crate::platform::explorer::is_never_fullscreen_class(class_name) {
         return false;
     }
     window.left <= monitor.left && window.top <= monitor.top && window.right >= monitor.right && window.bottom >= monitor.bottom
@@ -242,6 +239,8 @@ mod tests {
         assert!(is_fullscreen(m, m, "Chrome_WidgetWin_1"));
         assert!(!is_fullscreen(m, m, "WorkerW"));
         assert!(!is_fullscreen(m, m, "Progman"));
+        assert!(!is_fullscreen(m, m, "Shell_TrayWnd"));
+        assert!(!is_fullscreen(m, m, "Shell_SecondaryTrayWnd"));
         assert!(!is_fullscreen(RectI { bottom: 1040, ..m }, m, "Chrome_WidgetWin_1"));
         let bigger = RectI { left: -8, top: -8, right: 1928, bottom: 1088 };
         assert!(is_fullscreen(bigger, m, "UnrealWindow"));

@@ -1,3 +1,4 @@
+pub(crate) mod cursor;
 pub mod foreground;
 pub mod overlay;
 pub(crate) mod notes;

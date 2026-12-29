@@ -765,7 +765,7 @@ impl Panel for MusicPanel {
         match a {
             Action::Listen(i) => {
                 if let Some(place) = self.places.get(*i) {
-                    crate::controls::system::open(place.target);
+                    crate::platform::shell::open_target(place.target);
                     ctx.tx.send(AppEvent::CloseIsland);
                 }
                 false

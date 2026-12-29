@@ -17,7 +17,7 @@ pub const PAGES: &[Page] = &[
     page(k!("Display"), "screen,resolution,scale,monitor", "ms-settings:display"),
     page(k!("Night light"), "blue light,warm", "ms-settings:nightlight"),
     page(k!("Sound"), "volume,speakers,audio,output", "ms-settings:sound"),
-    page(k!("Microphone"), "mic,input,recording", crate::taskbar::tray::MIC_SETTINGS),
+    page(k!("Microphone"), "mic,input,recording", crate::platform::explorer::MIC_SETTINGS),
     page(k!("Volume mixer"), "app volume", "ms-settings:apps-volume"),
     page(k!("Notifications"), "do not disturb,focus", "ms-settings:notifications"),
     page(k!("Power and battery"), "sleep,energy saver,power mode", "ms-settings:powersleep"),
@@ -89,7 +89,7 @@ pub fn at(address: &str) -> Option<&'static Page> {
 
 /// A tool's full path, when this Windows has it; `None` for a settings page.
 pub fn tool_path(address: &str) -> Option<String> {
-    TOOLS.iter().any(|t| t.address == address).then(|| crate::controls::system::system32(address)).flatten()
+    TOOLS.iter().any(|t| t.address == address).then(|| crate::platform::process::system32(address)).flatten()
         .filter(|p| std::path::Path::new(p).is_file())
 }
 

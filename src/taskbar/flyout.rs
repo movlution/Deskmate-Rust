@@ -8,7 +8,6 @@ use std::sync::Once;
 
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput, VK_ESCAPE};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -16,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterClassExW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SwitchToThisWindow, WA_INACTIVE, WM_ACTIVATE,
     WM_CLOSE, WM_KEYDOWN, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::{BOOL, PCWSTR, Result, w};
+use windows::core::{PCWSTR, Result, w};
 
 use super::geometry::{self, Side};
 use super::tray::parse::TrayId;
@@ -212,6 +211,9 @@ fn register_class() {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if crate::window::cursor::handle(hwnd, msg, wp, lp) {
+        return LRESULT(1);
+    }
     if let Some(result) = super::start_context::on_menu_message(hwnd, msg, wp, lp) {
         return result;
     }
@@ -282,9 +284,8 @@ impl Flyout {
         };
         // From here, a failure destroys the window.
         let built = (|| {
-            let on = BOOL(1);
+            let _ = crate::platform::dwm::enable_host_backdrop(hwnd);
             unsafe {
-                let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
                 if kind == FlyoutKind::Start {
                     SetWindowLongPtrW(hwnd, GWLP_USERDATA, OWN_ESC);
                 }

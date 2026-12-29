@@ -1,20 +1,22 @@
 //! The dock's Windows 11-style Calendar & Clock flyout: live time with seconds,
 //! full date, interactive month grid with event/reminder dots, selected day's
-//! agenda, and Windows notifications.
+//! agenda, and Windows notifications with honest pending/confirmed feedback.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::collections::HashSet;
 
 use crate::calendar::dates::{Day, Month, distance, week_start};
 use crate::calendar::feeds;
 use crate::calendar::ics::Event;
 use crate::calendar::remind::{self, Reminder, when_text};
 use crate::calendar::words::DAY_MIN;
-use crate::clipboard::panel::relative_time;
 use crate::config::{Rgba, Theme, data_dir};
+use crate::i18n::{tr, trf};
 use crate::kept;
 use crate::layout::RectF;
-use crate::notifications::store::{NotifItem, NotifKey};
+use crate::notifications::panel::card_lines;
+use crate::notifications::store::{NotifItem, NotifKey, sort_newest};
 use crate::taskbar::clock::{clock_text_seconds, long_date, time_of};
+use crate::time::{clear_confirmed, now_unix_ms, relative_time, tick_ms};
 use crate::ui::painter::{Align, Painter, TextStyle};
 
 pub const WIDTH: f32 = 324.0;
@@ -26,10 +28,15 @@ const NAMES_H: f32 = 18.0;
 const GRID_H: f32 = 168.0;
 const MARK: f32 = 24.0;
 const SECTION_HEAD_H: f32 = 26.0;
+const STATUS_H: f32 = 18.0;
 const ROW_H: f32 = 24.0;
-const NOTIF_ROW_H: f32 = 46.0;
+const NOTIF_ROW_H: f32 = 52.0;
 const WHEEL_NOTCH: i32 = 120;
 const WHEEL_SCROLL: f32 = 36.0;
+const PENDING_TIMEOUT_MS: u64 = 5000;
+const OPEN_TIMEOUT_MS: u64 = 8000;
+const STATUS_SHOW_MS: u64 = 3000;
+const DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
 
 const GLYPH_BACK: char = '\u{E76B}';
 const GLYPH_ON: char = '\u{E76C}';
@@ -56,11 +63,33 @@ pub enum CalFlyoutAction {
     ClearAllNotifs,
 }
 
+/// Side effect returned by `CalState::click` for the host to dispatch.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CalCommand {
+    None,
+    OpenCalendarTab,
+    OpenNotif(NotifItem),
+    DismissNotif(Option<u32>),
+}
+
 #[derive(Clone, Debug)]
 pub struct CalHit {
     pub rect: RectF,
     pub hover: Option<RectF>,
     pub action: CalFlyoutAction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CalStatus {
+    Removed(usize),
+    Partial(usize),
+    Unconfirmed,
+    OpenUnavailable,
+}
+
+struct PendingDismiss {
+    ids: HashSet<u32>,
+    started: u64,
 }
 
 pub struct CalState {
@@ -75,6 +104,10 @@ pub struct CalState {
     calendar_area: RectF,
     pub hits: Vec<CalHit>,
     pressed: Option<CalFlyoutAction>,
+    clear_armed: Option<u64>,
+    pending_dismiss: Option<PendingDismiss>,
+    opening: Option<(NotifKey, u64)>,
+    status: Option<(CalStatus, u64)>,
 }
 
 fn fade(c: Rgba, a: u8) -> Rgba {
@@ -86,8 +119,12 @@ fn on_accent(c: Rgba) -> Rgba {
     if light > 140.0 { Rgba(0x10, 0x10, 0x12, 0xFF) } else { Rgba(0xFF, 0xFF, 0xFF, 0xFF) }
 }
 
-fn now_unix_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+fn clip_rect(r: RectF, bounds: RectF) -> Option<RectF> {
+    let top = r.y.max(bounds.y);
+    let bottom = (r.y + r.h).min(bounds.y + bounds.h);
+    let left = r.x.max(bounds.x);
+    let right = (r.x + r.w).min(bounds.x + bounds.w);
+    (right > left && bottom > top).then_some(RectF { x: left, y: top, w: right - left, h: bottom - top })
 }
 
 fn event_time(e: &Event, day: Day) -> String {
@@ -104,7 +141,8 @@ pub fn day_heading(picked: Day, today: Day) -> String {
 }
 
 impl CalState {
-    pub fn open(notifications: Vec<NotifItem>) -> Self {
+    pub fn open(mut notifications: Vec<NotifItem>) -> Self {
+        sort_newest(&mut notifications);
         let today = Day::today();
         let reminders = kept::load::<Vec<Reminder>>(&data_dir().join("reminders.json"));
         CalState {
@@ -119,6 +157,10 @@ impl CalState {
             calendar_area: RectF::default(),
             hits: Vec::new(),
             pressed: None,
+            clear_armed: None,
+            pending_dismiss: None,
+            opening: None,
+            status: None,
         }
     }
 
@@ -126,25 +168,125 @@ impl CalState {
         self.reminders = kept::load::<Vec<Reminder>>(&data_dir().join("reminders.json"));
     }
 
-    pub fn set_notifications(&mut self, all: Vec<NotifItem>) {
+    pub fn set_notifications(&mut self, mut all: Vec<NotifItem>) {
+        sort_newest(&mut all);
         self.notifications = all;
-        if self.notifications.is_empty() {
+        if let Some(p) = &mut self.pending_dismiss {
+            let live: HashSet<u32> = self.notifications.iter().map(|n| n.id).collect();
+            p.ids.retain(|id| live.contains(id));
+            if p.ids.is_empty() {
+                self.pending_dismiss = None;
+            }
+        }
+        if self.notifications.is_empty() && self.status.is_none() {
             self.tab = CalTab::Agenda;
         }
+    }
+
+    pub fn on_dismiss_finished(&mut self, remaining: Option<&HashSet<u32>>) -> bool {
+        let now = tick_ms();
+        let Some(pending) = self.pending_dismiss.take() else {
+            if let Some(ids) = remaining {
+                let before = self.notifications.len();
+                self.notifications.retain(|n| ids.contains(&n.id));
+                if self.notifications.is_empty() {
+                    self.tab = CalTab::Agenda;
+                }
+                return self.notifications.len() != before;
+            }
+            return false;
+        };
+        let total = pending.ids.len();
+        let removed = match remaining {
+            Some(ids) => {
+                self.notifications.retain(|n| ids.contains(&n.id));
+                pending.ids.iter().filter(|id| !ids.contains(id)).count()
+            }
+            None => 0,
+        };
+        let outcome = match removed {
+            0 => CalStatus::Unconfirmed,
+            n if n == total => CalStatus::Removed(n),
+            n => CalStatus::Partial(n),
+        };
+        self.status = Some((outcome, now + STATUS_SHOW_MS));
+        if self.notifications.is_empty() && matches!(outcome, CalStatus::Removed(_)) {
+            self.tab = CalTab::Agenda;
+        }
+        true
+    }
+
+    pub(super) fn working(&self) -> bool { self.opening.is_some() || self.pending_dismiss.is_some() }
+
+    pub fn waiting_open(&self) -> bool {
+        self.opening.is_some()
+    }
+
+    pub fn on_open_result(&mut self, opened: Option<NotifKey>) -> bool {
+        let had = self.opening.take();
+        match opened {
+            Some(key) => had.is_some_and(|(k, _)| k == key),
+            None => {
+                if had.is_some() || self.tab == CalTab::Notifications {
+                    self.status = Some((CalStatus::OpenUnavailable, tick_ms() + STATUS_SHOW_MS));
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    pub fn settle(&mut self, now: u64) -> bool {
+        let mut changed = false;
+        if self.clear_armed.is_some() && !clear_confirmed(self.clear_armed, now) {
+            self.clear_armed = None;
+            changed = true;
+        }
+        if self.pending_dismiss.as_ref().is_some_and(|p| now.saturating_sub(p.started) >= PENDING_TIMEOUT_MS) {
+            self.pending_dismiss = None;
+            self.status = Some((CalStatus::Unconfirmed, now + STATUS_SHOW_MS));
+            changed = true;
+        }
+        if self.opening.is_some_and(|(_, started)| now.saturating_sub(started) >= OPEN_TIMEOUT_MS) {
+            self.opening = None;
+            self.status = Some((CalStatus::OpenUnavailable, now + STATUS_SHOW_MS));
+            changed = true;
+        }
+        if self.status.is_some_and(|(_, until)| now >= until) {
+            self.status = None;
+            if self.notifications.is_empty() {
+                self.tab = CalTab::Agenda;
+            }
+            changed = true;
+        }
+        changed
     }
 
     pub fn hit_at(&self, x: f32, y: f32) -> Option<&CalHit> {
         self.hits.iter().rev().find(|h| h.rect.contains(x, y))
     }
 
-    pub fn press(&mut self, x: f32, y: f32) {
-        self.pressed = self.hit_at(x, y).map(|h| h.action.clone());
+    pub fn press(&mut self, x: f32, y: f32) -> bool {
+        let next = self.hit_at(x, y).map(|h| h.action.clone());
+        let changed = self.pressed != next;
+        self.pressed = next;
+        changed
     }
-    pub fn cancel_press(&mut self) { self.pressed = None; }
+
+    pub fn cancel_press(&mut self) -> bool {
+        self.pressed.take().is_some()
+    }
+
+    pub fn has_press(&self) -> bool {
+        self.pressed.is_some()
+    }
+
     pub fn release(&mut self, x: f32, y: f32) -> Option<CalFlyoutAction> {
         let pressed = self.pressed.take()?;
         self.hit_at(x, y).filter(|h| h.action == pressed).map(|h| h.action.clone())
     }
+
     pub fn on_wheel(&mut self, x: f32, y: f32, delta: i32) -> bool {
         self.cancel_press();
         if self.calendar_area.contains(x, y) {
@@ -161,48 +303,84 @@ impl CalState {
         true
     }
 
-    pub fn click(&mut self, a: &CalFlyoutAction) -> bool {
+    pub fn click(&mut self, a: &CalFlyoutAction) -> (bool, CalCommand) {
+        let now = tick_ms();
         match a {
             CalFlyoutAction::MoveMonth(by) => {
+                self.clear_armed = None;
                 self.month = self.month.moved(*by);
-                true
+                (true, CalCommand::None)
             }
             CalFlyoutAction::PickDay(d) => {
+                self.clear_armed = None;
                 self.picked = *d;
                 self.month = Month::of(*d);
                 self.scroll = 0.0;
                 self.tab = CalTab::Agenda;
-                true
+                (true, CalCommand::None)
             }
             CalFlyoutAction::Today => {
+                self.clear_armed = None;
                 let t = Day::today();
                 self.picked = t;
                 self.month = Month::of(t);
                 self.scroll = 0.0;
-                true
+                (true, CalCommand::None)
             }
             CalFlyoutAction::SwitchTab(t) => {
+                self.clear_armed = None;
                 self.tab = *t;
                 self.scroll = 0.0;
-                true
+                (true, CalCommand::None)
             }
             CalFlyoutAction::DismissNotif(id) => {
-                self.notifications.retain(|n| n.id != *id);
-                if self.notifications.is_empty() {
-                    self.tab = CalTab::Agenda;
+                self.clear_armed = None;
+                if !self.notifications.iter().any(|n| n.id == *id) {
+                    return (false, CalCommand::None);
                 }
-                true
+                if let Some(p) = &mut self.pending_dismiss {
+                    if !p.ids.insert(*id) {
+                        return (false, CalCommand::None);
+                    }
+                    p.started = now;
+                } else {
+                    self.status = None;
+                    self.pending_dismiss = Some(PendingDismiss { ids: HashSet::from([*id]), started: now });
+                }
+                (true, CalCommand::DismissNotif(Some(*id)))
             }
             CalFlyoutAction::ClearAllNotifs => {
-                self.notifications.clear();
-                self.tab = CalTab::Agenda;
-                true
+                if self.notifications.is_empty() {
+                    return (false, CalCommand::None);
+                }
+                if !clear_confirmed(self.clear_armed, now) {
+                    self.clear_armed = Some(now);
+                    return (true, CalCommand::None);
+                }
+                self.clear_armed = None;
+                self.status = None;
+                let ids: HashSet<u32> = self.notifications.iter().map(|n| n.id).collect();
+                self.pending_dismiss = Some(PendingDismiss { ids, started: now });
+                (true, CalCommand::DismissNotif(None))
             }
-            CalFlyoutAction::OpenCalendarTab | CalFlyoutAction::OpenNotif(_) => false,
+            CalFlyoutAction::OpenCalendarTab => (false, CalCommand::OpenCalendarTab),
+            CalFlyoutAction::OpenNotif(key) => {
+                if self.opening.is_some() {
+                    return (false, CalCommand::None);
+                }
+                let Some(item) = self.notifications.iter().find(|n| n.key() == *key).cloned() else {
+                    return (false, CalCommand::None);
+                };
+                self.clear_armed = None;
+                self.status = None;
+                self.opening = Some((*key, now));
+                (true, CalCommand::OpenNotif(item))
+            }
         }
     }
 
     pub fn draw(&mut self, p: &mut Painter) {
+        self.settle(tick_ms());
         self.hits.clear();
         let theme = p.theme.clone();
         let today = Day::today();
@@ -227,9 +405,12 @@ impl CalState {
             self.hits.push(CalHit { rect: r, hover: Some(r), action: CalFlyoutAction::MoveMonth(by) });
         }
         if self.month != Month::of(today) || self.picked != today {
-            let b = RectF { x: prev_btn.x - 58.0, y: head.y + 3.0, w: 52.0, h: 22.0 };
+            let today_lbl = tr("Today");
+            let st = TextStyle { size: 11.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
+            let tw = (p.text_width(today_lbl, &st).ceil() + 18.0).clamp(52.0, 76.0);
+            let b = RectF { x: prev_btn.x - tw - 6.0, y: head.y + 3.0, w: tw, h: 22.0 };
             p.round_rect(b, 11.0, fade(theme.text, 0x1A));
-            p.text("Today", b, &TextStyle { size: 11.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() });
+            p.text(today_lbl, b, &st);
             self.hits.push(CalHit { rect: b, hover: Some(b), action: CalFlyoutAction::Today });
         }
         y += HEAD_H + 4.0;
@@ -291,12 +472,29 @@ impl CalState {
 
     fn draw_section_head(&mut self, p: &mut Painter, r: RectF, today: Day, theme: &Theme) {
         let label = day_heading(self.picked, today);
-        let has_notes = !self.notifications.is_empty();
+        let has_notes = !self.notifications.is_empty() || self.status.is_some();
+        let armed = clear_confirmed(self.clear_armed, tick_ms());
+        let clear_label = if armed { tr("Clear all?") } else { tr("Clear all") };
+        let clear_st = TextStyle {
+            size: 11.0,
+            weight: 600,
+            color: if armed { DANGER } else { theme.subtext },
+            align: Align::Center,
+            ..TextStyle::default()
+        };
+        let show_clear = self.tab == CalTab::Notifications && !self.notifications.is_empty();
+        let right_w = if show_clear {
+            (p.text_width(tr("Clear all"), &clear_st).max(p.text_width(tr("Clear all?"), &clear_st)).ceil() + 16.0).clamp(62.0, 108.0)
+        } else {
+            26.0
+        };
         if has_notes {
-            let ag_w = 88.0;
+            let tabs_max = (r.w - right_w - 8.0).max(110.0);
+            let ag_w = (tabs_max * 0.48).clamp(64.0, 96.0);
+            let nt_w = (tabs_max - ag_w - 6.0).max(58.0);
             let ag = RectF { x: r.x, y: r.y + 2.0, w: ag_w, h: r.h - 4.0 };
-            let nt_label = format!("Alerts ({})", self.notifications.len());
-            let nt = RectF { x: ag.x + ag.w + 6.0, y: r.y + 2.0, w: 86.0, h: r.h - 4.0 };
+            let nt_label = trf("Alerts ({})", &[&self.notifications.len()]);
+            let nt = RectF { x: ag.x + ag.w + 6.0, y: r.y + 2.0, w: nt_w, h: r.h - 4.0 };
             let active_bg = fade(theme.text, 0x22);
             let idle_bg = fade(theme.text, 0x0C);
             p.round_rect(ag, ag.h / 2.0, if self.tab == CalTab::Agenda { active_bg } else { idle_bg });
@@ -315,10 +513,16 @@ impl CalState {
         } else {
             p.text(&label, RectF { w: r.w - 40.0, ..r }, &TextStyle { size: 12.5, weight: 600, color: theme.text, ..TextStyle::default() });
         }
-        if self.tab == CalTab::Notifications && !self.notifications.is_empty() {
-            let clr = RectF { x: r.x + r.w - 62.0, y: r.y + 2.0, w: 62.0, h: r.h - 4.0 };
-            p.round_rect(clr, clr.h / 2.0, fade(theme.text, 0x12));
-            p.text("Clear all", clr, &TextStyle { size: 11.0, weight: 600, color: theme.subtext, align: Align::Center, ..TextStyle::default() });
+        if show_clear {
+            let clr = RectF { x: r.x + r.w - right_w, y: r.y + 2.0, w: right_w, h: r.h - 4.0 };
+            let pressed = self.pressed == Some(CalFlyoutAction::ClearAllNotifs);
+            let bg = if armed {
+                fade(DANGER, if pressed { 0x48 } else { 0x30 })
+            } else {
+                fade(theme.text, if pressed { 0x24 } else { 0x12 })
+            };
+            p.round_rect(clr, clr.h / 2.0, bg);
+            p.text(clear_label, clr, &clear_st);
             self.hits.push(CalHit { rect: clr, hover: Some(clr), action: CalFlyoutAction::ClearAllNotifs });
         } else {
             let add = RectF { x: r.x + r.w - 26.0, y: r.y, w: 26.0, h: r.h };
@@ -384,39 +588,93 @@ impl CalState {
         p.pop_clip();
     }
 
+    fn status_banner(&self) -> Option<(String, bool)> {
+        if self.opening.is_some() {
+            return Some((tr("Opening…").into(), false));
+        }
+        if self.pending_dismiss.is_some() {
+            return Some((tr("Removing notifications…").into(), false));
+        }
+        match self.status.map(|(s, _)| s) {
+            Some(CalStatus::Removed(n)) => Some((trf("{} cleared", &[&n]), false)),
+            Some(CalStatus::Partial(n)) => Some((trf("{} cleared; others remain", &[&n]), true)),
+            Some(CalStatus::Unconfirmed) => Some((tr("Removal not confirmed").into(), true)),
+            Some(CalStatus::OpenUnavailable) => Some((tr("This notification has no direct target.").into(), true)),
+            None => None,
+        }
+    }
+
     fn draw_notifications(&mut self, p: &mut Painter, r: RectF, theme: &Theme) {
+        let mut list = r;
+        if let Some((msg, bad)) = self.status_banner() {
+            let st = TextStyle { size: 11.0, weight: 600, color: if bad { DANGER } else { theme.accent }, ..TextStyle::default() };
+            p.text(&msg, RectF { x: r.x + 2.0, y: r.y, w: r.w - 4.0, h: STATUS_H }, &st);
+            list = RectF { y: r.y + STATUS_H + 2.0, h: (r.h - STATUS_H - 2.0).max(0.0), ..r };
+        }
         if self.notifications.is_empty() {
-            p.text("No notifications", r, &TextStyle { size: 12.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() });
+            p.text(tr("You're all caught up"), list, &TextStyle { size: 12.0, color: theme.subtext, align: Align::Center, ..TextStyle::default() });
             return;
         }
         let total = self.notifications.len() as f32 * (NOTIF_ROW_H + 4.0);
-        self.scroll = self.scroll.clamp(0.0, (total - r.h).max(0.0));
+        self.scroll = self.scroll.clamp(0.0, (total - list.h).max(0.0));
         let now = now_unix_ms();
         let first_hit = self.hits.len();
-        p.push_clip(r);
-        let mut y = r.y - self.scroll;
+        p.push_clip(list);
+        let mut y = list.y - self.scroll;
         for n in &self.notifications {
-            let card = RectF { x: r.x, y, w: r.w, h: NOTIF_ROW_H };
-            if card.y + card.h >= r.y && card.y <= r.y + r.h {
-                p.round_rect(card, 9.0, fade(theme.text, 0x10));
+            let card = RectF { x: list.x, y, w: list.w, h: NOTIF_ROW_H };
+            if card.y + card.h > list.y && card.y < list.y + list.h {
+                let open_act = CalFlyoutAction::OpenNotif(n.key());
+                let dismiss_act = CalFlyoutAction::DismissNotif(n.id);
+                let pending_dismiss = self.pending_dismiss.as_ref().is_some_and(|pd| pd.ids.contains(&n.id));
+                let pending_open = self.opening.is_some_and(|(k, _)| k == n.key());
+                let card_pressed = self.pressed.as_ref() == Some(&open_act);
+                let x_pressed = self.pressed.as_ref() == Some(&dismiss_act);
+                let bg = if pending_dismiss || pending_open {
+                    fade(theme.accent, 0x28)
+                } else if card_pressed {
+                    fade(theme.text, 0x22)
+                } else {
+                    fade(theme.text, 0x10)
+                };
+                p.round_rect(card, 9.0, bg);
                 let meta = format!("{} · {}", n.app, relative_time(now, n.at_ms));
-                p.text(&meta, RectF { x: card.x + 10.0, y: card.y + 4.0, w: card.w - 42.0, h: 15.0 }, &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() });
-                let title = if n.title.is_empty() { n.body.lines().next().unwrap_or("") } else { &n.title };
+                let (headline, body_line) = card_lines(n);
+                p.text(&meta, RectF { x: card.x + 10.0, y: card.y + 4.0, w: card.w - 40.0, h: 14.0 }, &TextStyle { size: 10.0, color: theme.subtext, ..TextStyle::default() });
                 p.text(
-                    title,
-                    RectF { x: card.x + 10.0, y: card.y + 20.0, w: card.w - 42.0, h: 20.0 },
-                    &TextStyle { size: 12.0, weight: 600, color: theme.text, ..TextStyle::default() },
+                    &headline,
+                    RectF { x: card.x + 10.0, y: card.y + 18.0, w: card.w - 40.0, h: 16.0 },
+                    &TextStyle { size: 11.5, weight: 600, color: theme.text, ..TextStyle::default() },
                 );
+                if !body_line.is_empty() {
+                    p.text(
+                        &body_line,
+                        RectF { x: card.x + 10.0, y: card.y + 34.0, w: card.w - 20.0, h: 14.0 },
+                        &TextStyle { size: 10.5, color: theme.subtext, ..TextStyle::default() },
+                    );
+                }
                 let x_btn = RectF { x: card.x + card.w - 28.0, y: card.y + 4.0, w: 24.0, h: 24.0 };
-                p.icon(GLYPH_CLOSE, x_btn, 9.5, theme.subtext);
-                self.hits.push(CalHit { rect: card, hover: Some(card), action: CalFlyoutAction::OpenNotif(n.key()) });
-                self.hits.push(CalHit { rect: x_btn, hover: Some(x_btn), action: CalFlyoutAction::DismissNotif(n.id) });
+                if x_pressed {
+                    p.round_rect(x_btn, 6.0, fade(theme.text, 0x24));
+                }
+                let x_col = if pending_dismiss { fade(theme.subtext, theme.subtext.3 / 2) } else { theme.subtext };
+                p.icon(GLYPH_CLOSE, x_btn, 9.5, x_col);
+                self.hits.push(CalHit { rect: card, hover: Some(card), action: open_act });
+                self.hits.push(CalHit { rect: x_btn, hover: Some(x_btn), action: dismiss_act });
             }
             y += NOTIF_ROW_H + 4.0;
         }
         p.pop_clip();
+        // Strictly clip hit & hover rectangles to the scrollable list viewport
+        // so scrolled notification cards never steal clicks from the header.
         let tail: Vec<CalHit> = self.hits.split_off(first_hit);
-        self.hits.extend(tail.into_iter().filter(|h| h.rect.y + h.rect.h > r.y && h.rect.y < r.y + r.h));
+        for mut h in tail {
+            if let Some(rect) = clip_rect(h.rect, list) {
+                h.rect = rect;
+                h.hover = h.hover.and_then(|hv| clip_rect(hv, list));
+                self.hits.push(h);
+            }
+        }
     }
 }
 
@@ -434,7 +692,7 @@ mod tests {
     }
 
     #[test]
-    fn calendar_flyout_draws_day_cells_and_handles_clicks() {
+    fn calendar_flyout_draws_day_cells_and_uses_honest_confirmed_notification_actions() {
         let mut cal = CalState::open(Vec::new());
         crate::ui::painter::shot::drawn(&crate::ui::painter::shot::device(), (WIDTH as u32, HEIGHT as u32), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
             cal.draw(p);
@@ -442,17 +700,18 @@ mod tests {
         let day_hits: Vec<_> = cal.hits.iter().filter(|h| matches!(h.action, CalFlyoutAction::PickDay(_))).collect();
         assert_eq!(day_hits.len(), 42);
         let cur = cal.month;
-        assert!(cal.click(&CalFlyoutAction::MoveMonth(1)));
+        assert_eq!(cal.click(&CalFlyoutAction::MoveMonth(1)), (true, CalCommand::None));
         assert_eq!(cal.month, cur.moved(1));
-        assert!(cal.click(&CalFlyoutAction::Today));
+        assert_eq!(cal.click(&CalFlyoutAction::Today), (true, CalCommand::None));
         assert_eq!(cal.month, Month::of(Day::today()));
 
-        // Notifications tab switches back to Agenda when all alerts are dismissed.
+        // Notifications are sorted newest-first and verified by exact identity on press/release.
         cal.set_notifications(vec![
             NotifItem { id: 1, aumid: String::new(), app: "Mail".into(), title: "Hi".into(), body: String::new(), at_ms: 1000 },
             NotifItem { id: 2, aumid: String::new(), app: "Chat".into(), title: "Ping".into(), body: String::new(), at_ms: 2000 },
         ]);
-        assert!(cal.click(&CalFlyoutAction::SwitchTab(CalTab::Notifications)));
+        assert_eq!(cal.notifications.iter().map(|n| n.id).collect::<Vec<_>>(), [2, 1]);
+        assert_eq!(cal.click(&CalFlyoutAction::SwitchTab(CalTab::Notifications)), (true, CalCommand::None));
         assert_eq!(cal.tab, CalTab::Notifications);
         crate::ui::painter::shot::drawn(&crate::ui::painter::shot::device(), (WIDTH as u32, HEIGHT as u32), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
             cal.draw(p);
@@ -460,17 +719,51 @@ mod tests {
         let old_key = cal.notifications[0].key();
         let old = CalFlyoutAction::OpenNotif(old_key);
         let open_hit = cal.hits.iter().find(|h| h.action == old).expect("notification card hit").rect;
-        let (x,y) = (open_hit.x + 8.0, open_hit.y + 8.0);
-        cal.press(x,y);
-        assert_eq!(cal.release(x,y), Some(old.clone()));
-        cal.press(x,y);
+        let (x, y) = (open_hit.x + 8.0, open_hit.y + 8.0);
+        assert!(cal.press(x, y));
+        assert_eq!(cal.release(x, y), Some(old.clone()));
+        cal.press(x, y);
         cal.notifications[0].body = "New conversation with same ID".into();
-        crate::ui::painter::shot::drawn(&crate::ui::painter::shot::device(), (WIDTH as u32, HEIGHT as u32), 1.0, (0,0), Rgba(0,0,0,0), |p| cal.draw(p));
-        assert!(cal.release(x,y).is_none(), "stale pressed notification must never open the replacement");
+        crate::ui::painter::shot::drawn(&crate::ui::painter::shot::device(), (WIDTH as u32, HEIGHT as u32), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| cal.draw(p));
+        assert!(cal.release(x, y).is_none(), "stale pressed notification must never open the replacement");
         assert_ne!(cal.notifications[0].key(), old_key);
-        assert!(cal.click(&CalFlyoutAction::DismissNotif(1)));
-        assert_eq!((cal.notifications.len(), cal.tab), (1, CalTab::Notifications));
-        assert!(cal.click(&CalFlyoutAction::ClearAllNotifs));
+
+        // Dismiss is honest: clicking × marks pending without speculatively deleting the item.
+        assert_eq!(cal.click(&CalFlyoutAction::DismissNotif(2)), (true, CalCommand::DismissNotif(Some(2))));
+        assert_eq!(cal.notifications.len(), 2);
+        // Unconfirmed failure keeps the item and surfaces an error.
+        assert!(cal.on_dismiss_finished(Some(&HashSet::from([1, 2]))));
+        assert_eq!(cal.notifications.len(), 2);
+        assert_eq!(cal.status.map(|(s, _)| s), Some(CalStatus::Unconfirmed));
+
+        // Clear all requires a confirmation click first, then confirms on OS response.
+        assert_eq!(cal.click(&CalFlyoutAction::ClearAllNotifs), (true, CalCommand::None));
+        assert_eq!(cal.notifications.len(), 2);
+        assert_eq!(cal.click(&CalFlyoutAction::ClearAllNotifs), (true, CalCommand::DismissNotif(None)));
+        assert_eq!(cal.notifications.len(), 2, "must wait for Windows confirmation");
+        assert!(cal.on_dismiss_finished(Some(&HashSet::new())));
         assert!(cal.notifications.is_empty() && cal.tab == CalTab::Agenda);
+    }
+
+    #[test]
+    fn scrolled_notification_hits_are_clipped_and_never_overlap_section_header() {
+        let items: Vec<NotifItem> = (1..=6)
+            .map(|id| NotifItem { id, aumid: String::new(), app: "Mail".into(), title: format!("Message {id}"), body: "Body".into(), at_ms: i64::from(id) * 1000 })
+            .collect();
+        let mut cal = CalState::open(items);
+        cal.tab = CalTab::Notifications;
+        cal.scroll = 24.0;
+        crate::ui::painter::shot::drawn(&crate::ui::painter::shot::device(), (WIDTH as u32, HEIGHT as u32), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
+            cal.draw(p);
+        });
+        let clear_hit = cal.hits.iter().find(|h| h.action == CalFlyoutAction::ClearAllNotifs).expect("clear all button").rect;
+        let header_bottom = clear_hit.y + clear_hit.h;
+        for h in &cal.hits {
+            if matches!(h.action, CalFlyoutAction::OpenNotif(_) | CalFlyoutAction::DismissNotif(_)) {
+                assert!(h.rect.y >= header_bottom, "scrolled card hit ({:?}) overlapped header ({header_bottom})", h.rect);
+            }
+        }
+        // Clicking the Clear all button hits ClearAllNotifs, not a scrolled notification card.
+        assert_eq!(cal.hit_at(clear_hit.x + 10.0, clear_hit.y + 6.0).map(|h| &h.action), Some(&CalFlyoutAction::ClearAllNotifs));
     }
 }

@@ -9,21 +9,15 @@
 //! passes straight through, and nothing is taken unless `set_taking(true)`.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::mpsc::Sender;
-use std::thread::JoinHandle;
 
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP};
-use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_APP,
-    WM_KEYDOWN, WM_QUIT, WM_SYSKEYDOWN,
-};
+use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, PostThreadMessageW, WM_APP, WM_KEYDOWN, WM_SYSKEYDOWN};
 
 use crate::controls::audio::Audio;
 use crate::log;
+use crate::platform::keyhook::KeyHook;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum VolumeKey {
@@ -71,75 +65,36 @@ pub fn set_taking(on: bool) {
 
 /// The hook and its thread; dropping it gives the keys back to Windows.
 pub struct VolumeKeys {
-    thread_id: u32,
-    handle: Option<JoinHandle<()>>,
+    _hook: KeyHook,
 }
 
 impl VolumeKeys {
     pub fn start() -> Result<VolumeKeys, String> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let handle = std::thread::Builder::new().name("volume-keys".into()).spawn(move || run(&tx)).map_err(|e| format!("volume keys thread: {e}"))?;
-        match rx.recv() {
-            Ok(Ok(thread_id)) => Ok(VolumeKeys { thread_id, handle: Some(handle) }),
-            Ok(Err(e)) => {
-                let _ = handle.join();
-                Err(e)
-            }
-            Err(_) => Err("volume keys thread ended early".into()),
-        }
+        let hook = KeyHook::start_with_loop(
+            "volume-keys",
+            hook_proc,
+            |thread_id| {
+                unsafe {
+                    let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+                }
+                let audio = Audio::new().map_err(|e| format!("volume keys audio: {e}"))?;
+                THREAD.store(thread_id, Ordering::Relaxed);
+                Ok(audio)
+            },
+            |audio, msg| {
+                if msg.message == WM_VOLUME_KEY
+                    && let Some(key) = VolumeKey::from_raw(msg.wParam.0)
+                    && let Err(e) = apply(audio, key)
+                {
+                    log::debug(&format!("volume key failed: {e}"));
+                }
+            },
+            |_audio| {
+                THREAD.store(0, Ordering::Relaxed);
+            },
+        )?;
+        Ok(VolumeKeys { _hook: hook })
     }
-}
-
-impl Drop for VolumeKeys {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
-        }
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
-    }
-}
-
-fn run(ready: &Sender<Result<u32, String>>) {
-    unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-    }
-    let audio = match Audio::new() {
-        Ok(a) => a,
-        Err(e) => {
-            let _ = ready.send(Err(format!("volume keys audio: {e}")));
-            return;
-        }
-    };
-    let mut msg = MSG::default();
-    let id = unsafe {
-        // Give the thread its message queue before anyone posts to it.
-        let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
-        GetCurrentThreadId()
-    };
-    THREAD.store(id, Ordering::Relaxed);
-    let hook = unsafe { GetModuleHandleW(None).and_then(|m| SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), Some(m.into()), 0)) };
-    let hook = match hook {
-        Ok(h) => h,
-        Err(e) => {
-            let _ = ready.send(Err(format!("volume keys hook: {e}")));
-            return;
-        }
-    };
-    let _ = ready.send(Ok(id));
-    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {
-        if msg.message == WM_VOLUME_KEY
-            && let Some(key) = VolumeKey::from_raw(msg.wParam.0)
-            && let Err(e) = apply(&audio, key)
-        {
-            log::debug(&format!("volume key failed: {e}"));
-        }
-    }
-    unsafe {
-        let _ = UnhookWindowsHookEx(hook);
-    }
-    THREAD.store(0, Ordering::Relaxed);
 }
 
 /// Makes the change the key asks for (no output device: nothing to do).

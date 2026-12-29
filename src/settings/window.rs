@@ -13,10 +13,8 @@ use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, SpriteVisual};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow};
-use windows::Win32::Graphics::Dwm::{DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
-use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::Accessibility::{UiaReturnRawElementProvider, UiaRootObjectId};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -31,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetWindowTextW, ShowWindow, WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_DPICHANGED, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETFOCUS, WM_SIZE, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW,
 };
-use windows::core::{BOOL, HSTRING, Interface, PCWSTR, Result, w};
+use windows::core::{HSTRING, Interface, PCWSTR, Result, w};
 
 use super::calendars::{self, CalHit, PROVIDERS};
 use super::edit::{toml_array, toml_string};
@@ -167,6 +165,14 @@ mod keyboard_tests {
         assert_eq!(next_control(Some(3), 4, false), Some(0));
         assert_eq!(next_control(Some(2), 4, true), Some(1));
         assert!(Hit::Toggle("general", "start_with_windows", false).same_control(&Hit::Toggle("general", "start_with_windows", true)));
+    }
+
+    #[test]
+    fn settings_timer_ids_are_distinct() {
+        let ids = [crate::window::cursor::TIMER, TIMER_CHECK, TIMER_CONTACT, TIMER_DOCK_PREVIEW];
+        let unique: std::collections::HashSet<usize> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len(), "duplicate settings HWND timer IDs");
+        assert!(ids.iter().all(|&id| id != 0));
     }
 }
 
@@ -361,6 +367,7 @@ struct Win {
     text: TextCache,
     view: View,
     hits: Vec<(RectF, Hit)>,
+    unavailable: Vec<RectF>,
     controls: Vec<(RectF, Hit)>,
     focus: Option<Hit>,
     access: access::Access,
@@ -507,16 +514,9 @@ pub fn raise(h: HWND) {
     }
 }
 
-/// Dark title bar and acrylic glass behind the whole window.
+/// Dark title bar and acrylic glass behind the whole window (gated on build).
 pub fn glass(hwnd: HWND) {
-    unsafe {
-        let dark = BOOL(1);
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&dark as *const BOOL).cast(), size_of::<BOOL>() as u32);
-        let kind = DWMSBT_TRANSIENTWINDOW;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &kind as *const _ as *const std::ffi::c_void, size_of_val(&kind) as u32);
-        let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &m);
-    }
+    crate::platform::dwm::enable_window_backdrop(hwnd);
 }
 
 fn state(hwnd: HWND) -> Option<&'static mut Win> {
@@ -538,6 +538,9 @@ fn release_owned_capture(hwnd: HWND) {
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if crate::window::cursor::handle(hwnd, msg, wparam, lparam) {
+        return LRESULT(1);
+    }
     // A self-release already removed the gesture. Do not take a second &mut Win.
     if own_capture_notice(RELEASING.get(), hwnd.0 as isize, msg) { return LRESULT(0); }
     // Capture can synchronously notify the previous HWND; acquire before the
@@ -654,6 +657,7 @@ impl Win {
                 v
             },
             hits: Vec::new(),
+            unavailable: Vec::new(),
             controls: Vec::new(),
             focus: None,
             access: access::Access::new(hwnd),
@@ -795,7 +799,14 @@ impl Win {
         }
         self.track_leave();
         let was = (under(&self.hits, self.view.ptr.at), self.view.ptr.down);
-        let down = down && self.pressed.is_some() && self.pressed == self.hit_at(at);
+        use crate::window::cursor::{self, Target};
+        let hit = self.hits.iter().rev().find(|(r, _)| r.contains(at.0, at.1)).map(|(_, h)| h);
+        cursor::hover(self.hwnd, match hit {
+            Some(Hit::Slider(..)) => Target::Slider,
+            None if self.unavailable.iter().any(|r| r.contains(at.0, at.1)) => Target::Disabled,
+            other => Target::button(other.is_some()),
+        });
+        let down = down && self.pressed.is_some() && self.pressed.as_ref() == hit;
         self.view.ptr = Pointer { at: Some(at), down };
         if (under(&self.hits, self.view.ptr.at), down) != was {
             self.redraw();
@@ -849,6 +860,7 @@ impl Win {
     }
 
     fn redraw(&mut self) {
+
         let accent = self.view.cfg.active_theme().accent;
         let theme = Theme { text: WHITE, subtext: faint(0x9E), accent: Rgba(accent.0, accent.1, accent.2, 0xFF), ..Theme::default() };
         let mut hits = Vec::new();
@@ -890,6 +902,11 @@ impl Win {
         }
         let interactive = |h: &Hit| !matches!(h, Hit::Unavailable(_));
         self.hits = hits.iter().filter(|(_, h)| interactive(h)).filter_map(|(r, hit)| view.clip_hit(*r, hit).map(|r| (r, hit.clone()))).collect();
+        self.unavailable.clear();
+        self.unavailable.extend(hits.iter().filter(|(_, h)| !interactive(h)).filter_map(|(r, h)| view.clip_hit(*r, h)));
+        let busy = self.hits.iter().any(|(_, h)| matches!(h, Hit::CheckUpdate) && matches!(crate::update::status(), Status::Looking))
+            || (self.hits.iter().any(|(_, h)| matches!(h, Hit::Cal(_))) && feeds::checking());
+        crate::window::cursor::working(self.hwnd, busy);
         self.access.sync(view, self.scale, &hits, focus);
         self.view.clamp_scroll();
         self.controls = hits.into_iter().filter(|(_, h)| interactive(h)).collect();

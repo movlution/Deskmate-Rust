@@ -13,9 +13,8 @@ use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor, GetFore
 
 use super::{App, Log};
 use crate::calendar::dates::Day;
-use crate::taskbar::winwatch::{class_of, process_of};
-use crate::taskmgr::calc::display_fallback;
-use crate::taskmgr::sys::{ProcReader, exe_path, file_description};
+use crate::platform::process::{ProcReader, exe_path, file_description, image_display_name as display_fallback};
+use crate::platform::win_facts::{class_of, process_of};
 use crate::{kept, log, net};
 
 const EVERY: Duration = Duration::from_secs(5);

@@ -15,22 +15,16 @@
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::Sender;
-use std::thread::JoinHandle;
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU,
     VK_RWIN, VK_SHIFT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetForegroundWindow, GetMessageW, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLKHF_UP, MSG, PM_NOREMOVE, PeekMessageW, PostMessageW, PostThreadMessageW,
-    SetWindowsHookExW, UnhookWindowsHookEx, WH_KEYBOARD_LL, WM_QUIT,
-};
+use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, GetForegroundWindow, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLKHF_UP, PostMessageW};
 
 use crate::events::{WM_APP_NUMBER, WM_APP_START};
+use crate::platform::keyhook::KeyHook;
 
 /// Which modifier keys are down.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -172,21 +166,22 @@ const VK_NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
 /// another program's shortcuts or Start-key helpers.
 const OWN_INPUT: usize = 0x5050_4552;
 
-/// The hook and its thread; dropping it gives the keys back to Windows.
+/// The hook and its thread; dropping it gives the keys back to Windows and
+/// clears stale target/held state so a later restart starts clean.
 pub struct NumberKeys {
-    thread_id: u32,
-    handle: Option<JoinHandle<()>>,
+    _hook: KeyHook,
 }
 
 impl NumberKeys {
     pub fn start(target: HWND) -> Result<NumberKeys, String> {
+        HELD.store(0, Ordering::Relaxed);
         TARGET.store(target.0 as isize, Ordering::Relaxed);
-        let (tx, rx) = std::sync::mpsc::channel();
-        let handle = std::thread::Builder::new().name("number-keys".into()).spawn(move || run(&tx)).map_err(|e| format!("number keys: {e}"))?;
-        match rx.recv() {
-            Ok(Ok(thread_id)) => Ok(NumberKeys { thread_id, handle: Some(handle) }),
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err("number keys thread ended early".into()),
+        match KeyHook::start("number-keys", hook_proc) {
+            Ok(hook) => Ok(NumberKeys { _hook: hook }),
+            Err(e) => {
+                TARGET.store(0, Ordering::Relaxed);
+                Err(e)
+            }
         }
     }
 
@@ -198,34 +193,9 @@ impl NumberKeys {
 
 impl Drop for NumberKeys {
     fn drop(&mut self) {
-        unsafe {
-            let _ = PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
-        }
-        if let Some(h) = self.handle.take() {
-            let _ = h.join();
-        }
-    }
-}
-
-fn run(ready: &Sender<Result<u32, String>>) {
-    let mut msg = MSG::default();
-    let id = unsafe {
-        // Give the thread its message queue before anyone posts to it.
-        let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
-        GetCurrentThreadId()
-    };
-    let hook = unsafe { GetModuleHandleW(None).and_then(|m| SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook_proc), Some(m.into()), 0)) };
-    let hook = match hook {
-        Ok(h) => h,
-        Err(e) => {
-            let _ = ready.send(Err(format!("number keys hook: {e}")));
-            return;
-        }
-    };
-    let _ = ready.send(Ok(id));
-    while unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 > 0 {}
-    unsafe {
-        let _ = UnhookWindowsHookEx(hook);
+        TARGET.store(0, Ordering::Relaxed);
+        HELD.store(0, Ordering::Relaxed);
+        START_OPEN.store(false, Ordering::Relaxed);
     }
 }
 

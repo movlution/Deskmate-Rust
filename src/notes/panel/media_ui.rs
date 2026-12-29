@@ -168,6 +168,8 @@ pub(super) struct MediaView {
 }
 
 impl MediaView {
+    pub(super) fn loading(&self) -> bool { self.cache.iter().any(|e| matches!(e.status, Status::Loading)) }
+
     pub(super) fn bind(&mut self, path: &Path, notify: Option<EventSender>) {
         self.source = notify.map(|tx| (path.to_owned(), tx));
     }

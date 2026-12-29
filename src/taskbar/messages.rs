@@ -44,7 +44,29 @@ impl Host {
         if primary_down { self.tray_view.new_primary_press(); }
         let primary_up = msg == WM_LBUTTONUP;
         let (px, py) = point(lp);
+        use crate::window::cursor::{self, Target as Pointer};
         if let Some(f) = self.flyout.as_mut().filter(|f| f.flyout.hwnd == hwnd) {
+            if msg == WM_MOUSEMOVE {
+                let (x, y) = f.flyout.to_dip(px, py);
+                let target = if let Some(q) = &f.quick {
+                    use super::quick::QuickAction;
+                    match q.hit_at(x,y).map(|h| &h.action) {
+                        Some(QuickAction::Slider(..) | QuickAction::MixerSlider(..)) => Pointer::Slider,
+                        other => Pointer::button(other.is_some()),
+                    }
+                } else if let Some(start) = &f.start {
+                    match start.hit_at(x,y).map(|h| &h.action) {
+                        Some(start::StartAction::Focus) => Pointer::Text,
+                        Some(start::StartAction::Dismiss) | None => Pointer::Arrow,
+                        _ => Pointer::Button,
+                    }
+                } else if let Some(cal) = &f.cal {
+                    Pointer::button(cal.hit_at(x,y).is_some())
+                } else {
+                    Pointer::button(f.hit(x,y).is_some())
+                };
+                cursor::hover(hwnd, target);
+            }
             if let Some(down) = held {
                 let (x, y) = f.flyout.to_dip(px, py);
                 if f.quick.is_some() {
@@ -79,6 +101,7 @@ impl Host {
             return self.on_flyout(msg, wp, lp);
         }
         if let Some(p) = self.peek.as_mut().filter(|p| p.hwnd == hwnd) {
+            if msg == WM_MOUSEMOVE { cursor::hover(hwnd, Pointer::button(p.hit(px, py).is_some())); }
             if let Some(down) = held {
                 let hit = p.hit(px,py);
                 if down { p.hover = hit; p.show_hover(&self.theme); }
@@ -211,6 +234,7 @@ impl Host {
             WM_MOUSEMOVE => {
                 let (x, y) = point(lp);
                 let hit = self.bars[i].hit(x, y);
+                crate::window::cursor::hover(hwnd, crate::window::cursor::Target::button(hit.is_some()));
                 let on_launcher = matches!(hit, Some(BarHit::Start | BarHit::Notes | BarHit::Todo | BarHit::Task(_)));
                 self.move_lens(i, on_launcher.then_some(if self.side.is_vertical() { y } else { x }));
                 if wp.0 & MK_LBUTTON.0 as usize == 0 {

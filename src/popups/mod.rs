@@ -64,6 +64,8 @@ const ERROR_MS: u64 = 5000;
 const TIMER_MS: u64 = 8000;
 const REMINDER_MS: u64 = 12_000;
 const LONG_MS: u64 = 3000;
+/// Cap waiting notifications so a message burst never stalls the island.
+const MAX_WAITING_NOTIFICATIONS: usize = 3;
 
 impl PopupKind {
     pub(crate) fn notification_item(&self) -> Option<crate::notifications::store::NotifItem> {
@@ -111,20 +113,26 @@ impl PopupKind {
         matches!(self, PopupKind::Reminder { .. })
     }
 
-    /// `other` takes its place; two reminders both show.
+    /// `other` takes its place; two reminders or distinct notifications both show.
     fn same_variant(&self, other: &PopupKind) -> bool {
-        discriminant(self) == discriminant(other) && (!self.can_wait() || self == other)
+        match (self, other) {
+            (PopupKind::Notification { id: a, .. }, PopupKind::Notification { id: b, .. }) => a == b,
+            _ => discriminant(self) == discriminant(other) && (!self.can_wait() || self == other),
+        }
     }
 }
 
 /// One popup at a time. A popup of the same kind replaces the showing one
-/// (or a waiting one) and restarts its timer; other kinds wait in order. A
-/// waiting popup's time starts when the one before it ends.
+/// (or a waiting one) and restarts its timer; other kinds (and distinct
+/// notifications) wait in FIFO order. A waiting popup's time starts when the
+/// one before it ends.
 #[derive(Default)]
 pub struct PopupQueue {
     showing: Option<QueuedPopup>,
     waiting: VecDeque<QueuedPopup>,
     generation: u64,
+    /// Remaining ms while the pointer hovers a showing notification popup.
+    paused_remaining: Option<u64>,
 }
 
 /// Receipt belongs to this exact queue generation, not the currently
@@ -144,17 +152,29 @@ impl PopupQueue {
         if self.showing.as_ref().is_none_or(|cur|cur.kind.same_variant(&next.kind)) {
             next.when=now_ms.saturating_add(next.when);
             self.showing=Some(next);
+            self.paused_remaining = None;
             return;
         }
         if let Some(slot) = self.waiting.iter_mut().find(|w|w.kind.same_variant(&next.kind)) {
             *slot=next;
         } else {
+            if matches!(next.kind, PopupKind::Notification { .. }) {
+                let queued = self.waiting.iter().filter(|w| matches!(w.kind, PopupKind::Notification { .. })).count();
+                if queued >= MAX_WAITING_NOTIFICATIONS
+                    && let Some(oldest) = self.waiting.iter().position(|w| matches!(w.kind, PopupKind::Notification { .. }))
+                {
+                    self.waiting.remove(oldest);
+                }
+            }
             self.waiting.push_back(next);
         }
     }
 
     /// The popup to show at `now_ms`, advancing past expired ones.
     pub fn current(&mut self, now_ms: u64) -> Option<&PopupKind> {
+        if self.paused_remaining.is_some() {
+            return self.peek();
+        }
         while let Some(deadline) = self.deadline() {
             if now_ms < deadline {
                 break;
@@ -165,6 +185,48 @@ impl PopupQueue {
             });
         }
         self.peek()
+    }
+
+    /// Freezes expiry while the pointer hovers a showing notification popup.
+    pub fn pause(&mut self, now_ms: u64) -> bool {
+        if self.paused_remaining.is_some() {
+            return false;
+        }
+        let Some(cur) = self.showing.as_ref() else { return false };
+        if !matches!(cur.kind, PopupKind::Notification { .. }) {
+            return false;
+        }
+        self.paused_remaining = Some(cur.when.saturating_sub(now_ms).max(1));
+        true
+    }
+
+    /// Resumes expiry after the pointer leaves a hovered notification popup,
+    /// granting at least `min_ms` so the user can move back or finish reading.
+    pub fn resume(&mut self, now_ms: u64, min_ms: u64) -> bool {
+        let Some(rem) = self.paused_remaining.take() else { return false };
+        if let Some(cur) = self.showing.as_mut() {
+            cur.when = now_ms.saturating_add(rem.max(min_ms));
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.paused_remaining.is_some()
+    }
+
+    /// Dismisses only the currently showing popup and promotes the next waiting one.
+    pub fn dismiss_current(&mut self, now_ms: u64) -> bool {
+        if self.showing.take().is_none() {
+            return false;
+        }
+        self.paused_remaining = None;
+        self.showing = self.waiting.pop_front().map(|mut next| {
+            next.when = now_ms.saturating_add(next.when);
+            next
+        });
+        true
     }
 
     /// The currently active popup without advancing or mutating the queue.
@@ -192,14 +254,18 @@ impl PopupQueue {
         for p in &mut self.waiting{p.earned=false;}
     }
 
-    /// When the showing popup ends (for arming a one-shot timer).
+    /// When the showing popup ends (for arming a one-shot timer); `None` while paused.
     pub fn deadline(&self) -> Option<u64> {
+        if self.paused_remaining.is_some() {
+            return None;
+        }
         self.showing.as_ref().map(|p|p.when)
     }
 
     /// Empties it; those that hadn't shown yet and must be seen come back.
     pub fn clear(&mut self) -> Vec<PopupKind> {
         self.showing = None;
+        self.paused_remaining = None;
         self.waiting.drain(..).map(|p|p.kind).filter(PopupKind::can_wait).collect()
     }
 }
@@ -591,5 +657,59 @@ mod tests {
         // Calling current() after expiry advances; peek() did not.
         assert_eq!(q.current(LONG_MS + 1), Some(&PopupKind::Caps(true)));
         assert_eq!(q.peek(), Some(&PopupKind::Caps(true)));
+    }
+
+    #[test]
+    fn distinct_notifications_queue_fifo_with_bounded_burst_cap_while_same_id_replaces() {
+        let notif = |id: u32, body: &str| PopupKind::Notification {
+            id,
+            at_ms: i64::from(id),
+            aumid: "App.Id".into(),
+            app: "App".into(),
+            title: format!("Title {id}"),
+            body: body.into(),
+        };
+        let mut q = PopupQueue::default();
+        q.push(notif(1, "first"), 0, 1000);
+        q.push(notif(2, "second"), 10, 1000);
+        q.push(notif(1, "first updated"), 20, 1000);
+        assert_eq!(q.current(50), Some(&notif(1, "first updated")));
+        // Burst cap: push 3, 4, 5 — oldest waiting (2) is dropped so 3, 4, 5 stay.
+        q.push(notif(3, "third"), 60, 1000);
+        q.push(notif(4, "fourth"), 70, 1000);
+        q.push(notif(5, "fifth"), 80, 1000);
+        assert!(q.dismiss_current(100));
+        assert_eq!(q.peek(), Some(&notif(3, "third")));
+        assert!(q.dismiss_current(110));
+        assert_eq!(q.peek(), Some(&notif(4, "fourth")));
+        assert!(q.dismiss_current(120));
+        assert_eq!(q.peek(), Some(&notif(5, "fifth")));
+        assert!(q.dismiss_current(130));
+        assert_eq!(q.peek(), None);
+    }
+
+    #[test]
+    fn hovered_notification_popup_pauses_expiry_until_pointer_leaves() {
+        let notif = PopupKind::Notification {
+            id: 7,
+            at_ms: 1,
+            aumid: "App.Id".into(),
+            app: "App".into(),
+            title: "Hello".into(),
+            body: "Long message".into(),
+        };
+        let mut q = PopupQueue::default();
+        q.push(notif.clone(), 0, 1000);
+        assert!(q.pause(2500));
+        assert!(q.is_paused());
+        assert_eq!(q.deadline(), None);
+        // Past the original 3000ms deadline, popup stays visible while hovered.
+        assert_eq!(q.current(10_000), Some(&notif));
+        // Leaving grants at least the grace period (1500ms).
+        assert!(q.resume(10_000, 1500));
+        assert!(!q.is_paused());
+        assert_eq!(q.deadline(), Some(11_500));
+        assert_eq!(q.current(11_499), Some(&notif));
+        assert_eq!(q.current(11_500), None);
     }
 }

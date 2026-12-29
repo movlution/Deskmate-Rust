@@ -10,6 +10,7 @@
 +{} more	еще +{}
 0 min	0 мин
 1 event	1 событие
+10, 1:30, 2h	10, 1:30, 2h
 7 days	7 дней
 A note before events	Напоминание перед событиями
 A thin strip at the end of the dock	Тонкая полоса в конце дока
@@ -17,8 +18,14 @@ AI	ИИ
 About this PC	О системе
 Accessibility	Специальные возможности
 Activation	Активация
+Add	Добавить
+Add a custom HTTPS website	Добавить свой HTTPS-сайт
+Add a task, e.g. Pay rent friday	Добавьте задачу, например: Оплатить аренду 18:00
 Add a time, like 6pm or tomorrow	Добавьте время, например 18:00 или tomorrow
+Add website	Добавить сайт
+Advanced converter	Расширенный конвертер
 Airplane mode	Режим «в самолете»
+Alerts ({})	Уведомления ({})
 All	Все
 All apps	Все приложения
 All day	Весь день
@@ -26,9 +33,15 @@ All themes	Все темы
 Allow it in Windows Settings › Privacy & security › Notifications	Разрешите в разделе Параметры Windows › Конфиденциальность и защита › Уведомления
 Alt+Space	Alt+Пробел
 Always	Всегда
+An earlier update backup is still present. Deskmate did not overwrite it.	Резервная копия предыдущего обновления всё ещё существует. Deskmate не перезаписал её.
 Animation speed	Скорость анимации
+Animation speed for this theme	Скорость анимации этой темы
 Anime	Аниме
+Another copy of Deskmate is running from a different folder. Setup did not close it.	Из другой папки запущена ещё одна копия Deskmate. Программа установки не стала её закрывать.
 App	Приложение
+App banners muted	Баннеры приложения отключены
+App banners unmuted	Баннеры приложения включены
+App cards on the primary desktop with the Balatro dock	Карточки приложений на основном экране с доком Balatro
 Appearance	Внешний вид
 Apps	Приложения
 Apps listed in the Task Manager tab	Приложения на вкладке «Диспетчер задач»
@@ -40,6 +53,7 @@ Auto	Авто
 Auto-hide	Автоскрытие
 Back	Назад
 Background	Фон
+Backup lyrics source	Запасной источник текстов
 Battery opens	Щелчок по батарее открывает
 Behaviour	Поведение
 Black	Черная
@@ -51,6 +65,7 @@ Bold	Полужирный
 Bottom	Снизу
 Brightness	Яркость
 Brightness can't be changed on this screen	Яркость этого экрана нельзя изменить
+Built-in screen	Встроенный экран
 Bulleted list	Маркированный список
 Busy	Занят
 CPU	ЦП
@@ -60,14 +75,18 @@ Camera	Камера
 Can't be read	Не удается прочитать
 Cancel	Отмена
 Caps Lock	Caps Lock
+Casino	Казино
 Cast	Трансляция
+Centred	По центру
 Change	Изменить
 Change temperature unit	Изменить единицу температуры
 Changing…	Изменение…
 Check for updates	Проверить обновления
+Checking file formats...	Проверка форматов файлов...
 Checking the link…	Проверка ссылки…
 Checklist	Список задач
 Choose files	Выбрать файлы
+Choose files of the same type	Выберите файлы одного типа
 City	Город
 Clear	Очистить
 Clear all	Очистить все
@@ -75,6 +94,7 @@ Clear all?	Очистить все?
 Clear sky	Ясно
 Clear unpinned?	Очистить незакрепленные?
 Clear?	Очистить?
+Click	Щелчком
 Clicking an item also pastes it where you were typing	Щелчок по элементу также вставляет его туда, где вы печатали
 Clipboard	Буфер обмена
 Clipboard history	Журнал буфера обмена
@@ -84,6 +104,7 @@ Clipboard settings	Параметры буфера обмена
 Clock	Часы
 Clock on the dock	Часы в доке
 Close	Закрыть
+Close Deskmate and reopen it without administrator rights to install the update.	Чтобы установить обновление, закройте Deskmate и снова откройте его без прав администратора.
 Close after leaving	Закрывать после ухода указателя
 Close all windows	Закрыть все окна
 Close window	Закрыть окно
@@ -94,8 +115,7 @@ Closing…	Закрытие…
 Cloudy	Облачно
 Color filters	Цветовые фильтры
 Colors	Цвета
-Custom effect: {}	Другой эффект: {}
-Design, palette and animation per theme	Дизайн, палитра и анимация для каждой темы
+Completed	Завершённые
 Connect	Подключиться
 Connected	Подключено
 Connected, secured	Подключено, защищено
@@ -103,6 +123,7 @@ Controls	Управление
 Convert	Преобразовать
 Convert files	Преобразовать файлы
 Converted	Преобразовано
+Copied	Скопировано
 Copied, and kept in the Tools tab	Скопировано и сохранено на вкладке «Инструменты»
 Copied; paste failed	Скопировано; не удалось отправить сочетание клавиш для вставки
 Copy	Копировать
@@ -112,16 +133,26 @@ Copy text, links, pictures or files and they show up here	Скопируйте �
 Copy the ICS link, then press Paste link.	Скопируйте ссылку ICS и нажмите «Вставить ссылку».
 Copy the link, then press Paste link.	Скопируйте ссылку и нажмите «Вставить ссылку».
 Copy “Secret address in iCal format”, then press Paste link.	Скопируйте «Закрытый адрес в формате iCal» и нажмите «Вставить ссылку».
+Could not mute app	Не удалось отключить баннеры
+Could not open the app	Не удалось открыть приложение
 Couldn't be opened	Не удалось открыть
+Couldn't copy	Не удалось скопировать
 Couldn't keep a copy of your own wallpaper, so nothing was changed	Не удалось сохранить копию ваших обоев, поэтому ничего не изменено
 Couldn't open the Notes window.	Не удалось открыть окно заметок.
+Couldn't open the Todo window.	Не удалось открыть окно задач.
 Couldn't paste image	Не удалось вставить изображение
+Couldn't read settings	Не удалось прочитать настройки
+Couldn't read the settings file.	Не удалось прочитать файл настроек.
+Couldn't restart Deskmate. It is still running.	Не удалось перезапустить Deskmate. Приложение всё ещё работает.
+Couldn't save settings	Не удалось сохранить настройки
 Couldn't save the picture	Не удалось сохранить изображение
 Couldn't save the picture: {}	Не удалось сохранить изображение: {}
+Couldn't update the task.	Не удалось обновить задачу.
 Counts an app's new notifications on its icon	Показывает число новых уведомлений на значке приложения
 Ctrl+Print Screen	Ctrl+Print Screen
 Ctrl+Shift+S	Ctrl+Shift+S
 Ctrl+Space	Ctrl+Пробел
+Custom effect: {}	Другой эффект: {}
 DISK	ДИСК
 Daily	Ежедневно
 Data & about	Данные и сведения
@@ -132,7 +163,23 @@ Default apps	Приложения по умолчанию
 Delete it?	Удалить?
 Delete note	Удалить заметку
 Delete settings and history too	Также удалить параметры и журнал
+Deleted	Удалено
+Design, palette and animation per theme	Дизайн, палитра и анимация для каждой темы
+Deskmate Settings	Параметры Deskmate
+Deskmate Setup	Установка Deskmate
+Deskmate Setup is already running	Установщик Deskmate уже запущен
+Deskmate is removed	Deskmate удален
+Deskmate is running	Deskmate запущен
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate ещё сохраняет изменения или один из редакторов требует вашего внимания. Дождитесь окончания сохранения или закройте черновик и повторите попытку.
+Deskmate isn't in that folder any more	Deskmate больше нет в этой папке
+Deskmate needs Windows 10 version 2004 or later.	Для Deskmate нужна Windows 10 версии 2004 или новее.
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate больше не заменяет панель задач, но сохранить эту настройку не удалось.
+Deskmate's own dock	Собственный док Deskmate
+Desktop launcher	Панель запуска
+Device Manager	Диспетчер устройств
+Discard the unsaved Todo draft and continue?	Отбросить несохранённый черновик задачи и продолжить?
 Disconnect	Отключиться
+Disk Management	Управление дисками
 Display	Дисплей
 Dock	Док
 Documents	Документы
@@ -153,14 +200,19 @@ End task	Снять задачу
 Energy saver	Экономия энергии
 Enter	Enter
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter — открыть  ·  Ctrl+Enter — показать папку  ·  Esc — закрыть
+Enter to open	Enter — открыть
+Entertainment	Развлечения
+Environment variables	Переменные среды
 Esc	Esc
 Events from the calendars you use	События из ваших календарей
 Every screen	Все экраны
 Extend	Расширить
+Favorites	Избранное
 Fetched from LRCLIB using only the song title and artist	Загружается из LRCLIB только по названию песни и исполнителю
 File Explorer	Проводник
 File shelf	Полка файлов
 Files	Файлы
+Filter	Фильтр
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	Найдите «URL подписки на календарь» (или «Фид календаря проекта» у проекта).
 Floating	Плавающий
 Floating shape only	Только для плавающей формы
@@ -178,8 +230,11 @@ Forest	Лес
 Formatting commands	Команды форматирования
 Found 1 event in {} ✓	Найдено 1 событие в «{}» ✓
 Found {} events in {} ✓	Событий в «{1}»: {0} ✓
+Frequent	Частые
 From the Start button and the Windows key unless another app takes it; off opens Windows' own	Открывается кнопкой «Пуск» или клавишей Windows, если её не использует другое приложение. При отключении открывается меню Windows.
 From the section you switch "Daily" on for in the Wallpapers tab	Из раздела, для которого включено «Ежедневно» на вкладке «Обои»
+From the top	Сверху
+Full width	Во всю ширину
 GPU	ГП
 Game Mode	Игровой режим
 Games and videos get the whole screen	Игры и видео занимают весь экран
@@ -191,8 +246,11 @@ Getting today's pictures…	Загрузка изображений дня…
 Ghibli	Ghibli
 GitHub couldn't be asked	Не удалось связаться с GitHub
 Glass	Стекло
+Glide	Скольжение
 Google Calendar, Outlook or Todoist, by their secret link	Google Календарь, Outlook или Todoist по секретной ссылке
 Graphite	Графит
+Group Policy	Групповая политика
+HTTPS address	HTTPS-адрес
 Hang from the edge like the notch, float above it, or fill the whole edge	Висит у края, как вырез, парит над ним или занимает весь край
 Hanging	Подвесной
 Hanging joins the top edge like a laptop notch	Подвесной примыкает к верхнему краю, как вырез ноутбука
@@ -203,18 +261,22 @@ Heading 3	Заголовок 3
 Heavy rain	Ливень
 Hidden (password). Click to copy it again.	Скрыто (пароль). Щелкните, чтобы скопировать снова.
 Hidden on screen and encrypted for your Windows account	Скрыто на экране и зашифровано для вашей учетной записи Windows
+Hide	Скрыть
 Hide in fullscreen	Скрывать в полноэкранном режиме
 Hide the dock	Скрывать док
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Скрывает панель задач Windows. Вернуть: правый щелчок по доку › «Показать панель задач Windows».
 Hold it down and drag	Зажмите и перетащите
 Hotspot	Точка Wi‑Fi
-Animation speed for this theme	Скорость анимации этой темы
+Hover	Наведением
+Hover rests the pointer on it; a click lets it pass over	Наведение открывает, когда указатель задержится; по щелчку можно проводить над ним
+How large an icon grows under the pointer	Насколько значок увеличивается под указателем
 How long the pointer rests before it opens	Сколько держать указатель до открытия
 How long volume, caps lock… popups stay	Сколько видны окна громкости, Caps Lock…
 How quickly the island opens and closes	Как быстро остров открывается и закрывается
 How thick the dock is	Толщина дока
 Icon zoom	Увеличение значков
 Icons grow under the pointer	Значки увеличиваются под указателем
+Icons on a side dock	Значки на боковой панели
 Image unavailable	Изображение недоступно
 Images	Изображения
 Import	Импортировать
@@ -256,8 +318,11 @@ Line on Show desktop	Линия на «Показать рабочий стол�
 Links	Ссылки
 Live captions	Динамические субтитры
 Loading controls…	Загрузка элементов управления…
+Loading frequent items...	Загрузка часто используемых элементов...
 Loading image	Загрузка изображения
+Loading notes…	Загрузка заметок…
 Loading recent items...	Загрузка недавних элементов…
+Local Security Policy	Локальная политика безопасности
 Location	Расположение
 Lock screen	Экран блокировки
 Look for updates	Искать обновления
@@ -266,16 +331,22 @@ Looking for lyrics…	Ищем текст песни…
 Looking outside…	Смотрим в окно…
 Looking…	Поиск…
 Looking… Windows may ask for your location first	Поиск… Windows может сначала запросить ваше расположение
+Lower shows more of what is behind the island and the dock	Чем ниже, тем лучше видно то, что за островом и доком
 Lyrics and colours while something plays	Текст песни и цвета во время воспроизведения
+MP4 Low bitrate	MP4 низкий битрейт
 Magnifier	Экранная лупа
 Main screen	Основной экран
 Make it…	Преобразовать в…
 Make them… (one PDF for all)	Преобразовать в… (один PDF для всех)
+Manage	Управление
+Manage assistants	Управление помощниками
 Mark task complete	Отметить задачу как выполненную
 Mark task incomplete	Отметить задачу как невыполненную
 Master volume	Общая громкость
 Measuring…	Измерение…
 Memory	Память
+Merge PDFs	Объединить PDF
+Merge uses selected order	Объединение в порядке выбора
 Microphone	Микрофон
 Microphone in use	Микрофон используется
 Microphone is muted	Микрофон выключен
@@ -294,9 +365,12 @@ More accessibility settings	Другие специальные возможно
 More apps	Другие приложения
 More display settings	Другие параметры дисплея
 More files	Другие файлы
+More options	Другие параметры
 Mostly clear	Преимущественно ясно
 Mouse	Мышь
 Move	Переместить
+Move down	Переместить вниз
+Move up	Переместить вверх
 Multitasking	Многозадачность
 Music	Музыка
 Mute or unmute	Включить или отключить звук
@@ -304,12 +378,15 @@ Mute {}	Отключить звук: {}
 Muted	Без звука
 Muted apps	Заглушенные приложения
 NET	СЕТЬ
+NPU	NPU
+Name	Название
 Narrator	Экранный диктор
 Nature	Природа
 Nearby sharing	Обмен с устройствами поблизости
 Needs Office or LibreOffice (free)	Нужен Office или LibreOffice (бесплатно)
 Needs a password: opening Windows' Wi-Fi list	Нужен пароль: открываем список Wi-Fi Windows
 Network and internet	Сеть и Интернет
+Network connections	Сетевые подключения
 New InPrivate window	Новое окно InPrivate
 New incognito window	Новое окно в режиме инкогнито
 New note	Новая заметка
@@ -327,13 +404,21 @@ Night light	Ночной свет
 Night light can't be changed on this Windows build	В этой сборке Windows нельзя изменить ночной свет
 No Wi-Fi adapter	Нет адаптера Wi-Fi
 No apps have audio sessions yet.	Пока нет приложений с аудиосеансами.
+No assistants selected	Помощники не выбраны
+No cards to deal	Нет карт для раздачи
+No compatible output format	Нет совместимого выходного формата
+No date	Без даты
+No embedded text found	Встроенный текст не найден
+No frequent items	Нет часто используемых элементов
 No lyrics for this track	Нет текста для этой песни
 No matches	Нет совпадений
+No matching apps	Нет подходящих приложений
 No more fit	Больше не помещается
 No networks found	Сети не найдены
 No output device	Нет устройства вывода
 No paired devices	Нет сопряженных устройств
 No place by that name	Место с таким названием не найдено
+No recent apps yet · dealing your pinned apps	Недавних приложений пока нет · раздаются закреплённые
 No recent items	Нет недавних элементов
 No screenshot	Нет снимка экрана
 No sound device	Нет звукового устройства
@@ -347,74 +432,32 @@ Not converted	Не преобразовано
 Not converted: {}	Не преобразовано: {}
 Not converted: {} and {} more	Не преобразовано: {} и еще {}
 Not read yet	Еще не прочитано
+Not saved yet	Ещё не сохранено
 Not set up	Не настроено
 Not supported on this Windows build	Не поддерживается в этой сборке Windows
 Not there now	Больше нет на месте
 Notch	Вырез
 Notes	Заметки
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	Файл заметок изменился на диске. Скопируйте несохранённые изменения перед закрытием Deskmate.
+Notes could not be read. The original file has not been changed.	Не удалось прочитать заметки. Исходный файл не изменён.
 Notes could not be saved. An encrypted recovery copy was kept.	Не удалось сохранить заметки. Зашифрованная копия для восстановления сохранена.
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	Не удалось сохранить заметки. Повторите попытку или скопируйте изменения перед закрытием Deskmate.
 Nothing came out of that file	Из этого файла ничего не получилось
-Copied	Скопировано
-Couldn't copy	Не удалось скопировать
-Deleted	Удалено
-Numbered list	Нумерованный список
-Open full Notes window	Открыть заметки в отдельном окне
-Open link	Открыть ссылку
-Page {}	Страница {}
-Partly muted	Звук частично отключён
-Paste shortcut sent	Сочетание клавиш для вставки отправлено
-Pasting image...	Вставка изображения...
-Pause or resume recording	Приостановить или возобновить запись
-Pause or resume timer	Приостановить или возобновить таймер
-Pin clipboard item	Закрепить элемент буфера обмена
-Play or pause	Воспроизвести или приостановить
-Playback position	Позиция воспроизведения
-Preview	Предпросмотр
-Previous month	Предыдущий месяц
-Previous page	Предыдущая страница
-Previous track	Предыдущий трек
-Recovered notes are available as separate copies.	Восстановленные заметки доступны как отдельные копии.
-Recovered notes are available. Make space to import them.	Доступны восстановленные заметки. Освободите место, чтобы их импортировать.
-Remove clipboard item	Удалить элемент буфера обмена
-Remove reminder	Удалить напоминание
-Retrying Clipboard history…	Повторная попытка сохранить журнал буфера обмена…
-Scroll to view image	Прокрутите, чтобы увидеть изображение
-Selected	Выбрано
-Stop timer	Остановить таймер
-System Sounds	Системные звуки
-Table	Таблица
-Table shown as rows	Таблица показана по строкам
-That audio session changed. Select the app again.	Этот аудиосеанс изменился. Выберите приложение снова.
-The app volume mixer is unavailable.	Микшер громкости приложений недоступен.
-This note is too long to preview. Select Edit to read all of it.	Заметка слишком длинная для предпросмотра. Чтобы прочитать её целиком, выберите «Редактировать».
-This theme	Эта тема
-Toggle {}	Включить или выключить {}
-Undo	Отменить
-Uninstall	Удалить
-Tray icon	Значок в трее
-Settings, pause and quit; without it, open Settings from the Start menu	Настройки, пауза и выход; без него настройки открываются из меню «Пуск»
-Removed	Убрано
-Unmute {}	Включить звук: {}
-Unpin clipboard item	Открепить элемент буфера обмена
-When the island is a thin line	Когда остров показан тонкой линией
-Window animations	Анимация окон
-Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows не может восстановить пустой фон только на одном из этих мониторов. Обои не были изменены.
-Windows could not change this app's audio.	Windows не удалось изменить звук этого приложения.
-Your notes	Ваши заметки
-{} removed	Убрано: {}
-Reminder deleted	Напоминание удалено
 Nothing copied yet	Пока ничего не скопировано
 Nothing counted here yet	Здесь пока ничего не подсчитано
 Nothing on this day	В этот день ничего нет
 Nothing playing	Ничего не воспроизводится
+Nothing to do	Задач нет
 Notification access is off	Доступ к уведомлениям выключен
 Notifications	Уведомления
+Notifications are turned off	Уведомления отключены
 Notifications aren't set up: {}. You can do it later in the Notifications tab.	Уведомления не настроены: {}. Это можно сделать позже на вкладке «Уведомления».
 Notifications couldn't be set up: {}	Не удалось настроить уведомления: {}
 Notifications in the island	Уведомления на острове
 Notifications need your permission	Для уведомлений нужно ваше разрешение
 Notifications: not set up yet: see the Notifications tab	Уведомления: еще не настроены, см. вкладку «Уведомления»
 Notifications: set up	Уведомления: настроены
+Numbered list	Нумерованный список
 Ocean	Океан
 Of the words in the island, the dock and Settings	Текста на острове, в доке и в параметрах
 Off	Откл.
@@ -428,51 +471,72 @@ On the island, 10 minutes before each one starts	На острове, за 10 м
 On the left, under “Settings for my calendars”, pick a calendar.	Слева в разделе «Настройки моих календарей» выберите календарь.
 One moment	Минутку
 Only read: Deskmate never changes your calendar.	Только чтение: Deskmate никогда не изменяет ваш календарь.
+Only single-frame pictures are supported	Поддерживаются только однокадровые изображения
 Only that screen's	Только этого экрана
+Opacity	Непрозрачность
 Open	Открыть
+Open Deskmate when you sign in	Открывать Deskmate при входе в систему
 Open Google Calendar's settings with the button below.	Откройте настройки Google Календаря кнопкой ниже.
 Open Outlook's shared calendar settings with the button below.	Откройте параметры общих календарей Outlook кнопкой ниже.
-Open Deskmate when you sign in	Открывать Deskmate при входе в систему
 Open Todoist's integration settings with the button below.	Откройте настройки интеграций Todoist кнопкой ниже.
 Open after hovering	Открывать после наведения
 Open config file	Открыть файл конфигурации
 Open corners	Углы в открытом виде
 Open data folder	Открыть папку данных
+Open full Notes window	Открыть заметки в отдельном окне
+Open full Todo window	Открыть полное окно задач
 Open height	Высота в открытом виде
+Open link	Открыть ссылку
 Open network	Открытая сеть
+Open settings	Открыть настройки
 Open width	Ширина в открытом виде
+Open with	Открывать
 Open {}	Открыть {}
+Opening…	Открытие…
 Opens the Search tab from any app	Открывает вкладку «Поиск» из любого приложения
 Over maximised windows	Над развернутыми окнами
+Overdue	Просроченные
 Own Start menu	Меню «Пуск» дока
 PC screen only	Только экран компьютера
+PDF to Word may change layout	При преобразовании PDF в Word макет может измениться
+Page	Страница
+Page {}	Страница {}
 Paired	Сопряжено
 Partly cloudy	Переменная облачность
+Partly muted	Звук частично отключён
 Paste link	Вставить ссылку
 Paste on click	Вставлять по щелчку
+Paste shortcut sent	Сочетание клавиш для вставки отправлено
+Pasting image...	Вставка изображения...
 Pause notch	Приостановить вырез
+Pause or resume recording	Приостановить или возобновить запись
+Pause or resume timer	Приостановить или возобновить таймер
 Paused	Пауза
 Permission wasn't given	Разрешение не получено
 Photos	Фотографии
 Pick an area or a window, from any app	Выберите область или окно в любом приложении
+Pin clipboard item	Закрепить элемент буфера обмена
 Pin to taskbar	Закрепить на панели задач
+Pinned	Закреплённые
 Pinned items are always kept	Закрепленные элементы сохраняются всегда
-Deskmate Settings	Параметры Deskmate
-Deskmate Setup	Установка Deskmate
-Deskmate is removed	Deskmate удален
-Deskmate is running	Deskmate запущен
-Deskmate isn't in that folder any more	Deskmate больше нет в этой папке
-Deskmate needs Windows 10 version 2004 or later.	Для Deskmate нужна Windows 10 версии 2004 или новее.
-Deskmate's own dock	Собственный док Deskmate
+Play or pause	Воспроизвести или приостановить
+Playback position	Позиция воспроизведения
 Popup time	Время показа окон
 Popups	Всплывающие окна
 Power and battery	Питание и батарея
+Power plans	Схемы электропитания
 Press Enter to save	Нажмите Enter, чтобы сохранить
+Preview	Предпросмотр
 Preview files with Space	Просмотр файлов клавишей Пробел
+Previous month	Предыдущий месяц
+Previous page	Предыдущая страница
+Previous track	Предыдущий трек
 Printers and scanners	Принтеры и сканеры
 Privacy and security	Конфиденциальность и защита
+Programs and Features	Программы и компоненты
 Project	Проецирование
 Project page	Страница проекта
+Protected or signed PDF cannot be rewritten	Защищённый или подписанный PDF нельзя пересоздать
 Push the pointer against the edge to bring the dock back	Подведите указатель к краю, чтобы вернуть док
 Quick	Быстрая
 Quick Controls	Быстрое управление
@@ -483,40 +547,61 @@ Rain	Дождь
 Ready to paste; each one is kept in the data folder too	Можно вставлять; каждый также сохраняется в папке данных
 Recent	Недавние
 Recent items	Недавние элементы
+Recovered notes are available as separate copies.	Восстановленные заметки доступны как отдельные копии.
+Recovered notes are available. Make space to import them.	Доступны восстановленные заметки. Освободите место, чтобы их импортировать.
 Recovery	Восстановление
+Refresh	Обновить
 Reminder	Напоминание
+Reminder deleted	Напоминание удалено
 Remote Desktop	Удаленный рабочий стол
+Removal not confirmed	Удаление не подтверждено
 Remove	Удалить
 Remove Deskmate	Удалить Deskmate
 Remove Deskmate from this PC?	Удалить Deskmate с этого компьютера?
+Remove calendar	Убрать календарь
+Remove clipboard item	Удалить элемент буфера обмена
+Remove reminder	Удалить напоминание
+Removed	Убрано
+Removing notifications…	Удаление уведомлений…
 Removing. Windows may ask for your permission…	Удаление. Windows может запросить разрешение…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.	Наведите указатель на остров вверху экрана, чтобы открыть его. Он запускается вместе с Windows; это и все остальное настраивается в его параметрах.
 Restart	Перезапустить
+Retry	Повторить попытку
+Retrying Clipboard history…	Повторная попытка сохранить журнал буфера обмена…
 Right	Справа
 Rose	Роза
 Same as Windows	Как в Windows
+Save	Сохранить
 Saved as {}	Сохранено как {}
 Saved just now	Сохранено только что
 Saved {} ago	Сохранено {} назад
 Say Yes when Windows asks	Нажмите «Да», когда Windows спросит
 Screen	Экран
 Screen time	Экранное время
+Screen {}	Экран {}
 Screens	Экраны
 Screenshot	Снимок экрана
 Screenshot key	Клавиши снимка экрана
 Screenshot taken	Снимок экрана сделан
 Scroll over the dock to turn the volume	Прокрутите над доком, чтобы изменить громкость
+Scroll to view image	Прокрутите, чтобы увидеть изображение
 Search	Поиск
 Search key	Клавиши поиска
 Search the web for “{}”	Искать «{}» в Интернете
 Second screen only	Только второй экран
 Secured	Защищено
+Select	Выбрать
+Select an assistant to change its order	Выберите помощника, чтобы изменить порядок
+Selected	Выбрано
 Set up	Настроить
 Setting up	Настройка
 Settings	Параметры
 Settings and clipboard history live here	Здесь хранятся параметры и журнал буфера обмена
+Settings changed. Try again.	Настройки изменились. Попробуйте ещё раз.
 Settings error	Ошибка параметров
+Settings, pause and quit; without it, open Settings from the Start menu	Настройки, пауза и выход; без него настройки открываются из меню «Пуск»
 Shape	Форма
+Show	Показать
 Show Windows taskbar	Показать панель задач Windows
 Show Windows' taskbar	Показать панель задач Windows
 Show desktop	Показать рабочий стол
@@ -538,22 +623,31 @@ Snow	Снег
 Solid when closed	Непрозрачный в закрытом виде
 Some files are still in use: {}	Некоторые файлы еще используются: {}
 Sound	Звук
+Sound devices	Звуковые устройства
 Sound on the dock	Звук в доке
 Sound output	Вывод звука
 Space	Космос
 Space between an island dock and the screen edge	Расстояние между доком-островом и краем экрана
 Speakers	Динамики
+Split PDF	Разделить PDF
 Start	Пуск
+Start at the top and add below, or centred along the side	Начинать сверху и добавлять ниже, или выравнивать по центру вдоль края
 Start settings	Параметры меню «Пуск»
 Start with Windows	Запускать вместе с Windows
 Startup apps	Автозагрузка
 Startup, updates and where the island shows	Запуск, обновления и где показывается остров
 Sticky keys	Залипание клавиш
 Sticky keys aren't available	Залипание клавиш недоступно
+Stop timer	Остановить таймер
 Stopped; the rest wasn't converted	Остановлено; остальное не преобразовано
+Stopping...	Остановка...
 Storage	Память
 Sunset	Закат
 Synced lyrics	Синхронизированный текст
+System Sounds	Системные звуки
+System properties	Свойства системы
+Table	Таблица
+Table shown as rows	Таблица показана по строкам
 Tabs	Вкладки
 Task Manager	Диспетчер задач
 Task Manager order	Порядок в диспетчере задач
@@ -562,8 +656,10 @@ Taskbar	Панель задач
 Taskbar settings	Параметры панели задач
 Temperature	Температура
 Text	Текст
+Text (no OCR)	Текст (без OCR)
 Text size	Размер текста
 That PDF can't be read	Не удается прочитать этот PDF
+That audio session changed. Select the app again.	Этот аудиосеанс изменился. Выберите приложение снова.
 That calendar is here already.	Этот календарь уже добавлен.
 That device can only be connected from Windows' Bluetooth settings	Это устройство можно подключить только в параметрах Bluetooth Windows
 That didn't work	Не получилось
@@ -576,11 +672,14 @@ That kind of file can't be converted	Файлы такого типа нельз
 That link gives a web page, not a calendar: copy the secret (iCal) address.	Эта ссылка ведет на веб-страницу, а не на календарь: скопируйте секретный адрес (iCal).
 That picture couldn't be written	Не удалось записать изображение
 That time is over	Это время уже прошло
+The app volume mixer is unavailable.	Микшер громкости приложений недоступен.
 The closed island stays a thin line; hover it to see the music	Закрытый остров остаётся тонкой линией; наведите указатель, чтобы увидеть музыку
 The dock sits in the middle of this edge	Док располагается посередине этого края
 The last ones show here	Здесь показываются последние
 The link didn't answer: check the internet connection, or copy it again.	Ссылка не отвечает: проверьте подключение к Интернету или скопируйте ее снова.
 The picture service didn't answer	Сервис изображений не ответил
+The previous Deskmate process closed safely. No replacement was installed.	Предыдущий процесс Deskmate безопасно завершён. Новая версия не установлена.
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	Не удалось проверить запущенный экземпляр Deskmate, либо он перезапускается. Программа установки не стала его заменять.
 The shelf is full	Полка заполнена
 The update couldn't be put in place. Nothing has changed.	Не удалось установить обновление. Ничего не изменилось.
 The update is being fetched again	Обновление загружается повторно
@@ -589,6 +688,7 @@ The window couldn't be opened.	Не удалось открыть окно.
 Theme	Тема
 Theme, shape and size of the island	Тема, форма и размер острова
 Themes	Темы
+Themes without an accent of their own use it, and follow when it changes	Темы без собственного акцента используют его и следуют за ним при смене
 Then go to another folder or app and drag them out again	Затем перейдите в другую папку или приложение и перетащите их туда
 There is no room for the pictures	Недостаточно места для изображений
 There is no room to work in	Недостаточно места для работы
@@ -596,8 +696,10 @@ There is no update	Обновлений нет
 There is no wallpaper of your own to go back to	Нет ваших собственных обоев, чтобы вернуться к ним
 These never pop up	Эти никогда не всплывают
 Thin line	Тонкая линия
+Thin line length	Длина тонкой линии
 Thin line thickness	Толщина тонкой линии
 Thin line while music plays	Тонкая линия во время музыки
+This batch is too large	Этот пакет слишком большой
 This file can't be made into that format	Этот файл нельзя преобразовать в этот формат
 This file can't be read: {}	Не удается прочитать этот файл: {}
 This file couldn't be converted	Не удалось преобразовать этот файл
@@ -605,6 +707,11 @@ This file isn't whole ({} names)	Файл поврежден (имен: {})
 This is Deskmate {}	Это Deskmate {}
 This is the newest	Это последняя версия
 This needs Microsoft Office or LibreOffice	Для этого нужен Microsoft Office или LibreOffice
+This note is too long to preview. Select Edit to read all of it.	Заметка слишком длинная для предпросмотра. Чтобы прочитать её целиком, выберите «Редактировать».
+This notification has no direct target.	У этого уведомления нет прямой цели.
+This picture is too large	Это изображение слишком большое
+This theme	Эта тема
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	Программа установки не может безопасно закрыть эту версию. Выйдите из Deskmate через меню значка в области уведомлений и повторите попытку.
 Thunderstorm	Гроза
 Time's up	Время вышло
 Timer	Таймер
@@ -613,33 +720,46 @@ To {}  ·  {}%	В {}  ·  {}%
 Today	Сегодня
 Today {} to {}	Сегодня от {} до {}
 Today's	Обои дня
+Todo	Задачи
+Todo has an unsaved draft. Save or cancel it first.	Есть несохранённый черновик. Сначала сохраните или отмените его.
+Toggle {}	Включить или выключить {}
 Tomorrow	Завтра
 Tools	Инструменты
 Top	Сверху
+Total: {}	Всего: {}
 Touchpad	Сенсорная панель
 Town or city	Город или населенный пункт
+Tray icon	Значок в трее
 Troubleshoot	Устранение неполадок
 Try again	Повторить
 Try another word, or another tab	Попробуйте другое слово или другую вкладку
 Turn auto-hide off	Выключить автоскрытие
 Turn auto-hide on	Включить автоскрытие
+Turn on	Включить
 Turn on location for desktop apps to see networks	Включите доступ к расположению для классических приложений, чтобы видеть сети
 Turn on the color filter shortcut in Settings once	Один раз включите сочетание клавиш для цветовых фильтров в Параметрах
 Type your town to see it here	Введите свой город, чтобы видеть погоду здесь
 Typing	Ввод
 Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.	В разделе «Опубликовать календарь» выберите календарь и «Может просматривать все сведения», затем нажмите «Опубликовать».
+Undo	Отменить
+Uninstall	Удалить
 Unknown title	Без названия
+Unmute	Включить звук
+Unmute {}	Включить звук: {}
+Unpin clipboard item	Открепить элемент буфера обмена
 Unpin from taskbar	Открепить от панели задач
 Unread badges	Значки непрочитанного
 Until {}	До {}
 Untitled window	Окно без названия
 Up to 8 calendars can be followed.	Можно подписаться не более чем на 8 календарей.
+Upcoming	Предстоящие
 Update	Обновить
 Update ready	Обновление готово
 Updated	Обновлено
 Updates	Обновления
 Updates come from the Microsoft Store	Обновления приходят из Microsoft Store
 Use Deskmate's taskbar	Использовать панель задач Deskmate
+Use a unique HTTPS address and a name of 1–24 characters	Укажите уникальный HTTPS-адрес и название длиной от 1 до 24 символов
 VPN	VPN
 Version {}	Версия {}
 Violet	Фиалка
@@ -651,11 +771,14 @@ Wait for this one first	Сначала дождитесь завершения �
 Wallpaper	Обои
 Wallpapers	Обои
 Weather	Погода
+Website name	Название сайта
 What drops down from the island	Что выпадает из острова
 What the closed island shows	Что показывает закрытый остров
 What you copy, kept for later	Скопированное, сохраненное на потом
 Whatever you start shows up here	Здесь появится все, что вы запустите
+When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	Если в LRCLIB нет текста, спрашиваем NetEase Cloud Music по тому же названию и исполнителю
 When nothing is playing	Когда ничего не играет
+When the island is a thin line	Когда остров показан тонкой линией
 Where Deskmate goes	Куда установить Deskmate
 Where things are kept, and the version	Где хранятся данные, и версия
 Which monitor shows the island	На каком мониторе показывать остров
@@ -665,13 +788,17 @@ Wi-Fi	Wi-Fi
 Wi-Fi is off	Wi-Fi выключен
 Wi-Fi on the dock	Wi-Fi в доке
 Widgets	Виджеты
+Window animations	Анимация окон
 Windows	Windows
 Windows Security	Безопасность Windows
 Windows Update	Центр обновления Windows
+Windows accent colour	Акцентный цвет Windows
 Windows asks for your permission once	Windows запросит разрешение один раз
 Windows asks once; Deskmate then restarts	Windows спросит один раз, затем Deskmate перезапустится
 Windows behind don't show through; music colours still do	Окна позади не просвечивают, а цвета музыки — да
 Windows can't read that picture	Windows не удается прочитать это изображение
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows не может восстановить пустой фон только на одном из этих мониторов. Обои не были изменены.
+Windows could not change this app's audio.	Windows не удалось изменить звук этого приложения.
 Windows couldn't join {}	Windows не удалось подключиться к {}
 Windows couldn't list Wi-Fi networks	Windows не удалось получить список сетей Wi-Fi
 Windows couldn't switch the display mode	Windows не удалось переключить режим отображения
@@ -680,6 +807,7 @@ Windows didn't change the mobile hotspot	Windows не изменила моби�
 Windows didn't take the certificate	Windows не приняла сертификат
 Windows didn't take the picture	Windows не приняла изображение
 Windows didn't turn {} on	Не удалось включить: {}
+Windows features	Компоненты Windows
 Windows go under the dock	Окна заходят под док
 Windows has no support for this file's format	Windows не поддерживает формат этого файла
 Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.	Windows не нашла ваши устройства Bluetooth. Если ее собственная страница Bluetooth тоже продолжает поиск, Windows может найти проблему.
@@ -688,6 +816,7 @@ Windows notifications in the island	Уведомления Windows на остр
 Windows quick links (Win+X)	Быстрые ссылки Windows (Win+X)
 Windows refused the change	Windows отклонила изменение
 Windows refused the change ({})	Windows отклонила изменение ({})
+Windows tool	Средство Windows
 Windows' folder wasn't found	Папка Windows не найдена
 Windows' picture support is missing	В Windows нет поддержки изображений
 Windows' search isn't running, so files are left out	Поиск Windows не запущен, поэтому файлы не показываются
@@ -695,6 +824,7 @@ With Auto-hide off: maximised windows fill the screen	При выключенн�
 With Auto-hide on	При включенном автоскрытии
 With more than one screen	При нескольких экранах
 Without it, the strip lights up only under the pointer	Без неё полоса подсвечивается только под указателем
+Work	Работа
 Working on it…	Выполняется…
 Write something down…	Запишите что-нибудь…
 W{}	Нед. {}
@@ -702,8 +832,11 @@ Yesterday	Вчера
 You're all caught up	Новых уведомлений нет
 Your calendars	Ваши календари
 Your info	Ваши данные
+Your notes	Ваши заметки
 Your {} minute timer	Таймер на {} мин
+Your {} timer	Ваш таймер на {}
 Yours	Ваши
+Zoom size	Размер увеличения
 admin	админ
 min	мин
 not on this PC yet	пока нет на этом компьютере
@@ -714,8 +847,11 @@ under 1 min	менее 1 мин
 {} PDFs	PDF: {}
 {} a day	{} в день
 {} bytes	{} Б
+{} cleared	Удалено: {}
+{} cleared; others remain	Удалено: {}; остальные остались
 {} days ago	{} дн. назад
 {} documents	Документов: {}
+{} done	Выполнено: {}
 {} events	Событий: {}
 {} files saved	Сохранено файлов: {}
 {} free	Свободно: {}
@@ -729,6 +865,7 @@ under 1 min	менее 1 мин
 {} on the shelf	На полке: {}
 {} pictures	Изображений: {}
 {} presentations	Презентаций: {}
+{} removed	Убрано: {}
 {} sound files	Аудиофайлов: {}
 {} spreadsheets	Таблиц: {}
 {} videos	Видео: {}
@@ -739,129 +876,3 @@ under 1 min	менее 1 мин
 {}d	{} дн.
 {}h	{} ч
 {}m	{} мин
-Total: {}	Всего: {}
-App banners muted	Баннеры приложения отключены
-Could not mute app	Не удалось отключить баннеры
-Removal not confirmed	Удаление не подтверждено
-Removing notifications…	Удаление уведомлений…
-{} cleared	Удалено: {}
-{} cleared; others remain	Удалено: {}; остальные остались
-Backup lyrics source	Запасной источник текстов
-When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	Если в LRCLIB нет текста, спрашиваем NetEase Cloud Music по тому же названию и исполнителю
-Open with	Открывать
-Hover rests the pointer on it; a click lets it pass over	Наведение открывает, когда указатель задержится; по щелчку можно проводить над ним
-Hover	Наведением
-Click	Щелчком
-Full width	Во всю ширину
-10, 1:30, 2h	10, 1:30, 2h
-Your {} timer	Ваш таймер на {}
-Casino	Казино
-Glide	Скольжение
-Zoom size	Размер увеличения
-How large an icon grows under the pointer	Насколько значок увеличивается под указателем
-No cards to deal	Нет карт для раздачи
-No recent apps yet · dealing your pinned apps	Недавних приложений пока нет · раздаются закреплённые
-Pinned	Закреплённые
-Enter to open	Enter — открыть
-
-An earlier update backup is still present. Deskmate did not overwrite it.	Резервная копия предыдущего обновления всё ещё существует. Deskmate не перезаписал её.
-Close Deskmate and reopen it without administrator rights to install the update.	Чтобы установить обновление, закройте Deskmate и снова откройте его без прав администратора.
-Couldn't read the settings file.	Не удалось прочитать файл настроек.
-Couldn't restart Deskmate. It is still running.	Не удалось перезапустить Deskmate. Приложение всё ещё работает.
-Deskmate Setup is already running	Установщик Deskmate уже запущен
-Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate больше не заменяет панель задач, но сохранить эту настройку не удалось.
-Loading notes…	Загрузка заметок…
-Move down	Переместить вниз
-Move up	Переместить вверх
-Not saved yet	Ещё не сохранено
-Notes changed on disk. Copy unsaved edits before closing Deskmate.	Файл заметок изменился на диске. Скопируйте несохранённые изменения перед закрытием Deskmate.
-Notes could not be read. The original file has not been changed.	Не удалось прочитать заметки. Исходный файл не изменён.
-Notes could not be saved. Retry, or copy edits before closing Deskmate.	Не удалось сохранить заметки. Повторите попытку или скопируйте изменения перед закрытием Deskmate.
-Open settings	Открыть настройки
-Remove calendar	Убрать календарь
-Retry	Повторить попытку
-Unmute	Включить звук
-Thin line length	Длина тонкой линии
-Device Manager	Диспетчер устройств
-Disk Management	Управление дисками
-Environment variables	Переменные среды
-Group Policy	Групповая политика
-Local Security Policy	Локальная политика безопасности
-Lower shows more of what is behind the island and the dock	Чем ниже, тем лучше видно то, что за островом и доком
-NPU	NPU
-Network connections	Сетевые подключения
-Opacity	Непрозрачность
-Power plans	Схемы электропитания
-Programs and Features	Программы и компоненты
-Sound devices	Звуковые устройства
-System properties	Свойства системы
-Themes without an accent of their own use it, and follow when it changes	Темы без собственного акцента используют его и следуют за ним при смене
-Windows accent colour	Акцентный цвет Windows
-Windows features	Компоненты Windows
-Windows tool	Средство Windows
-Add a custom HTTPS website	Добавить свой HTTPS-сайт
-Add a task, e.g. Pay rent friday	Добавьте задачу, например: Оплатить аренду 18:00
-Add website	Добавить сайт
-Built-in screen	Встроенный экран
-Centred	По центру
-Couldn't read settings	Не удалось прочитать настройки
-Couldn't save settings	Не удалось сохранить настройки
-Frequent	Частые
-From the top	Сверху
-HTTPS address	HTTPS-адрес
-Hide	Скрыть
-Icons on a side dock	Значки на боковой панели
-Loading frequent items...	Загрузка часто используемых элементов...
-Manage	Управление
-Manage assistants	Управление помощниками
-Name	Название
-No assistants selected	Помощники не выбраны
-No frequent items	Нет часто используемых элементов
-Nothing to do	Задач нет
-Page	Страница
-Save	Сохранить
-Screen {}	Экран {}
-Select	Выбрать
-Select an assistant to change its order	Выберите помощника, чтобы изменить порядок
-Settings changed. Try again.	Настройки изменились. Попробуйте ещё раз.
-Show	Показать
-Start at the top and add below, or centred along the side	Начинать сверху и добавлять ниже, или выравнивать по центру вдоль края
-Todo	Задачи
-Use a unique HTTPS address and a name of 1–24 characters	Укажите уникальный HTTPS-адрес и название длиной от 1 до 24 символов
-Website name	Название сайта
-{} done	Выполнено: {}
-
-Add	Добавить
-Completed	Завершённые
-Couldn't open the Todo window.	Не удалось открыть окно задач.
-Couldn't update the task.	Не удалось обновить задачу.
-Filter	Фильтр
-No date	Без даты
-Open full Todo window	Открыть полное окно задач
-Overdue	Просроченные
-Upcoming	Предстоящие
-Todo has an unsaved draft. Save or cancel it first.	Есть несохранённый черновик. Сначала сохраните или отмените его.
-Discard the unsaved Todo draft and continue?	Отбросить несохранённый черновик задачи и продолжить?
-Checking file formats...	Проверка форматов файлов...
-Choose files of the same type	Выберите файлы одного типа
-Only single-frame pictures are supported	Поддерживаются только однокадровые изображения
-This picture is too large	Это изображение слишком большое
-This batch is too large	Этот пакет слишком большой
-No compatible output format	Нет совместимого выходного формата
-PDF to Word may change layout	При преобразовании PDF в Word макет может измениться
-Stopping...	Остановка...
-Merge PDFs	Объединить PDF
-Split PDF	Разделить PDF
-Text (no OCR)	Текст (без OCR)
-MP4 Low bitrate	MP4 низкий битрейт
-Protected or signed PDF cannot be rewritten	Защищённый или подписанный PDF нельзя пересоздать
-No embedded text found	Встроенный текст не найден
-Advanced converter	Расширенный конвертер
-Merge uses selected order	Объединение в порядке выбора
-More options	Другие параметры
-This notification has no direct target.	У этого уведомления нет прямой цели.
-This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	Программа установки не может безопасно закрыть эту версию. Выйдите из Deskmate через меню значка в области уведомлений и повторите попытку.
-Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate ещё сохраняет изменения или один из редакторов требует вашего внимания. Дождитесь окончания сохранения или закройте черновик и повторите попытку.
-The running Deskmate could not be verified or is restarting. Setup did not replace it.	Не удалось проверить запущенный экземпляр Deskmate, либо он перезапускается. Программа установки не стала его заменять.
-Another copy of Deskmate is running from a different folder. Setup did not close it.	Из другой папки запущена ещё одна копия Deskmate. Программа установки не стала её закрывать.
-The previous Deskmate process closed safely. No replacement was installed.	Предыдущий процесс Deskmate безопасно завершён. Новая версия не установлена.

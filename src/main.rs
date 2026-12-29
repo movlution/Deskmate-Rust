@@ -27,6 +27,7 @@ mod setup;
 mod store;
 mod support;
 mod taskbar;
+mod time;
 mod popups;
 mod presence;
 mod preview;
@@ -41,6 +42,8 @@ mod update;
 mod wallpaper;
 mod widgets;
 mod window;
+#[cfg(test)]
+mod arch_tests;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -129,6 +132,7 @@ fn run() -> Result<()> {
         taskbar::watchdog::run(pid);
         return Ok(());
     }
+    if window::cursor::dispatch(&args) { return Ok(()); }
     // Installing, updating, removing.
     let exe = std::env::current_exe().unwrap_or_default();
     if let Some(job) = setup::job(&exe, &args[1.min(args.len())..]) {

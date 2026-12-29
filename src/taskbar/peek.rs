@@ -8,8 +8,8 @@ use std::sync::Once;
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DWMWA_USE_HOSTBACKDROPBRUSH, DwmQueryThumbnailSourceSize,
-    DwmRegisterThumbnail, DwmSetWindowAttribute, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
+    DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail,
+    DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -103,26 +103,30 @@ pub fn hit(cards: &[Card], x: f32, y: f32) -> Option<PeekHit> {
 }
 
 /// A window's live picture; unregistered when dropped.
-struct Thumb(isize);
+pub(super) struct Thumb(isize);
 
 impl Thumb {
     /// Registers `source`'s picture on `dest`. `None` when Windows has none.
-    fn new(dest: HWND, source: HWND) -> Option<Thumb> {
+    pub(super) fn new(dest: HWND, source: HWND) -> Option<Thumb> {
         unsafe { DwmRegisterThumbnail(dest, source) }.ok().map(Thumb)
     }
 
-    fn source_size(&self) -> Option<(f32, f32)> {
+    pub(super) fn source_size(&self) -> Option<(f32, f32)> {
         let s = unsafe { DwmQueryThumbnailSourceSize(self.0) }.ok()?;
         (s.cx > 0 && s.cy > 0).then_some((s.cx as f32, s.cy as f32))
     }
 
     /// Shows it at `r` (physical px in the popup).
-    fn place(&self, r: RECT) -> Result<()> {
+    pub(super) fn place(&self, r: RECT) -> Result<()> {
+        self.place_faded(r, 255)
+    }
+
+    pub(super) fn place_faded(&self, r: RECT, opacity: u8) -> Result<()> {
         let p = DWM_THUMBNAIL_PROPERTIES {
             dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
             rcDestination: r,
-            opacity: 255,
-            fVisible: BOOL(1),
+            opacity,
+            fVisible: BOOL(i32::from(opacity != 0)),
             fSourceClientAreaOnly: BOOL(0),
             ..Default::default()
         };
@@ -155,6 +159,9 @@ fn register_class() {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if crate::window::cursor::handle(hwnd, msg, wp, lp) {
+        return LRESULT(1);
+    }
     if msg == WM_MOUSEACTIVATE {
         return LRESULT(MA_NOACTIVATE as isize);
     }
@@ -207,10 +214,7 @@ impl Peek {
         let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let hwnd = unsafe { CreateWindowExW(ex, CLASS, w!("Deskmate previews"), WS_POPUP, rect.left, rect.top, w, h, None, None, Some(GetModuleHandleW(None)?.into()), None)? };
         let built = (|| {
-            let on = BOOL(1);
-            unsafe {
-                let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
-            }
+            let _ = crate::platform::dwm::enable_host_backdrop(hwnd);
             let mut visual = IslandVisual::beneath(dev, hwnd)?;
             visual.set_pace(super::pace());
             visual.set_theme(theme)?;

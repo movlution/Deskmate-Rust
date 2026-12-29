@@ -10,7 +10,7 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL, VK_V};
-use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+use windows::Win32::UI::Shell::HDROP;
 use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
 use windows::core::{HSTRING, Result};
 
@@ -176,16 +176,7 @@ fn files() -> Option<Vec<String>> {
 
 /// The paths in a `CF_HDROP` payload.
 pub fn files_in(drop: HDROP) -> Vec<String> {
-    unsafe {
-        let n = DragQueryFileW(drop, u32::MAX, None);
-        let one = |i: u32| {
-            let len = DragQueryFileW(drop, i, None) as usize;
-            let mut buf = vec![0u16; len + 1];
-            DragQueryFileW(drop, i, Some(&mut buf));
-            String::from_utf16_lossy(&buf[..len])
-        };
-        (0..n).map(one).collect()
-    }
+    crate::platform::shell::files_in_hdrop(drop)
 }
 
 fn text(limit: usize) -> Option<String> {
@@ -268,14 +259,10 @@ fn set(fmt: u32, data: &[u8]) -> Result<()> {
     }
 }
 
-/// Desktop and taskbar windows: pasting there means nothing (or would
-/// drop files on the desktop), so a click only copies.
-const NO_PASTE_CLASSES: [&str; 4] = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
-
 /// Whether clicking a card should also paste into the focused app.
 /// `class` is the foreground window's class; `is_self` when it is ours.
 pub fn should_paste(enabled: bool, class: Option<&str>, is_self: bool) -> bool {
-    enabled && !is_self && class.is_some_and(|c| !NO_PASTE_CLASSES.contains(&c))
+    enabled && !is_self && class.is_some_and(|c| !crate::platform::explorer::is_no_paste_class(c))
 }
 
 /// The foreground window and its class name.

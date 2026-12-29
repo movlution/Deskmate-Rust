@@ -6,7 +6,7 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use super::{MOST, Todo, ordered, overdue, parse};
 use crate::calendar::remind::{self, when_text};
-use crate::clipboard::panel::now_unix_ms;
+use crate::time::now_unix_ms;
 use crate::config::{Rgba, data_dir};
 use crate::events::AppEvent;
 use crate::i18n::{tr, trf};

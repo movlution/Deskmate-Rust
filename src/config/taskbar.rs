@@ -161,6 +161,7 @@ pub struct TaskbarCfg {
     /// Our own Start menu, from the Start button and (when no other app
     /// claims it) the Windows key. Off: Windows' own.
     pub start_menu: bool,
+    pub desktop_launcher: bool,
     /// Icons grow under the pointer.
     pub zoom: bool,
     /// How fast it moves.
@@ -221,6 +222,7 @@ impl Default for TaskbarCfg {
             apps: BarApps::All,
             badges: true,
             start_menu: true,
+            desktop_launcher: false,
             zoom: true,
             speed: BarSpeed::Normal,
             window_effect: WindowEffect::Casino,

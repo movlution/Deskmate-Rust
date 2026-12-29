@@ -52,6 +52,7 @@ pub const WM_APP_DOCK_WINDOW: u32 = WM_APP + 14;
 // zero for QUERY. SETUP_CLOSE_READY means "can try", never permission to quit.
 pub const WM_APP_SETUP_CLOSE_QUERY: u32 = WM_APP + 15;
 pub const WM_APP_SETUP_CLOSE_REQUEST: u32 = WM_APP + 16;
+pub const WM_APP_ALT_TAB: u32 = WM_APP + 17;
 pub const SETUP_CLOSE_READY: usize = 0x4453_0101;
 pub const SETUP_CLOSE_BUSY: usize = 0x4453_0102;
 pub const SETUP_CLOSE_BLOCKED: usize = 0x4453_0103;
@@ -132,8 +133,12 @@ pub enum AppEvent {
     NotesReady,
     /// Every notification Windows currently holds.
     Notifications(Vec<crate::notifications::store::NotifItem>),
+    /// Ask the WinRT notification listener for a fresh snapshot on demand.
+    RefreshNotifications,
     /// Whether Windows allowed reading notifications.
     NotificationAccess(bool),
+    /// Original activation succeeded for this exact notification card.
+    NotificationOpened(crate::notifications::store::NotifKey),
     /// No original activation route was available; don't silently launch an unrelated view.
     NotificationOpenUnavailable,
     NotificationIcon(crate::search::News),
@@ -329,6 +334,7 @@ mod tests {
             WM_APP_DOCK_WINDOW,
             WM_APP_SETUP_CLOSE_QUERY,
             WM_APP_SETUP_CLOSE_REQUEST,
+            WM_APP_ALT_TAB,
         ];
         for (i, a) in all.iter().enumerate() {
             assert!(all[i + 1..].iter().all(|b| b != a), "{a:#x} is used twice");

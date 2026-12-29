@@ -13,7 +13,7 @@ use windows::Win32::System::Ole::{SafeArrayCreateVector, SafeArrayDestroy, SafeA
 use windows::Win32::System::Variant::{VARIANT, VT_I4};
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
-use windows::core::{Error, HRESULT, IUnknown, IUnknownImpl, implement};
+use windows::core::{BOOL, Error, HRESULT, IUnknown, IUnknownImpl, implement};
 
 pub(super) const ACT: u32 = WM_APP + 74;
 pub(super) const NOTIFY: u32 = WM_APP + 75;

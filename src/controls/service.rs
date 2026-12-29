@@ -24,8 +24,8 @@ use super::{network, nightlight, radios, system};
 use crate::i18n::{tr, trf};
 use crate::events::{AppEvent, EventSender};
 use crate::log;
+use crate::platform::process::ProcReader;
 use crate::support::Support;
-use crate::taskmgr::sys::ProcReader;
 
 mod mixer_worker;
 use mixer_worker::{Lease as MixerLease, Snapshot as MixerSnapshot};

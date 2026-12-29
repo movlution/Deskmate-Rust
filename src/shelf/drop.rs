@@ -12,7 +12,7 @@ use super::News;
 use crate::clipboard::dragout;
 use crate::events::{AppEvent, EventSender};
 use crate::log;
-use crate::taskbar::drop::dropped_files;
+use crate::platform::shell::dropped_files;
 use crate::tools;
 use crate::tools::convert::kind_of;
 

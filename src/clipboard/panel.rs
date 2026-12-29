@@ -5,12 +5,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::System::Ole::DROPEFFECT_COPY;
-use windows::Win32::System::SystemInformation::GetTickCount64;
 
 use super::dragout::{self, DragPayload};
 use super::imaging;
@@ -38,8 +36,7 @@ const FOOT_H: f32 = 26.0;
 const SEARCH_W: f32 = 150.0;
 const THUMB_PX: u32 = 256;
 const MAX_THUMBS: usize = 24;
-/// How long the bin waits for the confirming second click.
-const CLEAR_CONFIRM_MS: u64 = 3000;
+use crate::time::{CLEAR_CONFIRM_MS, clear_confirmed, now_unix_ms, relative_time, tick_ms};
 /// How long a card says it was copied.
 const FLASH_MS: u64 = 1200;
 /// How often the panel is drawn while one of those runs out.
@@ -122,26 +119,10 @@ pub fn counts(items: &[ClipItem]) -> [usize; 5] {
     n
 }
 
-/// Short "how long ago" for a card footer.
-pub fn relative_time(now_ms: i64, at_ms: i64) -> String {
-    let s = (now_ms - at_ms).max(0) / 1000;
-    match s {
-        0..60 => tr("now").into(),
-        60..3600 => trf("{}m", &[&(s / 60)]),
-        3600..86_400 => trf("{}h", &[&(s / 3600)]),
-        _ => trf("{}d", &[&(s / 86_400)]),
-    }
-}
-
 /// Keeps the strip's scroll offset between the first and last card.
 pub fn clamp_scroll(offset: f32, count: usize, card: f32, gap: f32, view: f32) -> f32 {
     let content = count as f32 * (card + gap) - gap;
     offset.clamp(0.0, (content - view).max(0.0))
-}
-
-/// The bin clears only on a second click made soon after the first.
-pub fn clear_confirmed(armed_at: Option<u64>, now: u64) -> bool {
-    armed_at.is_some_and(|t| now.saturating_sub(t) <= CLEAR_CONFIRM_MS)
 }
 
 /// The host of a link, for the card's headline.
@@ -149,14 +130,6 @@ pub fn link_host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
     let host = rest.split(['/', '?', '#']).next().unwrap_or(rest);
     host.strip_prefix("www.").unwrap_or(host)
-}
-
-pub fn now_unix_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
-}
-
-pub fn tick_ms() -> u64 {
-    unsafe { GetTickCount64() }
 }
 
 fn faint(c: Rgba, a: u8) -> Rgba {
@@ -688,6 +661,8 @@ impl ClipPanel {
 }
 
 impl Panel for ClipPanel {
+    fn working(&self) -> bool { self.capture_busy }
+
     fn id(&self) -> PanelId {
         PanelId::Clipboard
     }

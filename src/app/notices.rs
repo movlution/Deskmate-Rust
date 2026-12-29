@@ -4,6 +4,7 @@
 use super::*;
 
 /// The app a click on `popup` opens: a notification's, when known.
+#[cfg(test)]
 pub(super) fn app_of_popup(popup: Option<&PopupKind>) -> Option<&str> {
     match popup {
         Some(PopupKind::Notification { aumid, .. }) if !aumid.is_empty() => Some(aumid),
@@ -17,7 +18,45 @@ fn queue_action_error(waiting: &mut Vec<PopupKind>, text: String) {
     waiting.push(PopupKind::Error(text));
 }
 
+/// Grace period (ms) after the pointer leaves a hovered notification popup.
+const POPUP_RESUME_GRACE_MS: u64 = 1500;
+
 impl App {
+    pub(super) fn is_interactive_notification_popup(&self) -> bool {
+        self.size == SizeClass::Popup && self.content_shown && matches!(self.popups.peek(), Some(PopupKind::Notification { .. }))
+    }
+
+    pub(super) fn pause_notification_popup(&mut self) {
+        if self.is_interactive_notification_popup() && self.popups.pause(Self::now_ms()) {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
+            }
+        }
+    }
+
+    pub(super) fn resume_notification_popup(&mut self) {
+        if self.popups.resume(Self::now_ms(), POPUP_RESUME_GRACE_MS)
+            && let Some(deadline) = self.popups.deadline()
+        {
+            let wait = deadline.saturating_sub(Self::now_ms()).max(1) as u32;
+            unsafe {
+                SetTimer(Some(self.hwnd()), TIMER_POPUP, wait, None);
+            }
+        }
+    }
+
+    pub(super) fn dismiss_notification_popup(&mut self) {
+        if !self.is_interactive_notification_popup() {
+            return;
+        }
+        self.click_press = None;
+        self.release_part();
+        self.clear_hover_highlight();
+        if self.popups.dismiss_current(Self::now_ms()) {
+            self.show_current_popup();
+        }
+    }
+
     pub(super) fn show_action_error(&mut self, text: String) {
         if self.paused || self.presence == Presence::Hidden || self.size == SizeClass::Expanded {
             queue_action_error(&mut self.waiting, text);
@@ -125,6 +164,10 @@ impl App {
             let wait = deadline.saturating_sub(now).max(1) as u32;
             unsafe {
                 SetTimer(Some(self.hwnd()), TIMER_POPUP, wait, None);
+            }
+        } else {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd()), TIMER_POPUP);
             }
         }
     }

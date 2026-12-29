@@ -10,10 +10,9 @@ use windows::UI::{
     Composition::{CompositionColorBrush, CompositionRoundedRectangleGeometry, ContainerVisual, ShapeVisual, Desktop::DesktopWindowTarget},
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows::Win32::System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetTickCount64, WinRT::Composition::ICompositorDesktopInterop};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, HSTRING, Interface, Result, w};
+use windows::core::{HSTRING, Interface, Result, w};
 
 #[cfg(test)]
 mod casino;
@@ -786,11 +785,7 @@ fn frame_of(h: isize) -> Option<RectI> {
     if !visible(h) || winwatch::is_minimized(h) {
         return None;
     }
-    let mut r = RECT::default();
-    unsafe {
-        DwmGetWindowAttribute(HWND(h as *mut _), DWMWA_EXTENDED_FRAME_BOUNDS, (&mut r as *mut RECT).cast(), size_of::<RECT>() as u32).ok()?;
-    }
-    let r = RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    let r = crate::platform::dwm::extended_frame_bounds(HWND(h as *mut _))?;
     (r.width() >= 48 && r.height() >= 48).then_some(r)
 }
 
@@ -890,9 +885,8 @@ fn overlay_window() -> Result<HWND> {
             let _ = DestroyWindow(hwnd);
             return Err(e);
         }
-        let on = BOOL(1);
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
     }
+    let _ = crate::platform::dwm::set_transitions_disabled(hwnd, true);
     Ok(hwnd)
 }
 

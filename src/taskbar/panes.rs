@@ -8,7 +8,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use super::buttons::{OpenFlyout, TIMER_CALENDAR, TIMER_QUICK_REFRESH, now_ms};
 use super::bar::BarHit;
-use super::cal_flyout::{self, CalFlyoutAction, CalState};
+use super::cal_flyout::{self, CalCommand, CalState};
 use super::flyout::{self, Flyout, FlyoutKind};
 use super::netwatch::NetIcon;
 use super::quick::{QuickAction, QuickSeed, QuickState};
@@ -98,6 +98,7 @@ impl Host {
         }
         let Some(anchor) = self.bars[i].part_on_screen(BarHit::Clock) else { return };
         self.tip.hide();
+        self.tx.send(AppEvent::RefreshNotifications);
         let notes = NOTES.with_borrow(|n| n.clone());
         let mut cal = CalState::open(notes);
         let size = (cal_flyout::WIDTH, cal_flyout::HEIGHT);
@@ -121,6 +122,7 @@ impl Host {
         // Only an outstanding command owns a deadline. The accepted worker
         // response disarms it; a missing response never leaves a frozen cue.
         let delay = q.pending_delay(now_ms());
+        crate::window::cursor::working(f.flyout.hwnd, delay.is_some());
         unsafe {
             let _ = KillTimer(Some(f.flyout.hwnd), TIMER_QUICK_PENDING);
             if let Some(ms) = delay { SetTimer(Some(f.flyout.hwnd), TIMER_QUICK_PENDING, ms.max(1), None); }
@@ -137,6 +139,7 @@ impl Host {
         let Some(f) = self.flyout.as_mut() else { return };
         let Some(c) = f.cal.as_mut() else { return };
         let focus = &f.focus;
+        crate::window::cursor::working(f.flyout.hwnd, c.working());
         if let Err(e) = f.flyout.draw(&self.dev, &self.text, &self.theme, |p| {
             c.draw(p);
             if let Some(super::messages::Target::Calendar(a)) = focus
@@ -321,14 +324,22 @@ impl Host {
         match msg {
             WM_TIMER if wp.0 == TIMER_CALENDAR => self.draw_calendar(),
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                let f = self.flyout.as_mut()?;
-                let (px, py) = point(lp);
-                let (x,y) = f.flyout.to_dip(px,py);
-                f.cal.as_mut()?.press(x,y);
-                if f.focus.take().is_some() { self.draw_calendar(); }
+                let redraw = {
+                    let f = self.flyout.as_mut()?;
+                    let (px, py) = point(lp);
+                    let (x, y) = f.flyout.to_dip(px, py);
+                    let pressed = f.cal.as_mut()?.press(x, y);
+                    let had_focus = f.focus.take().is_some();
+                    pressed || had_focus
+                };
+                if redraw {
+                    self.draw_calendar();
+                }
             }
             WM_CANCELMODE | WM_CAPTURECHANGED => {
-                self.flyout.as_mut()?.cal.as_mut()?.cancel_press();
+                if self.flyout.as_mut()?.cal.as_mut()?.cancel_press() {
+                    self.draw_calendar();
+                }
             }
             WM_KEYDOWN if wp.0 as u16 == windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB.0 => {
                 let f = self.flyout.as_mut()?;
@@ -351,22 +362,35 @@ impl Host {
                 f.flyout.show_hover(hover, &self.theme);
             }
             WM_MOUSELEAVE => {
-                let f = self.flyout.as_mut()?;
-                f.tracking = false;
-                f.cal.as_mut()?.cancel_press();
-                f.flyout.show_hover(None, &self.theme);
+                let redraw = {
+                    let f = self.flyout.as_mut()?;
+                    f.tracking = false;
+                    f.flyout.show_hover(None, &self.theme);
+                    f.cal.as_mut()?.cancel_press()
+                };
+                if redraw {
+                    self.draw_calendar();
+                }
             }
             WM_LBUTTONUP | WM_KEYDOWN => {
-                let (action, redraw) = {
+                let (cmd, redraw) = {
                     let f = self.flyout.as_mut()?;
                     let (px, py) = point(lp);
                     let (x, y) = f.flyout.to_dip(px, py);
                     let c = f.cal.as_mut()?;
                     let choice = if msg == WM_LBUTTONUP {
-                        c.release(x,y)
+                        let had_press = c.has_press();
+                        let released = c.release(x, y);
+                        if released.is_none() {
+                            if had_press {
+                                self.draw_calendar();
+                            }
+                            return Some(LRESULT(0));
+                        }
+                        released
                     } else {
-                        if ![VK_RETURN.0,VK_SPACE.0].contains(&(wp.0 as u16)) { return None; }
-                        if !quick_key_press(wp.0 as u16,lp.0) { return Some(LRESULT(0)); }
+                        if ![VK_RETURN.0, VK_SPACE.0].contains(&(wp.0 as u16)) { return None; }
+                        if !quick_key_press(wp.0 as u16, lp.0) { return Some(LRESULT(0)); }
                         f.focus.as_ref().and_then(|target| match target {
                             super::messages::Target::Calendar(a) if c.hits.iter().any(|h| &h.action == a) => Some(a.clone()),
                             _ => None,
@@ -375,31 +399,24 @@ impl Host {
                     let Some(act) = choice else {
                         return Some(LRESULT(0));
                     };
-                    let r = c.click(&act);
-                    (act, r)
+                    let (r, cmd) = c.click(&act);
+                    (cmd, r)
                 };
-                match action {
-                    CalFlyoutAction::OpenCalendarTab => {
+                match cmd {
+                    CalCommand::OpenCalendarTab => {
                         self.close_flyout();
                         self.tx.send(AppEvent::OpenTab(PanelId::Calendar));
                         return Some(LRESULT(0));
                     }
-                    CalFlyoutAction::OpenNotif(key) => {
-                        let item = self
-                            .flyout
-                            .as_ref()
-                            .and_then(|f| f.cal.as_ref())
-                            .and_then(|c| c.notifications.iter().find(|n| n.key() == key))
-                            .cloned();
-                        self.close_flyout();
-                        if let Some(item) = item {
-                            crate::notifications::activate::open(item, self.tx.clone());
+                    CalCommand::OpenNotif(item) => {
+                        if redraw {
+                            self.draw_calendar();
                         }
+                        crate::notifications::activate::open(item, self.tx.clone());
                         return Some(LRESULT(0));
                     }
-                    CalFlyoutAction::DismissNotif(id) => self.tx.send(AppEvent::DismissNotif(Some(id))),
-                    CalFlyoutAction::ClearAllNotifs => self.tx.send(AppEvent::DismissNotif(None)),
-                    _ => {}
+                    CalCommand::DismissNotif(id) => self.tx.send(AppEvent::DismissNotif(id)),
+                    CalCommand::None => {}
                 }
                 if redraw {
                     self.draw_calendar();

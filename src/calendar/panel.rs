@@ -16,7 +16,7 @@ use crate::events::{AppEvent, EventSender};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId, StripIndicator};
 use crate::popups::PopupKind;
-use crate::taskbar::clock::{clock_text, time_of};
+use crate::platform::clock::{clock_text, time_of};
 use crate::ui::field::Field;
 use crate::ui::hit::{Action, HitRegion};
 use crate::ui::painter::{Align, Painter, TextStyle};
@@ -467,7 +467,7 @@ impl Panel for CalendarPanel {
             }
             _ => self.draw_reminders(p, list, hits),
         }
-        self.undo.expire(crate::clipboard::panel::tick_ms());
+        self.undo.expire(crate::time::tick_ms());
         if self.undo.is_held() {
             undo::pill(p, list, tr("Reminder deleted"), Action::Cal(CalAction::Undo), hits);
         }
@@ -486,7 +486,7 @@ impl Panel for CalendarPanel {
             CalAction::Write => self.field.focus(ctx.hwnd),
             CalAction::Remove(at, what) => {
                 let gone = self.reminders.remove(*at, what).map(|r| vec![(0, r)]).unwrap_or_default();
-                self.undo.hold(gone, crate::clipboard::panel::tick_ms());
+                self.undo.hold(gone, crate::time::tick_ms());
             }
             CalAction::Undo => {
                 for (_, r) in self.undo.take().unwrap_or_default() {
@@ -708,7 +708,7 @@ mod tests {
         c.reminders.add("Water the plants", today + 19 * 60);
         c.reminders.add("Call Mum", today + 21 * 60);
         let gone = c.reminders.remove(today + 21 * 60, "Call Mum").unwrap();
-        c.undo.hold(vec![(0, gone)], crate::clipboard::panel::tick_ms());
+        c.undo.hold(vec![(0, gone)], crate::time::tick_ms());
         crate::ui::painter::shot::tab_as("undo-calendar", PanelId::Calendar, |p, area, hits| c.draw(p, area, hits));
     }
 }

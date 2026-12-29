@@ -17,7 +17,7 @@ use super::{AppItem, Found, News, Target, icon_source, open, rank_with_answer};
 use crate::clipboard::watch::{self, Payload};
 use crate::config::{Rgba, data_dir};
 use crate::events::AppEvent;
-use crate::clipboard::panel::tick_ms;
+use crate::time::tick_ms;
 use crate::i18n::{tr, trf};
 use crate::layout::RectF;
 use crate::panels::{Ctx, Panel, PanelId};
@@ -429,6 +429,8 @@ impl SearchPanel {
 }
 
 impl Panel for SearchPanel {
+    fn working(&self) -> bool { self.paste_pending.is_some() || self.path_pending.is_some() }
+
     fn id(&self) -> PanelId {
         PanelId::Search
     }

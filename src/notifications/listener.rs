@@ -82,8 +82,20 @@ impl Listener {
         let _ = self.cmd.send(Cmd::Active(on));
     }
 
+    pub fn refresh(&self) {
+        let _ = self.cmd.send(Cmd::Refresh);
+    }
+
     pub fn dismiss(&self, id: Option<u32>, request: u64) -> bool {
         self.cmd.send(Cmd::Dismiss { id, request }).is_ok()
+    }
+}
+
+/// Whether Windows' post-dismiss snapshot confirms the requested removal(s).
+fn dismiss_confirmed(id: Option<u32>, remaining: &HashSet<u32>) -> bool {
+    match id {
+        Some(id) => !remaining.contains(&id),
+        None => remaining.is_empty(),
     }
 }
 
@@ -120,11 +132,10 @@ fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, eve
     log::debug(&format!("notifications: change events {}", if events { "on" } else { "off, polling" }));
     let mut active = true;
     let mut last = 0u64;
-    let mut send = |l: &UserNotificationListener, request: Option<u64>| match read_all(l) {
+    let mut send = |snapshot: windows::core::Result<(Vec<NotifItem>, HashSet<u32>)>, request: Option<u64>| match snapshot {
         Ok((items, ids)) => {
-            let remaining = request.map(|_| ids);
             if let Some(request) = request {
-                tx.send(AppEvent::NotificationDismissed { request, remaining });
+                tx.send(AppEvent::NotificationDismissed { request, remaining: Some(ids) });
             }
             let h = digest(&items);
             if h != last {
@@ -139,7 +150,7 @@ fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, eve
             }
         }
     };
-    send(l, None);
+    send(read_all(l), None);
     while let Some(cmd) = next(rx, (active && !events).then_some(Duration::from_millis(POLL_MS))) {
         match cmd {
             Cmd::Active(on) => {
@@ -153,15 +164,29 @@ fn serve(l: &UserNotificationListener, tx: &EventSender, rx: &Receiver<Cmd>, eve
                     Some(id) => l.RemoveNotification(id),
                     None => l.ClearNotifications(),
                 };
-                if let Err(e) = result {
+                if let Err(e) = &result {
                     log::debug(&format!("notification dismissal failed: {e}"));
                 }
-                send(l, Some(request));
+                // WpnUserService may take a short moment to commit a successful
+                // removal before GetNotificationsAsync reflects it. Perform a
+                // bounded confirmation check off the UI thread so we don't
+                // falsely report "Removal not confirmed".
+                let mut snapshot = read_all(l);
+                if result.is_ok() {
+                    for delay_ms in [40u64, 80, 120] {
+                        if matches!(&snapshot, Ok((_, ids)) if dismiss_confirmed(id, ids)) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(delay_ms));
+                        snapshot = read_all(l);
+                    }
+                }
+                send(snapshot, Some(request));
                 continue;
             }
             Cmd::Refresh | Cmd::Stop => {}
         }
-        send(l, None);
+        send(read_all(l), None);
     }
 }
 
@@ -231,12 +256,23 @@ mod tests {
         let (cmd, rx) = channel();
         let windows = cmd.clone();
         let l = Listener { cmd };
+        l.refresh();
         assert!(l.dismiss(Some(7), 4));
         drop(l);
         let soon = Some(Duration::from_millis(1));
+        assert!(matches!(next(&rx, soon), Some(Cmd::Refresh)));
         assert!(matches!(next(&rx, soon), Some(Cmd::Dismiss { id: Some(7), request: 4 })));
         assert!(next(&rx, soon).is_none());
         drop(windows);
+    }
+
+    #[test]
+    fn dismiss_confirmation_matches_single_or_all_removals() {
+        let remaining = HashSet::from([2, 3]);
+        assert!(dismiss_confirmed(Some(1), &remaining));
+        assert!(!dismiss_confirmed(Some(2), &remaining));
+        assert!(!dismiss_confirmed(None, &remaining));
+        assert!(dismiss_confirmed(None, &HashSet::new()));
     }
 
     #[test]

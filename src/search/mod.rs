@@ -13,10 +13,9 @@ use std::collections::HashMap;
 
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
-use crate::controls::system;
-use crate::net::url_encode;
-use crate::taskbar::pins;
 use crate::i18n::{tr, trf};
+use crate::net::url_encode;
+use crate::platform::shell as os_shell;
 use pages::{PAGES, TOOLS};
 
 const WEB: &str = "https://www.google.com/search?q=";
@@ -161,18 +160,18 @@ pub fn open(t: &Target) -> bool {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
     match t {
-        Target::App(id) => return pins::launch_app(id),
-        Target::File(path) => return pins::launch(path),
+        Target::App(id) => return os_shell::launch_app(id),
+        Target::File(path) => return os_shell::launch(path),
         Target::Answer(_) => return false,
         Target::Page(address) => {
             if TOOLS.iter().any(|t| t.address == *address) {
                 // A tool may disappear after ranking: never fall back to searching PATH or cwd.
-                return pages::tool_path(address).is_some_and(|path| pins::launch(&path));
+                return pages::tool_path(address).is_some_and(|path| os_shell::launch(&path));
             }
             if !PAGES.iter().any(|p| p.address == *address) { return false; }
-            system::open(address);
+            os_shell::open_target(address);
         },
-        Target::Web(words) => system::open(&format!("{WEB}{}", url_encode(words))),
+        Target::Web(words) => os_shell::open_target(&format!("{WEB}{}", url_encode(words))),
     }
     true
 }

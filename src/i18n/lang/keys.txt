@@ -17,6 +17,7 @@ Add a time, like 6pm or tomorrow
 Add website
 Advanced converter
 Airplane mode
+Alerts ({})
 All
 All apps
 All day
@@ -31,6 +32,8 @@ Anime
 Another copy of Deskmate is running from a different folder. Setup did not close it.
 App
 App banners muted
+App banners unmuted
+App cards on the primary desktop with the Balatro dock
 Appearance
 Apps
 Apps listed in the Task Manager tab
@@ -123,6 +126,7 @@ Copy the ICS link, then press Paste link.
 Copy the link, then press Paste link.
 Copy “Secret address in iCal format”, then press Paste link.
 Could not mute app
+Could not open the app
 Couldn't be opened
 Couldn't copy
 Couldn't keep a copy of your own wallpaper, so nothing was changed
@@ -163,6 +167,7 @@ Deskmate isn't in that folder any more
 Deskmate needs Windows 10 version 2004 or later.
 Deskmate stopped replacing the taskbar, but couldn't save the setting.
 Deskmate's own dock
+Desktop launcher
 Device Manager
 Discard the unsaved Todo draft and continue?
 Disconnect
@@ -188,11 +193,13 @@ Energy saver
 Enter
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes
 Enter to open
+Entertainment
 Environment variables
 Esc
 Events from the calendars you use
 Every screen
 Extend
+Favorites
 Fetched from LRCLIB using only the song title and artist
 File Explorer
 File shelf
@@ -397,6 +404,7 @@ No embedded text found
 No frequent items
 No lyrics for this track
 No matches
+No matching apps
 No more fit
 No networks found
 No output device
@@ -434,6 +442,7 @@ Nothing playing
 Nothing to do
 Notification access is off
 Notifications
+Notifications are turned off
 Notifications aren't set up: {}. You can do it later in the Notifications tab.
 Notifications couldn't be set up: {}
 Notifications in the island
@@ -475,6 +484,7 @@ Open settings
 Open width
 Open with
 Open {}
+Opening…
 Opens the Search tab from any app
 Over maximised windows
 Overdue
@@ -532,6 +542,7 @@ Recent items
 Recovered notes are available as separate copies.
 Recovered notes are available. Make space to import them.
 Recovery
+Refresh
 Reminder
 Reminder deleted
 Remote Desktop
@@ -716,6 +727,7 @@ Try again
 Try another word, or another tab
 Turn auto-hide off
 Turn auto-hide on
+Turn on
 Turn on location for desktop apps to see networks
 Turn on the color filter shortcut in Settings once
 Type your town to see it here
@@ -804,6 +816,7 @@ With Auto-hide off: maximised windows fill the screen
 With Auto-hide on
 With more than one screen
 Without it, the strip lights up only under the pointer
+Work
 Working on it…
 Write something down…
 W{}

@@ -12,9 +12,30 @@ References: [Fluent content transitions](https://learn.microsoft.com/en-us/windo
 
 Right-click an app in Recent, All apps or search, or use the keyboard context-menu key on a selected app. The menu comes from the Windows AppsFolder item; commands vary by app and Windows version. The dock has its own pins, separate from the Windows Start pin list. Existing dock pins are recognized by app identity or a matching desktop program. If the Shell cannot supply commands, the fallback has Open and the dock pin action. File results and Settings results do not get app-only commands.
 
+## Balatro Alt+Tab
+
+Hold Alt and tap Tab to cycle through all eligible windows on one screen.
+Cards share a balanced grid on the foreground monitor. Shift+Tab reverses
+direction. Left and Right cycle, Up and Down move to the nearest column
+in the adjacent row. The heading includes the window title in dense grids.
+Release Alt, press Enter or click a card to switch. Escape, a right click
+or a click outside the cards cancels. A quick tap skips drawing the cards.
+Ctrl+Alt+Tab stays with Windows. Pausing Deskmate or leaving stock Balatro
+returns Alt+Tab to Windows. Custom palettes retain the native switcher.
+
+At Normal speed the deck deals over 520 ms and gathers over 390 ms, including
+the stagger. The selected card rises and straightens over 245 ms. The spiral flows at
+Normal speed while the switcher is visible, independently of the card
+speed setting. Turning off Windows animation effects keeps it still. Reopening
+the same set on the same monitor reverses the gather where it left off.
+Focus switches on confirmation. The closing cards no longer take input.
+Windows thumbnails remain upright and fade out before the card flips.
+With Windows animations disabled the same grid appears and closes instantly
+after the quick-tap threshold, with a visible gold border on the selection.
+
 ## Animation speed
 The existing Animation speed setting applies to visual motion in the Dock and
-Notch. Normal is the reference timing (1.0x duration), Calm uses 1.5x and Quick
+Notch, and to Balatro Alt+Tab. Normal is the reference timing (1.0x duration), Calm uses 1.5x and Quick
 uses 0.6x. Animation clocks and completion timers use the same duration; do
 not scale actual click/hover intent, popup visibility deadlines, native state
 confirmation windows, or timer sampling intervals. The Windows animation
@@ -47,8 +68,10 @@ never catches input.
 - **Open a new window from the dock:** The Arcade Ace three-card dealer fan
   acknowledges the exact visible app icon, including a new Notes or Todo
   window. Windows receives the launch normally; no destination is invented.
-- **Reopen a minimized window (Snap Reveal):** Dispatch native restore once
-  immediately. At the exact visible launcher, a small face-down stack opens
+- **Bring a background window forward or reopen a minimized window (Snap Reveal):**
+  Dispatch native activation immediately, restoring only minimized windows.
+  Selecting the already foreground window adds no reveal.
+  At the exact visible launcher, a small face-down stack opens
   into a fan, each Ace flips with squash, staggered reveal pop and restrained wobble, then the stack closes
   and tucks into the icon (750 ms at Normal pace). A local overlay is optional
   and never delays or changes the actual native window. Windows controls its
@@ -186,3 +209,22 @@ as before, including Quick Controls, notifications and Todo. The native Notch
 geometry and its existing Settings speed and reduced-motion behavior are kept;
 its chrome is only a small local cue. Full Notes and Todo windows, Start,
 Settings and Dock flyouts keep their own themes.
+
+## Balatro desktop
+
+The optional desktop launcher puts dock pins first and fills the remaining
+pages from Windows Applications. Work and Entertainment are name-based
+filters. Search spans the catalog regardless of the current category. The
+launcher owns keyboard input only while focused. The existing dock and
+notch remain separate interactive surfaces.
+
+Only the first catalog load deals cards from patterned backs. Paging and
+category changes crossfade names and icons in place over 150 ms at Normal
+speed. Selection keeps its slot when available, including on the last page.
+Search, Refresh and restoring the folded launcher skip the deal. With motion
+disabled the new entries appear immediately. Cards lift on selection,
+compress on press and emit a short local burst on dispatch. Back faces cannot
+launch apps. The opening notice resolves to a check when Windows accepts the
+request or a failure message when it rejects it. Static highlights and status
+text remain when animation is disabled. The minus button folds the deck to
+a restore button, leaving desktop shortcuts accessible.

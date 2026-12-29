@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use super::watch::Counter;
 use super::{DAYS, Log, MINUTE, Used, time_text, week};
 use crate::calendar::dates::{Day, distance};
-use crate::clipboard::panel::{clear_confirmed, tick_ms};
+use crate::time::{clear_confirmed, tick_ms};
 use crate::config::{Rgba, data_dir};
 use crate::events::AppEvent;
 use crate::layout::RectF;

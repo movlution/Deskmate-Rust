@@ -13,7 +13,6 @@
 use std::cell::Cell;
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, HMONITOR, MONITOR_DEFAULTTONEAREST, MonitorFromRect, MonitorFromWindow};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -27,8 +26,8 @@ use windows::core::BOOL;
 use crate::events::WM_APP_FOREGROUND;
 use crate::layout::RectI;
 use crate::monitors::{is_desktop, is_fullscreen, presents_fullscreen, client_presents_fullscreen};
-use crate::taskbar::tasks::{WinFacts, counts_as_task, IGNORED_CLASSES};
-use crate::taskbar::winwatch::facts;
+use crate::platform::explorer::IGNORED_SHELL_CLASSES as IGNORED_CLASSES;
+use crate::platform::win_facts::{WinFacts, counts_as_task, window_facts as facts};
 
 thread_local! {
     static TARGET: Cell<isize> = const { Cell::new(0) };
@@ -118,9 +117,7 @@ fn floating_editor_window(f: &WinFacts, caption: bool, titled: bool) -> bool {
 /// Physical pixels, excluding invisible resize borders. Some windows don't
 /// expose this DWM attribute; the frame-style guard still applies to them.
 pub(crate) fn visible_bounds(w: HWND, outer: RectI) -> RectI {
-    let mut r = RECT::default();
-    let ok = unsafe { DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut r).cast(), size_of::<RECT>() as u32) }.is_ok();
-    if ok && r.right > r.left && r.bottom > r.top { RectI { left: r.left, top: r.top, right: r.right, bottom: r.bottom } } else { outer }
+    crate::platform::dwm::extended_frame_bounds(w).unwrap_or(outer)
 }
 
 /// A native move/size gesture already belongs to the app under the notch.

@@ -30,7 +30,7 @@ use crate::layout::RectF;
 use crate::log;
 use crate::render::device::RenderDevice;
 use crate::settings::widgets::{self, switch};
-use crate::settings::window::{aurora, glass, raise};
+use crate::settings::window::{aurora, raise};
 use crate::ui::painter::{Align, Painter, TextCache, TextStyle, draw_on};
 
 const CLASS: PCWSTR = w!("DeskmateSetup");
@@ -172,7 +172,7 @@ fn create(page: Page) -> Result<HWND> {
         let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, CLASS, &title, STYLE, CW_USEDEFAULT, CW_USEDEFAULT, W as i32, H as i32, None, None, Some(instance.into()), None)?;
         let dpi = GetDpiForWindow(hwnd);
         centre(hwnd, dpi);
-        glass(hwnd);
+        crate::platform::dwm::enable_window_backdrop(hwnd);
         let win = Win::new(hwnd, page, dpi as f32 / 96.0)?;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(Box::new(win)) as isize);
         let _ = ShowWindow(hwnd, SW_SHOWNORMAL);

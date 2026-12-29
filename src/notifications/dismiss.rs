@@ -13,7 +13,9 @@ pub(super) enum Outcome {
     Partial(usize),
     Unconfirmed,
     Muted,
+    Unmuted,
     MuteFailed,
+    OpenUnavailable,
 }
 
 pub(super) struct Pending {

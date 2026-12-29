@@ -284,6 +284,11 @@ impl IconCache {
         }
     }
 
+    /// Only reuse artwork already resolved by the dock.
+    pub(super) fn cached(&self, key: &str) -> Option<ID2D1Bitmap1> {
+        self.entries.groups.get(key)?.iter().filter(|e| e.value.is_some()).max_by_key(|e| e.used)?.value.as_ref().map(|v| v.1.clone())
+    }
+
     pub fn accent(&self, key: &str) -> Option<Rgba> {
         self.entries.groups.get(key)?.iter().filter(|e| e.value.is_some()).max_by_key(|e| e.used)?.value.as_ref()?.2
     }

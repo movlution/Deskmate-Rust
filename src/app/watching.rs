@@ -19,6 +19,7 @@ fn poll_interval(visible: bool, paused: bool, follow: FollowMode, monitors: usiz
 impl App {
     pub(super) fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
+        self.sync_theme_surfaces();
         if paused {
             self.collapse();
             self.apply_visibility();
@@ -80,7 +81,7 @@ impl App {
         if self.owns_pointer_sequence() { return; }
         let mut pt = POINT::default();
         let inside = unsafe { GetCursorPos(&mut pt) }.is_ok() && r.contains(pt.x, pt.y);
-        let popup = self.size == SizeClass::Popup && super::notices::app_of_popup(self.popups.peek()).is_some();
+        let popup = self.size == SizeClass::Popup && matches!(self.popups.peek(), Some(PopupKind::Notification { .. }));
         let interactive = self.size == SizeClass::Expanded || popup || self.cfg.current.island.open_on == OpenOn::Click;
         let drag = inside && foreground::moving_or_sizing();
         let take = visible && interactive && !drag && ((want.is_some() && self.rest_region.bounded()) || inside);
@@ -277,6 +278,9 @@ impl App {
                 self.schedule_collapse();
             }
             return;
+        }
+        if !inside && self.popups.is_paused() {
+            self.resume_notification_popup();
         }
         let dwells = !notif_popup && !by_click;
         if dwells && self.dwell.update(inside, now, delay) {

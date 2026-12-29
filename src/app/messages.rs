@@ -125,10 +125,17 @@ impl App {
     }
 
     fn update_hover_highlight(&mut self, lparam: LPARAM) {
-        if !can_interact_with_panel(self.size, self.content_shown) {
+        if !can_interact_with_panel(self.size, self.content_shown) && !self.is_interactive_notification_popup() {
             return;
         }
         let (x, y) = self.dip_from_lparam(lparam);
+        use crate::window::cursor::{self, Target};
+        cursor::hover(self.hwnd(), match hit_test(&self.hits, x, y) {
+            Some(h) if h.drag => Target::Slider,
+            Some(h) if is_edit_target(&h.action) => Target::Text,
+            Some(h) if feedback_button(h) => Target::Button,
+            _ => Target::Arrow,
+        });
         // Held down, it stays lit while the pointer stays on it.
         match self.press_lit {
             Some(r) if r.contains(x, y) => return,
@@ -245,6 +252,7 @@ impl App {
                 None
             }
             WM_SETTINGCHANGE => {
+                crate::window::cursor::sync(&self.cfg.current, self.paused);
                 self.refresh_windows_accent();
                 // Transparency effects switched on/off: glass or dense tint.
                 self.set_island_theme();
@@ -483,6 +491,14 @@ impl App {
                 }
                 Some(LRESULT(0))
             }
+            crate::events::WM_APP_ALT_TAB => {
+                self.switcher.input(wparam, lparam, &self.dev, &self.cfg.current);
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wparam.0 == TIMER_ALT_TAB => {
+                self.switcher.frame(&self.dev, &self.cfg.current);
+                Some(LRESULT(0))
+            }
             WM_APP_PREVIEW => {
                 if let (Some(p), Some(s)) = (&mut self.preview, Signal::from_id(wparam.0)) {
                     p.on_signal(s, lparam, &self.dev, self.cfg.current.active_theme());
@@ -651,6 +667,13 @@ impl App {
                     let (ix, iy) = self.island_px(lparam);
                     if ix < 0 || iy < 0 || ix >= self.target_rect.width() || iy >= self.target_rect.height() {
                         overlay::set_click_through(self.hwnd(), true);
+                        self.resume_notification_popup();
+                        self.release_part();
+                        self.clear_hover_highlight();
+                        return Some(LRESULT(0));
+                    }
+                    if self.is_interactive_notification_popup() {
+                        self.pause_notification_popup();
                     }
                 }
                 self.collapse_pending = false;
@@ -666,9 +689,17 @@ impl App {
                 if !self.owns_pointer_sequence() {
                     self.click_press = None;
                 }
+                self.resume_notification_popup();
                 self.release_part();
                 self.clear_hover_highlight();
                 self.schedule_collapse();
+                Some(LRESULT(0))
+            }
+            WM_RBUTTONUP if self.is_interactive_notification_popup() => {
+                let (ix, iy) = self.island_px(lparam);
+                if ix >= 0 && iy >= 0 && ix < self.target_rect.width() && iy < self.target_rect.height() {
+                    self.dismiss_notification_popup();
+                }
                 Some(LRESULT(0))
             }
             WM_TIMER if wparam.0 == TIMER_COLLAPSE => {
@@ -786,6 +817,7 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
+                taskbar::desktop::sync(&self.cfg.current, self.paused || self.taskbar_released, &self.dev);
                 self.picker = None;
                 self.refresh_monitor();
                 self.on_foreground();

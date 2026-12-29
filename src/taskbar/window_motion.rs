@@ -6,7 +6,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
@@ -267,11 +266,14 @@ pub(super) fn snapshot(window: isize) -> Option<Sample> {
     }
     let hmonitor = unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) };
     let monitor = monitors::info_for(hmonitor)?;
-    let mut bounds = RECT::default();
-    if unsafe { DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut bounds).cast(), size_of::<RECT>() as u32) }.is_err() {
-        unsafe { GetWindowRect(hwnd, &mut bounds) }.ok()?;
-    }
-    let rect = RectI { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom };
+    let rect = match crate::platform::dwm::extended_frame_bounds(hwnd) {
+        Some(r) => r,
+        None => {
+            let mut bounds = RECT::default();
+            unsafe { GetWindowRect(hwnd, &mut bounds) }.ok()?;
+            RectI { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom }
+        }
+    };
     if rect.width() < 48 || rect.height() < 48 || !rect.overlaps(&monitor.rect) {
         return None;
     }

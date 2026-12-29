@@ -21,7 +21,7 @@ use super::media_input;
 use super::slash::{self, Cursor as SlashCursor, Session, SlashCommand};
 use super::storage::{Reply, SaveProblem, Storage};
 use super::{MOST, Note};
-use crate::clipboard::panel::{clear_confirmed, now_unix_ms, relative_time, tick_ms};
+use crate::time::{clear_confirmed, now_unix_ms, relative_time, tick_ms};
 use crate::config::{Rgba, data_dir};
 use crate::events::{AppEvent, EventSender};
 use crate::i18n::{tr, trf};
@@ -764,6 +764,8 @@ impl NotesPanel {
 }
 
 impl Panel for NotesPanel {
+    fn working(&self) -> bool { self.reading || self.pending.is_some() || self.pending_image.is_some() || (self.format_view.showing && self.media_view.loading()) }
+
     fn id(&self) -> PanelId {
         PanelId::Notes
     }

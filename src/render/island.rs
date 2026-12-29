@@ -1096,6 +1096,19 @@ impl IslandVisual {
         self.panel.StartAnimation(&HSTRING::from("Offset.X"), &at_once1(c, 0.0)?)
     }
 
+    /// Independently updated, pixel-scaled underlay for transparent content.
+    pub(crate) fn pixel_backdrop(&self, surface: &CompositionDrawingSurface) -> Result<()> {
+        use windows::UI::Composition::CompositionBitmapInterpolationMode;
+        let brush = self.dev_compositor.CreateSurfaceBrushWithSurface(surface)?;
+        brush.SetStretch(CompositionStretch::Fill)?;
+        brush.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
+        self.backdrop.SetBrush(&brush)
+    }
+
+    pub(crate) fn set_backdrop_opacity(&self, opacity: f32) -> Result<()> {
+        self.backdrop.SetOpacity(opacity)
+    }
+
     pub fn content_surface(&self) -> &CompositionDrawingSurface {
         &self.surface
     }

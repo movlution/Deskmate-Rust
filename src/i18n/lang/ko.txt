@@ -10,6 +10,7 @@
 +{} more	+{}개 더
 0 min	0분
 1 event	일정 1개
+10, 1:30, 2h	10, 1:30, 2h
 7 days	7일
 A note before events	일정 전 알림
 A thin strip at the end of the dock	독 끝의 얇은 막대
@@ -17,8 +18,14 @@ AI	AI
 About this PC	이 PC 정보
 Accessibility	접근성
 Activation	정품 인증
+Add	추가
+Add a custom HTTPS website	사용자 지정 HTTPS 웹사이트 추가
+Add a task, e.g. Pay rent friday	할 일 추가 (예: 월세 내기 18:00)
 Add a time, like 6pm or tomorrow	시간을 추가하세요(예: 6pm, tomorrow)
+Add website	웹사이트 추가
+Advanced converter	고급 변환기
 Airplane mode	비행기 모드
+Alerts ({})	알림 ({})
 All	전체
 All apps	모든 앱
 All day	종일
@@ -26,9 +33,15 @@ All themes	모든 테마
 Allow it in Windows Settings › Privacy & security › Notifications	Windows 설정 › 개인 정보 및 보안 › 알림에서 허용하세요
 Alt+Space	Alt+Space
 Always	항상
+An earlier update backup is still present. Deskmate did not overwrite it.	이전 업데이트의 백업이 남아 있습니다. Deskmate는 이 백업을 덮어쓰지 않았습니다.
 Animation speed	애니메이션 속도
+Animation speed for this theme	이 테마의 애니메이션 속도
 Anime	애니
+Another copy of Deskmate is running from a different folder. Setup did not close it.	다른 폴더에서 또 다른 Deskmate가 실행 중입니다. 설치 프로그램은 이를 종료하지 않았습니다.
 App	앱
+App banners muted	앱 배너를 음소거했습니다
+App banners unmuted	앱 배너 음소거 해제됨
+App cards on the primary desktop with the Balatro dock	Balatro 독 사용 시 기본 화면에 앱 카드 표시
 Appearance	외관
 Apps	앱
 Apps listed in the Task Manager tab	작업 관리자 탭에 표시되는 앱
@@ -40,6 +53,7 @@ Auto	자동
 Auto-hide	자동 숨기기
 Back	뒤로
 Background	배경
+Backup lyrics source	가사 예비 소스
 Battery opens	배터리 클릭 시
 Behaviour	동작
 Black	검정
@@ -51,6 +65,7 @@ Bold	굵게
 Bottom	아래쪽
 Brightness	밝기
 Brightness can't be changed on this screen	이 화면에서는 밝기를 변경할 수 없습니다
+Built-in screen	내장 화면
 Bulleted list	글머리 기호 목록
 Busy	바쁨
 CPU	CPU
@@ -60,14 +75,18 @@ Camera	카메라
 Can't be read	읽을 수 없음
 Cancel	취소
 Caps Lock	Caps Lock
+Casino	카지노
 Cast	캐스트
+Centred	가운데
 Change	변경
 Change temperature unit	온도 단위 변경
 Changing…	변경 중…
 Check for updates	업데이트 확인
+Checking file formats...	파일 형식 확인 중...
 Checking the link…	링크 확인 중…
 Checklist	체크리스트
 Choose files	파일 선택
+Choose files of the same type	같은 종류의 파일을 선택하세요
 City	도시
 Clear	지우기
 Clear all	모두 지우기
@@ -75,6 +94,7 @@ Clear all?	모두 지울까요?
 Clear sky	맑음
 Clear unpinned?	고정 안 된 항목을 지울까요?
 Clear?	지울까요?
+Click	클릭
 Clicking an item also pastes it where you were typing	항목을 클릭하면 입력하던 곳에 바로 붙여 넣습니다
 Clipboard	클립보드
 Clipboard history	클립보드 기록
@@ -84,6 +104,7 @@ Clipboard settings	클립보드 설정
 Clock	시계
 Clock on the dock	독에 시계 표시
 Close	닫기
+Close Deskmate and reopen it without administrator rights to install the update.	업데이트를 설치하려면 Deskmate를 종료한 후 관리자 권한 없이 다시 여세요.
 Close after leaving	벗어난 후 닫기
 Close all windows	모든 창 닫기
 Close window	창 닫기
@@ -94,8 +115,7 @@ Closing…	닫는 중…
 Cloudy	흐림
 Color filters	색 필터
 Colors	색
-Custom effect: {}	사용자 지정 효과: {}
-Design, palette and animation per theme	테마별 디자인, 색상 팔레트 및 애니메이션
+Completed	완료됨
 Connect	연결
 Connected	연결됨
 Connected, secured	연결됨, 보안
@@ -103,6 +123,7 @@ Controls	제어
 Convert	변환
 Convert files	파일 변환
 Converted	변환됨
+Copied	복사됨
 Copied, and kept in the Tools tab	복사됨, 도구 탭에 보관됨
 Copied; paste failed	복사했지만 붙여넣기 단축키를 보내지 못했습니다
 Copy	복사
@@ -112,16 +133,26 @@ Copy text, links, pictures or files and they show up here	텍스트, 링크, 사
 Copy the ICS link, then press Paste link.	ICS 링크를 복사한 다음 링크 붙여넣기를 누르세요.
 Copy the link, then press Paste link.	링크를 복사한 다음 링크 붙여넣기를 누르세요.
 Copy “Secret address in iCal format”, then press Paste link.	“iCal 형식의 비공개 주소”를 복사한 다음 링크 붙여넣기를 누르세요.
+Could not mute app	앱을 음소거할 수 없습니다
+Could not open the app	앱을 열 수 없습니다
 Couldn't be opened	열 수 없음
+Couldn't copy	복사할 수 없음
 Couldn't keep a copy of your own wallpaper, so nothing was changed	현재 배경 화면의 사본을 보관할 수 없어 아무것도 변경하지 않았습니다
 Couldn't open the Notes window.	노트 창을 열지 못했습니다.
+Couldn't open the Todo window.	할 일 창을 열 수 없습니다.
 Couldn't paste image	이미지를 붙여넣을 수 없습니다
+Couldn't read settings	설정을 읽을 수 없습니다
+Couldn't read the settings file.	설정 파일을 읽을 수 없습니다.
+Couldn't restart Deskmate. It is still running.	Deskmate를 다시 시작할 수 없습니다. 앱이 아직 실행 중입니다.
+Couldn't save settings	설정을 저장할 수 없습니다
 Couldn't save the picture	사진을 저장할 수 없습니다
 Couldn't save the picture: {}	사진을 저장할 수 없습니다: {}
+Couldn't update the task.	할 일을 업데이트할 수 없습니다.
 Counts an app's new notifications on its icon	앱 아이콘에 새 알림 수를 표시합니다
 Ctrl+Print Screen	Ctrl+Print Screen
 Ctrl+Shift+S	Ctrl+Shift+S
 Ctrl+Space	Ctrl+Space
+Custom effect: {}	사용자 지정 효과: {}
 DISK	디스크
 Daily	매일
 Data & about	데이터 및 정보
@@ -132,7 +163,23 @@ Default apps	기본 앱
 Delete it?	삭제할까요?
 Delete note	메모 삭제
 Delete settings and history too	설정과 기록도 삭제
+Deleted	삭제됨
+Design, palette and animation per theme	테마별 디자인, 색상 팔레트 및 애니메이션
+Deskmate Settings	Deskmate 설정
+Deskmate Setup	Deskmate 설치
+Deskmate Setup is already running	Deskmate 설치 프로그램이 이미 실행 중입니다
+Deskmate is removed	Deskmate가 제거되었습니다
+Deskmate is running	Deskmate가 실행 중입니다
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate가 아직 저장 중이거나 편집기에서 처리해야 할 사항이 있습니다. 저장이 끝날 때까지 기다리거나 초안을 닫은 후 다시 시도하세요.
+Deskmate isn't in that folder any more	Deskmate가 더 이상 그 폴더에 없습니다
+Deskmate needs Windows 10 version 2004 or later.	Deskmate를 사용하려면 Windows 10 버전 2004 이상이 필요합니다.
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate가 작업 표시줄을 더 이상 대체하지 않지만 설정을 저장할 수 없습니다.
+Deskmate's own dock	Deskmate 전용 독
+Desktop launcher	데스크톱 실행기
+Device Manager	장치 관리자
+Discard the unsaved Todo draft and continue?	저장되지 않은 할 일 초안을 버리고 계속하시겠습니까?
 Disconnect	연결 끊기
+Disk Management	디스크 관리
 Display	디스플레이
 Dock	독
 Documents	문서
@@ -153,14 +200,19 @@ End task	작업 끝내기
 Energy saver	에너지 절약
 Enter	Enter
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter: 열기  ·  Ctrl+Enter: 폴더 표시  ·  Esc: 닫기
+Enter to open	Enter로 열기
+Entertainment	엔터테인먼트
+Environment variables	환경 변수
 Esc	Esc
 Events from the calendars you use	사용하는 캘린더의 일정
 Every screen	모든 화면
 Extend	확장
+Favorites	즐겨찾기
 Fetched from LRCLIB using only the song title and artist	곡 제목과 아티스트만 사용해 LRCLIB에서 가져옵니다
 File Explorer	파일 탐색기
 File shelf	파일 선반
 Files	파일
+Filter	필터
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	“Calendar Subscription URL”(또는 프로젝트의 “Project calendar feed”)을 찾으세요.
 Floating	띄우기
 Floating shape only	띄우기 모양에만 적용
@@ -178,8 +230,11 @@ Forest	숲
 Formatting commands	서식 명령
 Found 1 event in {} ✓	{}에서 일정 1개를 찾음 ✓
 Found {} events in {} ✓	{1}에서 일정 {0}개를 찾음 ✓
+Frequent	자주 사용
 From the Start button and the Windows key unless another app takes it; off opens Windows' own	시작 버튼이나 다른 앱에서 사용하지 않는 경우 Windows 키로 엽니다. 끄면 Windows 시작 메뉴가 열립니다.
 From the section you switch "Daily" on for in the Wallpapers tab	배경 화면 탭에서 "매일"을 켠 섹션에서 가져옵니다
+From the top	위에서
+Full width	전체 너비
 GPU	GPU
 Game Mode	게임 모드
 Games and videos get the whole screen	게임과 동영상이 화면 전체를 사용합니다
@@ -191,8 +246,11 @@ Getting today's pictures…	오늘의 사진 가져오는 중…
 Ghibli	Ghibli
 GitHub couldn't be asked	GitHub에 확인할 수 없습니다
 Glass	유리
+Glide	글라이드
 Google Calendar, Outlook or Todoist, by their secret link	Google Calendar, Outlook, Todoist의 비공개 링크로
 Graphite	그래파이트
+Group Policy	그룹 정책
+HTTPS address	HTTPS 주소
 Hang from the edge like the notch, float above it, or fill the whole edge	노치처럼 가장자리에 붙이거나, 위에 띄우거나, 가장자리 전체를 채웁니다
 Hanging	매달기
 Hanging joins the top edge like a laptop notch	매달기는 노트북 노치처럼 위쪽 가장자리에 붙습니다
@@ -203,18 +261,22 @@ Heading 3	제목 3
 Heavy rain	폭우
 Hidden (password). Click to copy it again.	숨김(암호). 클릭하면 다시 복사합니다.
 Hidden on screen and encrypted for your Windows account	화면에서 숨기고 Windows 계정용으로 암호화합니다
+Hide	숨기기
 Hide in fullscreen	전체 화면에서 숨기기
 Hide the dock	독 숨기기
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	켜져 있는 동안 Windows 작업 표시줄을 숨깁니다. 독을 마우스 오른쪽 단추로 클릭해 Windows 작업 표시줄 표시를 선택하세요.
 Hold it down and drag	누른 채로 끌어 놓으세요
 Hotspot	핫스팟
-Animation speed for this theme	이 테마의 애니메이션 속도
+Hover	호버
+Hover rests the pointer on it; a click lets it pass over	호버는 포인터를 올려 두면 열리고, 클릭은 지나가도 열리지 않습니다
+How large an icon grows under the pointer	포인터 아래에서 아이콘이 커지는 정도
 How long the pointer rests before it opens	열리기 전 포인터를 올려 둘 시간
 How long volume, caps lock… popups stay	볼륨, Caps Lock… 팝업이 표시되는 시간
 How quickly the island opens and closes	아일랜드가 열리고 닫히는 속도
 How thick the dock is	독 두께
 Icon zoom	아이콘 확대
 Icons grow under the pointer	포인터 아래의 아이콘이 커집니다
+Icons on a side dock	측면 독의 아이콘
 Image unavailable	이미지를 표시할 수 없습니다
 Images	이미지
 Import	가져오기
@@ -256,8 +318,11 @@ Line on Show desktop	바탕 화면 보기의 선
 Links	링크
 Live captions	실시간 자막
 Loading controls…	컨트롤 불러오는 중…
+Loading frequent items...	자주 사용하는 항목을 불러오는 중...
 Loading image	이미지를 불러오는 중
+Loading notes…	메모를 불러오는 중…
 Loading recent items...	최근 항목을 불러오는 중…
+Local Security Policy	로컬 보안 정책
 Location	위치
 Lock screen	잠금 화면
 Look for updates	업데이트 찾기
@@ -266,16 +331,22 @@ Looking for lyrics…	가사를 찾는 중…
 Looking outside…	바깥 날씨 확인 중…
 Looking…	찾는 중…
 Looking… Windows may ask for your location first	찾는 중… Windows에서 먼저 위치를 물을 수 있습니다
+Lower shows more of what is behind the island and the dock	낮출수록 아일랜드와 독 뒤가 더 잘 보입니다
 Lyrics and colours while something plays	재생 중 가사와 색상
+MP4 Low bitrate	MP4 낮은 비트레이트
 Magnifier	돋보기
 Main screen	기본 화면
 Make it…	변환 형식…
 Make them… (one PDF for all)	변환 형식… (모두 PDF 하나로)
+Manage	관리
+Manage assistants	어시스턴트 관리
 Mark task complete	할 일을 완료로 표시
 Mark task incomplete	할 일을 미완료로 표시
 Master volume	마스터 볼륨
 Measuring…	측정 중…
 Memory	메모리
+Merge PDFs	PDF 병합
+Merge uses selected order	선택 순서대로 병합
 Microphone	마이크
 Microphone in use	마이크 사용 중
 Microphone is muted	마이크 음소거됨
@@ -294,9 +365,12 @@ More accessibility settings	추가 접근성 설정
 More apps	앱 더 보기
 More display settings	추가 디스플레이 설정
 More files	파일 더 보기
+More options	추가 옵션
 Mostly clear	대체로 맑음
 Mouse	마우스
 Move	이동
+Move down	아래로 이동
+Move up	위로 이동
 Multitasking	멀티태스킹
 Music	음악
 Mute or unmute	음소거 또는 음소거 해제
@@ -304,12 +378,15 @@ Mute {}	{} 음소거
 Muted	음소거됨
 Muted apps	음소거된 앱
 NET	네트워크
+NPU	NPU
+Name	이름
 Narrator	내레이터
 Nature	자연
 Nearby sharing	근거리 공유
 Needs Office or LibreOffice (free)	Office 또는 LibreOffice(무료) 필요
 Needs a password: opening Windows' Wi-Fi list	암호가 필요합니다: Windows Wi-Fi 목록을 엽니다
 Network and internet	네트워크 및 인터넷
+Network connections	네트워크 연결
 New InPrivate window	새 InPrivate 창
 New incognito window	새 시크릿 창
 New note	새 메모
@@ -327,13 +404,21 @@ Night light	야간 모드
 Night light can't be changed on this Windows build	이 Windows 빌드에서는 야간 모드를 변경할 수 없습니다
 No Wi-Fi adapter	Wi-Fi 어댑터 없음
 No apps have audio sessions yet.	오디오 세션이 있는 앱이 아직 없습니다.
+No assistants selected	선택한 어시스턴트 없음
+No cards to deal	나눠 줄 카드가 없습니다
+No compatible output format	호환되는 출력 형식이 없습니다
+No date	날짜 없음
+No embedded text found	내장 텍스트를 찾을 수 없음
+No frequent items	자주 사용하는 항목이 없습니다
 No lyrics for this track	이 곡의 가사가 없습니다
 No matches	일치 항목 없음
+No matching apps	일치하는 앱 없음
 No more fit	더 이상 추가할 수 없음
 No networks found	네트워크를 찾을 수 없음
 No output device	출력 장치 없음
 No paired devices	페어링된 장치 없음
 No place by that name	해당 이름의 장소가 없습니다
+No recent apps yet · dealing your pinned apps	아직 최근 앱이 없습니다 · 고정된 앱을 나눠 줍니다
 No recent items	최근 항목 없음
 No screenshot	스크린샷 없음
 No sound device	사운드 장치 없음
@@ -347,74 +432,32 @@ Not converted	변환되지 않음
 Not converted: {}	변환되지 않음: {}
 Not converted: {} and {} more	변환되지 않음: {} 외 {}개
 Not read yet	아직 읽지 않음
+Not saved yet	아직 저장되지 않음
 Not set up	설정되지 않음
 Not supported on this Windows build	이 Windows 빌드에서는 지원되지 않음
 Not there now	지금은 없음
 Notch	노치
 Notes	메모
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	디스크의 메모 파일이 변경되었습니다. Deskmate를 닫기 전에 저장되지 않은 변경 사항을 복사하세요.
+Notes could not be read. The original file has not been changed.	메모를 읽을 수 없습니다. 원본 파일은 변경되지 않았습니다.
 Notes could not be saved. An encrypted recovery copy was kept.	메모를 저장하지 못했습니다. 암호화된 복구 사본을 보관했습니다.
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	메모를 저장할 수 없습니다. 다시 시도하거나 Deskmate를 닫기 전에 변경 사항을 복사하세요.
 Nothing came out of that file	이 파일에서 나온 결과가 없습니다
-Copied	복사됨
-Couldn't copy	복사할 수 없음
-Deleted	삭제됨
-Numbered list	번호 매기기 목록
-Open full Notes window	노트를 별도 창에서 열기
-Open link	링크 열기
-Page {}	{}페이지
-Partly muted	일부 음소거
-Paste shortcut sent	붙여넣기 단축키를 보냈습니다
-Pasting image...	이미지를 붙여넣는 중...
-Pause or resume recording	녹화 일시 중지 또는 재개
-Pause or resume timer	타이머 일시 중지 또는 재개
-Pin clipboard item	클립보드 항목 고정
-Play or pause	재생 또는 일시 중지
-Playback position	재생 위치
-Preview	미리 보기
-Previous month	이전 달
-Previous page	이전 페이지
-Previous track	이전 트랙
-Recovered notes are available as separate copies.	복구된 메모를 별도 사본으로 사용할 수 있습니다.
-Recovered notes are available. Make space to import them.	복구된 메모가 있습니다. 공간을 확보한 뒤 가져오세요.
-Remove clipboard item	클립보드 항목 제거
-Remove reminder	알림 제거
-Retrying Clipboard history…	클립보드 기록 저장을 다시 시도하는 중…
-Scroll to view image	스크롤하여 이미지 보기
-Selected	선택됨
-Stop timer	타이머 정지
-System Sounds	시스템 소리
-Table	표
-Table shown as rows	표를 행별로 표시
-That audio session changed. Select the app again.	오디오 세션이 변경되었습니다. 앱을 다시 선택하세요.
-The app volume mixer is unavailable.	앱 볼륨 믹서를 사용할 수 없습니다.
-This note is too long to preview. Select Edit to read all of it.	이 노트는 너무 길어 미리 볼 수 없어요. 전체 내용을 보려면 편집을 선택하세요.
-This theme	이 테마
-Toggle {}	{} 켜기 또는 끄기
-Undo	실행 취소
-Uninstall	제거
-Tray icon	트레이 아이콘
-Settings, pause and quit; without it, open Settings from the Start menu	설정, 일시 중지, 종료. 없으면 시작 메뉴에서 설정을 여세요
-Removed	제거됨
-Unmute {}	{} 음소거 해제
-Unpin clipboard item	클립보드 항목 고정 해제
-When the island is a thin line	아일랜드가 얇은 선일 때
-Window animations	창 애니메이션
-Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows에서는 이 모니터 중 한 대만 빈 배경으로 복원할 수 없습니다. 바탕 화면 배경은 변경되지 않았습니다.
-Windows could not change this app's audio.	Windows가 이 앱의 오디오를 변경하지 못했습니다.
-Your notes	내 노트
-{} removed	{}개 제거됨
-Reminder deleted	알림이 삭제됨
 Nothing copied yet	아직 복사한 항목이 없습니다
 Nothing counted here yet	아직 기록이 없습니다
 Nothing on this day	이날 일정 없음
 Nothing playing	재생 중인 항목 없음
+Nothing to do	할 일이 없습니다
 Notification access is off	알림 액세스가 꺼져 있음
 Notifications	알림
+Notifications are turned off	알림이 꺼져 있습니다
 Notifications aren't set up: {}. You can do it later in the Notifications tab.	알림이 설정되지 않았습니다: {}. 나중에 알림 탭에서 설정할 수 있습니다.
 Notifications couldn't be set up: {}	알림을 설정할 수 없습니다: {}
 Notifications in the island	아일랜드 알림
 Notifications need your permission	알림을 표시하려면 권한이 필요합니다
 Notifications: not set up yet: see the Notifications tab	알림: 아직 설정되지 않음: 알림 탭을 확인하세요
 Notifications: set up	알림: 설정됨
+Numbered list	번호 매기기 목록
 Ocean	바다
 Of the words in the island, the dock and Settings	아일랜드, 독, 설정에 표시되는 언어
 Off	끔
@@ -428,51 +471,72 @@ On the island, 10 minutes before each one starts	각 일정 시작 10분 전에 
 On the left, under “Settings for my calendars”, pick a calendar.	왼쪽의 “내 캘린더의 설정”에서 캘린더를 선택하세요.
 One moment	잠시만 기다려 주세요
 Only read: Deskmate never changes your calendar.	읽기 전용: Deskmate는 캘린더를 변경하지 않습니다.
+Only single-frame pictures are supported	단일 프레임 이미지만 지원합니다
 Only that screen's	해당 화면의 앱만
+Opacity	불투명도
 Open	열기
+Open Deskmate when you sign in	로그인할 때 Deskmate 열기
 Open Google Calendar's settings with the button below.	아래 단추로 Google Calendar 설정을 여세요.
 Open Outlook's shared calendar settings with the button below.	아래 단추로 Outlook의 공유 캘린더 설정을 여세요.
-Open Deskmate when you sign in	로그인할 때 Deskmate 열기
 Open Todoist's integration settings with the button below.	아래 단추로 Todoist의 통합 설정을 여세요.
 Open after hovering	마우스를 올린 후 열기
 Open config file	구성 파일 열기
 Open corners	열림 상태 모서리
 Open data folder	데이터 폴더 열기
+Open full Notes window	노트를 별도 창에서 열기
+Open full Todo window	전체 할 일 창 열기
 Open height	열림 상태 높이
+Open link	링크 열기
 Open network	개방형 네트워크
+Open settings	설정 열기
 Open width	열림 상태 너비
+Open with	여는 방법
 Open {}	{} 열기
+Opening…	여는 중…
 Opens the Search tab from any app	어느 앱에서나 검색 탭을 엽니다
 Over maximised windows	최대화된 창 위에서
+Overdue	기한 초과
 Own Start menu	독 시작 메뉴
 PC screen only	PC 화면만
+PDF to Word may change layout	PDF를 Word로 변환할 때 레이아웃이 바뀔 수 있습니다
+Page	페이지
+Page {}	{}페이지
 Paired	페어링됨
 Partly cloudy	구름 조금
+Partly muted	일부 음소거
 Paste link	링크 붙여넣기
 Paste on click	클릭하면 붙여넣기
+Paste shortcut sent	붙여넣기 단축키를 보냈습니다
+Pasting image...	이미지를 붙여넣는 중...
 Pause notch	노치 일시 중지
+Pause or resume recording	녹화 일시 중지 또는 재개
+Pause or resume timer	타이머 일시 중지 또는 재개
 Paused	일시 중지됨
 Permission wasn't given	권한이 부여되지 않았습니다
 Photos	사진
 Pick an area or a window, from any app	어느 앱에서나 영역이나 창을 선택
+Pin clipboard item	클립보드 항목 고정
 Pin to taskbar	작업 표시줄에 고정
+Pinned	고정됨
 Pinned items are always kept	고정된 항목은 항상 보관됩니다
-Deskmate Settings	Deskmate 설정
-Deskmate Setup	Deskmate 설치
-Deskmate is removed	Deskmate가 제거되었습니다
-Deskmate is running	Deskmate가 실행 중입니다
-Deskmate isn't in that folder any more	Deskmate가 더 이상 그 폴더에 없습니다
-Deskmate needs Windows 10 version 2004 or later.	Deskmate를 사용하려면 Windows 10 버전 2004 이상이 필요합니다.
-Deskmate's own dock	Deskmate 전용 독
+Play or pause	재생 또는 일시 중지
+Playback position	재생 위치
 Popup time	팝업 표시 시간
 Popups	팝업
 Power and battery	전원 및 배터리
+Power plans	전원 관리 옵션
 Press Enter to save	Enter를 눌러 저장
+Preview	미리 보기
 Preview files with Space	Space로 파일 미리 보기
+Previous month	이전 달
+Previous page	이전 페이지
+Previous track	이전 트랙
 Printers and scanners	프린터 및 스캐너
 Privacy and security	개인 정보 및 보안
+Programs and Features	프로그램 및 기능
 Project	프로젝트
 Project page	프로젝트 페이지
+Protected or signed PDF cannot be rewritten	보호되거나 서명된 PDF는 다시 작성할 수 없습니다
 Push the pointer against the edge to bring the dock back	포인터를 가장자리로 밀면 독이 다시 나타납니다
 Quick	빠름
 Quick Controls	빠른 컨트롤
@@ -483,40 +547,61 @@ Rain	비
 Ready to paste; each one is kept in the data folder too	붙여 넣을 수 있습니다. 데이터 폴더에도 하나씩 보관됩니다
 Recent	최근 항목
 Recent items	최근 항목
+Recovered notes are available as separate copies.	복구된 메모를 별도 사본으로 사용할 수 있습니다.
+Recovered notes are available. Make space to import them.	복구된 메모가 있습니다. 공간을 확보한 뒤 가져오세요.
 Recovery	복구
+Refresh	새로 고침
 Reminder	미리 알림
+Reminder deleted	알림이 삭제됨
 Remote Desktop	원격 데스크톱
+Removal not confirmed	삭제가 확인되지 않았습니다
 Remove	제거
 Remove Deskmate	Deskmate 제거
 Remove Deskmate from this PC?	이 PC에서 Deskmate를 제거할까요?
+Remove calendar	캘린더 제거
+Remove clipboard item	클립보드 항목 제거
+Remove reminder	알림 제거
+Removed	제거됨
+Removing notifications…	알림 삭제 중…
 Removing. Windows may ask for your permission…	제거 중입니다. Windows에서 권한을 요청할 수 있습니다…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.	화면 위쪽의 아일랜드에 포인터를 올리면 열립니다. Windows와 함께 시작되며, 이 옵션을 비롯한 모든 항목은 설정에 있습니다.
 Restart	다시 시작
+Retry	다시 시도
+Retrying Clipboard history…	클립보드 기록 저장을 다시 시도하는 중…
 Right	오른쪽
 Rose	로즈
 Same as Windows	Windows와 동일
+Save	저장
 Saved as {}	{}(으)로 저장됨
 Saved just now	방금 저장됨
 Saved {} ago	{} 전에 저장됨
 Say Yes when Windows asks	Windows에서 물으면 예를 선택하세요
 Screen	화면
 Screen time	화면 사용 시간
+Screen {}	화면 {}
 Screens	화면
 Screenshot	스크린샷
 Screenshot key	스크린샷 키
 Screenshot taken	스크린샷을 찍었습니다
 Scroll over the dock to turn the volume	독 위에서 스크롤하여 볼륨을 조절합니다
+Scroll to view image	스크롤하여 이미지 보기
 Search	검색
 Search key	검색 키
 Search the web for “{}”	웹에서 “{}” 검색
 Second screen only	두 번째 화면만
 Secured	보안
+Select	선택
+Select an assistant to change its order	순서를 바꿀 어시스턴트를 선택하세요
+Selected	선택됨
 Set up	설정
 Setting up	설정 중
 Settings	설정
 Settings and clipboard history live here	설정과 클립보드 기록이 여기에 저장됩니다
+Settings changed. Try again.	설정이 변경되었습니다. 다시 시도하세요.
 Settings error	설정 오류
+Settings, pause and quit; without it, open Settings from the Start menu	설정, 일시 중지, 종료. 없으면 시작 메뉴에서 설정을 여세요
 Shape	모양
+Show	표시
 Show Windows taskbar	Windows 작업 표시줄 표시
 Show Windows' taskbar	Windows 작업 표시줄 표시
 Show desktop	바탕 화면 보기
@@ -538,22 +623,31 @@ Snow	눈
 Solid when closed	닫혔을 때 불투명
 Some files are still in use: {}	일부 파일이 아직 사용 중입니다: {}
 Sound	소리
+Sound devices	사운드 장치
 Sound on the dock	독에 소리 표시
 Sound output	소리 출력
 Space	우주
 Space between an island dock and the screen edge	아일랜드형 독과 화면 가장자리 사이의 간격
 Speakers	스피커
+Split PDF	PDF 나누기
 Start	시작
+Start at the top and add below, or centred along the side	위에서 시작해 아래에 추가하거나 측면을 따라 가운데 정렬
 Start settings	시작 설정
 Start with Windows	Windows와 함께 시작
 Startup apps	시작 앱
 Startup, updates and where the island shows	시작, 업데이트, 아일랜드 표시 위치
 Sticky keys	고정 키
 Sticky keys aren't available	고정 키를 사용할 수 없습니다
+Stop timer	타이머 정지
 Stopped; the rest wasn't converted	중지됨. 나머지는 변환되지 않았습니다
+Stopping...	중지 중...
 Storage	저장소
 Sunset	노을
 Synced lyrics	동기화된 가사
+System Sounds	시스템 소리
+System properties	시스템 속성
+Table	표
+Table shown as rows	표를 행별로 표시
 Tabs	탭
 Task Manager	작업 관리자
 Task Manager order	작업 관리자 정렬
@@ -562,8 +656,10 @@ Taskbar	작업 표시줄
 Taskbar settings	작업 표시줄 설정
 Temperature	온도
 Text	텍스트
+Text (no OCR)	텍스트 (OCR 없음)
 Text size	텍스트 크기
 That PDF can't be read	이 PDF를 읽을 수 없습니다
+That audio session changed. Select the app again.	오디오 세션이 변경되었습니다. 앱을 다시 선택하세요.
 That calendar is here already.	이미 추가된 캘린더입니다.
 That device can only be connected from Windows' Bluetooth settings	이 장치는 Windows Bluetooth 설정에서만 연결할 수 있습니다
 That didn't work	실패했습니다
@@ -576,11 +672,14 @@ That kind of file can't be converted	이 종류의 파일은 변환할 수 없�
 That link gives a web page, not a calendar: copy the secret (iCal) address.	이 링크는 캘린더가 아닌 웹 페이지입니다: 비공개(iCal) 주소를 복사하세요.
 That picture couldn't be written	이 사진을 저장할 수 없습니다
 That time is over	이미 지난 시간입니다
+The app volume mixer is unavailable.	앱 볼륨 믹서를 사용할 수 없습니다.
 The closed island stays a thin line; hover it to see the music	닫힌 아일랜드가 얇은 선으로 유지됩니다. 포인터를 올리면 음악이 보입니다
 The dock sits in the middle of this edge	독이 이 가장자리의 가운데에 놓입니다
 The last ones show here	최근 항목이 여기에 표시됩니다
 The link didn't answer: check the internet connection, or copy it again.	링크가 응답하지 않습니다: 인터넷 연결을 확인하거나 다시 복사하세요.
 The picture service didn't answer	사진 서비스가 응답하지 않습니다
+The previous Deskmate process closed safely. No replacement was installed.	이전 Deskmate 프로세스가 안전하게 종료되었습니다. 새 버전은 설치되지 않았습니다.
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	실행 중인 Deskmate를 확인할 수 없거나 다시 시작하는 중입니다. 설치 프로그램은 이를 교체하지 않았습니다.
 The shelf is full	선반이 가득 찼습니다
 The update couldn't be put in place. Nothing has changed.	업데이트를 적용할 수 없습니다. 변경된 내용은 없습니다.
 The update is being fetched again	업데이트를 다시 받는 중입니다
@@ -589,6 +688,7 @@ The window couldn't be opened.	창을 열 수 없습니다.
 Theme	테마
 Theme, shape and size of the island	아일랜드의 테마, 모양, 크기
 Themes	테마
+Themes without an accent of their own use it, and follow when it changes	자체 강조 색이 없는 테마는 이 색을 쓰고, 바뀌면 따라갑니다
 Then go to another folder or app and drag them out again	그런 다음 다른 폴더나 앱으로 가서 다시 끌어 놓으세요
 There is no room for the pictures	사진을 저장할 공간이 없습니다
 There is no room to work in	작업할 공간이 없습니다
@@ -596,8 +696,10 @@ There is no update	업데이트가 없습니다
 There is no wallpaper of your own to go back to	되돌릴 기존 배경 화면이 없습니다
 These never pop up	팝업으로 표시되지 않는 앱
 Thin line	얇은 선
+Thin line length	얇은 선 길이
 Thin line thickness	얇은 선 두께
 Thin line while music plays	음악 재생 중에도 얇은 선
+This batch is too large	일괄 처리 크기가 너무 큽니다
 This file can't be made into that format	이 파일은 해당 형식으로 변환할 수 없습니다
 This file can't be read: {}	이 파일을 읽을 수 없습니다: {}
 This file couldn't be converted	이 파일을 변환할 수 없습니다
@@ -605,6 +707,11 @@ This file isn't whole ({} names)	이 파일이 완전하지 않습니다(이름 
 This is Deskmate {}	Deskmate {}입니다
 This is the newest	최신 버전입니다
 This needs Microsoft Office or LibreOffice	Microsoft Office 또는 LibreOffice가 필요합니다
+This note is too long to preview. Select Edit to read all of it.	이 노트는 너무 길어 미리 볼 수 없어요. 전체 내용을 보려면 편집을 선택하세요.
+This notification has no direct target.	이 알림에는 직접 열 수 있는 대상이 없습니다.
+This picture is too large	이미지가 너무 큽니다
+This theme	이 테마
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	설치 프로그램이 이 버전을 안전하게 종료할 수 없습니다. 알림 영역에 있는 Deskmate 아이콘의 메뉴에서 앱을 종료한 후 다시 시도하세요.
 Thunderstorm	뇌우
 Time's up	시간 종료
 Timer	타이머
@@ -613,33 +720,46 @@ To {}  ·  {}%	{}(으)로  ·  {}%
 Today	오늘
 Today {} to {}	오늘 {}~{}
 Today's	오늘
+Todo	할 일
+Todo has an unsaved draft. Save or cancel it first.	저장되지 않은 초안이 있습니다. 먼저 저장하거나 취소하세요.
+Toggle {}	{} 켜기 또는 끄기
 Tomorrow	내일
 Tools	도구
 Top	위쪽
+Total: {}	합계: {}
 Touchpad	터치패드
 Town or city	도시 또는 지역
+Tray icon	트레이 아이콘
 Troubleshoot	문제 해결
 Try again	다시 시도
 Try another word, or another tab	다른 단어나 다른 탭에서 찾아보세요
 Turn auto-hide off	자동 숨기기 끄기
 Turn auto-hide on	자동 숨기기 켜기
+Turn on	켜기
 Turn on location for desktop apps to see networks	네트워크를 보려면 데스크톱 앱의 위치 액세스를 켜세요
 Turn on the color filter shortcut in Settings once	설정에서 색 필터 바로 가기 키를 한 번 켜세요
 Type your town to see it here	지역을 입력하면 여기에 표시됩니다
 Typing	입력
 Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.	“일정 게시”에서 캘린더와 “모든 세부 정보를 볼 수 있음”을 선택한 다음 게시를 누르세요.
+Undo	실행 취소
+Uninstall	제거
 Unknown title	알 수 없는 제목
+Unmute	음소거 해제
+Unmute {}	{} 음소거 해제
+Unpin clipboard item	클립보드 항목 고정 해제
 Unpin from taskbar	작업 표시줄에서 제거
 Unread badges	읽지 않음 배지
 Until {}	{}까지
 Untitled window	제목 없는 창
 Up to 8 calendars can be followed.	캘린더는 최대 8개까지 추가할 수 있습니다.
+Upcoming	예정
 Update	업데이트
 Update ready	업데이트 준비됨
 Updated	업데이트됨
 Updates	업데이트
 Updates come from the Microsoft Store	업데이트는 Microsoft Store에서 제공됩니다
 Use Deskmate's taskbar	Deskmate 작업 표시줄 사용
+Use a unique HTTPS address and a name of 1–24 characters	등록되지 않은 HTTPS 주소와 1~24자의 이름을 입력하세요
 VPN	VPN
 Version {}	버전 {}
 Violet	바이올렛
@@ -651,11 +771,14 @@ Wait for this one first	먼저 이 작업이 끝날 때까지 기다리세요
 Wallpaper	배경 화면
 Wallpapers	배경 화면
 Weather	날씨
+Website name	웹사이트 이름
 What drops down from the island	아일랜드에서 내려오는 항목
 What the closed island shows	닫힌 아일랜드에 표시할 내용
 What you copy, kept for later	복사한 항목을 나중을 위해 보관
 Whatever you start shows up here	재생하는 음악이 여기에 표시됩니다
+When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	LRCLIB에 없으면 같은 제목과 아티스트로 NetEase Cloud Music에 물어봅니다
 When nothing is playing	재생 중이 아닐 때
+When the island is a thin line	아일랜드가 얇은 선일 때
 Where Deskmate goes	Deskmate 설치 위치
 Where things are kept, and the version	저장 위치 및 버전
 Which monitor shows the island	아일랜드를 표시할 모니터
@@ -665,13 +788,17 @@ Wi-Fi	Wi-Fi
 Wi-Fi is off	Wi-Fi가 꺼져 있음
 Wi-Fi on the dock	독에 Wi-Fi 표시
 Widgets	위젯
+Window animations	창 애니메이션
 Windows	Windows
 Windows Security	Windows 보안
 Windows Update	Windows 업데이트
+Windows accent colour	Windows 강조 색
 Windows asks for your permission once	Windows에서 권한을 한 번 요청합니다
 Windows asks once; Deskmate then restarts	Windows에서 한 번 물은 후 Deskmate가 다시 시작됩니다
 Windows behind don't show through; music colours still do	뒤의 창은 비치지 않지만 음악 색상은 계속 표시됩니다
 Windows can't read that picture	Windows에서 이 사진을 읽을 수 없습니다
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows에서는 이 모니터 중 한 대만 빈 배경으로 복원할 수 없습니다. 바탕 화면 배경은 변경되지 않았습니다.
+Windows could not change this app's audio.	Windows가 이 앱의 오디오를 변경하지 못했습니다.
 Windows couldn't join {}	Windows에서 {}에 연결할 수 없습니다
 Windows couldn't list Wi-Fi networks	Windows에서 Wi-Fi 네트워크 목록을 가져올 수 없습니다
 Windows couldn't switch the display mode	Windows에서 디스플레이 모드를 전환할 수 없습니다
@@ -680,6 +807,7 @@ Windows didn't change the mobile hotspot	Windows에서 모바일 핫스팟을 �
 Windows didn't take the certificate	Windows에서 인증서를 받아들이지 않았습니다
 Windows didn't take the picture	Windows에서 사진을 적용하지 않았습니다
 Windows didn't turn {} on	Windows에서 {}을(를) 켜지 않았습니다
+Windows features	Windows 기능
 Windows go under the dock	창이 독 아래까지 확장
 Windows has no support for this file's format	Windows에서 이 파일 형식을 지원하지 않습니다
 Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.	Windows에서 Bluetooth 장치를 찾지 못했습니다. Windows의 Bluetooth 페이지에서도 계속 검색 중이면 Windows에서 문제를 찾아볼 수 있습니다.
@@ -688,6 +816,7 @@ Windows notifications in the island	아일랜드의 Windows 알림
 Windows quick links (Win+X)	Windows 빠른 링크 (Win+X)
 Windows refused the change	Windows에서 변경을 거부했습니다
 Windows refused the change ({})	Windows에서 변경을 거부했습니다({})
+Windows tool	Windows 도구
 Windows' folder wasn't found	Windows 폴더를 찾을 수 없습니다
 Windows' picture support is missing	Windows의 사진 지원 기능이 없습니다
 Windows' search isn't running, so files are left out	Windows 검색이 실행되지 않아 파일은 제외됩니다
@@ -695,6 +824,7 @@ With Auto-hide off: maximised windows fill the screen	자동 숨기기가 꺼져
 With Auto-hide on	자동 숨기기가 켜져 있을 때
 With more than one screen	화면이 두 개 이상일 때
 Without it, the strip lights up only under the pointer	끄면 포인터를 올렸을 때만 표시됩니다
+Work	작업
 Working on it…	처리 중…
 Write something down…	메모를 입력하세요…
 W{}	{}주차
@@ -702,8 +832,11 @@ Yesterday	어제
 You're all caught up	모두 확인했습니다
 Your calendars	내 캘린더
 Your info	사용자 정보
+Your notes	내 노트
 Your {} minute timer	{}분 타이머
+Your {} timer	{} 타이머
 Yours	내 배경
+Zoom size	확대 크기
 admin	관리자
 min	분
 not on this PC yet	아직 이 PC에 없음
@@ -714,8 +847,11 @@ under 1 min	1분 미만
 {} PDFs	PDF {}개
 {} a day	하루 {}
 {} bytes	{}바이트
+{} cleared	{}개 삭제됨
+{} cleared; others remain	{}개 삭제됨. 다른 알림은 남아 있습니다
 {} days ago	{}일 전
 {} documents	문서 {}개
+{} done	완료 {}개
 {} events	일정 {}개
 {} files saved	파일 {}개 저장됨
 {} free	{} 사용 가능
@@ -729,6 +865,7 @@ under 1 min	1분 미만
 {} on the shelf	선반에 {}개
 {} pictures	사진 {}개
 {} presentations	프레젠테이션 {}개
+{} removed	{}개 제거됨
 {} sound files	오디오 파일 {}개
 {} spreadsheets	스프레드시트 {}개
 {} videos	동영상 {}개
@@ -739,129 +876,3 @@ under 1 min	1분 미만
 {}d	{}일
 {}h	{}시간
 {}m	{}분
-Total: {}	합계: {}
-App banners muted	앱 배너를 음소거했습니다
-Could not mute app	앱을 음소거할 수 없습니다
-Removal not confirmed	삭제가 확인되지 않았습니다
-Removing notifications…	알림 삭제 중…
-{} cleared	{}개 삭제됨
-{} cleared; others remain	{}개 삭제됨. 다른 알림은 남아 있습니다
-Backup lyrics source	가사 예비 소스
-When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	LRCLIB에 없으면 같은 제목과 아티스트로 NetEase Cloud Music에 물어봅니다
-Open with	여는 방법
-Hover rests the pointer on it; a click lets it pass over	호버는 포인터를 올려 두면 열리고, 클릭은 지나가도 열리지 않습니다
-Hover	호버
-Click	클릭
-Full width	전체 너비
-10, 1:30, 2h	10, 1:30, 2h
-Your {} timer	{} 타이머
-Casino	카지노
-Glide	글라이드
-Zoom size	확대 크기
-How large an icon grows under the pointer	포인터 아래에서 아이콘이 커지는 정도
-No cards to deal	나눠 줄 카드가 없습니다
-No recent apps yet · dealing your pinned apps	아직 최근 앱이 없습니다 · 고정된 앱을 나눠 줍니다
-Pinned	고정됨
-Enter to open	Enter로 열기
-
-An earlier update backup is still present. Deskmate did not overwrite it.	이전 업데이트의 백업이 남아 있습니다. Deskmate는 이 백업을 덮어쓰지 않았습니다.
-Close Deskmate and reopen it without administrator rights to install the update.	업데이트를 설치하려면 Deskmate를 종료한 후 관리자 권한 없이 다시 여세요.
-Couldn't read the settings file.	설정 파일을 읽을 수 없습니다.
-Couldn't restart Deskmate. It is still running.	Deskmate를 다시 시작할 수 없습니다. 앱이 아직 실행 중입니다.
-Deskmate Setup is already running	Deskmate 설치 프로그램이 이미 실행 중입니다
-Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate가 작업 표시줄을 더 이상 대체하지 않지만 설정을 저장할 수 없습니다.
-Loading notes…	메모를 불러오는 중…
-Move down	아래로 이동
-Move up	위로 이동
-Not saved yet	아직 저장되지 않음
-Notes changed on disk. Copy unsaved edits before closing Deskmate.	디스크의 메모 파일이 변경되었습니다. Deskmate를 닫기 전에 저장되지 않은 변경 사항을 복사하세요.
-Notes could not be read. The original file has not been changed.	메모를 읽을 수 없습니다. 원본 파일은 변경되지 않았습니다.
-Notes could not be saved. Retry, or copy edits before closing Deskmate.	메모를 저장할 수 없습니다. 다시 시도하거나 Deskmate를 닫기 전에 변경 사항을 복사하세요.
-Open settings	설정 열기
-Remove calendar	캘린더 제거
-Retry	다시 시도
-Unmute	음소거 해제
-Thin line length	얇은 선 길이
-Device Manager	장치 관리자
-Disk Management	디스크 관리
-Environment variables	환경 변수
-Group Policy	그룹 정책
-Local Security Policy	로컬 보안 정책
-Lower shows more of what is behind the island and the dock	낮출수록 아일랜드와 독 뒤가 더 잘 보입니다
-NPU	NPU
-Network connections	네트워크 연결
-Opacity	불투명도
-Power plans	전원 관리 옵션
-Programs and Features	프로그램 및 기능
-Sound devices	사운드 장치
-System properties	시스템 속성
-Themes without an accent of their own use it, and follow when it changes	자체 강조 색이 없는 테마는 이 색을 쓰고, 바뀌면 따라갑니다
-Windows accent colour	Windows 강조 색
-Windows features	Windows 기능
-Windows tool	Windows 도구
-Add a custom HTTPS website	사용자 지정 HTTPS 웹사이트 추가
-Add a task, e.g. Pay rent friday	할 일 추가 (예: 월세 내기 18:00)
-Add website	웹사이트 추가
-Built-in screen	내장 화면
-Centred	가운데
-Couldn't read settings	설정을 읽을 수 없습니다
-Couldn't save settings	설정을 저장할 수 없습니다
-Frequent	자주 사용
-From the top	위에서
-HTTPS address	HTTPS 주소
-Hide	숨기기
-Icons on a side dock	측면 독의 아이콘
-Loading frequent items...	자주 사용하는 항목을 불러오는 중...
-Manage	관리
-Manage assistants	어시스턴트 관리
-Name	이름
-No assistants selected	선택한 어시스턴트 없음
-No frequent items	자주 사용하는 항목이 없습니다
-Nothing to do	할 일이 없습니다
-Page	페이지
-Save	저장
-Screen {}	화면 {}
-Select	선택
-Select an assistant to change its order	순서를 바꿀 어시스턴트를 선택하세요
-Settings changed. Try again.	설정이 변경되었습니다. 다시 시도하세요.
-Show	표시
-Start at the top and add below, or centred along the side	위에서 시작해 아래에 추가하거나 측면을 따라 가운데 정렬
-Todo	할 일
-Use a unique HTTPS address and a name of 1–24 characters	등록되지 않은 HTTPS 주소와 1~24자의 이름을 입력하세요
-Website name	웹사이트 이름
-{} done	완료 {}개
-
-Add	추가
-Completed	완료됨
-Couldn't open the Todo window.	할 일 창을 열 수 없습니다.
-Couldn't update the task.	할 일을 업데이트할 수 없습니다.
-Filter	필터
-No date	날짜 없음
-Open full Todo window	전체 할 일 창 열기
-Overdue	기한 초과
-Upcoming	예정
-Todo has an unsaved draft. Save or cancel it first.	저장되지 않은 초안이 있습니다. 먼저 저장하거나 취소하세요.
-Discard the unsaved Todo draft and continue?	저장되지 않은 할 일 초안을 버리고 계속하시겠습니까?
-Checking file formats...	파일 형식 확인 중...
-Choose files of the same type	같은 종류의 파일을 선택하세요
-Only single-frame pictures are supported	단일 프레임 이미지만 지원합니다
-This picture is too large	이미지가 너무 큽니다
-This batch is too large	일괄 처리 크기가 너무 큽니다
-No compatible output format	호환되는 출력 형식이 없습니다
-PDF to Word may change layout	PDF를 Word로 변환할 때 레이아웃이 바뀔 수 있습니다
-Stopping...	중지 중...
-Merge PDFs	PDF 병합
-Split PDF	PDF 나누기
-Text (no OCR)	텍스트 (OCR 없음)
-MP4 Low bitrate	MP4 낮은 비트레이트
-Protected or signed PDF cannot be rewritten	보호되거나 서명된 PDF는 다시 작성할 수 없습니다
-No embedded text found	내장 텍스트를 찾을 수 없음
-Advanced converter	고급 변환기
-Merge uses selected order	선택 순서대로 병합
-More options	추가 옵션
-This notification has no direct target.	이 알림에는 직접 열 수 있는 대상이 없습니다.
-This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	설치 프로그램이 이 버전을 안전하게 종료할 수 없습니다. 알림 영역에 있는 Deskmate 아이콘의 메뉴에서 앱을 종료한 후 다시 시도하세요.
-Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate가 아직 저장 중이거나 편집기에서 처리해야 할 사항이 있습니다. 저장이 끝날 때까지 기다리거나 초안을 닫은 후 다시 시도하세요.
-The running Deskmate could not be verified or is restarting. Setup did not replace it.	실행 중인 Deskmate를 확인할 수 없거나 다시 시작하는 중입니다. 설치 프로그램은 이를 교체하지 않았습니다.
-Another copy of Deskmate is running from a different folder. Setup did not close it.	다른 폴더에서 또 다른 Deskmate가 실행 중입니다. 설치 프로그램은 이를 종료하지 않았습니다.
-The previous Deskmate process closed safely. No replacement was installed.	이전 Deskmate 프로세스가 안전하게 종료되었습니다. 새 버전은 설치되지 않았습니다.

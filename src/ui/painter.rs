@@ -388,10 +388,48 @@ impl Painter<'_> {
         }
     }
 
+    /// Rasterize reusable artwork on this device. Only use on a full
+    /// surface outside of clips, before transforming individual items.
+    pub(crate) fn tile(&mut self, size: (u32, u32), scale: f32, paint: impl FnOnce(&mut Self)) -> Result<ID2D1Bitmap1> {
+        use windows::Win32::Graphics::Direct2D::{D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1};
+        use windows::Win32::Graphics::Direct2D::Common::{D2D_SIZE_U, D2D1_PIXEL_FORMAT, D2D1_ALPHA_MODE_PREMULTIPLIED};
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED},
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+            ..Default::default()
+        };
+        unsafe {
+            let image = self.ctx.CreateBitmap(D2D_SIZE_U {width:size.0, height:size.1}, None, 0, &props)?;
+            let original = self.ctx.GetTarget()?;
+            let mut transform = Matrix3x2::default();
+            self.ctx.GetTransform(&mut transform);
+            self.ctx.SetTarget(&image);
+            place(&self.ctx, scale, POINT::default());
+            self.ctx.Clear(None);
+            paint(self);
+            self.ctx.SetTarget(&original);
+            self.ctx.SetTransform(&transform);
+            Ok(image)
+        }
+    }
+
+    /// Scale pixel art without smoothing the printed edges.
+    pub(crate) fn pixel_image(&mut self, bmp: &ID2D1Bitmap1, r: RectF) {
+        use windows::Win32::Graphics::Direct2D::D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR;
+        unsafe {
+            let _ = self.ctx.DrawBitmap(bmp, Some(&d2d_rect(r)), 1.0, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None);
+        }
+    }
+
     /// Draws a bitmap scaled to exactly `r`.
     pub fn scaled_image(&mut self, bmp: &ID2D1Bitmap1, r: RectF) {
+        self.scaled_image_alpha(bmp, r, 1.0);
+    }
+
+    pub(crate) fn scaled_image_alpha(&mut self, bmp: &ID2D1Bitmap1, r: RectF, opacity: f32) {
         unsafe {
-            let _ = self.ctx.DrawBitmap(bmp, Some(&d2d_rect(r)), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
+            let _ = self.ctx.DrawBitmap(bmp, Some(&d2d_rect(r)), opacity.clamp(0.0, 1.0), D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None);
         }
     }
 

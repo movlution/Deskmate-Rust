@@ -6,6 +6,7 @@ use crate::calendar::panel::CalAction;
 use crate::clipboard::{panel::ClipAction, store::ClipKind};
 use crate::controls::tiles::{CtlAction, Slider, TileId};
 use crate::notes::panel::NoteAction;
+use crate::notifications::panel::NotifAction;
 use crate::widgets::panel::WidgetAction;
 use crate::window::notch_access::{Control, Input, Role};
 
@@ -104,6 +105,14 @@ fn named(action: &Action, active: PanelId, index: Option<usize>, level: Option<f
         Action::Ctl(CtlAction::Page(i)) => Some((trf("Page {}", &[&(i + 1)]), Role::Button)),
         Action::Ctl(CtlAction::Settings) => plain("Settings"),
         Action::Ctl(CtlAction::Back | CtlAction::CloseMixer) => plain("Back"),
+        Action::Notif(NotifAction::Open(_)) => numbered(k!("Open")),
+        Action::Notif(NotifAction::Dismiss(_)) => numbered(k!("Remove")),
+        Action::Notif(NotifAction::Mute(_)) => numbered(k!("Mute or unmute")),
+        Action::Notif(NotifAction::DismissAll) => plain("Clear all"),
+        Action::Notif(NotifAction::SetUp) => plain("Set up"),
+        Action::Notif(NotifAction::OpenWindowsSettings) => plain("Open settings"),
+        Action::Notif(NotifAction::RetryAccess) => plain("Retry"),
+        Action::Notif(NotifAction::Enable) => plain("Turn on"),
         _ => None,
     }
 }
@@ -144,6 +153,24 @@ fn todo_ordinal(a: &Action, visible: &[u64]) -> Option<usize> {
     use crate::todo::panel::TodoAction::{Edit, Remove, Toggle};
     match a {
         Action::Todo(Toggle(id, _) | Remove(id, _) | Edit(id, _)) => visible.iter().position(|i| i == id).map(|i| i + 1),
+        _ => None,
+    }
+}
+
+/// Only painted notification rows, in their visible order; never expose sender or message text.
+fn painted_notif_rows<'a>(actions: impl Iterator<Item = &'a Action>) -> Vec<u32> {
+    actions
+        .filter_map(|a| match a {
+            Action::Notif(NotifAction::Open(key)) => Some(key.id),
+            _ => None,
+        })
+        .collect()
+}
+
+fn notif_ordinal(a: &Action, visible: &[u32]) -> Option<usize> {
+    match a {
+        Action::Notif(NotifAction::Open(key)) => visible.iter().position(|id| *id == key.id).map(|i| i + 1),
+        Action::Notif(NotifAction::Dismiss(id) | NotifAction::Mute(id)) => visible.iter().position(|row| row == id).map(|i| i + 1),
         _ => None,
     }
 }
@@ -193,6 +220,9 @@ impl App {
         let todo_rows = painted_todo_rows(self.hits.iter()
             .filter(|h| screen_bounds(self.target_rect, h.rect, self.monitor.scale).is_some())
             .map(|h| &h.action));
+        let notif_rows = painted_notif_rows(self.hits.iter()
+            .filter(|h| screen_bounds(self.target_rect, h.rect, self.monitor.scale).is_some())
+            .map(|h| &h.action));
         let output_picker = tabs == PanelId::Controls && output_picker_showing(&self.hits);
         let mut reminders = 0;
         let mut note_tasks = 0;
@@ -207,6 +237,7 @@ impl App {
                         Some(note_tasks)
                     }
                     Action::Todo(_) => todo_ordinal(&h.action, &todo_rows),
+                    Action::Notif(_) => notif_ordinal(&h.action, &notif_rows),
                     Action::Cal(CalAction::Remove(..)) => {
                         reminders += 1;
                         Some(reminders)
@@ -327,5 +358,52 @@ mod tests {
         let target = RectI { left: -800, right: -500, top: 0, bottom: 240 };
         let region = RectF { x: -3.0, y: 38.0, w: 20.0, h: 30.0 };
         assert_eq!(screen_bounds(target, region, 1.25), Some(RectI { left: -800, right: -778, top: 47, bottom: 85 }));
+    }
+
+    #[test]
+    fn notification_controls_have_accessible_names_without_leaking_message_text() {
+        let item = |id: u32, body: &str| crate::notifications::store::NotifItem {
+            id,
+            aumid: "App.Secret".into(),
+            app: "SecretApp".into(),
+            title: "Private subject".into(),
+            body: body.into(),
+            at_ms: i64::from(id) * 100,
+        };
+        let k1 = item(41, "sensitive OTP 999999").key();
+        let k2 = item(99, "confidential note").key();
+        let actions = [
+            Action::Notif(NotifAction::Open(k1)),
+            Action::Notif(NotifAction::Mute(41)),
+            Action::Notif(NotifAction::Dismiss(41)),
+            Action::Notif(NotifAction::Open(k2)),
+            Action::Notif(NotifAction::Dismiss(99)),
+            Action::Notif(NotifAction::DismissAll),
+            Action::Notif(NotifAction::OpenWindowsSettings),
+            Action::Notif(NotifAction::RetryAccess),
+            Action::Notif(NotifAction::Enable),
+        ];
+        let rows = painted_notif_rows(actions.iter());
+        assert_eq!(rows, [41, 99]);
+        for (a, expected_ord) in [
+            (&actions[0], Some(1)),
+            (&actions[1], Some(1)),
+            (&actions[2], Some(1)),
+            (&actions[3], Some(2)),
+            (&actions[4], Some(2)),
+            (&actions[5], None),
+            (&actions[6], None),
+            (&actions[7], None),
+            (&actions[8], None),
+        ] {
+            let ord = notif_ordinal(a, &rows);
+            assert_eq!(ord, expected_ord);
+            let (name, role) = named(a, PanelId::Notifications, ord, None).expect("accessible name");
+            assert_eq!(role, Role::Button);
+            assert!(!name.contains("999999") && !name.contains("SecretApp") && !name.contains("Private"));
+            if let Some(n) = expected_ord {
+                assert!(name.ends_with(&format!(" {n}")), "expected ordinal {n} in {name:?}");
+            }
+        }
     }
 }

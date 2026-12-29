@@ -69,15 +69,9 @@ pub fn create() -> Result<HWND> {
             None,
         )?;
         SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
-        // Desktop windows must opt in before the compositor's host-backdrop
-        // (blurred glass) brush shows anything but its flat fallback colour.
-        let on = windows::core::BOOL(1);
-        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
-            hwnd,
-            windows::Win32::Graphics::Dwm::DWMWA_USE_HOSTBACKDROPBRUSH,
-            (&on as *const windows::core::BOOL).cast(),
-            size_of::<windows::core::BOOL>() as u32,
-        );
+        // Desktop windows opt in on Windows 11 before the compositor's
+        // host-backdrop (blurred glass) brush renders blur; Windows 10 skips it.
+        let _ = crate::platform::dwm::enable_host_backdrop(hwnd);
         Ok(hwnd)
     }
 }
@@ -128,6 +122,9 @@ pub(crate) fn qa_setup_with_busy<T>(f: impl FnOnce() -> T) -> T {
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if crate::window::cursor::handle(hwnd, msg, wparam, lparam) {
+        return LRESULT(1);
+    }
     unsafe {
         let app = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
 

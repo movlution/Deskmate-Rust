@@ -4,25 +4,24 @@
 
 use std::cell::Cell;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, PROPERTYKEY, RECT, WPARAM};
-use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Foundation::{HWND, LPARAM, PROPERTYKEY, RECT, WPARAM};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, IsWindowEnabled, SendInput};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DeregisterShellHookWindow, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EnumWindows, FindWindowExW, GA_ROOT, GA_ROOTOWNER, GW_OWNER,
-    GWL_EXSTYLE, HWND_NOTOPMOST, GetAncestor, GetClassNameW, GetForegroundWindow, GetLastActivePopup, GetPropW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, OBJID_WINDOW, PostMessageW, RegisterShellHookWindow, RegisterWindowMessageW, SC_CLOSE,
-    SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindowAsync, SwitchToThisWindow,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_SYSCOMMAND, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    DeregisterShellHookWindow, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EnumWindows, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GetAncestor,
+    GetForegroundWindow, GetLastActivePopup, GetPropW, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, IsIconic,
+    IsWindow, IsWindowVisible, OBJID_WINDOW, PostMessageW, RegisterShellHookWindow, RegisterWindowMessageW, SC_CLOSE, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindowAsync, SwitchToThisWindow, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_SYSCOMMAND, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
-use windows::core::{BOOL, PWSTR, w};
+#[cfg(test)]
+use windows::Win32::UI::WindowsAndMessaging::GetWindow;
+use windows::core::{BOOL, w};
 
-use super::tasks::{TaskWindow, WinFacts, counts_as_task};
+use super::tasks::{TaskWindow, counts_as_task};
 use crate::events::WM_APP_TASKS;
-use crate::taskmgr::sys::exe_path;
+pub use crate::platform::win_facts::{class_of, process_aumid, process_of, window_facts as facts};
 
 /// `PKEY_AppUserModel_ID` (propkey.h), the app a window belongs to.
 pub(super) const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5 };
@@ -32,31 +31,7 @@ thread_local! {
     static TARGET: Cell<isize> = const { Cell::new(0) };
 }
 
-pub fn class_of(hwnd: HWND) -> String {
-    let mut buf = [0u16; 256];
-    let n = unsafe { GetClassNameW(hwnd, &mut buf) };
-    String::from_utf16_lossy(&buf[..n.max(0) as usize])
-}
-
-pub fn facts(hwnd: HWND) -> WinFacts {
-    unsafe {
-        let mut cloaked = 0u32;
-        let cloaked_ok = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), size_of::<u32>() as u32);
-        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-        WinFacts {
-            visible: IsWindowVisible(hwnd).as_bool(),
-            cloaked: cloaked_ok.is_ok() && cloaked != 0,
-            owned: GetWindow(hwnd, GW_OWNER).is_ok_and(|o| !o.is_invalid()),
-            tool: ex & WS_EX_TOOLWINDOW.0 != 0,
-            app_window: ex & WS_EX_APPWINDOW.0 != 0,
-            no_activate: ex & WS_EX_NOACTIVATE.0 != 0,
-            deleted: !GetPropW(hwnd, w!("ITaskList_Deleted")).is_invalid(),
-            class: class_of(hwnd),
-        }
-    }
-}
-
-fn title_of(hwnd: HWND) -> String {
+pub(super) fn title_of(hwnd: HWND) -> String {
     unsafe {
         let n = GetWindowTextLengthW(hwnd);
         if n <= 0 {
@@ -73,41 +48,6 @@ fn aumid_of(hwnd: HWND) -> Option<String> {
         let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
         let v = store.GetValue(&PKEY_APP_USER_MODEL_ID).ok()?;
         Some(v.to_string()).filter(|s| !s.is_empty())
-    }
-}
-
-/// The process behind a window and its program. A Store app's frame
-/// belongs to ApplicationFrameHost; the app itself runs the frame's
-/// CoreWindow child.
-pub fn process_of(hwnd: HWND) -> (u32, String) {
-    let mut pid = 0u32;
-    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
-    let exe = exe_path(pid).unwrap_or_default();
-    if exe.to_lowercase().ends_with("\\applicationframehost.exe")
-        && let Ok(core) = unsafe { FindWindowExW(Some(hwnd), None, w!("Windows.UI.Core.CoreWindow"), None) }
-    {
-        let mut app_pid = 0u32;
-        unsafe { GetWindowThreadProcessId(core, Some(&mut app_pid)) };
-        if let Some(app) = exe_path(app_pid) {
-            return (app_pid, app);
-        }
-    }
-    (pid, exe)
-}
-
-/// A packaged (Store) process's app id; desktop programs have none.
-fn process_aumid(pid: u32) -> Option<String> {
-    unsafe {
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut buf = [0u16; 256];
-        let mut len = buf.len() as u32;
-        let r = GetApplicationUserModelId(h, &mut len, Some(PWSTR(buf.as_mut_ptr())));
-        let _ = CloseHandle(h);
-        if r != ERROR_SUCCESS || len == 0 {
-            return None;
-        }
-        // len counts the terminating null.
-        Some(String::from_utf16_lossy(&buf[..(len as usize - 1).min(buf.len())]))
     }
 }
 

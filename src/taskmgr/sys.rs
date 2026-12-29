@@ -4,108 +4,22 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
 
-use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SystemProcessInformation};
-use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, FILETIME, FreeLibrary, HMODULE, STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING};
+use windows::Win32::Foundation::{FILETIME, FreeLibrary, HMODULE};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory1};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
 use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Performance::{
     PDH_FMT_COUNTERVALUE, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
     PdhGetFormattedCounterArrayW, PdhGetFormattedCounterValue, PdhOpenQueryW,
 };
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::{GetProcessTimes, GetSystemTimes, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW};
-use windows::core::{HSTRING, PCWSTR, PWSTR, s, w};
+use windows::Win32::System::Threading::GetSystemTimes;
+use windows::core::{PCWSTR, s, w};
 
-use super::calc::{ProcId, ProcRaw};
-
-/// The documented head of SYSTEM_PROCESS_INFORMATION. windows-rs hides the
-/// private working set and the times inside `Reserved1`.
-#[repr(C)]
-struct SpiHead {
-    next_entry_offset: u32,
-    number_of_threads: u32,
-    working_set_private_size: i64,
-    hard_fault_count: u32,
-    number_of_threads_high_watermark: u32,
-    cycle_time: u64,
-    create_time: i64,
-    user_time: i64,
-    kernel_time: i64,
-    image_name: UNICODE_STRING,
-    base_priority: i32,
-    unique_process_id: usize,
-}
-const _: () = assert!(std::mem::offset_of!(SpiHead, image_name) == 56);
-const _: () = assert!(std::mem::offset_of!(SpiHead, unique_process_id) == 80);
-
-/// Reusable buffer for the process snapshot (one syscall per tick).
-#[derive(Default)]
-pub struct ProcReader {
-    buf: Vec<u64>,
-}
-
-impl ProcReader {
-    /// Every process except the System Idle Process (pid 0).
-    pub fn read(&mut self) -> Vec<ProcRaw> {
-        if self.buf.is_empty() {
-            self.buf = vec![0; 64 * 1024];
-        }
-        loop {
-            let bytes = (self.buf.len() * 8) as u32;
-            let mut needed = 0u32;
-            let st = unsafe { NtQuerySystemInformation(SystemProcessInformation, self.buf.as_mut_ptr().cast(), bytes, &mut needed) };
-            if st == STATUS_INFO_LENGTH_MISMATCH {
-                // Processes can start between calls; leave headroom.
-                self.buf = vec![0; (needed as usize + 64 * 1024) / 8];
-                continue;
-            }
-            if st.is_err() {
-                return Vec::new();
-            }
-            return unsafe { parse_spi(self.buf.as_ptr().cast(), bytes as usize) };
-        }
-    }
-}
-
-unsafe fn parse_spi(base: *const u8, len: usize) -> Vec<ProcRaw> {
-    let mut out = Vec::with_capacity(400);
-    let mut off = 0usize;
-    loop {
-        if off + size_of::<SpiHead>() > len {
-            break;
-        }
-        let e = unsafe { &*(base.add(off) as *const SpiHead) };
-        let pid = e.unique_process_id as u32;
-        if pid != 0 {
-            let name = &e.image_name;
-            let image = if name.Buffer.is_null() || name.Length == 0 {
-                if pid == 4 { "System".to_string() } else { String::new() }
-            } else {
-                let s = unsafe { std::slice::from_raw_parts(name.Buffer.0, name.Length as usize / 2) };
-                String::from_utf16_lossy(s)
-            };
-            out.push(ProcRaw {
-                id: ProcId { pid, create_time: e.create_time as u64 },
-                image,
-                path: None,
-                cpu_100ns: (e.kernel_time + e.user_time) as u64,
-                private_ws: e.working_set_private_size.max(0) as u64,
-            });
-        }
-        if e.next_entry_offset == 0 {
-            break;
-        }
-        off += e.next_entry_offset as usize;
-    }
-    out
-}
-
-fn ft(f: FILETIME) -> u64 {
-    (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64
-}
+use super::calc::ProcId;
+pub use crate::platform::process::ProcReader;
+use crate::platform::process::{exe_path_same, file_description, filetime_u64 as ft, needs_admin_same};
 
 /// (idle, kernel + user) in 100 ns units; kernel includes idle.
 pub fn system_times() -> Option<(u64, u64)> {
@@ -327,99 +241,6 @@ impl Drop for Nvml {
     }
 }
 
-/// Full Win32 path of a process's exe (None for protected processes).
-pub fn exe_path(pid: u32) -> Option<String> {
-    exe_path_for(pid,None)
-}
-
-/// Task Manager's grouping and End authorization require an exact snapshot identity.
-fn exe_path_same(id: ProcId) -> Option<String> { exe_path_for(id.pid,Some(id.create_time)) }
-
-fn exe_path_for(pid:u32,expected:Option<u64>)->Option<String> {
-    let h=unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,false,pid) }.ok()?;
-    if let Some(expected)=expected {
-        let (mut created,mut a,mut b,mut c)=Default::default();
-        if unsafe { GetProcessTimes(h,&mut created,&mut a,&mut b,&mut c) }.is_err() || ft(created)!=expected {
-            unsafe { let _=CloseHandle(h); }
-            return None;
-        }
-    }
-    let mut buf = [0u16; 1024];
-    let mut len = buf.len() as u32;
-    let r = unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) };
-    unsafe {
-        let _ = CloseHandle(h);
-    }
-    r.ok()?;
-    Some(String::from_utf16_lossy(&buf[..len as usize]))
-}
-
-/// True when we are denied PROCESS_TERMINATE (the process runs elevated or
-/// belongs to another user).
-pub fn needs_admin(pid:u32)->bool {
-    match unsafe { OpenProcess(PROCESS_TERMINATE,false,pid) } {
-        Ok(h)=>{ unsafe { let _=CloseHandle(h); } false },
-        Err(e)=>e.code()==ERROR_ACCESS_DENIED.to_hresult(),
-    }
-}
-
-/// Fail closed for Task Manager: uncertainty is not permission to end a process.
-fn needs_admin_same(id: ProcId) -> bool {
-    match unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, id.pid) } {
-        Ok(h) => {
-            let (mut created,mut a,mut b,mut c)=Default::default();
-            let same=unsafe { GetProcessTimes(h,&mut created,&mut a,&mut b,&mut c) }.is_ok() && ft(created)==id.create_time;
-            unsafe { let _=CloseHandle(h); }
-            !same
-        }
-        Err(_) => true,
-    }
-}
-
-/// The exe's FileDescription ("Google Chrome"), if it has one.
-pub fn file_description(path: &str) -> Option<String> {
-    let p = HSTRING::from(path);
-    let size = unsafe { GetFileVersionInfoSizeW(&p, None) };
-    if size == 0 {
-        return None;
-    }
-    let mut data = vec![0u8; size as usize];
-    unsafe { GetFileVersionInfoW(&p, None, size, data.as_mut_ptr().cast()) }.ok()?;
-    let block = data.as_ptr() as *const c_void;
-    let mut ptr: *mut c_void = std::ptr::null_mut();
-    let mut len = 0u32;
-    let found = unsafe { VerQueryValueW(block, w!("\\VarFileInfo\\Translation"), &mut ptr, &mut len) }.as_bool() && len >= 4;
-    let lang = match found.then(|| within(&data, ptr, 2)).flatten() {
-        Some(&[a, b]) => format!("{a:04x}{b:04x}"),
-        _ => "040904b0".to_string(),
-    };
-    let sub = HSTRING::from(format!("\\StringFileInfo\\{lang}\\FileDescription"));
-    if !unsafe { VerQueryValueW(block, &sub, &mut ptr, &mut len) }.as_bool() || len == 0 {
-        return None;
-    }
-    first_string(within(&data, ptr, len as usize)?)
-}
-
-/// `n` UTF-16 units at `at`, which `VerQueryValueW` found in `data`, but never
-/// past its end: a program's version resource may give a wrong length.
-fn within(data: &[u8], at: *const c_void, n: usize) -> Option<&[u16]> {
-    let start = (at as usize).checked_sub(data.as_ptr() as usize)?;
-    let room = data.len().checked_sub(start)? / 2;
-    // Resources keep their text at even places; anything else isn't text.
-    if !start.is_multiple_of(2) || !(data.as_ptr() as usize).is_multiple_of(2) {
-        return None;
-    }
-    // SAFETY: `start..start + 2 * n.min(room)` lies inside `data`, and is aligned for u16.
-    Some(unsafe { std::slice::from_raw_parts(at as *const u16, n.min(room)) })
-}
-
-/// Up to the first zero: some programs give a wrong length, and what follows
-/// in their resources comes along.
-fn first_string(text: &[u16]) -> Option<String> {
-    let s = String::from_utf16_lossy(text.split(|c| *c == 0).next()?).trim().to_string();
-    (!s.is_empty()).then_some(s)
-}
-
 /// Path cache keyed by process creation identity; display descriptions keyed by verified path.
 #[derive(Default)]
 pub struct Names {
@@ -449,31 +270,5 @@ impl Names {
             let paths: std::collections::HashSet<_>=self.paths.values().filter_map(|p| p.as_ref().map(|s|s.to_lowercase())).collect();
             self.descriptions.retain(|path,_| paths.contains(path));
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_name_ends_at_its_first_zero() {
-        let name = |t: &str| first_string(&t.encode_utf16().collect::<Vec<u16>>());
-        assert_eq!(name("Some App\0\08\u{18}\u{1}FileVer").as_deref(), Some("Some App"));
-        assert_eq!((name("Other").as_deref(), name("\0x"), name("")), (Some("Other"), None, None));
-    }
-
-    #[test]
-    fn a_wrong_length_never_reads_past_the_resource() {
-        // u16s keep the buffer aligned, as GetFileVersionInfoW's would be.
-        let words: Vec<u16> = "Some App".encode_utf16().collect();
-        let data: &[u8] = unsafe { std::slice::from_raw_parts(words.as_ptr().cast(), words.len() * 2) };
-        let at = |i: usize| data[i..].as_ptr() as *const c_void;
-        assert_eq!(within(data, at(10), 1000).map(String::from_utf16_lossy).as_deref(), Some("App"));
-        assert_eq!(within(data, at(0), 4).map(String::from_utf16_lossy).as_deref(), Some("Some"));
-        assert_eq!(within(data, data[data.len()..].as_ptr() as *const c_void, 5), Some(&[][..]));
-        assert_eq!(within(data, at(3), 2), None, "not at an even place");
-        assert_eq!(within(data, std::ptr::null(), 2), None, "outside");
-        assert_eq!(within(data, data.as_ptr().wrapping_add(64) as *const c_void, 2), None, "past the end");
     }
 }

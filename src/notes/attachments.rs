@@ -13,7 +13,7 @@ use windows::Win32::System::Com::CoCreateGuid;
 use windows::core::HSTRING;
 
 use super::media_input::ImagePayload;
-use crate::clipboard::secret::protect;
+use crate::platform::dpapi::protect;
 
 pub(crate) const MAX_PNG_BYTES: usize = 12 * 1024 * 1024;
 pub(crate) const MAX_EDGE: u32 = 4096;

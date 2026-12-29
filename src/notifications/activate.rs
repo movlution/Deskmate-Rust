@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use windows::Foundation::{Uri, AsyncStatus};
 use windows::System::{LaunchQuerySupportStatus, LaunchQuerySupportType, Launcher, LauncherOptions};
+use windows::UI::Notifications::NotificationKinds;
 use windows::UI::Notifications::Management::{UserNotificationListener, UserNotificationListenerAccessStatus};
 use crate::events::{AppEvent, EventSender};
 use super::store::NotifItem;
@@ -31,10 +32,11 @@ use windows::Win32::UI::Shell::{
     FOLDERID_CommonPrograms, FOLDERID_LocalAppData, FOLDERID_Programs, IShellLinkW, KF_FLAG_DEFAULT,
     SEE_MASK_FLAG_NO_UI, SHELLEXECUTEINFOW, SHGetKnownFolderPath, ShellExecuteExW, ShellLink,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
 use windows::core::{GUID, HSTRING, Interface, PCSTR, PCWSTR, PWSTR, w};
 
 use crate::log;
+use crate::platform::{shell as os_shell, win_facts};
 
 const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5 };
 const PKEY_TOAST_ACTIVATOR_CLSID: PROPERTYKEY = PROPERTYKEY { fmtid: GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 26 };
@@ -324,7 +326,7 @@ fn visual_value(value: &str) -> Option<String> {
     while let Some((_, tail)) = rest.split_once('&') {
         let (ent, next) = tail.split_once(';')?;
         if !matches!(ent, "amp" | "lt" | "gt" | "quot" | "apos") {
-            let num = if let Some(hex) = ent.strip_prefix("#x") {
+            let num = if let Some(hex) = ent.strip_prefix("#x").or_else(|| ent.strip_prefix("#X")) {
                 if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
                 u32::from_str_radix(hex,16).ok()?
             } else {
@@ -359,19 +361,30 @@ impl PayloadLines {
 fn payload_text_lines(xml: &str) -> Option<PayloadLines> {
     let mut rest = xml;
     let mut stack: Vec<&str> = Vec::new();
-    let (mut saw_root, mut saw_visual, mut saw_binding) = (false, false, false);
-    let mut text_node: Option<bool> = None; // include vs attribution
+    let (mut saw_root, mut saw_visual, mut saw_binding, mut generic_binding) = (false, false, false, false);
+    let mut text_node: Option<(bool, String)> = None; // (is_main, accumulated text)
     let mut lines = PayloadLines::default();
     while let Some((chars, tag)) = rest.split_once('<') {
-        if let Some(main) = text_node {
-            if !tag.starts_with('/') || chars.contains("]]>") { return None; }
+        if let Some((_, buf)) = &mut text_node {
+            if chars.contains("]]>") { return None; }
             // XML 1.0 normalizes literal line endings before resolving
             // entities. An explicit &#13; remains CR. Opaque launch
             // arguments never pass through this visual-text normalization.
             let value = if chars.contains('\r') {
                 visual_value(&chars.replace("\r\n", "\n").replace('\r', "\n"))?
             } else { visual_value(chars)? };
-            lines.push(value, main);
+            buf.push_str(&value);
+            if let Some(cdata) = tag.strip_prefix("![CDATA[") {
+                let (inside, next) = cdata.split_once("]]>")?;
+                if inside.contains('\r') {
+                    buf.push_str(&inside.replace("\r\n", "\n").replace('\r', "\n"));
+                } else {
+                    buf.push_str(inside);
+                }
+                rest = next;
+                continue;
+            }
+            if !tag.starts_with('/') { return None; }
         } else if stack.is_empty() && !chars.trim().is_empty() {
             return None;
         }
@@ -393,7 +406,9 @@ fn payload_text_lines(xml: &str) -> Option<PayloadLines> {
         rest = &tag[end+1..];
         if let Some(close) = raw.strip_prefix('/') {
             if stack.pop()? != close.trim_end() { return None; }
-            text_node = None;
+            if let Some((main, value)) = text_node.take() {
+                lines.push(value, main);
+            }
             continue;
         }
         let self_closing = raw.ends_with('/');
@@ -410,14 +425,19 @@ fn payload_text_lines(xml: &str) -> Option<PayloadLines> {
             if stack.as_slice() != ["toast"] || saw_visual { return None; }
             saw_visual = true;
         } else if name == "binding" {
-            if stack.as_slice() != ["toast","visual"] || saw_binding || !main_toast_template(attr("template")?) { return None; }
+            let template = attr("template")?;
+            if stack.as_slice() != ["toast","visual"] || saw_binding || !main_toast_template(template) { return None; }
             saw_binding = true;
-        } else if name == "text" && stack.as_slice() == ["toast","visual","binding"] {
+            generic_binding = template == "ToastGeneric";
+        } else if name == "text"
+            && (stack.as_slice() == ["toast","visual","binding"]
+                || (generic_binding && stack.as_slice() == ["toast","visual","binding","group","subgroup"]))
+        {
             let main = attr("placement") != Some("attribution");
             if self_closing {
                 lines.push(String::new(), main);
             } else {
-                text_node = Some(main);
+                text_node = Some((main, String::new()));
             }
         }
         if !self_closing { stack.push(name); }
@@ -577,17 +597,77 @@ impl Drop for ComApartmentGuard {
 
 /// The displayed notification must still exist with the very same identity and content.
 fn matches_current(expected: &NotifItem, current: &NotifItem) -> bool {
-    expected.id == current.id && !expected.aumid.is_empty()
-        && expected.aumid.eq_ignore_ascii_case(&current.aumid)
+    let same_sender = if !expected.aumid.is_empty() {
+        expected.aumid.eq_ignore_ascii_case(&current.aumid)
+    } else {
+        current.aumid.is_empty() && !expected.app.trim().is_empty() && expected.app == current.app
+    };
+    expected.id == current.id
+        && same_sender
         && expected.at_ms == current.at_ms
         && expected.title == current.title && expected.body == current.body
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LiveState {
+    /// Listener confirms the exact displayed notification is still active.
+    Exact,
+    /// Access is allowed and the toast vanished (e.g. transient banner expired)
+    /// without its ID being reused by a different notification.
+    Expired,
+    /// Access denied/unavailable, missing sender identity, or ID now belongs to another toast.
+    Blocked,
+}
+
+fn classify_live_state(access_ok: bool, expected: &NotifItem, current: Option<&NotifItem>) -> LiveState {
+    if !access_ok || (expected.aumid.is_empty() && expected.app.trim().is_empty()) {
+        return LiveState::Blocked;
+    }
+    match current {
+        Some(item) if matches_current(expected, item) => LiveState::Exact,
+        Some(_) => LiveState::Blocked,
+        None => LiveState::Expired,
+    }
+}
+
+fn access_allowed(listener: &UserNotificationListener) -> bool {
+    match listener.GetAccessStatus().ok() {
+        Some(UserNotificationListenerAccessStatus::Allowed) => true,
+        Some(UserNotificationListenerAccessStatus::Unspecified) if super::listener::has_package_identity() => {
+            let Ok(op) = listener.RequestAccessAsync() else { return false };
+            let deadline = Instant::now() + Duration::from_millis(1500);
+            bounded_complete(|| op.Status().ok(), || { let _ = op.Cancel(); }, deadline)
+                && op.GetResults().ok() == Some(UserNotificationListenerAccessStatus::Allowed)
+        }
+        _ => false,
+    }
+}
+
+fn fetch_current_notification(listener: &UserNotificationListener, id: u32) -> Option<NotifItem> {
+    if let Ok(n) = listener.GetNotification(id)
+        && let Ok(item) = super::listener::to_item(&n)
+    {
+        return Some(item);
+    }
+    let op = listener.GetNotificationsAsync(NotificationKinds::Toast).ok()?;
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    if !bounded_complete(|| op.Status().ok(), || { let _ = op.Cancel(); }, deadline) {
+        return None;
+    }
+    let list = op.GetResults().ok()?;
+    list.into_iter()
+        .find(|n| n.Id().ok() == Some(id))
+        .and_then(|n| super::listener::to_item(&n).ok())
+}
+
+fn live_state(listener: &UserNotificationListener, expected: &NotifItem) -> LiveState {
+    let ok = access_allowed(listener);
+    let current = ok.then(|| fetch_current_notification(listener, expected.id)).flatten();
+    classify_live_state(ok, expected, current.as_ref())
+}
+
 fn current_item(listener: &UserNotificationListener, expected: &NotifItem) -> bool {
-    listener.GetAccessStatus().ok() == Some(UserNotificationListenerAccessStatus::Allowed)
-        && listener.GetNotification(expected.id).ok()
-            .and_then(|n| super::listener::to_item(&n).ok())
-            .is_some_and(|current| matches_current(expected, &current))
+    live_state(listener, expected) == LiveState::Exact
 }
 
 /// Only a deliberate click starts a request. Keep a single flight to avoid
@@ -611,34 +691,192 @@ pub(crate) fn qa_end() -> Vec<NotifItem> {
     QA_OPENED.with(|s| s.replace(None).expect("QA capture not started"))
 }
 
-/// Opens the original notification with its own payload, never with inferred
-/// contact names. If Windows does not expose a usable activation contract,
-/// report unavailable; do not show the system panel or open a guessed view.
+/// Maps well-known Windows system notification AUMIDs to their official
+/// built-in Settings, Explorer, or Windows Security navigation destination.
+/// Win11-only Settings pages are gated via `is_win11` with Windows 10 (19041+)
+/// fallbacks per contributor rule 7.
+fn system_toast_destination(aumid: &str, is_win11: bool) -> Option<SystemToastTarget> {
+    let lower = aumid.to_ascii_lowercase();
+    if lower == "windows.defender"
+        || lower.starts_with("windows.defender.")
+        || lower.starts_with("windows.systemtoast.securitycenter")
+    {
+        Some(SystemToastTarget::PackageUri { uri: "windowsdefender://", package: SECURITY_PACKAGE })
+    } else if lower.starts_with("windows.systemtoast.securityandmaintenance") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:windowsdefender"))
+    } else if lower.starts_with("windows.systemtoast.windowsupdate") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:windowsupdate"))
+    } else if lower.starts_with("windows.systemtoast.bluetooth") || lower.starts_with("windows.systemtoast.bth") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:bluetooth"))
+    } else if lower.starts_with("windows.systemtoast.storagesense")
+        || lower.starts_with("windows.systemtoast.lowdisk")
+        || lower.starts_with("windows.systemtoast.storsvc")
+    {
+        Some(SystemToastTarget::SettingsUri("ms-settings:storagesense"))
+    } else if lower.starts_with("windows.systemtoast.display") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:display"))
+    } else if lower.starts_with("windows.systemtoast.autoplay") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:autoplay"))
+    } else if lower.starts_with("windows.systemtoast.print") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:printers"))
+    } else if lower.starts_with("windows.systemtoast.notifications")
+        || lower.starts_with("windows.systemtoast.softlanding")
+        || lower.starts_with("windows.systemtoast.windowstip")
+        || lower.starts_with("windows.systemtoast.suggestedactions")
+    {
+        Some(SystemToastTarget::SettingsUri("ms-settings:notifications"))
+    } else if lower.starts_with("windows.systemtoast.startupapp") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:startupapps"))
+    } else if lower.starts_with("windows.systemtoast.wi-fi")
+        || lower.starts_with("windows.systemtoast.wifi")
+        || lower.starts_with("windows.systemtoast.network")
+    {
+        Some(SystemToastTarget::SettingsUri("ms-settings:network-wifi"))
+    } else if lower.starts_with("windows.systemtoast.rast") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:network-vpn"))
+    } else if lower.starts_with("windows.systemtoast.wwansvc") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:network-cellular"))
+    } else if lower.starts_with("windows.systemtoast.usb")
+        || lower.starts_with("windows.systemtoast.device")
+        || lower.starts_with("windows.systemtoast.nfp")
+    {
+        if lower.starts_with("windows.systemtoast.deviceenrollment")
+            || lower.starts_with("windows.systemtoast.devicemanagement")
+        {
+            Some(SystemToastTarget::SettingsUri("ms-settings:workplace"))
+        } else {
+            Some(SystemToastTarget::SettingsUri("ms-settings:connecteddevices"))
+        }
+    } else if lower.starts_with("windows.systemtoast.power")
+        || lower.starts_with("windows.systemtoast.battery")
+        || lower.starts_with("windows.systemtoast.presencesensing")
+    {
+        Some(SystemToastTarget::SettingsUri("ms-settings:powersleep"))
+    } else if lower.starts_with("windows.systemtoast.sound")
+        || lower.starts_with("windows.systemtoast.audio")
+        || lower.starts_with("windows.systemtoast.defaultaudioendpoint")
+        || lower == "windows.system.audio"
+    {
+        Some(SystemToastTarget::SettingsUri("ms-settings:sound"))
+    } else if lower.starts_with("windows.systemtoast.camera") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:privacy-webcam"))
+    } else if lower.starts_with("windows.systemtoast.location") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:privacy-location"))
+    } else if lower.starts_with("windows.systemtoast.windowshello") || lower.starts_with("windows.systemtoast.pinconsent") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:signinoptions"))
+    } else if lower.starts_with("windows.systemtoast.accounthealth") || lower.starts_with("windows.systemtoast.cloudexperiencehost") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:accounts"))
+    } else if lower.starts_with("windows.systemtoast.backup") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:backup"))
+    } else if lower.starts_with("windows.systemtoast.backgroundaccess") || lower == "windows.system.appinitiateddownload" {
+        Some(SystemToastTarget::SettingsUri("ms-settings:appsfeatures"))
+    } else if lower.starts_with("windows.systemtoast.bdeunlock") || lower.starts_with("windows.systemtoast.bitlocker") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:deviceencryption"))
+    } else if lower.starts_with("windows.systemtoast.calling") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:privacy-phonecalls"))
+    } else if lower == "windows.systemtoast.explorer" {
+        Some(SystemToastTarget::Explorer)
+    } else if lower.starts_with("windows.systemtoast.languagesettings") || lower == "microsoft.windows.inputswitchtoasthandler" {
+        Some(SystemToastTarget::SettingsUri("ms-settings:regionlanguage"))
+    } else if lower.starts_with("windows.systemtoast.timezonechange") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:dateandtime"))
+    } else if lower.starts_with("windows.systemtoast.share")
+        || lower.starts_with("windows.system.nearshare")
+        || lower.starts_with("windows.system.shareexperience")
+    {
+        Some(SystemToastTarget::SettingsUri("ms-settings:crossdevice"))
+    } else if lower.starts_with("windows.system.miracast")
+        || lower.starts_with("windows.system.continuum")
+        || lower.starts_with("windows.system.dialserver")
+    {
+        Some(SystemToastTarget::SettingsUri("ms-settings:project"))
+    } else if lower.starts_with("windows.systemtoast.fodhelper") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:optionalfeatures"))
+    } else if lower.starts_with("windows.systemtoast.enterprisedataprotection") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:workplace"))
+    } else if lower.starts_with("windows.systemtoast.compat") || lower.starts_with("windows.systemtoast.serviceinitiatedhealing") {
+        Some(SystemToastTarget::SettingsUri("ms-settings:troubleshoot"))
+    } else if lower == "microsoft.windows.dynamiclightingtoasthandler" {
+        Some(SystemToastTarget::SettingsUri(if is_win11 { "ms-settings:personalization-lighting" } else { "ms-settings:personalization" }))
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SystemToastTarget {
+    PackageUri { uri: &'static str, package: &'static str },
+    SettingsUri(&'static str),
+    Explorer,
+}
+
+/// Opens a clicked notification using the most specific safe contract Windows
+/// exposes for its sender:
+/// 1. Original toast payload activation (verified protocol URI, COM
+///    `INotificationActivationCallback`, or packaged `IApplicationActivationManager`
+///    with the original `launch` arguments).
+/// 2. Verified sender app activation (official system-toast Settings/Explorer
+///    route, bringing an existing window of the verified sender to the
+///    foreground, or activating/launching the verified AUMID / packaged family
+///    sibling / unambiguous AppsFolder or Start Menu entry via Windows Shell).
+///
+/// Never invents guessed targets, never executes unsafe URI schemes, and never
+/// falls back to opening Windows' own Notification Center panel.
 pub fn open(expected: NotifItem, tx: EventSender) {
     #[cfg(test)]
     if QA_OPENED.with(|s| {
         if let Some(items) = s.borrow_mut().as_mut() { items.push(expected.clone()); true } else { false }
     }) { return; }
     if OPENING.swap(true, Ordering::AcqRel) { return; }
+    // Grant foreground activation on the UI thread while handling the user's
+    // click, before handing off to the background worker.
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
     let fail_tx = tx.clone();
     let spawned = std::thread::Builder::new().name("notif-open".into()).spawn(move || {
         let _busy = OpenGuard;
         let _com = ComApartmentGuard(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok() });
         let listener = UserNotificationListener::Current().ok();
-        if let Some(listener) = listener.as_ref().filter(|l| current_item(l, &expected)) {
-            // Only read the clicked row from the OS's existing store; all identity
-            // checks happen again before dispatch. Don't persist or log the payload.
-            if let Some(meta) = read_toast_meta(&expected)
-                && current_item(listener, &expected)
-                && activate_exact(&expected, &meta)
+        if let Some(listener) = listener.as_ref() {
+            let state = live_state(listener, &expected);
+            let mut opened = false;
+            let mut effective = expected.clone();
+            // Tier 1: exact original toast payload activation (only while the
+            // exact displayed notification is still live in Windows).
+            if state == LiveState::Exact
+                && let Some(meta) = read_toast_meta(&expected)
             {
-                log::debug("notifications: original activation dispatched");
+                if effective.aumid.is_empty() && !meta.aumid.is_empty() {
+                    effective.aumid = meta.aumid.clone();
+                }
+                if current_item(listener, &expected) && activate_exact(&effective, &meta) {
+                    opened = true;
+                    log::debug("notifications: original activation dispatched");
+                }
+            }
+            // Tier 2: verified sender app activation (focus existing window or
+            // activate the sender's registered AUMID / official system settings).
+            // Permitted for exact live toasts and just-expired banners whose ID
+            // was not reused; strictly refused when access is denied or ID reused.
+            if !opened
+                && matches!(state, LiveState::Exact | LiveState::Expired)
+                && live_state(listener, &expected) != LiveState::Blocked
+                && activate_sender_app(&effective)
+            {
+                opened = true;
+                log::debug("notifications: sender app activated");
+            }
+            if opened {
+                if state == LiveState::Exact {
+                    let _ = listener.RemoveNotification(expected.id);
+                }
+                tx.send(AppEvent::NotificationOpened(expected.key()));
                 return;
             }
-
         }
         tx.send(AppEvent::NotificationOpenUnavailable);
-        log::debug("notifications: original activation unavailable");
+        log::debug("notifications: activation unavailable");
     });
     if spawned.is_err() {
         OPENING.store(false, Ordering::Release);
@@ -646,8 +884,7 @@ pub fn open(expected: NotifItem, tx: EventSender) {
     }
 }
 
-/// A WinRT listener AUMID and the clicked DB row must agree. No arbitrary
-/// parent app guessing or fallback to a generic Windows.Launch contract.
+/// Exact payload activation when the WinRT listener AUMID and DB row agree.
 fn activate_exact(expected: &NotifItem, meta: &ToastMeta) -> bool {
     if !expected.aumid.eq_ignore_ascii_case(&meta.aumid) { return false; }
     let Some(activation) = parse_toast_xml(&meta.payload) else { return false; };
@@ -656,19 +893,292 @@ fn activate_exact(expected: &NotifItem, meta: &ToastMeta) -> bool {
         ToastActivation::TargetedProtocol { uri, package } => activate_protocol(&uri, Some(&package), meta),
         ToastActivation::Foreground(args) => {
             let aumid = &expected.aumid;
-            let clsid = if is_packaged_aumid(aumid, Some(&meta.handler_type)) {
+            let packaged = is_packaged_aumid(aumid, Some(&meta.handler_type));
+            let explicit_args = choose_com_args(args.as_deref());
+            // 1. Registered COM toast activator (Win32 / MSIX desktop bridge).
+            let clsid = if packaged {
                 find_packaged_toast_activator_clsid(aumid)
                     .or_else(|| find_toast_activator_clsid(aumid))
             } else {
                 find_toast_activator_clsid(aumid)
             };
-            let Some(clsid) = clsid else { return false; };
-            let Some(args) = choose_com_args(args.as_deref()) else {
-                return false; // no specific target: do not activate a generic view.
-            };
-            activate_desktop_com(&clsid, aumid, Some(&args))
+            if let Some(clsid) = clsid
+                && activate_desktop_com(&clsid, aumid, explicit_args.as_deref())
+            {
+                return true;
+            }
+            // 2. Pure UWP / WinUI / MSIX packaged app without a Win32 COM server:
+            //    deliver the original launch arguments via IApplicationActivationManager.
+            if packaged && os_shell::activate_app_with_args(aumid, explicit_args.as_deref()) {
+                return true;
+            }
+            false
         }
     }
+}
+
+/// Extracts the base AUMID prefix for multi-profile desktop/browser AUMIDs
+/// (e.g. `Chrome.UserData.Profile1` -> `Chrome`, `MSEdge.ABCDEF` -> `MSEdge`).
+fn base_aumid_prefix(aumid: &str) -> Option<&str> {
+    if aumid.contains('!') || aumid.contains('\\') || aumid.contains(':') {
+        return None;
+    }
+    let (head, tail) = aumid.split_once('.')?;
+    (head.len() >= 3 && !tail.is_empty()).then_some(head)
+}
+
+/// Whether `path` is a known headless toast/updater helper binary that should
+/// not be launched directly as a GUI app fallback.
+fn is_headless_helper_exe(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| {
+            let lower = name.to_ascii_lowercase();
+            matches!(lower.as_str(), "notification_helper.exe" | "snoretoast.exe" | "wintoast.exe" | "update.exe")
+        })
+}
+
+/// Parses an executable path from a COM `LocalServer32` command string
+/// (handling `"C:\...\app.exe" /flags` and unquoted `C:\...\app.exe /flags`).
+fn parse_local_server_exe(cmd: &str) -> Option<&str> {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return None;
+    }
+    let exe = if let Some(rest) = trimmed.strip_prefix('"') {
+        rest.split_once('"')?.0.trim()
+    } else if trimmed.to_ascii_lowercase().ends_with(".exe") {
+        trimmed
+    } else {
+        let lower = trimmed.to_ascii_lowercase();
+        let idx = lower.find(".exe")?;
+        let end = idx + 4;
+        if trimmed.as_bytes().get(end).is_some_and(|b| !b.is_ascii_whitespace()) {
+            return None;
+        }
+        &trimmed[..end]
+    };
+    (exe.to_ascii_lowercase().ends_with(".exe") && Path::new(exe).is_absolute()).then_some(exe)
+}
+
+/// Activates the verified notification sender app (`expected.aumid` / `expected.app`)
+/// when no payload-specific deep-link or COM callback handled the click.
+fn activate_sender_app(expected: &NotifItem) -> bool {
+    let aumid = expected.aumid.trim();
+    if aumid.contains('\0') {
+        return false;
+    }
+    // 1. Official Windows system toast destinations (Windows Update, Security, Bluetooth, etc.).
+    if !aumid.is_empty()
+        && let Some(target) = system_toast_destination(aumid, crate::support::is_windows_11())
+    {
+        return match target {
+            SystemToastTarget::PackageUri { uri, package } => {
+                Uri::CreateUri(&HSTRING::from(uri)).ok().is_some_and(|parsed| launch_targeted_protocol(&parsed, package))
+            }
+            SystemToastTarget::SettingsUri(uri) => launch_protocol(uri),
+            SystemToastTarget::Explorer => os_shell::launch("explorer.exe"),
+        };
+    }
+
+    // Collect verified identity clues from Windows registry, AppsFolder, and Start Menu.
+    let reg_display = (!aumid.is_empty()).then(|| registry_aumid_display_name(aumid)).flatten();
+    let display_name = reg_display
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let app = expected.app.trim();
+            (!app.is_empty()).then_some(app)
+        });
+    let base_aumid = base_aumid_prefix(aumid).filter(|base| os_shell::valid_app_id(base) && os_shell::opens(&format!("{}{base}", os_shell::APPS_FOLDER_SHELL)));
+    let packaged_family = aumid.split_once('!').map(|(f, _)| f).filter(|f| !f.is_empty());
+
+    // Resolve an installed `shell:AppsFolder` entry for sibling packaged apps
+    // (`AppListEntry="none"`), multi-profile desktop AUMIDs, or hashed AUMIDs
+    // whose Windows DisplayName matches one unique installed app.
+    let resolved_apps_id = if !aumid.is_empty() && os_shell::valid_app_id(aumid) && os_shell::opens(&format!("{}{aumid}", os_shell::APPS_FOLDER_SHELL)) {
+        Some(aumid.to_string())
+    } else if let Some(base) = base_aumid {
+        Some(base.to_string())
+    } else if let Some(family) = packaged_family {
+        os_shell::find_apps_folder_by_family(family)
+    } else {
+        display_name.and_then(os_shell::find_apps_folder_by_name)
+    };
+
+    let unique_name_shortcut = display_name.and_then(find_unique_shortcut_by_name);
+    let resolved_exe = resolve_sender_exe(aumid, base_aumid, resolved_apps_id.as_deref(), unique_name_shortcut.as_deref(), display_name);
+    let focus_aumid = if !aumid.is_empty() { aumid } else { resolved_apps_id.as_deref().unwrap_or("") };
+
+    // 2. Focus an existing top-level window of the exact sender (no duplicate instances).
+    if win_facts::focus_app_window(focus_aumid, resolved_exe.as_deref(), display_name) {
+        return true;
+    }
+
+    // 3. Activate or launch the verified installed target via Windows Shell.
+    if !aumid.is_empty() && os_shell::valid_app_id(aumid) && os_shell::launch_app(aumid) {
+        return true;
+    }
+    if let Some(alt_id) = resolved_apps_id.as_deref().filter(|id| !id.eq_ignore_ascii_case(aumid))
+        && os_shell::launch_app(alt_id)
+    {
+        return true;
+    }
+    if !aumid.is_empty()
+        && let Some(shortcut) = find_shortcut_for_aumid(aumid)
+        && os_shell::launch(&shortcut.to_string_lossy())
+    {
+        return true;
+    }
+    if let Some(base) = base_aumid
+        && let Some(shortcut) = find_shortcut_for_aumid(base)
+        && os_shell::launch(&shortcut.to_string_lossy())
+    {
+        return true;
+    }
+    if let Some(shortcut) = unique_name_shortcut
+        && os_shell::launch(&shortcut.to_string_lossy())
+    {
+        return true;
+    }
+    if let Some(exe) = resolved_exe.filter(|p| !is_headless_helper_exe(p) && Path::new(p).is_file())
+        && os_shell::launch(&exe)
+    {
+        return true;
+    }
+    false
+}
+
+/// Extracts an absolute `.exe` path from an `AppUserModelId\IconUri` registry
+/// value (handling optional outer quotes and `,resourceIndex` suffixes).
+fn parse_exe_from_icon_uri(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    let unquoted = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(trimmed).trim();
+    let path = match unquoted.rsplit_once(',') {
+        Some((head, idx)) if !idx.is_empty() && idx.strip_prefix('-').unwrap_or(idx).bytes().all(|b| b.is_ascii_digit()) => head.trim(),
+        _ => unquoted,
+    };
+    if path.is_empty() || path.chars().any(char::is_control) {
+        return None;
+    }
+    if path.to_ascii_lowercase().ends_with(".exe") && Path::new(path).is_absolute() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// Resolves the executable path associated with a verified sender AUMID, if any.
+fn resolve_sender_exe(
+    aumid: &str,
+    base_aumid: Option<&str>,
+    resolved_apps_id: Option<&str>,
+    unique_name_shortcut: Option<&Path>,
+    display_name: Option<&str>,
+) -> Option<String> {
+    if !aumid.is_empty()
+        && let Some(path) = os_shell::program_of_app(aumid)
+    {
+        return Some(path);
+    }
+    if let Some(alt_id) = resolved_apps_id.filter(|id| !id.eq_ignore_ascii_case(aumid))
+        && let Some(path) = os_shell::program_of_app(alt_id)
+    {
+        return Some(path);
+    }
+    if aumid.starts_with('{') {
+        let expanded = os_shell::expand_known_folder(aumid, os_shell::known_folder);
+        if expanded != aumid && expanded.to_ascii_lowercase().ends_with(".exe") {
+            return Some(expanded);
+        }
+    }
+    if aumid.to_ascii_lowercase().ends_with(".exe") && Path::new(aumid).is_absolute() {
+        return Some(aumid.to_string());
+    }
+    if !aumid.is_empty()
+        && let Some(path) = find_shortcut_target_exe(aumid)
+    {
+        return Some(path);
+    }
+    if let Some(base) = base_aumid
+        && let Some(path) = find_shortcut_target_exe(base)
+    {
+        return Some(path);
+    }
+    if !aumid.is_empty() {
+        let key_path = format!(r"Software\Classes\AppUserModelId\{aumid}");
+        for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+            if let Some(val) = reg_sz(hive, &key_path, "IconUri")
+                && let Some(exe) = parse_exe_from_icon_uri(&val)
+                && Path::new(exe).is_file()
+            {
+                return Some(exe.to_string());
+            }
+        }
+        if let Some(clsid) = find_toast_activator_clsid(aumid)
+            && let Some(exe) = local_server_exe_for_clsid(&clsid)
+        {
+            return Some(exe);
+        }
+    }
+    if let Some(lnk) = unique_name_shortcut
+        && let Some(path) = shortcut_target_exe(lnk)
+    {
+        return Some(path);
+    }
+    if let Some(name) = display_name
+        && let Some(exe) = find_app_paths_exe(name)
+    {
+        return Some(exe);
+    }
+    None
+}
+
+fn registry_aumid_display_name(aumid: &str) -> Option<String> {
+    let key_path = format!(r"Software\Classes\AppUserModelId\{aumid}");
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        if let Some(val) = reg_sz(hive, &key_path, "DisplayName") {
+            let trimmed = val.trim();
+            // Skip indirect MUI resource strings (`@dll,-id`).
+            if !trimmed.is_empty() && !trimmed.starts_with('@') {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn local_server_exe_for_clsid(clsid: &GUID) -> Option<String> {
+    let braced = format_guid_braced(clsid);
+    let subkey = format!(r"Software\Classes\CLSID\{braced}\LocalServer32");
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        if let Some(cmd) = reg_sz(hive, &subkey, "")
+            && let Some(exe) = parse_local_server_exe(&cmd)
+            && Path::new(exe).is_file()
+        {
+            return Some(exe.to_string());
+        }
+    }
+    None
+}
+
+fn find_app_paths_exe(name: &str) -> Option<String> {
+    let compact: String = name.trim().chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+    if compact.len() < 3 || compact.len() > 64 {
+        return None;
+    }
+    let subkey = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{compact}.exe");
+    for hive in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        if let Some(val) = reg_sz(hive, &subkey, "") {
+            let unquoted = val.trim().trim_matches('"');
+            if unquoted.to_ascii_lowercase().ends_with(".exe") && Path::new(unquoted).is_file() {
+                return Some(unquoted.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn activate_protocol(uri: &str, explicit: Option<&str>, meta: &ToastMeta) -> bool {
@@ -698,6 +1208,9 @@ fn launch_if_available(result: Option<LaunchQuerySupportStatus>, launch: impl Fn
 }
 
 fn launch_targeted_protocol(uri: &Uri, package: &str) -> bool {
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
     let pfn = HSTRING::from(package);
     let Ok(q) = Launcher::QueryUriSupportWithPackageFamilyNameAsync(uri, LaunchQuerySupportType::Uri, &pfn) else { return false; };
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -717,6 +1230,7 @@ fn launch_protocol(uri: &str) -> bool {
         return false;
     }
     unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
         let file = HSTRING::from(uri);
         let mut info = SHELLEXECUTEINFOW {
             cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -766,6 +1280,10 @@ impl Drop for ComDeadline {
 fn activate_desktop_com(clsid: &GUID, aumid: &str, args: Option<&str>) -> bool {
     let _deadline = ComDeadline::start();
     unsafe {
+        // Proxy activators (e.g. browser `notification_helper.exe`) hand off
+        // activation to another process over IPC; unlock foreground for both
+        // the proxy and its target app.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
         let Ok(cb) = CoCreateInstance::<_, INotificationActivationCallback>(clsid, None, CLSCTX_LOCAL_SERVER) else {
             return false;
         };
@@ -890,6 +1408,110 @@ fn find_shortcut_activator(dir: &Path, aumid: &str, depth: usize) -> Option<GUID
     None
 }
 
+fn find_shortcut_for_aumid(aumid: &str) -> Option<PathBuf> {
+    for folder_id in [FOLDERID_Programs, FOLDERID_CommonPrograms] {
+        if let Some(root) = known_folder_path(&folder_id)
+            && let Some(path) = find_shortcut_path_in(&root, aumid, 0)
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn find_shortcut_path_in(dir: &Path, aumid: &str, depth: usize) -> Option<PathBuf> {
+    if depth > START_MENU_DEPTH {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = find_shortcut_path_in(&path, aumid, depth + 1) {
+                return Some(found);
+            }
+        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+            && shortcut_matches_aumid(&path, aumid)
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+fn shortcut_matches_aumid(path: &Path, aumid: &str) -> bool {
+    unsafe {
+        let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER) else { return false };
+        let Ok(file) = link.cast::<IPersistFile>() else { return false };
+        if file.Load(&HSTRING::from(path.as_os_str()), STGM_READ).is_err() {
+            return false;
+        }
+        let Ok(store) = link.cast::<IPropertyStore>() else { return false };
+        let link_aumid = store.GetValue(&PKEY_APP_USER_MODEL_ID).ok().map(|v| v.to_string()).unwrap_or_default();
+        link_aumid.eq_ignore_ascii_case(aumid)
+    }
+}
+
+fn shortcut_target_exe(lnk: &Path) -> Option<String> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(lnk.as_os_str()), STGM_READ).ok()?;
+        let mut buf = [0u16; 1024];
+        link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let path = String::from_utf16_lossy(&buf[..end]);
+        (!path.is_empty()).then_some(path)
+    }
+}
+
+fn find_shortcut_target_exe(aumid: &str) -> Option<String> {
+    let lnk = find_shortcut_for_aumid(aumid)?;
+    shortcut_target_exe(&lnk)
+}
+
+/// Finds a Start Menu `.lnk` whose filename stem matches `display_name`
+/// (case-insensitive), returning `Some` ONLY when unambiguous (every match
+/// points to the same target executable or only one `.lnk` exists).
+fn find_unique_shortcut_by_name(display_name: &str) -> Option<PathBuf> {
+    let want = display_name.trim();
+    if want.len() < 2 {
+        return None;
+    }
+    let mut matches = Vec::new();
+    for folder_id in [FOLDERID_Programs, FOLDERID_CommonPrograms] {
+        if let Some(root) = known_folder_path(&folder_id) {
+            collect_shortcuts_by_name(&root, want, 0, &mut matches);
+        }
+    }
+    if matches.len() == 1 {
+        return matches.into_iter().next();
+    }
+    if matches.len() > 1 {
+        let first_exe = shortcut_target_exe(&matches[0])?;
+        if matches[1..].iter().all(|p| shortcut_target_exe(p).is_some_and(|e| e.eq_ignore_ascii_case(&first_exe))) {
+            return Some(matches.remove(0));
+        }
+    }
+    None
+}
+
+fn collect_shortcuts_by_name(dir: &Path, want: &str, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > START_MENU_DEPTH || out.len() >= 4 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_shortcuts_by_name(&path, want, depth + 1, out);
+        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+            && path.file_stem().and_then(|s| s.to_str()).is_some_and(|stem| stem.trim().eq_ignore_ascii_case(want))
+        {
+            out.push(path);
+        }
+    }
+}
+
 fn shortcut_activator_if_matches(path: &Path, aumid: &str) -> Option<GUID> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -989,7 +1611,7 @@ fn read_toast_meta(expected: &NotifItem) -> Option<ToastMeta> {
 
 fn query_toast_meta(db_path: &Path, expected: &NotifItem) -> Option<ToastMeta> {
     let expected_aumid = &expected.aumid;
-    if expected_aumid.is_empty() || expected_aumid.contains('\0') { return None; }
+    if expected_aumid.contains('\0') { return None; }
     // ArrivalTime is Windows FILETIME (100ns since 1601). Match the exact
     // millisecond from the listener, never an old row with the same ID.
     let arrival = expected.at_ms.checked_mul(10_000)?.checked_add(116_444_736_000_000_000)?;
@@ -1009,18 +1631,29 @@ fn query_toast_meta(db_path: &Path, expected: &NotifItem) -> Option<ToastMeta> {
     unsafe {
         (api.busy_timeout)(db.db, 200);
     }
-    let sql = "SELECT n.Payload, h.PrimaryId, h.HandlerType FROM Notification n INNER JOIN NotificationHandler h ON n.HandlerId = h.RecordId WHERE n.Id = ?1 AND h.PrimaryId = ?2 COLLATE NOCASE AND n.ArrivalTime BETWEEN ?3 AND ?4 AND n.Type IN ('toast', 'toastCondensed') LIMIT 2";
+    let has_aumid = !expected_aumid.is_empty();
+    let sql = if has_aumid {
+        "SELECT n.Payload, h.PrimaryId, h.HandlerType FROM Notification n INNER JOIN NotificationHandler h ON n.HandlerId = h.RecordId WHERE n.Id = ?1 AND h.PrimaryId = ?2 COLLATE NOCASE AND n.ArrivalTime BETWEEN ?3 AND ?4 AND n.Type IN ('toast', 'toastCondensed') LIMIT 2"
+    } else {
+        "SELECT n.Payload, h.PrimaryId, h.HandlerType FROM Notification n INNER JOIN NotificationHandler h ON n.HandlerId = h.RecordId WHERE n.Id = ?1 AND n.ArrivalTime BETWEEN ?2 AND ?3 AND n.Type IN ('toast', 'toastCondensed') LIMIT 2"
+    };
     let mut stmt = std::ptr::null_mut();
     if unsafe { (api.prepare_v2)(db.db, sql.as_ptr().cast(), sql.len() as c_int, &mut stmt, std::ptr::null_mut()) } != SQLITE_OK || stmt.is_null() {
         return None;
     }
     let stmt = StmtGuard { api, stmt };
     // SQLITE_STATIC: keep the backing string alive until statement finalization.
-    if unsafe { (api.bind_int64)(stmt.stmt, 1, i64::from(expected.id)) } != SQLITE_OK
-        || unsafe { (api.bind_text)(stmt.stmt, 2, expected_aumid.as_ptr().cast(), expected_aumid.len().try_into().ok()?, None) } != SQLITE_OK
-        || unsafe { (api.bind_int64)(stmt.stmt, 3, arrival) } != SQLITE_OK
-        || unsafe { (api.bind_int64)(stmt.stmt, 4, last_tick) } != SQLITE_OK
-    {
+    let bound = if has_aumid {
+        unsafe { (api.bind_int64)(stmt.stmt, 1, i64::from(expected.id)) == SQLITE_OK
+            && (api.bind_text)(stmt.stmt, 2, expected_aumid.as_ptr().cast(), expected_aumid.len().try_into().ok()?, None) == SQLITE_OK
+            && (api.bind_int64)(stmt.stmt, 3, arrival) == SQLITE_OK
+            && (api.bind_int64)(stmt.stmt, 4, last_tick) == SQLITE_OK }
+    } else {
+        unsafe { (api.bind_int64)(stmt.stmt, 1, i64::from(expected.id)) == SQLITE_OK
+            && (api.bind_int64)(stmt.stmt, 2, arrival) == SQLITE_OK
+            && (api.bind_int64)(stmt.stmt, 3, last_tick) == SQLITE_OK }
+    };
+    if !bound {
         return None;
     }
     if unsafe { (api.step)(stmt.stmt) } != SQLITE_ROW {
@@ -1051,8 +1684,13 @@ fn query_toast_meta(db_path: &Path, expected: &NotifItem) -> Option<ToastMeta> {
     let meta = ToastMeta { payload, aumid: read_text(1), handler_type: read_text(2) };
     // Both the timestamp and the visual text must be the same as the card.
     // An ambiguous row or schema mismatch cannot be safely activated.
-    if !meta.aumid.eq_ignore_ascii_case(expected_aumid)
-        || !payload_matches(&meta.payload, expected) || unsafe { (api.step)(stmt.stmt) } != 101 { return None; }
+    if (has_aumid && !meta.aumid.eq_ignore_ascii_case(expected_aumid))
+        || meta.aumid.is_empty()
+        || !payload_matches(&meta.payload, expected)
+        || unsafe { (api.step)(stmt.stmt) } != 101
+    {
+        return None;
+    }
     Some(meta)
 }
 
@@ -1329,7 +1967,7 @@ mod tests {
         assert!(!payload_matches(xml, &b));
         assert!(!payload_matches("<toast launch='chat=A'/>", &a));
         let api = sqlite().unwrap();
-        let p = std::env::temp_dir().join(format!("deskmate-notif-qa-{}-{}.db", std::process::id(), crate::calendar::dates::Day::today().number()));
+        let p = std::env::temp_dir().join(format!("deskmate-notif-qa-{}-{}.db", std::process::id(), crate::time::now_unix_ms()));
         assert!(!p.exists());
         let c = CString::new(p.to_str().unwrap()).unwrap();
         let mut raw = std::ptr::null_mut();
@@ -1351,6 +1989,9 @@ mod tests {
         exec(&format!("INSERT INTO Notification VALUES(42,2,'toast',{},116444736000100002)",lit(xml_b)));
         assert_eq!(parse_toast_xml(&query_toast_meta(&p,&a).unwrap().payload), Some(ToastActivation::Foreground(Some("chat=A&message=日本語".into()))));
         assert_eq!(parse_toast_xml(&query_toast_meta(&p,&b).unwrap().payload), Some(ToastActivation::Foreground(Some("chat=B".into()))));
+        // Empty WinRT AUMID recovers the verified DB PrimaryId only when the row is unique and text matches.
+        let empty_aumid_b = NotifItem { aumid: String::new(), ..b.clone() };
+        assert_eq!(query_toast_meta(&p, &empty_aumid_b).map(|m| m.aumid), Some("QA.Chat".into()));
         assert!(query_toast_meta(&p,&NotifItem { body: "Other chat".into(), ..a.clone() }).is_none());
         assert!(query_toast_meta(&p,&NotifItem { at_ms: 12, ..a.clone() }).is_none());
         assert!(query_toast_meta(&p,&NotifItem { aumid: "Other.App".into(), ..a.clone() }).is_none());
@@ -1380,6 +2021,104 @@ mod tests {
         assert_eq!(*actual.lock().unwrap(), vec![("QA.Chat".into(), payload.into(), 0)]);
     }
 
+
+    #[test]
+    fn adaptive_group_subgroup_cdata_and_uppercase_hex_entities_match_generic_toast() {
+        let xml = "<toast launch='thread=99'><visual><binding template='ToastGeneric'><text>Team Chat</text><group><subgroup><text><![CDATA[Alice & Bob <3]]></text><text>Build &#X2713; ready</text></subgroup></group></binding></visual></toast>";
+        let expected = NotifItem {
+            id: 9,
+            aumid: "QA.Teams".into(),
+            app: "Teams".into(),
+            title: "Team Chat".into(),
+            body: "Alice & Bob <3\nBuild \u{2713} ready".into(),
+            at_ms: 5000,
+        };
+        assert!(payload_matches(xml, &expected));
+        // Classic templates do not support adaptive group/subgroup nesting.
+        let classic = xml.replace("ToastGeneric", "ToastText04");
+        assert!(!payload_matches(&classic, &expected));
+        // DOCTYPE and unclosed CDATA remain refused.
+        assert!(!payload_matches("<!DOCTYPE toast><toast><visual><binding template='ToastGeneric'><text>Hi</text></binding></visual></toast>", &expected));
+        assert!(!payload_matches("<toast><visual><binding template='ToastGeneric'><text><![CDATA[unclosed</text></binding></visual></toast>", &expected));
+    }
+
+    #[test]
+    fn system_toast_destinations_map_official_windows_senders_for_win10_and_win11() {
+        for is_win11 in [false, true] {
+            assert_eq!(
+                system_toast_destination("Windows.Defender.SecurityCenter", is_win11),
+                Some(SystemToastTarget::PackageUri { uri: "windowsdefender://", package: SECURITY_PACKAGE })
+            );
+            assert_eq!(
+                system_toast_destination("Windows.Defender", is_win11),
+                Some(SystemToastTarget::PackageUri { uri: "windowsdefender://", package: SECURITY_PACKAGE })
+            );
+            assert_eq!(
+                system_toast_destination("Windows.SystemToast.SecurityCenter", is_win11),
+                Some(SystemToastTarget::PackageUri { uri: "windowsdefender://", package: SECURITY_PACKAGE })
+            );
+            assert_eq!(system_toast_destination("Windows.SystemToast.WindowsUpdate.MoNotification", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:windowsupdate")));
+            assert_eq!(system_toast_destination("Windows.SystemToast.Bluetooth", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:bluetooth")));
+            assert_eq!(system_toast_destination("Windows.SystemToast.Bthprops", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:bluetooth")));
+            assert_eq!(system_toast_destination("Windows.SystemToast.StorSvc", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:storagesense")));
+            assert_eq!(system_toast_destination("Windows.SystemToast.StartupApp", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:startupapps")));
+            assert_eq!(system_toast_destination("Windows.SystemToast.WiFiNetworkManager", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:network-wifi")));
+            assert_eq!(system_toast_destination("Windows.SystemToast.Usb.Notification", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:connecteddevices")));
+            assert_eq!(system_toast_destination("Windows.SystemToast.DeviceManagement", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:workplace")));
+            assert_eq!(system_toast_destination("Windows.SystemToast.DefaultAudioEndpoint", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:sound")));
+            assert_eq!(system_toast_destination("Windows.System.Audio", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:sound")));
+            assert_eq!(system_toast_destination("Windows.SystemToast.Explorer", is_win11), Some(SystemToastTarget::Explorer));
+            assert_eq!(system_toast_destination("Windows.SystemToast.AccountHealth", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:accounts")));
+            assert_eq!(system_toast_destination("Windows.SystemToast.TimeZoneChange", is_win11), Some(SystemToastTarget::SettingsUri("ms-settings:dateandtime")));
+            assert_eq!(system_toast_destination("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App", is_win11), None);
+            assert_eq!(system_toast_destination("Deskmate.QA.Nonexistent", is_win11), None);
+        }
+        assert_eq!(
+            system_toast_destination("Microsoft.Windows.DynamicLightingToastHandler", true),
+            Some(SystemToastTarget::SettingsUri("ms-settings:personalization-lighting"))
+        );
+        assert_eq!(
+            system_toast_destination("Microsoft.Windows.DynamicLightingToastHandler", false),
+            Some(SystemToastTarget::SettingsUri("ms-settings:personalization"))
+        );
+    }
+
+    #[test]
+    fn icon_uri_and_local_server_parsers_extract_only_verified_exe_paths() {
+        assert_eq!(parse_exe_from_icon_uri(r"C:\Program Files\App\app.exe"), Some(r"C:\Program Files\App\app.exe"));
+        assert_eq!(parse_exe_from_icon_uri(r#""C:\Tools\demo.exe,0""#), Some(r"C:\Tools\demo.exe"));
+        assert_eq!(parse_exe_from_icon_uri(r"C:\Tools\demo.exe,-101"), Some(r"C:\Tools\demo.exe"));
+        assert_eq!(parse_exe_from_icon_uri(r"C:\Tools\icon.png"), None);
+        assert_eq!(parse_exe_from_icon_uri(r"relative\app.exe"), None);
+        assert_eq!(parse_exe_from_icon_uri("C:\\Tools\\bad\n.exe"), None);
+
+        assert_eq!(parse_local_server_exe(r#""C:\Program Files\Browser\app.exe" -ToastActivated"#), Some(r"C:\Program Files\Browser\app.exe"));
+        assert_eq!(parse_local_server_exe(r"C:\Tools\chat.exe --bg"), Some(r"C:\Tools\chat.exe"));
+        assert_eq!(parse_local_server_exe(r"relative\chat.exe"), None);
+        assert!(is_headless_helper_exe(r"C:\Program Files\Google\Chrome\Application\130\notification_helper.exe"));
+        assert!(!is_headless_helper_exe(r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+
+        assert_eq!(base_aumid_prefix("Chrome.UserData.Profile1"), Some("Chrome"));
+        assert_eq!(base_aumid_prefix("MSEdge.ABCDEF1234"), Some("MSEdge"));
+        assert_eq!(base_aumid_prefix("Vendor.App_abc!App"), None);
+        assert_eq!(base_aumid_prefix(r"C:\Tools\app.exe"), None);
+    }
+
+    #[test]
+    fn live_state_distinguishes_exact_expired_and_reused_or_denied() {
+        let expected = NotifItem { id: 12, aumid: "QA.App".into(), app: "QA".into(), title: "Hi".into(), body: "Body".into(), at_ms: 500 };
+        let replaced = NotifItem { body: "Different".into(), ..expected.clone() };
+        let empty_sender = NotifItem { aumid: String::new(), app: String::new(), ..expected.clone() };
+        let empty_aumid_with_app = NotifItem { aumid: String::new(), app: "QA".into(), ..expected.clone() };
+        assert_eq!(classify_live_state(true, &expected, Some(&expected)), LiveState::Exact);
+        assert_eq!(classify_live_state(true, &expected, None), LiveState::Expired);
+        assert_eq!(classify_live_state(true, &expected, Some(&replaced)), LiveState::Blocked);
+        assert_eq!(classify_live_state(false, &expected, Some(&expected)), LiveState::Blocked);
+        assert_eq!(classify_live_state(false, &expected, None), LiveState::Blocked);
+        assert_eq!(classify_live_state(true, &empty_sender, None), LiveState::Blocked);
+        assert_eq!(classify_live_state(true, &empty_aumid_with_app, Some(&empty_aumid_with_app)), LiveState::Exact);
+        assert_eq!(classify_live_state(true, &empty_aumid_with_app, None), LiveState::Expired);
+    }
 
     #[test]
     fn unsupported_notification_is_reported_without_a_panel_fallback() {

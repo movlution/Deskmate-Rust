@@ -11,6 +11,9 @@
 //! the outer call returns.
 
 mod access;
+pub(crate) mod desktop;
+mod alt_tab;
+pub(crate) use alt_tab::Switcher;
 mod appbar;
 mod motion;
 mod windows_quick;
@@ -117,7 +120,7 @@ use crate::config::{BatteryOpens, Config, TaskbarCfg, Theme};
 use crate::controls::audio::Audio;
 use crate::controls::tiles::volume_glyph;
 use crate::controls::service::ControlsState;
-use crate::controls::system::send_keys;
+use crate::platform::win_facts::send_keys;
 use crate::events::{AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_NUMBER, WM_APP_START, WM_APP_TASKS, WM_APP_DOCK_WINDOW};
 use crate::events::WM_APP_APPBAR;
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED};
@@ -125,7 +128,7 @@ use crate::layout::RectI;
 use crate::log;
 use crate::monitors::{self, MonitorInfo};
 use crate::net;
-use crate::notifications::store::NotifItem;
+use crate::notifications::store::{NotifItem, NotifKey};
 use crate::popups::volume_keys::next_level;
 use crate::render::device::RenderDevice;
 use crate::ui::painter::TextCache;
@@ -256,6 +259,12 @@ enum Deferred {
     PresentationCheck,
     /// Every notification Windows holds.
     Notifications(Vec<NotifItem>),
+    /// Post-dismiss notification confirmation for the open Calendar flyout.
+    NotificationDismissed(Option<std::collections::HashSet<u32>>),
+    /// Original notification activation succeeded.
+    NotificationOpened(NotifKey),
+    /// Original notification activation unavailable.
+    NotificationOpenUnavailable,
     /// Win and a digit (the app, and whether for a new window).
     Number(usize, bool),
     /// The Windows key alone, with its press sequence and external-input snapshot.
@@ -287,6 +296,8 @@ thread_local! {
     static SHELL_MSG: Cell<u32> = const { Cell::new(0) };
     /// The notifications as last reported, for a dock started later.
     static NOTES: RefCell<Vec<NotifItem>> = const { RefCell::new(Vec::new()) };
+    /// Whether mirroring Windows notifications is enabled in config.
+    static NOTIFS_ENABLED: Cell<bool> = const { Cell::new(true) };
     /// What Explorer broadcasts when it has made its taskbar.
     static CREATED_MSG: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
 }
@@ -497,6 +508,9 @@ fn run(job: Deferred) {
         Deferred::AppbarPosition => slot.iter_mut().for_each(Host::schedule_appbar_position),
         Deferred::PresentationCheck => slot.iter_mut().for_each(Host::refresh_hiding),
         Deferred::Notifications(all) => slot.iter_mut().for_each(|h| h.on_notifications(&all)),
+        Deferred::NotificationDismissed(remaining) => slot.iter_mut().for_each(|h| h.on_notification_dismissed(remaining.as_ref())),
+        Deferred::NotificationOpened(key) => slot.iter_mut().for_each(|h| h.on_notification_opened(key)),
+        Deferred::NotificationOpenUnavailable => slot.iter_mut().for_each(Host::on_notification_open_unavailable),
         Deferred::Number(n, new) => slot.iter_mut().for_each(|h| h.on_number(n, new)),
         Deferred::StartKey(seq, ext_seq) => slot.iter_mut().for_each(|h| h.on_start_key(seq, ext_seq)),
         Deferred::DockKeyboardLost(w) => {
@@ -511,6 +525,18 @@ fn run(job: Deferred) {
             }
         }
     });
+}
+
+pub(crate) fn calendar_waiting_notification_open() -> bool {
+    if BUSY.get() {
+        return false;
+    }
+    HOST.with_borrow(|slot| {
+        slot.as_ref()
+            .and_then(|h| h.flyout.as_ref())
+            .and_then(|f| f.cal.as_ref())
+            .is_some_and(cal_flyout::CalState::waiting_open)
+    })
 }
 
 /// Starts, changes or stops the taskbar to match `cfg.taskbar`.
@@ -556,6 +582,13 @@ pub fn sync(cfg: &Config, dev: &RenderDevice, tx: &EventSender) {
 }
 
 fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &EventSender) {
+    let was_notifs = NOTIFS_ENABLED.replace(cfg.notifications.enabled);
+    if !cfg.notifications.enabled {
+        NOTES.with_borrow_mut(Vec::clear);
+        if was_notifs && let Some(h) = slot.as_mut() {
+            h.on_notifications(&[]);
+        }
+    }
     if !cfg.taskbar.enabled {
         PAINT_RELEASED.set(false);
     }
@@ -685,12 +718,20 @@ pub fn on_event(e: &AppEvent) {
         AppEvent::Controls(s) => run(Deferred::Controls(s.clone())),
         AppEvent::ReminderDue => run(Deferred::ReminderDue),
         AppEvent::Notifications(all) => {
+            if !NOTIFS_ENABLED.get() {
+                NOTES.with_borrow_mut(Vec::clear);
+                run(Deferred::Notifications(Vec::new()));
+                return;
+            }
             // An app turned off in Windows gets no badge either.
             use crate::notifications::windows_settings::{Allowed, for_app};
             let all: Vec<NotifItem> = all.iter().filter(|i| for_app(&i.aumid) != Allowed::Nothing).cloned().collect();
             NOTES.with_borrow_mut(|n| *n = all.clone());
             run(Deferred::Notifications(all));
         }
+        AppEvent::NotificationDismissed { remaining, .. } => run(Deferred::NotificationDismissed(remaining.clone())),
+        AppEvent::NotificationOpened(key) => run(Deferred::NotificationOpened(*key)),
+        AppEvent::NotificationOpenUnavailable => run(Deferred::NotificationOpenUnavailable),
         _ => {}
     }
 }
@@ -1375,6 +1416,27 @@ impl Host {
         }
     }
 
+    fn on_notification_dismissed(&mut self, remaining: Option<&std::collections::HashSet<u32>>) {
+        let redraw = self.flyout.as_mut().and_then(|f| f.cal.as_mut()).is_some_and(|c| c.on_dismiss_finished(remaining));
+        if redraw {
+            self.draw_calendar();
+        }
+    }
+
+    fn on_notification_opened(&mut self, key: NotifKey) {
+        let should_close = self.flyout.as_mut().and_then(|f| f.cal.as_mut()).is_some_and(|c| c.on_open_result(Some(key)));
+        if should_close {
+            self.close_flyout();
+        }
+    }
+
+    fn on_notification_open_unavailable(&mut self) {
+        let redraw = self.flyout.as_mut().and_then(|f| f.cal.as_mut()).is_some_and(|c| c.on_open_result(None));
+        if redraw {
+            self.draw_calendar();
+        }
+    }
+
     /// The pointer is at `at` (px along dock `i`), or has left it: the icons
     /// grow or shrink.
     fn move_lens(&mut self, i: usize, at: Option<i32>) {
@@ -1667,5 +1729,50 @@ mod tests {
             let a = TaskbarCfg { edge, ..base.clone() };
             assert_eq!(same_layout(&a, &TaskbarCfg { vertical_align: crate::config::VerticalAlign::Top, ..a.clone() }), matches!(edge, crate::config::BarEdge::Top | crate::config::BarEdge::Bottom));
         }
+    }
+
+    #[test]
+    fn dock_bar_and_flyout_timer_ids_are_distinct() {
+        let bar_ids = [
+            crate::window::cursor::TIMER,
+            TIMER_CLOCK,
+            TIMER_FADE,
+            tuck::TIMER_EDGE,
+            tuck::TIMER_AWAY,
+            TIMER_EXPLORER,
+            peekbar::TIMER_PEEK,
+            TIMER_LENS,
+            TIMER_LOOK,
+            TIMER_SPACE,
+            peekbar::TIMER_AIM,
+            tuck::TIMER_TUCK,
+            TIMER_START_KEY,
+            TIMER_DEAD,
+            card::TIMER,
+            TIMER_MOTION,
+            TIMER_TAKEOVER,
+            tuck::TIMER_REVEAL,
+            window_motion::TIMER,
+            card::TIMER_OPEN,
+            TIMER_PAINT_HEALTH,
+            TIMER_DOCK_POINTER,
+            TIMER_APPBAR_POSITION,
+            TIMER_REFLOW,
+        ];
+        let bar_unique: std::collections::HashSet<usize> = bar_ids.iter().copied().collect();
+        assert_eq!(bar_unique.len(), bar_ids.len(), "duplicate dock bar HWND timer IDs");
+        assert!(bar_ids.iter().all(|&id| id != 0));
+
+        let flyout_ids = [
+            crate::window::cursor::TIMER,
+            buttons::TIMER_CALENDAR,
+            buttons::TIMER_QUICK_REFRESH,
+            buttons::TIMER_RECENT,
+            start_host::TIMER_FLIP,
+            panes::TIMER_QUICK_PENDING,
+        ];
+        let flyout_unique: std::collections::HashSet<usize> = flyout_ids.iter().copied().collect();
+        assert_eq!(flyout_unique.len(), flyout_ids.len(), "duplicate dock flyout HWND timer IDs");
+        assert!(flyout_ids.iter().all(|&id| id != 0));
     }
 }

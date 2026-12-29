@@ -5,14 +5,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::Win32::Foundation::{HWND, POINTL};
-use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance, DVASPECT_CONTENT, FORMATETC, IDataObject, TYMED_HGLOBAL};
-use windows::Win32::System::Ole::{
-    CF_HDROP, DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, RegisterDragDrop, ReleaseStgMedium, RevokeDragDrop,
-};
+use windows::Win32::System::Com::{CLSCTX_LOCAL_SERVER, CoCreateInstance, IDataObject};
+use windows::Win32::System::Ole::{DROPEFFECT, DROPEFFECT_COPY, DROPEFFECT_LINK, DROPEFFECT_NONE, IDropTarget, IDropTarget_Impl, RegisterDragDrop, RevokeDragDrop};
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    ApplicationActivationManager, HDROP, IApplicationActivationManager, ILCreateFromPathW, ILFree, SEE_MASK_FLAG_NO_UI, SHCreateShellItemArrayFromIDLists, SHELLEXECUTEINFOW,
+    ApplicationActivationManager, IApplicationActivationManager, ILCreateFromPathW, ILFree, SEE_MASK_FLAG_NO_UI, SHCreateShellItemArrayFromIDLists, SHELLEXECUTEINFOW,
     ShellExecuteExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -24,8 +22,8 @@ use super::hide::Place;
 use super::pins::{self, PinTarget};
 use super::tasks::Group;
 use super::{Host, enter, winwatch};
-use crate::clipboard::watch::files_in;
 use crate::log;
+pub use crate::platform::shell::dropped_files;
 
 /// How long a drag rests on a running app before its window comes (ms).
 const SPRING_MS: u64 = 600;
@@ -52,19 +50,6 @@ struct Target {
 struct Carried {
     files: bool,
     can_pin: bool,
-}
-
-fn hdrop_format() -> FORMATETC {
-    FORMATETC { cfFormat: CF_HDROP.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 }
-}
-
-pub fn dropped_files(data: &IDataObject) -> Vec<String> {
-    unsafe {
-        let Ok(mut m) = data.GetData(&hdrop_format()) else { return Vec::new() };
-        let files = files_in(HDROP(m.u.hGlobal.0));
-        ReleaseStgMedium(&mut m);
-        files
-    }
 }
 
 impl Target {

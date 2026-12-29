@@ -8,18 +8,17 @@ use std::sync::atomic::{AtomicI32, Ordering};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Power::{DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS, GetSystemPowerStatus, POWERBROADCAST_SETTING, PowerSettingRegisterNotification, SYSTEM_POWER_STATUS};
-use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY};
-use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, DEVICE_NOTIFY_CALLBACK, EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PBT_POWERSETTINGCHANGE, PostMessageW, SW_SHOWNORMAL,
-    WM_CLOSE,
-};
-use windows::core::{BOOL, GUID, HSTRING, w};
+use windows::Win32::UI::WindowsAndMessaging::{DEVICE_NOTIFY_CALLBACK, EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PBT_POWERSETTINGCHANGE, PostMessageW, WM_CLOSE};
+use windows::core::{BOOL, GUID, w};
 
 use crate::i18n::trf;
-use crate::taskmgr::sys::ProcReader;
+use crate::platform::process::ProcReader;
+pub use crate::platform::process::system32;
+pub use crate::platform::shell::open_target as open;
+#[cfg(test)]
+pub use crate::platform::win_facts::key_sequence;
+pub use crate::platform::win_facts::send_keys;
 
 pub const VK_LWIN: u16 = 0x5B;
 pub const KEYS_CAST: &[u16] = &[VK_LWIN, b'K' as u16];
@@ -30,34 +29,6 @@ const NEAR_SHARE: windows::core::PCWSTR = w!("NearShareChannelUserAuthzPolicy");
 const NEAR_SHARE_MY_DEVICES: u32 = 1;
 const NO_BATTERY: u8 = 128;
 const UNKNOWN_PERCENT: u8 = 255;
-
-/// Presses `keys` together: down in order, up in reverse.
-pub fn key_sequence(keys: &[u16]) -> Vec<(u16, bool)> {
-    keys.iter().map(|k| (*k, false)).chain(keys.iter().rev().map(|k| (*k, true))).collect()
-}
-
-pub fn send_keys(keys: &[u16]) {
-    let inputs: Vec<INPUT> = key_sequence(keys)
-        .into_iter()
-        .map(|(vk, up)| INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) }, ..Default::default() } },
-        })
-        .collect();
-    unsafe {
-        SendInput(&inputs, size_of::<INPUT>() as i32);
-    }
-}
-
-/// Opens a Windows page or flyout (`ms-settings:…`, `ms-availablenetworks:`).
-pub fn open(target: &str) {
-    unsafe {
-        // Another program shows the page: it may come to the front for this
-        // click, or it would open behind the window in use.
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
-        ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, SW_SHOWNORMAL);
-    }
-}
 
 /// (percent, charging) from GetSystemPowerStatus fields; None without a battery.
 pub fn battery_from(flag: u8, percent: u8, ac_line: u8) -> Option<(u8, bool)> {
@@ -147,14 +118,6 @@ fn pids_of(exe: &str, procs: &mut ProcReader) -> Vec<u32> {
 pub fn live_captions(procs: &mut ProcReader) -> Option<bool> {
     let there = system32(LIVE_CAPTIONS_EXE).is_some_and(|p| std::path::Path::new(&p).exists());
     there.then(|| !pids_of(LIVE_CAPTIONS_EXE, procs).is_empty())
-}
-
-/// `name` inside the Windows System32 folder, as a full path, so a file of
-/// the same name elsewhere (e.g. next to our exe) is never the one started.
-pub fn system32(name: &str) -> Option<String> {
-    let mut buf = [0u16; 260];
-    let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
-    (n > 0 && n < buf.len()).then(|| format!("{}\\{name}", String::from_utf16_lossy(&buf[..n])))
 }
 
 pub fn set_live_captions(on: bool, procs: &mut ProcReader) {

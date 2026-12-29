@@ -737,6 +737,8 @@ pub(crate) fn draw_tile(p: &mut Painter, cell: RectF, t: &TileSpec, hits: &mut V
 }
 
 impl Panel for ControlsPanel {
+    fn working(&self) -> bool { self.state.is_none() || self.pending.is_some() || self.pending_redraw_in(tick_ms()).is_some() }
+
     fn id(&self) -> PanelId {
         PanelId::Controls
     }

@@ -6,39 +6,10 @@
 //! non-tool window. Windows group by app: their AppUserModelID, else
 //! their program; a window that matches a pin joins that pin's group.
 
-/// Classes that never get a button: Windows' shell and our own windows.
-pub const IGNORED_CLASSES: [&str; 10] = [
-    "Shell_TrayWnd",
-    "Shell_SecondaryTrayWnd",
-    "Progman",
-    "WorkerW",
-    // Start, Search and Windows' other panels (Store apps' windows are
-    // ApplicationFrameWindow).
-    "Windows.UI.Core.CoreWindow",
-    "DeskmateBar",
-    "DeskmateFlyout",
-    "DeskmateTip",
-    "DeskmatePeek",
-    "DeskmateOverlay",
-];
-
-/// What the taskbar rules need to know about a window.
-#[derive(Clone, Debug, PartialEq, Default)]
-pub struct WinFacts {
-    pub visible: bool,
-    pub cloaked: bool,
-    pub owned: bool,
-    pub tool: bool,
-    pub app_window: bool,
-    pub no_activate: bool,
-    /// The window asked to be left off taskbars (`ITaskList_Deleted`).
-    pub deleted: bool,
-    pub class: String,
-}
-
-pub fn counts_as_task(f: &WinFacts) -> bool {
-    f.visible && !f.cloaked && !f.deleted && !IGNORED_CLASSES.contains(&f.class.as_str()) && (f.app_window || (!f.owned && !f.tool && !f.no_activate))
-}
+/// Eligibility facts and Alt+Tab rules live in `platform::win_facts`.
+#[cfg(test)]
+pub use crate::platform::win_facts::WinFacts;
+pub use crate::platform::win_facts::counts_as_task;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskWindow {

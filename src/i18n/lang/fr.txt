@@ -10,6 +10,7 @@
 +{} more	+{} autres
 0 min	0 min
 1 event	1 événement
+10, 1:30, 2h	10, 1:30, 2h
 7 days	7 jours
 A note before events	Une alerte avant les événements
 A thin strip at the end of the dock	Une fine bande au bout du dock
@@ -17,8 +18,14 @@ AI	IA
 About this PC	Informations système
 Accessibility	Accessibilité
 Activation	Activation
+Add	Ajouter
+Add a custom HTTPS website	Ajouter un site HTTPS personnalisé
+Add a task, e.g. Pay rent friday	Ajouter une tâche, ex. Payer le loyer 18:00
 Add a time, like 6pm or tomorrow	Ajoutez une heure, comme 18:00 ou « tomorrow »
+Add website	Ajouter un site
+Advanced converter	Convertisseur avancé
 Airplane mode	Mode Avion
+Alerts ({})	Alertes ({})
 All	Tout
 All apps	Toutes les applications
 All day	Toute la journée
@@ -26,9 +33,15 @@ All themes	Tous les thèmes
 Allow it in Windows Settings › Privacy & security › Notifications	Autorisez-le dans Paramètres Windows › Confidentialité et sécurité › Notifications
 Alt+Space	Alt+Espace
 Always	Toujours
+An earlier update backup is still present. Deskmate did not overwrite it.	Une sauvegarde d’une mise à jour précédente existe toujours. Deskmate ne l’a pas écrasée.
 Animation speed	Vitesse d'animation
+Animation speed for this theme	Vitesse d'animation de ce thème
 Anime	Anime
+Another copy of Deskmate is running from a different folder. Setup did not close it.	Une autre copie de Deskmate s’exécute depuis un autre dossier. Le programme d’installation ne l’a pas fermée.
 App	Application
+App banners muted	Bannières de l’application désactivées
+App banners unmuted	Bannières de l’application réactivées
+App cards on the primary desktop with the Balatro dock	Cartes des applications sur le bureau principal avec le dock Balatro
 Appearance	Apparence
 Apps	Applications
 Apps listed in the Task Manager tab	Applications de l'onglet Gestionnaire des tâches
@@ -40,6 +53,7 @@ Auto	Auto
 Auto-hide	Masquage auto
 Back	Retour
 Background	Arrière-plan
+Backup lyrics source	Source de paroles de secours
 Battery opens	La batterie ouvre
 Behaviour	Comportement
 Black	Noir
@@ -51,6 +65,7 @@ Bold	Gras
 Bottom	Bas
 Brightness	Luminosité
 Brightness can't be changed on this screen	Impossible de modifier la luminosité de cet écran
+Built-in screen	Écran intégré
 Bulleted list	Liste à puces
 Busy	Occupé
 CPU	CPU
@@ -60,14 +75,18 @@ Camera	Caméra
 Can't be read	Illisible
 Cancel	Annuler
 Caps Lock	Verr. Maj
+Casino	Casino
 Cast	Caster
+Centred	Centré
 Change	Modifier
 Change temperature unit	Changer l’unité de température
 Changing…	Modification…
 Check for updates	Rechercher des mises à jour
+Checking file formats...	Vérification des formats de fichiers...
 Checking the link…	Vérification du lien…
 Checklist	Liste de tâches
 Choose files	Choisir des fichiers
+Choose files of the same type	Choisissez des fichiers du même type
 City	Ville
 Clear	Effacer
 Clear all	Tout effacer
@@ -75,6 +94,7 @@ Clear all?	Tout effacer ?
 Clear sky	Ciel dégagé
 Clear unpinned?	Effacer les éléments non épinglés ?
 Clear?	Effacer ?
+Click	Clic
 Clicking an item also pastes it where you were typing	Cliquer sur un élément le colle aussi là où vous écriviez
 Clipboard	Presse-papiers
 Clipboard history	Historique du Presse-papiers
@@ -84,6 +104,7 @@ Clipboard settings	Paramètres du Presse-papiers
 Clock	Horloge
 Clock on the dock	Horloge sur le dock
 Close	Fermer
+Close Deskmate and reopen it without administrator rights to install the update.	Fermez Deskmate puis rouvrez-le sans droits d’administrateur pour installer la mise à jour.
 Close after leaving	Délai avant fermeture
 Close all windows	Fermer toutes les fenêtres
 Close window	Fermer la fenêtre
@@ -94,8 +115,7 @@ Closing…	Fermeture…
 Cloudy	Nuageux
 Color filters	Filtres de couleur
 Colors	Couleurs
-Custom effect: {}	Effet personnalisé : {}
-Design, palette and animation per theme	Design, palette et animations par thème
+Completed	Terminées
 Connect	Se connecter
 Connected	Connecté
 Connected, secured	Connecté, sécurisé
@@ -103,6 +123,7 @@ Controls	Contrôles
 Convert	Convertir
 Convert files	Convertir des fichiers
 Converted	Converti
+Copied	Copié
 Copied, and kept in the Tools tab	Copié et conservé dans l'onglet Outils
 Copied; paste failed	Copié ; envoi du raccourci de collage impossible
 Copy	Copier
@@ -112,16 +133,26 @@ Copy text, links, pictures or files and they show up here	Copiez du texte, des l
 Copy the ICS link, then press Paste link.	Copiez le lien ICS, puis appuyez sur Coller le lien.
 Copy the link, then press Paste link.	Copiez le lien, puis appuyez sur Coller le lien.
 Copy “Secret address in iCal format”, then press Paste link.	Copiez « Adresse secrète au format iCal », puis appuyez sur Coller le lien.
+Could not mute app	Impossible de désactiver les bannières
+Could not open the app	Impossible d’ouvrir l’application
 Couldn't be opened	Impossible d'ouvrir
+Couldn't copy	Copie impossible
 Couldn't keep a copy of your own wallpaper, so nothing was changed	Impossible de conserver une copie de votre fond d'écran : rien n'a été modifié
 Couldn't open the Notes window.	Impossible d’ouvrir la fenêtre Notes.
+Couldn't open the Todo window.	Impossible d’ouvrir la fenêtre des tâches.
 Couldn't paste image	Impossible de coller l’image
+Couldn't read settings	Impossible de lire les réglages
+Couldn't read the settings file.	Impossible de lire le fichier de paramètres.
+Couldn't restart Deskmate. It is still running.	Impossible de redémarrer Deskmate. L’application est toujours en cours d’exécution.
+Couldn't save settings	Impossible d’enregistrer les réglages
 Couldn't save the picture	Impossible d'enregistrer l'image
 Couldn't save the picture: {}	Impossible d'enregistrer l'image : {}
+Couldn't update the task.	Impossible de mettre à jour la tâche.
 Counts an app's new notifications on its icon	Affiche le nombre de nouvelles notifications sur l'icône de l'application
 Ctrl+Print Screen	Ctrl+Impr. écran
 Ctrl+Shift+S	Ctrl+Maj+S
 Ctrl+Space	Ctrl+Espace
+Custom effect: {}	Effet personnalisé : {}
 DISK	DISQUE
 Daily	Quotidien
 Data & about	Données et infos
@@ -132,7 +163,23 @@ Default apps	Applications par défaut
 Delete it?	Le supprimer ?
 Delete note	Supprimer la note
 Delete settings and history too	Supprimer aussi les paramètres et l'historique
+Deleted	Supprimé
+Design, palette and animation per theme	Design, palette et animations par thème
+Deskmate Settings	Paramètres de Deskmate
+Deskmate Setup	Installation de Deskmate
+Deskmate Setup is already running	Le programme d’installation de Deskmate est déjà en cours d’exécution
+Deskmate is removed	Deskmate a été supprimé
+Deskmate is running	Deskmate est en cours d'exécution
+Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate enregistre encore des modifications ou un éditeur nécessite votre attention. Attendez la fin de l’enregistrement ou fermez le brouillon, puis réessayez.
+Deskmate isn't in that folder any more	Deskmate n'est plus dans ce dossier
+Deskmate needs Windows 10 version 2004 or later.	Deskmate nécessite Windows 10 version 2004 ou ultérieure.
+Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate ne remplace plus la barre des tâches, mais n’a pas pu enregistrer ce réglage.
+Deskmate's own dock	Le dock de Deskmate
+Desktop launcher	Lanceur de bureau
+Device Manager	Gestionnaire de périphériques
+Discard the unsaved Todo draft and continue?	Abandonner le brouillon de tâche non enregistré et continuer ?
 Disconnect	Se déconnecter
+Disk Management	Gestion des disques
 Display	Écran
 Dock	Dock
 Documents	Documents
@@ -153,14 +200,19 @@ End task	Fin de tâche
 Energy saver	Économiseur d'énergie
 Enter	Entrée
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Entrée ouvre  ·  Ctrl+Entrée affiche le dossier  ·  Échap ferme
+Enter to open	Entrée pour ouvrir
+Entertainment	Loisirs
+Environment variables	Variables d’environnement
 Esc	Échap
 Events from the calendars you use	Événements de vos calendriers
 Every screen	Tous les écrans
 Extend	Étendre
+Favorites	Favoris
 Fetched from LRCLIB using only the song title and artist	Récupérées sur LRCLIB à partir du titre et de l'artiste uniquement
 File Explorer	Explorateur de fichiers
 File shelf	Étagère à fichiers
 Files	Fichiers
+Filter	Filtre
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	Trouvez « Calendar Subscription URL » (ou « Project calendar feed » pour un projet).
 Floating	Flottant
 Floating shape only	Forme flottante uniquement
@@ -178,8 +230,11 @@ Forest	Forêt
 Formatting commands	Commandes de mise en forme
 Found 1 event in {} ✓	1 événement trouvé dans {} ✓
 Found {} events in {} ✓	{} événements trouvés dans {} ✓
+Frequent	Fréquents
 From the Start button and the Windows key unless another app takes it; off opens Windows' own	Depuis Démarrer ou la touche Windows si aucune autre application ne l’utilise. Désactivé : menu de Windows.
 From the section you switch "Daily" on for in the Wallpapers tab	De la section où vous activez « Quotidien » dans l'onglet Fonds d'écran
+From the top	En haut
+Full width	Pleine largeur
 GPU	GPU
 Game Mode	Mode Jeu
 Games and videos get the whole screen	Les jeux et vidéos occupent tout l'écran
@@ -191,8 +246,11 @@ Getting today's pictures…	Récupération des images du jour…
 Ghibli	Ghibli
 GitHub couldn't be asked	Impossible de contacter GitHub
 Glass	Verre
+Glide	Glisser
 Google Calendar, Outlook or Todoist, by their secret link	Google Agenda, Outlook ou Todoist, via leur lien secret
 Graphite	Graphite
+Group Policy	Stratégie de groupe
+HTTPS address	Adresse HTTPS
 Hang from the edge like the notch, float above it, or fill the whole edge	Accroché au bord comme l'encoche, flottant au-dessus ou sur tout le bord
 Hanging	Suspendu
 Hanging joins the top edge like a laptop notch	Suspendu : collé au bord supérieur comme l'encoche d'un portable
@@ -203,18 +261,22 @@ Heading 3	Titre 3
 Heavy rain	Fortes pluies
 Hidden (password). Click to copy it again.	Masqué (mot de passe). Cliquez pour le recopier.
 Hidden on screen and encrypted for your Windows account	Masqués à l'écran et chiffrés pour votre compte Windows
+Hide	Masquer
 Hide in fullscreen	Masquer en plein écran
 Hide the dock	Masquer le dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Masque la barre des tâches Windows quand activé. Clic droit sur le dock pour Afficher la barre des tâches Windows.
 Hold it down and drag	Maintenez enfoncé et faites glisser
 Hotspot	Point d’accès
-Animation speed for this theme	Vitesse d'animation de ce thème
+Hover	Survol
+Hover rests the pointer on it; a click lets it pass over	Le survol l'ouvre quand le pointeur s'arrête ; le clic le laisse passer dessus
+How large an icon grows under the pointer	Jusqu'où une icône grandit sous le pointeur
 How long the pointer rests before it opens	Durée de survol avant l'ouverture
 How long volume, caps lock… popups stay	Durée d'affichage des popups (volume, Verr. Maj…)
 How quickly the island opens and closes	Vitesse d'ouverture et de fermeture de l'îlot
 How thick the dock is	Épaisseur du dock
 Icon zoom	Zoom des icônes
 Icons grow under the pointer	Les icônes grossissent sous le pointeur
+Icons on a side dock	Icônes sur un dock latéral
 Image unavailable	Image indisponible
 Images	Images
 Import	Importer
@@ -256,8 +318,11 @@ Line on Show desktop	Ligne sur Afficher le Bureau
 Links	Liens
 Live captions	Sous-titres en direct
 Loading controls…	Chargement des contrôles…
+Loading frequent items...	Chargement des éléments fréquents...
 Loading image	Chargement de l’image
+Loading notes…	Chargement des notes…
 Loading recent items...	Chargement des éléments récents…
+Local Security Policy	Stratégie de sécurité locale
 Location	Localisation
 Lock screen	Écran de verrouillage
 Look for updates	Rechercher les mises à jour
@@ -266,16 +331,22 @@ Looking for lyrics…	Recherche des paroles…
 Looking outside…	Coup d'œil dehors…
 Looking…	Recherche…
 Looking… Windows may ask for your location first	Recherche… Windows peut d'abord demander votre position
+Lower shows more of what is behind the island and the dock	Plus bas, on voit mieux ce qui est derrière l'îlot et le dock
 Lyrics and colours while something plays	Paroles et couleurs pendant la lecture
+MP4 Low bitrate	MP4 débit faible
 Magnifier	Loupe
 Main screen	Écran principal
 Make it…	Convertir en…
 Make them… (one PDF for all)	Convertir en… (un seul PDF)
+Manage	Gérer
+Manage assistants	Gérer les assistants
 Mark task complete	Marquer la tâche comme terminée
 Mark task incomplete	Marquer la tâche comme non terminée
 Master volume	Volume général
 Measuring…	Mesure…
 Memory	Mémoire
+Merge PDFs	Fusionner PDF
+Merge uses selected order	Fusion dans l’ordre de sélection
 Microphone	Microphone
 Microphone in use	Microphone utilisé
 Microphone is muted	Microphone coupé
@@ -294,9 +365,12 @@ More accessibility settings	Plus de paramètres d'accessibilité
 More apps	Plus d'applications
 More display settings	Plus de paramètres d'affichage
 More files	Plus de fichiers
+More options	Plus d’options
 Mostly clear	Plutôt dégagé
 Mouse	Souris
 Move	Déplacer
+Move down	Déplacer vers le bas
+Move up	Déplacer vers le haut
 Multitasking	Multitâche
 Music	Musique
 Mute or unmute	Couper ou rétablir le son
@@ -304,12 +378,15 @@ Mute {}	Couper le son de {}
 Muted	Muet
 Muted apps	Applications en sourdine
 NET	RÉSEAU
+NPU	NPU
+Name	Nom
 Narrator	Narrateur
 Nature	Nature
 Nearby sharing	Partage de proximité
 Needs Office or LibreOffice (free)	Nécessite Office ou LibreOffice (gratuit)
 Needs a password: opening Windows' Wi-Fi list	Mot de passe requis : ouverture de la liste Wi-Fi de Windows
 Network and internet	Réseau et Internet
+Network connections	Connexions réseau
 New InPrivate window	Nouvelle fenêtre InPrivate
 New incognito window	Nouvelle fenêtre de navigation privée
 New note	Nouvelle note
@@ -327,13 +404,21 @@ Night light	Éclairage nocturne
 Night light can't be changed on this Windows build	Impossible de modifier l'éclairage nocturne sur cette build de Windows
 No Wi-Fi adapter	Aucune carte Wi-Fi
 No apps have audio sessions yet.	Aucune application n’a encore de session audio.
+No assistants selected	Aucun assistant sélectionné
+No cards to deal	Aucune carte à distribuer
+No compatible output format	Aucun format de sortie compatible
+No date	Sans date
+No embedded text found	Aucun texte intégré trouvé
+No frequent items	Aucun élément fréquent
 No lyrics for this track	Pas de paroles pour ce titre
 No matches	Aucun résultat
+No matching apps	Aucune application correspondante
 No more fit	Plus de place
 No networks found	Aucun réseau trouvé
 No output device	Aucun périphérique de sortie
 No paired devices	Aucun appareil associé
 No place by that name	Aucun lieu de ce nom
+No recent apps yet · dealing your pinned apps	Pas encore d'apps récentes · vos apps épinglées sont distribuées
 No recent items	Aucun élément récent
 No screenshot	Aucune capture
 No sound device	Aucun périphérique audio
@@ -347,74 +432,32 @@ Not converted	Non converti
 Not converted: {}	Non converti : {}
 Not converted: {} and {} more	Non convertis : {} et {} autres
 Not read yet	Pas encore lu
+Not saved yet	Pas encore enregistré
 Not set up	Non configuré
 Not supported on this Windows build	Non pris en charge sur cette build de Windows
 Not there now	Introuvable
 Notch	Encoche
 Notes	Notes
+Notes changed on disk. Copy unsaved edits before closing Deskmate.	Le fichier de notes a changé. Copiez les modifications non enregistrées avant de fermer Deskmate.
+Notes could not be read. The original file has not been changed.	Impossible de lire les notes. Le fichier d’origine n’a pas été modifié.
 Notes could not be saved. An encrypted recovery copy was kept.	Impossible d’enregistrer les notes. Une copie de récupération chiffrée a été conservée.
+Notes could not be saved. Retry, or copy edits before closing Deskmate.	Impossible d’enregistrer les notes. Réessayez ou copiez vos modifications avant de fermer Deskmate.
 Nothing came out of that file	Ce fichier n'a rien produit
-Copied	Copié
-Couldn't copy	Copie impossible
-Deleted	Supprimé
-Numbered list	Liste numérotée
-Open full Notes window	Ouvrir la fenêtre Notes complète
-Open link	Ouvrir le lien
-Page {}	Page {}
-Partly muted	Son partiellement coupé
-Paste shortcut sent	Raccourci de collage envoyé
-Pasting image...	Collage de l’image...
-Pause or resume recording	Mettre en pause ou reprendre l’enregistrement
-Pause or resume timer	Mettre en pause ou reprendre le minuteur
-Pin clipboard item	Épingler un élément du presse-papiers
-Play or pause	Lire ou mettre en pause
-Playback position	Position de lecture
-Preview	Aperçu
-Previous month	Mois précédent
-Previous page	Page précédente
-Previous track	Piste précédente
-Recovered notes are available as separate copies.	Les notes récupérées sont disponibles sous forme de copies distinctes.
-Recovered notes are available. Make space to import them.	Des notes récupérées sont disponibles. Libérez de la place pour les importer.
-Remove clipboard item	Supprimer un élément du presse-papiers
-Remove reminder	Supprimer le rappel
-Retrying Clipboard history…	Nouvelle tentative d’enregistrement de l’historique du presse-papiers…
-Scroll to view image	Faites défiler pour afficher l’image
-Selected	Sélectionné
-Stop timer	Arrêter le minuteur
-System Sounds	Sons système
-Table	Tableau
-Table shown as rows	Tableau affiché ligne par ligne
-That audio session changed. Select the app again.	Cette session audio a changé. Sélectionnez à nouveau l’application.
-The app volume mixer is unavailable.	Le mélangeur de volume par application est indisponible.
-This note is too long to preview. Select Edit to read all of it.	Cette note est trop longue pour l’aperçu. Sélectionnez Modifier pour la lire en entier.
-This theme	Ce thème
-Toggle {}	Activer ou désactiver {}
-Undo	Annuler
-Uninstall	Désinstaller
-Tray icon	Icône de la zone de notification
-Settings, pause and quit; without it, open Settings from the Start menu	Paramètres, pause et quitter ; sans elle, ouvrez les paramètres depuis le menu Démarrer
-Removed	Retiré
-Unmute {}	Rétablir le son de {}
-Unpin clipboard item	Désépingler un élément du presse-papiers
-When the island is a thin line	Lorsque l’île est une ligne fine
-Window animations	Animations des fenêtres
-Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows ne peut pas rétablir un fond vide sur un seul de ces écrans. Aucun fond d’écran n’a été modifié.
-Windows could not change this app's audio.	Windows n’a pas pu modifier le son de cette application.
-Your notes	Vos notes
-{} removed	{} retirés
-Reminder deleted	Rappel supprimé
 Nothing copied yet	Rien n'a encore été copié
 Nothing counted here yet	Rien n'a encore été compté ici
 Nothing on this day	Rien ce jour-là
 Nothing playing	Aucune lecture
+Nothing to do	Rien à faire
 Notification access is off	L'accès aux notifications est désactivé
 Notifications	Notifications
+Notifications are turned off	Les notifications sont désactivées
 Notifications aren't set up: {}. You can do it later in the Notifications tab.	Notifications non configurées : {}. Vous pourrez le faire plus tard dans l'onglet Notifications.
 Notifications couldn't be set up: {}	Impossible de configurer les notifications : {}
 Notifications in the island	Notifications dans l'îlot
 Notifications need your permission	Les notifications nécessitent votre autorisation
 Notifications: not set up yet: see the Notifications tab	Notifications : pas encore configurées, voir l'onglet Notifications
 Notifications: set up	Notifications : configurées
+Numbered list	Liste numérotée
 Ocean	Océan
 Of the words in the island, the dock and Settings	Des textes de l'îlot, du dock et des Paramètres
 Off	Désactivé
@@ -428,51 +471,72 @@ On the island, 10 minutes before each one starts	Sur l'îlot, 10 minutes avant c
 On the left, under “Settings for my calendars”, pick a calendar.	À gauche, sous « Paramètres de mes agendas », choisissez un agenda.
 One moment	Un instant
 Only read: Deskmate never changes your calendar.	Lecture seule : Deskmate ne modifie jamais votre calendrier.
+Only single-frame pictures are supported	Seules les images à une seule trame sont prises en charge
 Only that screen's	Celles de cet écran
+Opacity	Opacité
 Open	Ouvrir
+Open Deskmate when you sign in	Ouvrir Deskmate à l'ouverture de session
 Open Google Calendar's settings with the button below.	Ouvrez les paramètres de Google Agenda avec le bouton ci-dessous.
 Open Outlook's shared calendar settings with the button below.	Ouvrez les paramètres des calendriers partagés d'Outlook avec le bouton ci-dessous.
-Open Deskmate when you sign in	Ouvrir Deskmate à l'ouverture de session
 Open Todoist's integration settings with the button below.	Ouvrez les paramètres d'intégration de Todoist avec le bouton ci-dessous.
 Open after hovering	Délai avant ouverture
 Open config file	Ouvrir le fichier de configuration
 Open corners	Coins (ouvert)
 Open data folder	Ouvrir le dossier de données
+Open full Notes window	Ouvrir la fenêtre Notes complète
+Open full Todo window	Ouvrir la fenêtre complète des tâches
 Open height	Hauteur (ouvert)
+Open link	Ouvrir le lien
 Open network	Réseau ouvert
+Open settings	Ouvrir les paramètres
 Open width	Largeur (ouvert)
+Open with	Ouvrir par
 Open {}	Ouvrir {}
+Opening…	Ouverture…
 Opens the Search tab from any app	Ouvre l'onglet Recherche depuis n'importe quelle application
 Over maximised windows	Sur les fenêtres agrandies
+Overdue	En retard
 Own Start menu	Menu Démarrer du dock
 PC screen only	Écran du PC uniquement
+PDF to Word may change layout	PDF vers Word peut modifier la mise en page
+Page	Page
+Page {}	Page {}
 Paired	Associé
 Partly cloudy	Partiellement nuageux
+Partly muted	Son partiellement coupé
 Paste link	Coller le lien
 Paste on click	Coller au clic
+Paste shortcut sent	Raccourci de collage envoyé
+Pasting image...	Collage de l’image...
 Pause notch	Suspendre l'encoche
+Pause or resume recording	Mettre en pause ou reprendre l’enregistrement
+Pause or resume timer	Mettre en pause ou reprendre le minuteur
 Paused	En pause
 Permission wasn't given	Autorisation refusée
 Photos	Photos
 Pick an area or a window, from any app	Choisissez une zone ou une fenêtre, depuis n'importe quelle application
+Pin clipboard item	Épingler un élément du presse-papiers
 Pin to taskbar	Épingler à la barre des tâches
+Pinned	Épinglées
 Pinned items are always kept	Les éléments épinglés sont toujours conservés
-Deskmate Settings	Paramètres de Deskmate
-Deskmate Setup	Installation de Deskmate
-Deskmate is removed	Deskmate a été supprimé
-Deskmate is running	Deskmate est en cours d'exécution
-Deskmate isn't in that folder any more	Deskmate n'est plus dans ce dossier
-Deskmate needs Windows 10 version 2004 or later.	Deskmate nécessite Windows 10 version 2004 ou ultérieure.
-Deskmate's own dock	Le dock de Deskmate
+Play or pause	Lire ou mettre en pause
+Playback position	Position de lecture
 Popup time	Durée des popups
 Popups	Popups
 Power and battery	Alimentation et batterie
+Power plans	Modes de gestion de l’alimentation
 Press Enter to save	Appuyez sur Entrée pour enregistrer
+Preview	Aperçu
 Preview files with Space	Aperçu des fichiers avec Espace
+Previous month	Mois précédent
+Previous page	Page précédente
+Previous track	Piste précédente
 Printers and scanners	Imprimantes et scanners
 Privacy and security	Confidentialité et sécurité
+Programs and Features	Programmes et fonctionnalités
 Project	Projeter
 Project page	Page du projet
+Protected or signed PDF cannot be rewritten	Impossible de réécrire un PDF protégé ou signé
 Push the pointer against the edge to bring the dock back	Poussez le pointeur contre le bord pour faire revenir le dock
 Quick	Rapide
 Quick Controls	Contrôles rapides
@@ -483,40 +547,61 @@ Rain	Pluie
 Ready to paste; each one is kept in the data folder too	Prêtes à coller ; chacune est aussi conservée dans le dossier de données
 Recent	Récents
 Recent items	Éléments récents
+Recovered notes are available as separate copies.	Les notes récupérées sont disponibles sous forme de copies distinctes.
+Recovered notes are available. Make space to import them.	Des notes récupérées sont disponibles. Libérez de la place pour les importer.
 Recovery	Récupération
+Refresh	Actualiser
 Reminder	Rappel
+Reminder deleted	Rappel supprimé
 Remote Desktop	Bureau à distance
+Removal not confirmed	Suppression non confirmée
 Remove	Supprimer
 Remove Deskmate	Supprimer Deskmate
 Remove Deskmate from this PC?	Supprimer Deskmate de ce PC ?
+Remove calendar	Retirer le calendrier
+Remove clipboard item	Supprimer un élément du presse-papiers
+Remove reminder	Supprimer le rappel
+Removed	Retiré
+Removing notifications…	Suppression des notifications…
 Removing. Windows may ask for your permission…	Suppression. Windows peut vous demander l'autorisation…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.	Placez le pointeur sur l'îlot en haut de l'écran pour l'ouvrir. Il démarre avec Windows ; ce réglage et tous les autres sont dans ses Paramètres.
 Restart	Redémarrer
+Retry	Réessayer
+Retrying Clipboard history…	Nouvelle tentative d’enregistrement de l’historique du presse-papiers…
 Right	Droite
 Rose	Rose
 Same as Windows	Comme Windows
+Save	Enregistrer
 Saved as {}	Enregistré sous {}
 Saved just now	Enregistré à l'instant
 Saved {} ago	Enregistré il y a {}
 Say Yes when Windows asks	Répondez Oui quand Windows le demande
 Screen	Écran
 Screen time	Temps d'écran
+Screen {}	Écran {}
 Screens	Écrans
 Screenshot	Capture d'écran
 Screenshot key	Touche de capture
 Screenshot taken	Capture effectuée
 Scroll over the dock to turn the volume	Faites défiler sur le dock pour régler le volume
+Scroll to view image	Faites défiler pour afficher l’image
 Search	Recherche
 Search key	Touche de recherche
 Search the web for “{}”	Rechercher « {} » sur le web
 Second screen only	Deuxième écran uniquement
 Secured	Sécurisé
+Select	Sélectionner
+Select an assistant to change its order	Sélectionnez un assistant pour le déplacer
+Selected	Sélectionné
 Set up	Configurer
 Setting up	Configuration
 Settings	Paramètres
 Settings and clipboard history live here	Les paramètres et l'historique du Presse-papiers sont stockés ici
+Settings changed. Try again.	Les réglages ont changé. Réessayez.
 Settings error	Erreur de paramètres
+Settings, pause and quit; without it, open Settings from the Start menu	Paramètres, pause et quitter ; sans elle, ouvrez les paramètres depuis le menu Démarrer
 Shape	Forme
+Show	Afficher
 Show Windows taskbar	Afficher la barre des tâches Windows
 Show Windows' taskbar	Afficher la barre des tâches Windows
 Show desktop	Afficher le Bureau
@@ -538,22 +623,31 @@ Snow	Neige
 Solid when closed	Opaque une fois fermé
 Some files are still in use: {}	Certains fichiers sont encore utilisés : {}
 Sound	Son
+Sound devices	Périphériques audio
 Sound on the dock	Son dans le dock
 Sound output	Sortie audio
 Space	Espace
 Space between an island dock and the screen edge	Espace entre un dock îlot et le bord de l'écran
 Speakers	Haut-parleurs
+Split PDF	Diviser PDF
 Start	Démarrer
+Start at the top and add below, or centred along the side	Commencer en haut et ajouter en dessous, ou centrer le long du côté
 Start settings	Paramètres de Démarrer
 Start with Windows	Lancer avec Windows
 Startup apps	Applications de démarrage
 Startup, updates and where the island shows	Démarrage, mises à jour et emplacement de l'îlot
 Sticky keys	Touches rémanentes
 Sticky keys aren't available	Touches rémanentes indisponibles
+Stop timer	Arrêter le minuteur
 Stopped; the rest wasn't converted	Arrêté ; le reste n'a pas été converti
+Stopping...	Arrêt en cours...
 Storage	Stockage
 Sunset	Crépuscule
 Synced lyrics	Paroles synchronisées
+System Sounds	Sons système
+System properties	Propriétés système
+Table	Tableau
+Table shown as rows	Tableau affiché ligne par ligne
 Tabs	Onglets
 Task Manager	Gestionnaire des tâches
 Task Manager order	Ordre du Gestionnaire des tâches
@@ -562,8 +656,10 @@ Taskbar	Barre des tâches
 Taskbar settings	Paramètres de la barre des tâches
 Temperature	Température
 Text	Texte
+Text (no OCR)	Texte (sans OCR)
 Text size	Taille du texte
 That PDF can't be read	Ce PDF est illisible
+That audio session changed. Select the app again.	Cette session audio a changé. Sélectionnez à nouveau l’application.
 That calendar is here already.	Ce calendrier est déjà ajouté.
 That device can only be connected from Windows' Bluetooth settings	Cet appareil ne peut être connecté que depuis les paramètres Bluetooth de Windows
 That didn't work	Cela n'a pas fonctionné
@@ -576,11 +672,14 @@ That kind of file can't be converted	Ce type de fichier ne peut pas être conver
 That link gives a web page, not a calendar: copy the secret (iCal) address.	Ce lien mène à une page web, pas à un calendrier : copiez l'adresse secrète (iCal).
 That picture couldn't be written	Impossible d'écrire cette image
 That time is over	Cette heure est passée
+The app volume mixer is unavailable.	Le mélangeur de volume par application est indisponible.
 The closed island stays a thin line; hover it to see the music	L'îlot fermé reste une ligne fine ; survolez-le pour voir la musique
 The dock sits in the middle of this edge	Le dock se place au milieu de ce bord
 The last ones show here	Les dernières captures s'affichent ici
 The link didn't answer: check the internet connection, or copy it again.	Le lien ne répond pas : vérifiez la connexion Internet ou copiez-le à nouveau.
 The picture service didn't answer	Le service d'images ne répond pas
+The previous Deskmate process closed safely. No replacement was installed.	Le processus Deskmate précédent s’est fermé en toute sécurité. Aucune nouvelle version n’a été installée.
+The running Deskmate could not be verified or is restarting. Setup did not replace it.	L’instance de Deskmate en cours d’exécution n’a pas pu être vérifiée ou est en train de redémarrer. Le programme d’installation ne l’a pas remplacée.
 The shelf is full	L'étagère est pleine
 The update couldn't be put in place. Nothing has changed.	Impossible d'installer la mise à jour. Rien n'a changé.
 The update is being fetched again	La mise à jour est à nouveau téléchargée
@@ -589,6 +688,7 @@ The window couldn't be opened.	Impossible d'ouvrir la fenêtre.
 Theme	Thème
 Theme, shape and size of the island	Thème, forme et taille de l'îlot
 Themes	Thèmes
+Themes without an accent of their own use it, and follow when it changes	Les thèmes sans accent propre l'utilisent et la suivent quand elle change
 Then go to another folder or app and drag them out again	Puis allez dans un autre dossier ou une autre application et faites-les glisser à nouveau
 There is no room for the pictures	Pas assez de place pour les images
 There is no room to work in	Pas assez d'espace de travail
@@ -596,8 +696,10 @@ There is no update	Aucune mise à jour
 There is no wallpaper of your own to go back to	Aucun fond d'écran personnel à restaurer
 These never pop up	Celles-ci ne s'affichent jamais
 Thin line	Ligne fine
+Thin line length	Longueur de la ligne fine
 Thin line thickness	Épaisseur de la ligne fine
 Thin line while music plays	Ligne fine pendant la musique
+This batch is too large	Ce lot est trop volumineux
 This file can't be made into that format	Ce fichier ne peut pas être converti dans ce format
 This file can't be read: {}	Ce fichier est illisible : {}
 This file couldn't be converted	Impossible de convertir ce fichier
@@ -605,6 +707,11 @@ This file isn't whole ({} names)	Ce fichier est incomplet ({} noms)
 This is Deskmate {}	Voici Deskmate {}
 This is the newest	C'est la version la plus récente
 This needs Microsoft Office or LibreOffice	Microsoft Office ou LibreOffice est nécessaire
+This note is too long to preview. Select Edit to read all of it.	Cette note est trop longue pour l’aperçu. Sélectionnez Modifier pour la lire en entier.
+This notification has no direct target.	Notification sans destination directe.
+This picture is too large	Cette image est trop grande
+This theme	Ce thème
+This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	Le programme d’installation ne peut pas fermer cette version en toute sécurité. Quittez Deskmate depuis le menu de son icône dans la zone de notification, puis réessayez.
 Thunderstorm	Orage
 Time's up	Temps écoulé
 Timer	Minuteur
@@ -613,33 +720,46 @@ To {}  ·  {}%	Vers {}  ·  {} %
 Today	Aujourd'hui
 Today {} to {}	Aujourd'hui de {} à {}
 Today's	Du jour
+Todo	Tâches
+Todo has an unsaved draft. Save or cancel it first.	Une tâche contient un brouillon non enregistré. Enregistrez-le ou annulez-le d’abord.
+Toggle {}	Activer ou désactiver {}
 Tomorrow	Demain
 Tools	Outils
 Top	Haut
+Total: {}	Total : {}
 Touchpad	Pavé tactile
 Town or city	Ville ou commune
+Tray icon	Icône de la zone de notification
 Troubleshoot	Résolution des problèmes
 Try again	Réessayer
 Try another word, or another tab	Essayez un autre mot ou un autre onglet
 Turn auto-hide off	Désactiver le masquage auto
 Turn auto-hide on	Activer le masquage auto
+Turn on	Activer
 Turn on location for desktop apps to see networks	Activez la localisation pour les applications de bureau afin de voir les réseaux
 Turn on the color filter shortcut in Settings once	Activez une fois le raccourci des filtres de couleur dans Paramètres
 Type your town to see it here	Saisissez votre ville pour l'afficher ici
 Typing	Saisie
 Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.	Sous « Publier un calendrier », choisissez un calendrier et « Peut afficher tous les détails », puis Publier.
+Undo	Annuler
+Uninstall	Désinstaller
 Unknown title	Titre inconnu
+Unmute	Rétablir le son
+Unmute {}	Rétablir le son de {}
+Unpin clipboard item	Désépingler un élément du presse-papiers
 Unpin from taskbar	Détacher de la barre des tâches
 Unread badges	Badges non lus
 Until {}	Jusqu'à {}
 Untitled window	Fenêtre sans titre
 Up to 8 calendars can be followed.	Vous pouvez suivre jusqu'à 8 calendriers.
+Upcoming	À venir
 Update	Mettre à jour
 Update ready	Mise à jour prête
 Updated	Mis à jour
 Updates	Mises à jour
 Updates come from the Microsoft Store	Les mises à jour viennent du Microsoft Store
 Use Deskmate's taskbar	Utiliser la barre des tâches de Deskmate
+Use a unique HTTPS address and a name of 1–24 characters	Utilisez une adresse HTTPS unique et un nom de 1 à 24 caractères
 VPN	VPN
 Version {}	Version {}
 Violet	Violet
@@ -651,11 +771,14 @@ Wait for this one first	Attendez d'abord la fin de celui-ci
 Wallpaper	Fond d'écran
 Wallpapers	Fonds d'écran
 Weather	Météo
+Website name	Nom du site
 What drops down from the island	Ce qui descend de l'îlot
 What the closed island shows	Ce qu'affiche l'îlot fermé
 What you copy, kept for later	Ce que vous copiez, gardé pour plus tard
 Whatever you start shows up here	Tout ce que vous lancez apparaît ici
+When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	Si LRCLIB n'en a pas, NetEase Cloud Music est interrogé avec le même titre et artiste
 When nothing is playing	Quand rien n'est en lecture
+When the island is a thin line	Lorsque l’île est une ligne fine
 Where Deskmate goes	Dossier d'installation de Deskmate
 Where things are kept, and the version	Emplacement des données et version
 Which monitor shows the island	Écran qui affiche l'îlot
@@ -665,13 +788,17 @@ Wi-Fi	Wi-Fi
 Wi-Fi is off	Wi-Fi désactivé
 Wi-Fi on the dock	Wi-Fi dans le dock
 Widgets	Widgets
+Window animations	Animations des fenêtres
 Windows	Windows
 Windows Security	Sécurité Windows
 Windows Update	Windows Update
+Windows accent colour	Couleur d'accentuation de Windows
 Windows asks for your permission once	Windows vous demande l'autorisation une seule fois
 Windows asks once; Deskmate then restarts	Windows demande une fois ; Deskmate redémarre ensuite
 Windows behind don't show through; music colours still do	Les fenêtres derrière ne transparaissent pas ; les couleurs de la musique, si
 Windows can't read that picture	Windows ne peut pas lire cette image
+Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows ne peut pas rétablir un fond vide sur un seul de ces écrans. Aucun fond d’écran n’a été modifié.
+Windows could not change this app's audio.	Windows n’a pas pu modifier le son de cette application.
 Windows couldn't join {}	Windows n'a pas pu se connecter à {}
 Windows couldn't list Wi-Fi networks	Windows n'a pas pu lister les réseaux Wi-Fi
 Windows couldn't switch the display mode	Windows n'a pas pu changer le mode d'affichage
@@ -680,6 +807,7 @@ Windows didn't change the mobile hotspot	Windows n'a pas modifié le point d'acc
 Windows didn't take the certificate	Windows n'a pas accepté le certificat
 Windows didn't take the picture	Windows n'a pas accepté l'image
 Windows didn't turn {} on	Windows n'a pas activé {}
+Windows features	Fonctionnalités de Windows
 Windows go under the dock	Les fenêtres passent sous le dock
 Windows has no support for this file's format	Windows ne prend pas en charge le format de ce fichier
 Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.	Windows n'a pas trouvé vos appareils Bluetooth. Si sa propre page Bluetooth continue aussi de chercher, Windows peut rechercher le problème.
@@ -688,6 +816,7 @@ Windows notifications in the island	Notifications Windows dans l'îlot
 Windows quick links (Win+X)	Liens rapides Windows (Win+X)
 Windows refused the change	Windows a refusé la modification
 Windows refused the change ({})	Windows a refusé la modification ({})
+Windows tool	Outil Windows
 Windows' folder wasn't found	Le dossier de Windows est introuvable
 Windows' picture support is missing	La prise en charge des images de Windows est absente
 Windows' search isn't running, so files are left out	La recherche Windows ne fonctionne pas : les fichiers sont exclus
@@ -695,6 +824,7 @@ With Auto-hide off: maximised windows fill the screen	Masquage auto désactivé 
 With Auto-hide on	Avec le masquage auto
 With more than one screen	Avec plusieurs écrans
 Without it, the strip lights up only under the pointer	Sans elle, la bande ne s'allume que sous le pointeur
+Work	Travail
 Working on it…	En cours…
 Write something down…	Notez quelque chose…
 W{}	S{}
@@ -702,8 +832,11 @@ Yesterday	Hier
 You're all caught up	Vous êtes à jour
 Your calendars	Vos calendriers
 Your info	Vos informations
+Your notes	Vos notes
 Your {} minute timer	Votre minuteur de {} minutes
+Your {} timer	Votre minuteur de {}
 Yours	Le vôtre
+Zoom size	Taille du zoom
 admin	admin
 min	min
 not on this PC yet	pas encore sur ce PC
@@ -714,8 +847,11 @@ under 1 min	moins d'1 min
 {} PDFs	{} PDF
 {} a day	{} par jour
 {} bytes	{} octets
+{} cleared	{} supprimée(s)
+{} cleared; others remain	{} supprimée(s) ; d’autres restent
 {} days ago	il y a {} jours
 {} documents	{} documents
+{} done	{} terminées
 {} events	{} événements
 {} files saved	{} fichiers enregistrés
 {} free	{} libres
@@ -729,6 +865,7 @@ under 1 min	moins d'1 min
 {} on the shelf	{} sur l'étagère
 {} pictures	{} images
 {} presentations	{} présentations
+{} removed	{} retirés
 {} sound files	{} fichiers audio
 {} spreadsheets	{} feuilles de calcul
 {} videos	{} vidéos
@@ -739,129 +876,3 @@ under 1 min	moins d'1 min
 {}d	{} j
 {}h	{} h
 {}m	{} min
-Total: {}	Total : {}
-App banners muted	Bannières de l’application désactivées
-Could not mute app	Impossible de désactiver les bannières
-Removal not confirmed	Suppression non confirmée
-Removing notifications…	Suppression des notifications…
-{} cleared	{} supprimée(s)
-{} cleared; others remain	{} supprimée(s) ; d’autres restent
-Backup lyrics source	Source de paroles de secours
-When LRCLIB has none, NetEase Cloud Music is asked with the same title and artist	Si LRCLIB n'en a pas, NetEase Cloud Music est interrogé avec le même titre et artiste
-Open with	Ouvrir par
-Hover rests the pointer on it; a click lets it pass over	Le survol l'ouvre quand le pointeur s'arrête ; le clic le laisse passer dessus
-Hover	Survol
-Click	Clic
-Full width	Pleine largeur
-10, 1:30, 2h	10, 1:30, 2h
-Your {} timer	Votre minuteur de {}
-Casino	Casino
-Glide	Glisser
-Zoom size	Taille du zoom
-How large an icon grows under the pointer	Jusqu'où une icône grandit sous le pointeur
-No cards to deal	Aucune carte à distribuer
-No recent apps yet · dealing your pinned apps	Pas encore d'apps récentes · vos apps épinglées sont distribuées
-Pinned	Épinglées
-Enter to open	Entrée pour ouvrir
-
-An earlier update backup is still present. Deskmate did not overwrite it.	Une sauvegarde d’une mise à jour précédente existe toujours. Deskmate ne l’a pas écrasée.
-Close Deskmate and reopen it without administrator rights to install the update.	Fermez Deskmate puis rouvrez-le sans droits d’administrateur pour installer la mise à jour.
-Couldn't read the settings file.	Impossible de lire le fichier de paramètres.
-Couldn't restart Deskmate. It is still running.	Impossible de redémarrer Deskmate. L’application est toujours en cours d’exécution.
-Deskmate Setup is already running	Le programme d’installation de Deskmate est déjà en cours d’exécution
-Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate ne remplace plus la barre des tâches, mais n’a pas pu enregistrer ce réglage.
-Loading notes…	Chargement des notes…
-Move down	Déplacer vers le bas
-Move up	Déplacer vers le haut
-Not saved yet	Pas encore enregistré
-Notes changed on disk. Copy unsaved edits before closing Deskmate.	Le fichier de notes a changé. Copiez les modifications non enregistrées avant de fermer Deskmate.
-Notes could not be read. The original file has not been changed.	Impossible de lire les notes. Le fichier d’origine n’a pas été modifié.
-Notes could not be saved. Retry, or copy edits before closing Deskmate.	Impossible d’enregistrer les notes. Réessayez ou copiez vos modifications avant de fermer Deskmate.
-Open settings	Ouvrir les paramètres
-Remove calendar	Retirer le calendrier
-Retry	Réessayer
-Unmute	Rétablir le son
-Thin line length	Longueur de la ligne fine
-Device Manager	Gestionnaire de périphériques
-Disk Management	Gestion des disques
-Environment variables	Variables d’environnement
-Group Policy	Stratégie de groupe
-Local Security Policy	Stratégie de sécurité locale
-Lower shows more of what is behind the island and the dock	Plus bas, on voit mieux ce qui est derrière l'îlot et le dock
-NPU	NPU
-Network connections	Connexions réseau
-Opacity	Opacité
-Power plans	Modes de gestion de l’alimentation
-Programs and Features	Programmes et fonctionnalités
-Sound devices	Périphériques audio
-System properties	Propriétés système
-Themes without an accent of their own use it, and follow when it changes	Les thèmes sans accent propre l'utilisent et la suivent quand elle change
-Windows accent colour	Couleur d'accentuation de Windows
-Windows features	Fonctionnalités de Windows
-Windows tool	Outil Windows
-Add a custom HTTPS website	Ajouter un site HTTPS personnalisé
-Add a task, e.g. Pay rent friday	Ajouter une tâche, ex. Payer le loyer 18:00
-Add website	Ajouter un site
-Built-in screen	Écran intégré
-Centred	Centré
-Couldn't read settings	Impossible de lire les réglages
-Couldn't save settings	Impossible d’enregistrer les réglages
-Frequent	Fréquents
-From the top	En haut
-HTTPS address	Adresse HTTPS
-Hide	Masquer
-Icons on a side dock	Icônes sur un dock latéral
-Loading frequent items...	Chargement des éléments fréquents...
-Manage	Gérer
-Manage assistants	Gérer les assistants
-Name	Nom
-No assistants selected	Aucun assistant sélectionné
-No frequent items	Aucun élément fréquent
-Nothing to do	Rien à faire
-Page	Page
-Save	Enregistrer
-Screen {}	Écran {}
-Select	Sélectionner
-Select an assistant to change its order	Sélectionnez un assistant pour le déplacer
-Settings changed. Try again.	Les réglages ont changé. Réessayez.
-Show	Afficher
-Start at the top and add below, or centred along the side	Commencer en haut et ajouter en dessous, ou centrer le long du côté
-Todo	Tâches
-Use a unique HTTPS address and a name of 1–24 characters	Utilisez une adresse HTTPS unique et un nom de 1 à 24 caractères
-Website name	Nom du site
-{} done	{} terminées
-
-Add	Ajouter
-Completed	Terminées
-Couldn't open the Todo window.	Impossible d’ouvrir la fenêtre des tâches.
-Couldn't update the task.	Impossible de mettre à jour la tâche.
-Filter	Filtre
-No date	Sans date
-Open full Todo window	Ouvrir la fenêtre complète des tâches
-Overdue	En retard
-Upcoming	À venir
-Todo has an unsaved draft. Save or cancel it first.	Une tâche contient un brouillon non enregistré. Enregistrez-le ou annulez-le d’abord.
-Discard the unsaved Todo draft and continue?	Abandonner le brouillon de tâche non enregistré et continuer ?
-Checking file formats...	Vérification des formats de fichiers...
-Choose files of the same type	Choisissez des fichiers du même type
-Only single-frame pictures are supported	Seules les images à une seule trame sont prises en charge
-This picture is too large	Cette image est trop grande
-This batch is too large	Ce lot est trop volumineux
-No compatible output format	Aucun format de sortie compatible
-PDF to Word may change layout	PDF vers Word peut modifier la mise en page
-Stopping...	Arrêt en cours...
-Merge PDFs	Fusionner PDF
-Split PDF	Diviser PDF
-Text (no OCR)	Texte (sans OCR)
-MP4 Low bitrate	MP4 débit faible
-Protected or signed PDF cannot be rewritten	Impossible de réécrire un PDF protégé ou signé
-No embedded text found	Aucun texte intégré trouvé
-Advanced converter	Convertisseur avancé
-Merge uses selected order	Fusion dans l’ordre de sélection
-More options	Plus d’options
-This notification has no direct target.	Notification sans destination directe.
-This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	Le programme d’installation ne peut pas fermer cette version en toute sécurité. Quittez Deskmate depuis le menu de son icône dans la zone de notification, puis réessayez.
-Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate enregistre encore des modifications ou un éditeur nécessite votre attention. Attendez la fin de l’enregistrement ou fermez le brouillon, puis réessayez.
-The running Deskmate could not be verified or is restarting. Setup did not replace it.	L’instance de Deskmate en cours d’exécution n’a pas pu être vérifiée ou est en train de redémarrer. Le programme d’installation ne l’a pas remplacée.
-Another copy of Deskmate is running from a different folder. Setup did not close it.	Une autre copie de Deskmate s’exécute depuis un autre dossier. Le programme d’installation ne l’a pas fermée.
-The previous Deskmate process closed safely. No replacement was installed.	Le processus Deskmate précédent s’est fermé en toute sécurité. Aucune nouvelle version n’a été installée.

@@ -156,7 +156,7 @@ impl Preview {
                 let path = self.window.as_ref().map(|w| w.file().path.clone());
                 self.close();
                 if let Some(p) = path {
-                    crate::taskbar::pins::launch(&p);
+                    crate::platform::shell::launch(&p);
                 }
             }
             Signal::Wheel => {
@@ -179,6 +179,7 @@ impl Preview {
         };
         let Some(go)=target else {return};
         self.session=self.session.wrapping_add(1);
+        w.working(true);
         self.navigating=true; self.waiting=true;
         if self.ask.send(Ask {session:self.session,explorer,shown:None,go:Some(go)}).is_err(){self.close();}
     }
@@ -233,6 +234,7 @@ impl Preview {
         }
         self.waiting = false;
         self.navigating=false;
+        if let Some(w) = &self.window { w.working(false); }
         if !n.went && n.file.is_some() { self.trail.clear(); }
         let Some(file) = n.file else {
             // Space with nothing selected.

@@ -119,6 +119,12 @@ fn focus_allowed(front: Option<isize>, original: Option<isize>, target: isize) -
     front == original || front == Some(target)
 }
 
+// A covered window can look closed to the user even when it isn't iconic.
+// Only the art is shared. Restore receipts and observer claims stay iconic-only.
+fn wants_open_cue(minimized: bool, front: Option<isize>, target: isize) -> bool {
+    minimized || front != Some(target)
+}
+
 impl Host {
     fn open_effect_enabled(&self) -> bool {
         self.cfg.window_effect == WindowEffect::Casino && self.motion && crate::window::motion::enabled()
@@ -269,7 +275,7 @@ impl Host {
         self.cancel_open_motion();
         let private=private_fixture(_fixture_no_focus);
         let front=relevant_front(window,epoch);
-        let candidate=if minimized&&self.open_effect_enabled()&&!window_motion::owned_foreground(window) {
+        let candidate=if wants_open_cue(minimized,front,window)&&self.open_effect_enabled()&&!window_motion::owned_foreground(window) {
             self.launcher_for_window(window,source,click).and_then(|origin|{
                 let current=self.launcher_for_window(window,source,None)?;
                 if !same_clicked_cell(origin.anchor.rect,current.anchor.rect)||self.effect_suppressed(current.screen){return None;}
@@ -282,7 +288,6 @@ impl Host {
                 self.claim_explicit_restore(window,s);
             }
             self.retire_window_flight(window);
-            if let Some((_,owner))=&candidate {self.retire_open_deck(owner);}
         }
         // Only the original selected HWND gets this direct native command.
         // The optional launcher art never participates in dispatch timing.
@@ -299,6 +304,7 @@ impl Host {
         // prepared. A rejected/moved slot or renderer failure cannot undo
         // or postpone Windows' already-consumed restore.
         if let Some((origin,owner))=candidate {
+            self.retire_open_deck(&owner);
             let live_front=relevant_front(window,epoch);
             let reveal=LocalReveal{window,identity,epoch,origin,owner,prior_front:front,target_seen:live_front==Some(window),issued,fixture_no_focus:private};
             self.play_snap_reveal(reveal);
@@ -416,6 +422,15 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dock_open_covers_background_and_minimized_windows_but_skips_refocus() {
+        assert!(wants_open_cue(false, Some(4), 8));
+        assert!(wants_open_cue(false, None, 8));
+        assert!(!wants_open_cue(false, Some(8), 8));
+        assert!(wants_open_cue(true, Some(8), 8));
+        assert!(wants_open_cue(true, Some(4), 8));
+    }
 
     #[test]
     fn click_anchor_is_exact_but_only_output_identity_is_required_after_acceptance() {

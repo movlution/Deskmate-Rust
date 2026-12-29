@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::Dwm::{DWMWA_USE_HOSTBACKDROPBRUSH, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent};
@@ -16,7 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterClassExW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEWHEEL, WNDCLASSEXW, WS_EX_NOACTIVATE,
     WINDOW_LONG_PTR_INDEX, WM_CANCELMODE, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_MOUSEMOVE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::{BOOL, PCWSTR, Result, w};
+use windows::core::{PCWSTR, Result, w};
 
 use super::Signal;
 use super::content::{Body, Loaded, Item, FOLDER_ROWS};
@@ -218,6 +217,9 @@ fn register_class() {
 
 /// Clicks and the wheel go to the island's window, which owns everything.
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if crate::window::cursor::handle(hwnd, msg, wp, lp) {
+        return LRESULT(1);
+    }
     unsafe {
         let say = |s: Signal, l: isize| {
             let island = HWND(GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut _);
@@ -244,6 +246,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     let row=row_ticket(GetWindowLongPtrW(hwnd,PRESENTATION),
                         (r.right as f32/scale,r.bottom as f32/scale),(x,y),GetWindowLongPtrW(hwnd,ROW_TOP) as usize,
                         GetWindowLongPtrW(hwnd,ROW_COUNT) as usize,GetWindowLongPtrW(hwnd,HAS_BACK)!=0);
+                    crate::window::cursor::hover(hwnd, crate::window::cursor::Target::button(row != 0 || state.hot != Button::None));
                     if msg==WM_LBUTTONDOWN {held=row;}
                     if msg==WM_LBUTTONUP {if row!=0 && held==row {browse=row;} held=0;}
                     if msg==WM_MOUSEMOVE && wp.0 & 1==0 {held=0;}
@@ -304,12 +307,11 @@ impl PreviewWindow {
         register_class();
         let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
         let hwnd = unsafe { CreateWindowExW(ex, CLASS, w!("Deskmate preview"), WS_POPUP, 0, 0, 16, 16, None, None, Some(GetModuleHandleW(None)?.into()), None)? };
-        let on = BOOL(1);
         unsafe {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, island.0 as isize);
             SetWindowLongPtrW(hwnd, PRESENTATION, next_presentation());
-            let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_HOSTBACKDROPBRUSH, (&on as *const BOOL).cast(), size_of::<BOOL>() as u32);
         }
+        let _ = crate::platform::dwm::enable_host_backdrop(hwnd);
         let visual = IslandVisual::new(dev, hwnd).inspect_err(|_| unsafe {
             let _ = DestroyWindow(hwnd);
         })?;
@@ -322,6 +324,10 @@ impl PreviewWindow {
         if crate::window::motion::enabled() { w.visual.pop(middle, true)?; }
         else { w.visual.snap_pop(true)?; }
         Ok(w)
+    }
+
+    pub(super) fn working(&self, busy: bool) {
+        crate::window::cursor::working(self.hwnd, busy);
     }
 
     pub(super) fn target_ids(&self) -> (isize, isize) {

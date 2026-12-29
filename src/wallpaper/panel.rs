@@ -362,6 +362,8 @@ impl WallPanel {
 }
 
 impl Panel for WallPanel {
+    fn working(&self) -> bool { self.changes.running.is_some() }
+
     fn id(&self) -> PanelId {
         PanelId::Wallpapers
     }

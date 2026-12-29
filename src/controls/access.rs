@@ -8,7 +8,7 @@ use windows::core::{PCWSTR, w};
 
 use super::registry;
 use super::system::{self, VK_LWIN};
-use crate::taskmgr::sys::ProcReader;
+use crate::platform::process::ProcReader;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AccessItem {

@@ -66,6 +66,10 @@ impl NotifStore {
     }
 }
 
+pub fn sort_newest(items: &mut [NotifItem]) {
+    items.sort_by(|a, b| b.at_ms.cmp(&a.at_ms).then(b.id.cmp(&a.id)));
+}
+
 pub(super) fn group_items<'a>(items: impl Iterator<Item = &'a NotifItem>) -> Vec<(String, Vec<&'a NotifItem>)> {
     let mut sorted: Vec<&NotifItem> = items.collect();
     sorted.sort_by(|a, b| b.at_ms.cmp(&a.at_ms).then(b.id.cmp(&a.id)));
@@ -86,6 +90,11 @@ pub fn muted_with(muted: &[String], app: &str) -> Vec<String> {
         out.push(app.to_string());
     }
     out
+}
+
+/// The muted list with `app` removed (case-insensitive).
+pub fn unmuted_without(muted: &[String], app: &str) -> Vec<String> {
+    muted.iter().filter(|m| !m.eq_ignore_ascii_case(app)).cloned().collect()
 }
 
 /// Whether notifications from `app` are muted (exact name, any case).
@@ -164,5 +173,14 @@ mod tests {
         let muted = ["WhatsApp".to_string()];
         assert!(is_muted("whatsapp", &muted));
         assert!(!is_muted("WhatsApp Beta", &muted));
+        assert!(unmuted_without(&muted, "WHATSAPP").is_empty());
+        assert_eq!(unmuted_without(&["Mail".into(), "Teams".into()], "mail"), ["Teams"]);
+    }
+
+    #[test]
+    fn sort_newest_orders_by_timestamp_then_id_descending() {
+        let mut items = vec![n(1, "A", 10), n(3, "B", 20), n(2, "C", 20)];
+        sort_newest(&mut items);
+        assert_eq!(items.iter().map(|i| i.id).collect::<Vec<_>>(), [3, 2, 1]);
     }
 }

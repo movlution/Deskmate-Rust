@@ -53,7 +53,7 @@ panels push `HitRegion`s; clicks are matched against those.
 **Panels.** Each tab implements `Panel` (`src/panels/mod.rs`): `draw`,
 `on_open`, `on_close`, `on_action`, `on_event`, and more with defaults
 (`on_press` and `on_press_move` for selecting text, `on_hover` for what the
-wheel is over, `holds_open` while it has the keyboard). A tab costs nothing
+wheel is over, `working` for visible pending activity, `holds_open` while it has the keyboard). A tab costs nothing
 while closed: what it needs starts in `on_open` and stops in `on_close`. Reminders and screen time also work while closed.
 Notifications share a lazy icon worker and cache between their tab and incoming
 popups. The worker waits without polling and ends when the panel is dropped.
@@ -86,16 +86,17 @@ rule 8).
 | Folder | What is in it |
 |---|---|
 | `app.rs`, `layout.rs`, `presence.rs`, `monitors.rs` | the island: sizes, when it hides, goes slim or opens, which screen |
-| `window/` | the overlay window, tray icon, hotkeys, keyboard hooks, watching other windows |
+| `window/` | the overlay window, theme pointer policy, artwork and session helper, tray icon, hotkeys, keyboard hook re-export, watching other windows |
 | `render/`, `ui/` | compositor visuals, devices, pictures; painter, tabs, text field, logos |
-| `music/`, `search/`, `ai/`, `calendar/` (with reminders), `notes/`, `widgets/`, `wallpaper/`, `tools/`, `shelf/`, `taskmgr/`, `screentime/`, `clipboard/`, `notifications/`, `controls/` | one per tab |
-| `popups/` | volume, brightness, Caps Lock and so on, and keeping Windows' own popups away |
+| `music/`, `search/`, `ai/`, `calendar/` (with reminders), `notes/`, `widgets/`, `wallpaper/`, `tools/`, `shelf/`, `taskmgr/`, `screentime/`, `clipboard/`, `notifications/`, `controls/` | one per tab (Layer 3 features; never import `app` or `taskbar`) |
+| `popups/` | volume, brightness, Caps Lock and so on, and keeping Windows' own popups away (resolving Explorer via `platform::explorer`, never raw `FindWindowW`) |
 | `preview/` | Space on a file in Explorer |
-| `taskbar/` | the dock |
-| `platform/shell/` | shared Windows Shell lookup, icons and Explorer navigation |
+| `taskbar/` | the dock (Windows taskbar replacement, AppBar/WorkArea, `TrayHost`, Start menu, watchdog) |
+| `platform/` | Layer 1 OS adapters: `clock` (locale time/date), `cursor` (owned client pointers and reversible Windows session scheme), `dpapi` (per-user sealing), `dwm` (build-gated DWM attributes/backdrops), `explorer` (PID-safe real Explorer discovery & shell classes), `keyhook` (dedicated-thread `WH_KEYBOARD_LL`), `process` (snapshots/paths/System32), `registry` (HKCU + Store `reg.exe`), `shell/` (Shell lookup, icons, Explorer navigation, `CF_HDROP`), `win_facts` (window eligibility, AUMID, key chords) |
 | `settings/` | the Settings window |
 | `setup/`, `update/` | installing, package identity, removing; updates |
-| `kept.rs`, `net.rs`, `log.rs`, `support.rs`, `autostart.rs`, `hex.rs` | small files in `data\`, web requests, debug output (never to disk), "this PC doesn't have that", starting with Windows, hex for sealed text and the update's signature |
+| `kept.rs`, `net.rs`, `log.rs`, `support.rs`, `autostart.rs`, `hex.rs`, `time.rs`, `store.rs` | Layer 0 core: small files in `data\`, web requests, debug output (never to disk), Windows 10/11 capability & build gates, starting with Windows, hex, monotonic/relative timestamps, Store flag |
+| `arch_tests.rs` | `#[cfg(test)]` automated 5-layer dependency & Windows single-owner enforcement |
 
 Every file starts with a `//!` comment saying what it is for. Read that first.
 
@@ -290,7 +291,8 @@ everywhere else, look for `STORE`. What is different, and why:
   Text is sealed for the Windows account (`kept.rs`): Store policy 10.5.4 asks
   for encryption.
 - **Starting with Windows** is the manifest's `startupTask`, not a Run entry.
-- **Registry values are written by Windows' reg.exe** (`controls/registry.rs`).
+- **Registry values are written by Windows' reg.exe** (`platform/registry.rs`,
+  re-exported by `controls/registry.rs`).
   What a packaged app writes itself goes to a private registry that Windows
   never reads. A process from outside the package doesn't have that, but our own
   exe always belongs to the package, however it is started.
@@ -462,3 +464,14 @@ suggestions: fix what is reported, and build something new only when asked.
   On the owner's PC the Windows key pressed while the menu is open sometimes
   never reaches our hook (Raycast and AnyDesk run there with hooks of their
   own); the menu's window masks it as a backstop (`win_key`).
+
+## Desktop launcher
+
+Settings → Taskbar → Desktop launcher enables a primary-screen app deck
+with the stock Balatro dock. The default for existing installations is off.
+Click DESKMATE (−) to expose the desktop or (+) to return. Type on the
+focused launcher to search. Ctrl+K clears the query. Left/Right select,
+Enter launches, Tab changes category, and the wheel or Page Up/Down changes
+page. Escape clears a search before folding. Refresh reloads the installed
+app list. Sound starts off each session. Casino follows the dock speed and
+Windows animation preference. Plain uses static feedback.

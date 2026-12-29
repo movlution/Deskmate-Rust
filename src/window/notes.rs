@@ -275,6 +275,9 @@ fn release(hwnd: HWND) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if crate::window::cursor::handle(hwnd, msg, wp, lp) {
+        return LRESULT(1);
+    }
     if msg == WM_NCCREATE && lp.0 != 0 {
         let create = unsafe { &*(lp.0 as *const CREATESTRUCTW) };
         unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, create.lpCreateParams as isize) };
@@ -676,6 +679,7 @@ impl Window {
         self.key_focus = self.key_focus.take().filter(|a| hits.iter().any(|h| h.action == *a));
         self.hovered = self.hovered.take().filter(|a| hits.iter().any(|h| h.action == *a));
         self.hits = hits;
+        super::cursor::working(self.hwnd, panel.working());
         self.set_tick(panel.tick_ms());
         Ok(())
     }
@@ -759,6 +763,13 @@ impl Window {
                     panel.on_press_move(x, y);
                     return true;
                 }
+                use super::cursor::{self, Target};
+                cursor::hover(self.hwnd, match hit_test(&self.hits, x, y).map(|h| &h.action) {
+                    Some(Action::Note(crate::notes::panel::NoteAction::FocusEdit)) |
+                    Some(Action::Todo(crate::todo::panel::TodoAction::Write | crate::todo::panel::TodoAction::Search | crate::todo::panel::TodoAction::FocusEdit)) => Target::Text,
+                    Some(a) if is_feedback_action(a) => Target::Button,
+                    _ => Target::Arrow,
+                });
                 let next = feedback_target(&self.hits, x, y).filter(|h| self.pressed.as_ref().is_none_or(|p| p == h));
                 if next == self.hovered { return false; }
                 self.hovered = next;

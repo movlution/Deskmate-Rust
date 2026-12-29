@@ -445,6 +445,8 @@ impl WidgetsPanel {
 }
 
 impl Panel for WidgetsPanel {
+    fn working(&self) -> bool { self.places.pending || (self.waiting && self.places.error.is_none()) }
+
     fn id(&self) -> PanelId {
         PanelId::Widgets
     }

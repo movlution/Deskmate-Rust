@@ -11,7 +11,6 @@ use super::convert::{self, Kind, Outcome, To};
 use super::documents::Engine;
 use super::{News, choose, libre};
 use crate::config::Rgba;
-use crate::controls::system;
 use crate::events::AppEvent;
 use crate::i18n::{tr, trf};
 use crate::layout::RectF;
@@ -474,6 +473,8 @@ fn button(p: &mut Painter, r: RectF, glyph: Option<char>, label: &str, a: ToolAc
 }
 
 impl Panel for ToolsPanel {
+    fn working(&self) -> bool { matches!(self.work, Work::Checking { .. } | Work::Running { .. }) }
+
     fn id(&self) -> PanelId {
         PanelId::Tools
     }
@@ -500,7 +501,7 @@ impl Panel for ToolsPanel {
             ToolAction::Screen => ctx.tx.send(AppEvent::Screenshot { whole: true }),
             ToolAction::OpenShot(i) => {
                 if let Some((file, ..)) = self.shots.get(*i) {
-                    system::open(&file.to_string_lossy());
+                    crate::platform::shell::open_target(&file.to_string_lossy());
                 }
             }
             ToolAction::Folder => {
@@ -509,7 +510,7 @@ impl Panel for ToolsPanel {
                 if let Err(e) = std::fs::create_dir_all(&dir) {
                     log::debug(&format!("screenshots folder: {e}"));
                 }
-                system::open(&dir.to_string_lossy());
+                crate::platform::shell::open_target(&dir.to_string_lossy());
             }
             ToolAction::Choose => choose::choose(ctx.tx.clone()),
             ToolAction::Convert(to) => self.start(*to, &ctx.tx),
@@ -528,7 +529,7 @@ impl Panel for ToolsPanel {
                     }
                 }
             }
-            ToolAction::GetLibre => system::open(libre::SITE),
+            ToolAction::GetLibre => crate::platform::shell::open_target(libre::SITE),
             ToolAction::Clear => {
                 if !matches!(self.work, Work::Running { .. } | Work::Checking { .. }) {
                     self.work = Work::Empty;
@@ -632,9 +633,11 @@ mod tests {
     #[test]
     fn a_finished_job_shows_its_file_and_an_old_one_changes_nothing() {
         let mut t = running();
+        assert!(t.working());
         assert!(!t.on_progress(3, 0.9) && t.on_progress(4, 0.5));
         assert!(!t.on_converted(3, &Outcome { made: s(&["D:\\x.mp3"]), ..Default::default() }));
         assert!(t.on_converted(4, &Outcome { made: s(&["D:\\a.mp3"]), ..Default::default() }));
+        assert!(!t.working());
         assert!(matches!(&t.work, Work::Done(o) if made_text(&o.made) == "Saved as a.mp3"));
         assert_eq!(t.popups.len(), 1);
     }

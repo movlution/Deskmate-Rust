@@ -6,8 +6,8 @@ use std::path::Path;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use crate::clipboard::secret::protect;
 use crate::log;
+use crate::platform::dpapi::protect;
 use crate::store::STORE;
 
 /// In front of a file that only this Windows account can read.

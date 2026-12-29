@@ -141,11 +141,19 @@ impl Host {
         for i in moved {
             self.redraw(i);
         }
-        if let workarea::Keep::Deferred(delay) = result && let Some(b) = self.bars.first() {
-            let wait = delay.clamp(1, u32::MAX as u64) as u32;
-            unsafe {
-                SetTimer(Some(b.hwnd), TIMER_SPACE, wait, None);
+        match result {
+            workarea::Keep::Deferred(delay) => {
+                if let Some(b) = self.bars.first() {
+                    let wait = delay.clamp(1, u32::MAX as u64) as u32;
+                    unsafe {
+                        SetTimer(Some(b.hwnd), TIMER_SPACE, wait, None);
+                    }
+                }
             }
+            workarea::Keep::Failed => {
+                log::debug("taskbar: work area fallback failed after retries; leaving Windows' area intact");
+            }
+            workarea::Keep::Done => {}
         }
     }
 

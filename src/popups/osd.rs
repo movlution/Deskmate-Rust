@@ -16,8 +16,7 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_SHOW, FindWindowExW, FindWindowW, GetClassNameW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, OBJID_WINDOW, SW_HIDE, ShowWindowAsync,
-    WINEVENT_OUTOFCONTEXT,
+    EVENT_OBJECT_SHOW, FindWindowExW, GetClassNameW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, OBJID_WINDOW, SW_HIDE, ShowWindowAsync, WINEVENT_OUTOFCONTEXT,
 };
 use windows::core::{PCWSTR, w};
 
@@ -49,13 +48,8 @@ fn is_popup_size(w: i32, h: i32, dpi: u32, win11: bool) -> bool {
 }
 
 fn shell_process() -> u32 {
-    let mut pid = 0;
-    unsafe {
-        if let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) {
-            GetWindowThreadProcessId(tray, Some(&mut pid));
-        }
-    }
-    pid
+    // Always resolve Explorer's own process, never Deskmate's topmost `Shell_TrayWnd`.
+    crate::platform::explorer::explorer_process_id()
 }
 
 /// Watches for Windows' popup (again after Explorer restarted).
@@ -91,6 +85,9 @@ pub fn keep_away(ms: u64) {
 }
 
 fn hide_if_popup(h: HWND, pid: u32) {
+    if pid == 0 {
+        return;
+    }
     let (mut r, mut owner) = (RECT::default(), 0);
     unsafe {
         GetWindowThreadProcessId(h, Some(&mut owner));

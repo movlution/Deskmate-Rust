@@ -52,7 +52,6 @@ const GLYPH_CLOCK: char = '\u{E823}';
 const GLYPH_RECENT: char = '\u{E81C}';
 const GLYPH_BACK: char = '\u{E72B}';
 const KEYS_RUN: &[u16] = &[VK_LWIN.0, b'R' as u16];
-const KEYS_DESKTOP: &[u16] = &[VK_LWIN.0, b'D' as u16];
 
 /// A line of an app's right-click menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,7 +163,9 @@ pub(super) enum MenuCmd {
     /// Start this program (one already running then shows itself).
     Start(String),
     OpenTarget(&'static str),
+    OpenTaskManager,
     OpenTerminal,
+    ShowDesktop,
     Keys(&'static [u16]),
     ToggleMute,
 }
@@ -376,12 +377,12 @@ impl Host {
     pub(super) fn start_menu(&mut self, i: usize) {
         let items = vec![
             MenuItem::item("Terminal", Some(GLYPH_TERMINAL), MenuCmd::OpenTerminal),
-            MenuItem::item("Task Manager", Some(GLYPH_TASKMGR), MenuCmd::OpenTarget("taskmgr.exe")),
+            MenuItem::item("Task Manager", Some(GLYPH_TASKMGR), MenuCmd::OpenTaskManager),
             MenuItem::item("Settings", Some(GLYPH_SETTINGS), MenuCmd::OpenTarget("ms-settings:")),
             MenuItem::item("File Explorer", Some(GLYPH_FOLDER), MenuCmd::OpenTarget("explorer.exe")),
             MenuItem::item("Installed apps", Some(GLYPH_APPS), MenuCmd::OpenTarget("ms-settings:appsfeatures")).sep(),
             MenuItem::item("Run", Some(GLYPH_RUN), MenuCmd::Keys(KEYS_RUN)),
-            MenuItem::item("Desktop", Some(GLYPH_DESKTOP), MenuCmd::Keys(KEYS_DESKTOP)).sep(),
+            MenuItem::item("Desktop", Some(GLYPH_DESKTOP), MenuCmd::ShowDesktop).sep(),
             MenuItem::item(tr("Windows quick links (Win+X)"), Some(GLYPH_SETTINGS), MenuCmd::Keys(&super::WIN_X)),
         ];
         let anchor = self.bars[i].part_on_screen(BarHit::Start);
@@ -442,8 +443,8 @@ impl Host {
     pub(super) fn dock_menu(&mut self, i: usize, x: i32, y: i32) {
         let hides = self.cfg.hiding() != BarHide::Off;
         let mut items = vec![
-            MenuItem::item("Task Manager", Some(GLYPH_TASKMGR), MenuCmd::OpenTarget("taskmgr.exe")),
-            MenuItem::item("Show desktop", Some(GLYPH_DESKTOP), MenuCmd::Keys(KEYS_DESKTOP)),
+            MenuItem::item("Task Manager", Some(GLYPH_TASKMGR), MenuCmd::OpenTaskManager),
+            MenuItem::item("Show desktop", Some(GLYPH_DESKTOP), MenuCmd::ShowDesktop),
             MenuItem::item(if hides { tr("Turn auto-hide off") } else { tr("Turn auto-hide on") }, Some(if hides { GLYPH_PIN } else { GLYPH_UNPIN }), MenuCmd::SetAutohide(!hides))
                 .sep(),
             MenuItem::item("Taskbar settings", Some(GLYPH_SETTINGS), MenuCmd::Run(TrayCommand::OpenSettings)),
@@ -589,7 +590,9 @@ impl Host {
                 }
             }
             MenuCmd::OpenTarget(url) => open(url),
+            MenuCmd::OpenTaskManager => self.tx.send(AppEvent::OpenTaskManager),
             MenuCmd::OpenTerminal => open_terminal(),
+            MenuCmd::ShowDesktop => self.toggle_show_desktop(),
             MenuCmd::Keys(keys) => send_keys(keys),
             MenuCmd::ToggleMute => self.toggle_mute(),
         }

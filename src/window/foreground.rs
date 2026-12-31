@@ -159,6 +159,7 @@ pub(crate) fn physical_client_bounds(hwnd: HWND) -> Option<RectI> {
     (b.x>a.x&&b.y>a.y).then_some(RectI{left:a.x,top:a.y,right:b.x,bottom:b.y})
 }
 
+#[derive(Clone)]
 pub(crate) struct WindowSample {
     pub hwnd: HWND,
     monitor:HMONITOR,
@@ -185,7 +186,31 @@ fn real_owner(hwnd:HWND)->bool {
     counts_as_task(&facts(root))
 }
 
+/// Notch and Dock both look at the windows in the same turn of the message
+/// loop; one `EnumWindows` pass serves both. Never reused for longer, so a
+/// later event always sees fresh windows.
+#[cfg(not(test))]
+const SCAN_SHARE_MS: u128 = 12;
+
+#[cfg(not(test))]
+thread_local! {
+    static LAST_SCAN: std::cell::RefCell<Option<(std::time::Instant, Vec<WindowSample>)>> = const { std::cell::RefCell::new(None) };
+}
+
 pub(crate) fn scan_windows()->Vec<WindowSample>{
+    #[cfg(not(test))]
+    {
+        let shared=LAST_SCAN.with_borrow(|c|c.as_ref().filter(|(at,_)|at.elapsed().as_millis()<SCAN_SHARE_MS).map(|(_,s)|s.clone()));
+        if let Some(s)=shared{return s}
+        let fresh=scan_windows_now();
+        LAST_SCAN.with_borrow_mut(|c|*c=Some((std::time::Instant::now(),fresh.clone())));
+        fresh
+    }
+    #[cfg(test)]
+    scan_windows_now()
+}
+
+fn scan_windows_now()->Vec<WindowSample>{
     struct Walk { focused:HWND, root:HWND, me:u32, monitors:std::collections::HashMap<isize,String>, screens:Vec<RectI>, found:Vec<WindowSample> }
     unsafe extern "system" fn each(hwnd:HWND, lp:LPARAM)->BOOL{
         let walk=unsafe{&mut *(lp.0 as *mut Walk)};

@@ -460,11 +460,15 @@ impl Default for MusicCfg {
 pub struct CalendarCfg {
     /// A note on the island shortly before a followed calendar's events.
     pub notes: bool,
+    /// Built-in Indonesian national holidays, joint leave and commemorative days.
+    pub indonesia: bool,
+    /// Built-in UN international days and major global observances.
+    pub international: bool,
 }
 
 impl Default for CalendarCfg {
     fn default() -> Self {
-        Self { notes: true }
+        Self { notes: true, indonesia: false, international: false }
     }
 }
 
@@ -559,16 +563,58 @@ impl TaskbarCfg {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TaskUpdateSpeed {
+    High,
+    #[default]
+    Normal,
+    Low,
+    Paused,
+}
+
+impl TaskUpdateSpeed {
+    pub fn interval_ms(self) -> Option<u64> {
+        match self {
+            TaskUpdateSpeed::High => Some(500),
+            TaskUpdateSpeed::Normal => Some(1000),
+            TaskUpdateSpeed::Low => Some(2000),
+            TaskUpdateSpeed::Paused => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TaskUpdateSpeed::High => "high",
+            TaskUpdateSpeed::Normal => "normal",
+            TaskUpdateSpeed::Low => "low",
+            TaskUpdateSpeed::Paused => "paused",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            TaskUpdateSpeed::High => TaskUpdateSpeed::Normal,
+            TaskUpdateSpeed::Normal => TaskUpdateSpeed::Low,
+            TaskUpdateSpeed::Low => TaskUpdateSpeed::Paused,
+            TaskUpdateSpeed::Paused => TaskUpdateSpeed::High,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TaskMgrCfg {
     pub rows: usize,
     pub sort: SortBy,
+    pub replace_windows: bool,
+    pub always_on_top: bool,
+    pub update_speed: TaskUpdateSpeed,
 }
 
 impl Default for TaskMgrCfg {
     fn default() -> Self {
-        Self { rows: 8, sort: SortBy::Cpu }
+        Self { rows: 8, sort: SortBy::Cpu, replace_windows: false, always_on_top: false, update_speed: TaskUpdateSpeed::Normal }
     }
 }
 
@@ -1897,6 +1943,16 @@ dodge = \"off\""
     #[test]
     fn parse_accepts_utf8_bom_from_editors() {
         assert_eq!(parse("\u{FEFF}theme = \"black\"").unwrap().theme, "black");
+    }
+
+    #[test]
+    fn calendar_presets_default_off_and_parse_from_toml() {
+        let def = CalendarCfg::default();
+        assert!(def.notes);
+        assert!(!def.indonesia && !def.international);
+        assert!(!TaskMgrCfg::default().replace_windows);
+        let parsed = parse("[calendar]\nindonesia = true\ninternational = true\n").unwrap().calendar;
+        assert!(parsed.notes && parsed.indonesia && parsed.international);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::cell::Cell;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, DestroyWindow, ENDSESSION_CLOSEAPP, MA_NOACTIVATE,
+    CS_HREDRAW, CS_VREDRAW, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW, IDC_ARROW, LoadCursorW, DestroyWindow, ENDSESSION_CLOSEAPP, MA_NOACTIVATE, MSGFLT_ALLOW,
     PostQuitMessage, RegisterClassExW, SetWindowLongPtrW, WM_CLOSE, WM_DESTROY, WM_ENDSESSION, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_EX_LAYERED, WS_EX_TRANSPARENT, GWL_EXSTYLE, LWA_ALPHA, SetLayeredWindowAttributes,
 };
@@ -35,6 +35,9 @@ thread_local! {
     static PENDING_FOREGROUND: Cell<bool> = const { Cell::new(false) };
     static PENDING_ACCESS: Cell<bool> = const { Cell::new(false) };
     static PENDING_SHAPE: Cell<Option<usize>> = const { Cell::new(None) };
+    static PENDING_ALT_TAB: std::cell::RefCell<std::collections::VecDeque<(usize, isize)>> = const {
+        std::cell::RefCell::new(std::collections::VecDeque::new())
+    };
     /// Asked to quit while busy: destroying the window frees the `App`.
     static PENDING_QUIT: Cell<bool> = const { Cell::new(false) };
 }
@@ -69,6 +72,7 @@ pub fn create() -> Result<HWND> {
             None,
         )?;
         SetLayeredWindowAttributes(hwnd, COLORREF(0), 255, LWA_ALPHA)?;
+        let _ = ChangeWindowMessageFilterEx(hwnd, events::WM_APP_SHOW, MSGFLT_ALLOW, None);
         // Desktop windows opt in on Windows 11 before the compositor's
         // host-backdrop (blurred glass) brush renders blur; Windows 10 skips it.
         let _ = crate::platform::dwm::enable_host_backdrop(hwnd);
@@ -200,6 +204,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     if wparam.0 == 1 { PENDING_URGENT.set(true); }
                     return LRESULT(0);
                 }
+                if msg == crate::events::WM_APP_ALT_TAB {
+                    PENDING_ALT_TAB.with(|q| {
+                        let mut q = q.borrow_mut();
+                        if q.len() >= 64 {
+                            let _ = q.pop_front();
+                        }
+                        q.push_back((wparam.0, lparam.0));
+                    });
+                    return LRESULT(0);
+                }
             } else {
                 BUSY.set(true);
                 let handled = if setup {
@@ -231,7 +245,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     let urgent = PENDING_URGENT.replace(false);
                     let access = PENDING_ACCESS.replace(false);
                     let shape = PENDING_SHAPE.take();
-                    if !events && !access && shape.is_none() { break; }
+                    let alt_tab = PENDING_ALT_TAB.with(|q| q.borrow_mut().pop_front());
+                    if !events && !access && shape.is_none() && alt_tab.is_none() { break; }
+                    if let Some((wp, lp)) = alt_tab {
+                        (*app).handle_message(crate::events::WM_APP_ALT_TAB, WPARAM(wp), LPARAM(lp));
+                    }
                     if let Some(seq) = shape {
                         (*app).handle_message(crate::events::WM_APP_ANIM_DONE, WPARAM(seq), LPARAM(0));
                     }

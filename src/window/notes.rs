@@ -42,6 +42,22 @@ const TODO_ICON: PCWSTR = PCWSTR(3 as _);
 static TODO_OWNED: AtomicIsize = AtomicIsize::new(0);
 static TODO_RUNNING: AtomicBool = AtomicBool::new(false);
 impl DetachedApp {
+    pub(crate) const ALL: [Self; 2] = [Self::Notes, Self::Todo];
+
+    pub(crate) fn argument(self) -> &'static str {
+        match self { Self::Notes => "--notes", Self::Todo => "--todo" }
+    }
+
+    pub(crate) fn show_code(self) -> usize {
+        match self { Self::Notes => 3, Self::Todo => 4 }
+    }
+
+    pub(crate) fn app_id(self) -> &'static str {
+        match self { Self::Notes => "Movlution.Deskmate.Notes", Self::Todo => "Movlution.Deskmate.Todo" }
+    }
+
+    pub(crate) fn icon_resource(self) -> i32 { self.icon().0 as i32 }
+
     fn class(self) -> PCWSTR { match self { Self::Notes => CLASS, Self::Todo => TODO_CLASS } }
     fn icon(self) -> PCWSTR { match self { Self::Notes => NOTES_ICON, Self::Todo => TODO_ICON } }
     fn title(self) -> &'static str { match self { Self::Notes => tr("Notes"), Self::Todo => tr("Todo") } }
@@ -482,6 +498,10 @@ impl Window {
         };
         match build() {
             Ok((target, sprite)) => {
+                #[cfg(not(feature = "store"))]
+                if let Err(e) = crate::platform::win_facts::set_window_app_id(hwnd, Some(kind.app_id())) {
+                    crate::log::debug(&format!("Detached app identity: {e}"));
+                }
                 kind.custom_motion().store(false, Ordering::Release);
                 kind.owned().store(hwnd.0 as isize, Ordering::Release);
                 Ok(Self {
@@ -522,7 +542,7 @@ impl Window {
     /// Begins an ownership generation before any show-induced message.
     pub(crate) fn prepare(&mut self, monitor: &MonitorInfo) {
         if !self.is_open() {
-            let epoch = NEXT_EPOCH.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(next_epoch(n))).unwrap();
+            let epoch = NEXT_EPOCH.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| Some(next_epoch(n))).unwrap();
             self.dispatch.generation.set(epoch);
             self.dispatch.open.set(true);
             // Windows retains rcNormalPosition while iconic. Applying the
@@ -562,6 +582,14 @@ impl Window {
             if visible { let _ = SetForegroundWindow(self.hwnd); }
             self.dispatch.kind.presented().store(if visible { self.dispatch.generation.get() } else { 0 }, Ordering::Release);
             self.dispatch.kind.running().store(visible, Ordering::Release);
+        }
+    }
+
+    /// A shell link forwards activation from a short-lived second process.
+    /// Keep the stronger foreground retry out of normal Dock and Notch motion.
+    pub(crate) fn focus_from_start(&self) {
+        if self.is_open() && unsafe { IsWindowVisible(self.hwnd) }.as_bool() && unsafe { GetForegroundWindow() } != self.hwnd {
+            crate::platform::win_facts::focus_own_window(self.hwnd, false);
         }
     }
 
@@ -697,6 +725,21 @@ impl Window {
 
     fn key(&mut self, key: u16, shift: bool, ctrl: bool, repeat: bool, panel: &mut dyn Panel, ctx: &mut Ctx<'_>) -> bool {
         self.suppress_char = None;
+        if ctrl && !shift && (key == b'F' as u16 || key == b'N' as u16) {
+            use crate::notes::panel::NoteAction;
+            use crate::todo::panel::TodoAction;
+            let action = match (self.dispatch.kind, key == b'F' as u16) {
+                (DetachedApp::Notes, true) => Action::Note(NoteAction::Search),
+                (DetachedApp::Notes, false) => Action::Note(NoteAction::New),
+                (DetachedApp::Todo, true) => Action::Todo(TodoAction::Search),
+                (DetachedApp::Todo, false) => Action::Todo(TodoAction::Write),
+            };
+            self.suppress_char = Some(key - 64);
+            if repeat || !self.hits.iter().any(|h| h.action == action) { return false; }
+            self.key_focus = None;
+            self.hovered = None;
+            return panel.on_action(&action, ctx);
+        }
         if key == VK_TAB.0 && !ctrl {
             self.suppress_char = Some(u16::from(b'\t'));
             let had_transient = panel.has_transient_input();
@@ -765,7 +808,7 @@ impl Window {
                 }
                 use super::cursor::{self, Target};
                 cursor::hover(self.hwnd, match hit_test(&self.hits, x, y).map(|h| &h.action) {
-                    Some(Action::Note(crate::notes::panel::NoteAction::FocusEdit)) |
+                    Some(Action::Note(crate::notes::panel::NoteAction::FocusEdit | crate::notes::panel::NoteAction::Search)) |
                     Some(Action::Todo(crate::todo::panel::TodoAction::Write | crate::todo::panel::TodoAction::Search | crate::todo::panel::TodoAction::FocusEdit)) => Target::Text,
                     Some(a) if is_feedback_action(a) => Target::Button,
                     _ => Target::Arrow,
@@ -824,8 +867,8 @@ impl Window {
 }
 
 fn is_feedback_action(action: &Action) -> bool {
-    use crate::notes::panel::NoteAction::{FocusEdit, SlashPopup};
-    matches!(action, Action::Note(n) if !matches!(n, FocusEdit | SlashPopup))
+    use crate::notes::panel::NoteAction::{FocusEdit, Search, SlashPopup};
+    matches!(action, Action::Note(n) if !matches!(n, FocusEdit | Search | SlashPopup))
         || matches!(action, Action::Todo(t) if !matches!(t, crate::todo::panel::TodoAction::Write | crate::todo::panel::TodoAction::Search | crate::todo::panel::TodoAction::FocusEdit))
 }
 
@@ -855,6 +898,8 @@ impl Drop for Window {
         self.dispatch.open.set(false);
         self.set_tick(None);
         release(self.hwnd);
+        #[cfg(not(feature = "store"))]
+        let _ = crate::platform::win_facts::set_window_app_id(self.hwnd, None);
         let _ = unsafe { DestroyWindow(self.hwnd) };
     }
 }

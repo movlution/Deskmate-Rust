@@ -11,18 +11,24 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use windows::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Memory::{MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READWRITE, PAGE_READWRITE, VirtualQuery};
+use windows::Win32::UI::Shell::{SHLockShared, SHUnlockShared};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CopyIcon, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW, GetPropW, GetWindowThreadProcessId, HICON, HWND_TOPMOST,
-    InSendMessage, IsWindow, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, RemovePropW, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-    SendMessageTimeoutW, SetPropW, SetWindowPos, TranslateMessage, WINDOW_EX_STYLE, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_DESTROY, WM_USER, WNDCLASSEXW, WNDPROC, WS_CHILD,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CopyIcon, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW, GetPropW, GetWindowRect, GetWindowThreadProcessId, HICON,
+    HWND_TOPMOST, HTTRANSPARENT, InSendMessage, IsWindow, IsWindowVisible, LWA_ALPHA, MA_NOACTIVATE, MSG, PostMessageW, PostQuitMessage, RegisterClassExW, RemovePropW,
+    SMTO_ABORTIFHUNG, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SendMessageTimeoutW, SetLayeredWindowAttributes, SetPropW, SetWindowPos,
+    TranslateMessage, WINDOW_EX_STYLE, WM_APP, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_DESTROY, WM_ERASEBKGND, WM_MOUSEACTIVATE, WM_NCHITTEST, WM_USER, WNDCLASSEXW, WNDPROC,
+    WS_CHILD, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 use windows::core::{PCWSTR, w};
 
-use super::parse::{NIF_ICON, NIM_ADD, TrayId, TrayMsg, parse_icon_query, parse_tray};
+use super::parse::{
+    ABMDATA_LEN, ABM_GETAUTOHIDEBAR, ABM_GETAUTOHIDEBAREX, ABM_GETSTATE, ABM_GETTASKBARPOS, ABS_ALWAYSONTOP, ABS_AUTOHIDE, AB_SHARED_LEN, AppBarQuery, NIF_ICON, NIM_ADD,
+    TrayId, TrayMsg, match_monitor_bar, parse_appbar_query, parse_icon_query, parse_tray, write_taskbar_pos_shared,
+};
 use super::store::{TrayIcon, TrayStore};
 use super::settings::IconSetting;
 use super::{held, settings};
@@ -96,11 +102,34 @@ impl Drop for OwnedIcon {
 /// An icon as the bar sees it.
 pub type Icon = TrayIcon<Arc<OwnedIcon>>;
 
+/// One replacement dock bar's reported shell geometry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShellBar {
+    pub hwnd: isize,
+    pub screen: RectI,
+    pub strip: RectI,
+    pub edge: u32,
+}
+
+/// Snapshot of our taskbar state for shell queries and `Shell_TrayWnd` visibility.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShellState {
+    pub active: bool,
+    pub keeps_room: bool,
+    pub autohide: bool,
+    pub visible: bool,
+    pub frame: RectI,
+    pub bars: Vec<ShellBar>,
+    pub primary: usize,
+}
+
 /// What the tray thread and the bar share.
 struct Shared {
     store: Mutex<TrayStore<Arc<OwnedIcon>>>,
     /// Where each shown icon is on screen, for apps that ask.
     rects: Mutex<Vec<(TrayId, RectI)>>,
+    /// Replacement taskbar state answered directly on `WM_COPYDATA`.
+    shell: Mutex<ShellState>,
     /// Set by `stop`; any other `WM_CLOSE` is not ours to act on.
     stopping: AtomicBool,
     tx: EventSender,
@@ -170,6 +199,8 @@ const QUERY_POS: u32 = 1;
 pub(super) const QUERY_SIZE: u32 = 2;
 /// Registered messages (broadcasts such as TaskbarCreated) start here.
 pub(super) const FIRST_REGISTERED: u32 = 0xC000;
+/// Synchronises the proxy window's geometry and visibility on the tray thread.
+const WM_SYNC_SHELL: u32 = WM_APP + 0x40;
 
 /// The running receiver. Dropping it (or `stop`) takes the window down.
 pub struct TrayHost {
@@ -184,6 +215,7 @@ impl TrayHost {
         let shared = Arc::new(Shared {
             store: Mutex::new(TrayStore::default()),
             rects: Mutex::new(Vec::new()),
+            shell: Mutex::new(ShellState::default()),
             stopping: AtomicBool::new(false),
             tx,
             settings: Mutex::new(Arc::new(Vec::new())),
@@ -262,11 +294,21 @@ impl TrayHost {
         *lock(&self.shared.rects) = rects;
     }
 
-    /// Our window takes the bar's place (apps read it to find the taskbar);
-    /// it is never shown.
-    pub fn set_frame(&self, r: RectI) {
-        unsafe {
-            let _ = SetWindowPos(self.hwnd(), None, r.left, r.top, r.width(), r.height(), SWP_NOZORDER | SWP_NOACTIVATE);
+    /// Updates shell query state and requests proxy window repositioning/visibility on the tray thread.
+    pub fn update_shell_state(&self, next: ShellState) {
+        let sync_needed = {
+            let mut cur = lock(&self.shared.shell);
+            if *cur == next {
+                return;
+            }
+            let visual_changed = cur.visible != next.visible || cur.frame != next.frame;
+            *cur = next;
+            visual_changed
+        };
+        if sync_needed {
+            unsafe {
+                let _ = PostMessageW(Some(self.hwnd()), WM_SYNC_SHELL, WPARAM(0), LPARAM(0));
+            }
         }
     }
 
@@ -274,6 +316,9 @@ impl TrayHost {
     pub fn ensure_first(&self) {
         link_band(self.hwnd());
         come_first(self.hwnd());
+        unsafe {
+            let _ = PostMessageW(Some(self.hwnd()), WM_SYNC_SHELL, WPARAM(0), LPARAM(0));
+        }
     }
 
     /// Drops the icons of a window that is gone; whether there were any.
@@ -418,15 +463,18 @@ fn register(class: PCWSTR, proc: WNDPROC) -> Result<(), String> {
     Ok(())
 }
 
-/// `Shell_TrayWnd` (a never-shown topmost tool window) and the
-/// `TrayNotifyWnd` child some apps look for inside it.
+/// `Shell_TrayWnd` (click-through, zero-alpha layered tool window shown when
+/// replacing Explorer in Always Show) and `TrayNotifyWnd` inside it.
 fn create_windows() -> Result<HWND, String> {
     register(w!("Shell_TrayWnd"), Some(tray_proc))?;
     register(w!("TrayNotifyWnd"), Some(plain_proc))?;
     let instance = unsafe { GetModuleHandleW(None) }.map_err(|e| e.to_string())?;
-    let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+    let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
     let hwnd =
         unsafe { CreateWindowExW(ex, w!("Shell_TrayWnd"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance.into()), None) }.map_err(|e| format!("tray window: {e}"))?;
+    unsafe {
+        let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA);
+    }
     let child = unsafe { CreateWindowExW(WINDOW_EX_STYLE(0), w!("TrayNotifyWnd"), w!(""), WS_CHILD, 0, 0, 0, 0, Some(hwnd), None, Some(instance.into()), None) };
     if let Err(e) = child {
         log::debug(&format!("tray: TrayNotifyWnd failed: {e}"));
@@ -440,7 +488,14 @@ unsafe extern "system" fn plain_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 
 unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
-        WM_COPYDATA => on_copydata(wp, lp),
+        WM_COPYDATA => on_copydata(hwnd, wp, lp),
+        WM_SYNC_SHELL => {
+            sync_shell_window(hwnd);
+            LRESULT(0)
+        }
+        WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_ERASEBKGND => LRESULT(1),
         WM_CLOSE => {
             if SHARED.with_borrow(|s| s.as_ref().is_some_and(|s| s.stopping.load(Ordering::SeqCst))) {
                 unsafe {
@@ -470,7 +525,36 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     }
 }
 
-fn on_copydata(wp: WPARAM, lp: LPARAM) -> LRESULT {
+fn valid_frame(r: RectI) -> bool {
+    r.width() > 0 && r.height() > 0
+}
+
+fn sync_shell_window(hwnd: HWND) {
+    let Some((visible, frame)) = SHARED.with_borrow(|s| {
+        s.as_ref().map(|s| {
+            let g = lock(&s.shell);
+            (g.visible && valid_frame(g.frame), g.frame)
+        })
+    }) else {
+        return;
+    };
+    unsafe {
+        let cur_vis = IsWindowVisible(hwnd).as_bool();
+        let mut cur_r = RECT::default();
+        let same_r = GetWindowRect(hwnd, &mut cur_r).is_ok()
+            && cur_r.left == frame.left
+            && cur_r.top == frame.top
+            && cur_r.right == frame.right
+            && cur_r.bottom == frame.bottom;
+        if visible == cur_vis && same_r {
+            return;
+        }
+        let show = if visible { SWP_SHOWWINDOW } else { SWP_HIDEWINDOW };
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), frame.left, frame.top, frame.width().max(0), frame.height().max(0), SWP_NOACTIVATE | show);
+    }
+}
+
+fn on_copydata(hwnd: HWND, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if lp.0 == 0 {
         return LRESULT(0);
     }
@@ -492,9 +576,87 @@ fn on_copydata(wp: WPARAM, lp: LPARAM) -> LRESULT {
             let rect = SHARED.with_borrow(|s| s.as_ref().and_then(|s| lock(&s.rects).iter().find(|(i, _)| *i == id).map(|(_, r)| *r)));
             LRESULT(rect_answer(what, rect))
         }
-        // App bars and anything else are Windows' taskbar's business.
+        0 if bytes.len() == ABMDATA_LEN => on_appbar_copydata(hwnd, bytes, wp, lp),
         _ => forward(WM_COPYDATA, wp, lp),
     }
+}
+
+fn on_appbar_copydata(hwnd: HWND, bytes: &[u8], wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let Some(query) = parse_appbar_query(bytes) else {
+        return forward(WM_COPYDATA, wp, lp);
+    };
+    let Some(state) = SHARED.with_borrow(|s| s.as_ref().map(|s| lock(&s.shell).clone())) else {
+        return forward(WM_COPYDATA, wp, lp);
+    };
+    if !state.active {
+        return forward(WM_COPYDATA, wp, lp);
+    }
+    match query.message {
+        ABM_GETSTATE => LRESULT(if state.keeps_room { ABS_ALWAYSONTOP } else { ABS_AUTOHIDE } as isize),
+        ABM_GETTASKBARPOS => {
+            let primary = state.bars.get(state.primary).or_else(|| state.bars.first());
+            if let Some(bar) = primary
+                && write_shared_taskbar_pos(query.shared_mem, query.source_pid, hwnd.0 as isize as u32, bar.edge, bar.strip)
+            {
+                return LRESULT(1);
+            }
+            forward(WM_COPYDATA, wp, lp)
+        }
+        ABM_GETAUTOHIDEBAR | ABM_GETAUTOHIDEBAREX => {
+            let ans = autohide_bar_reply(
+                &state,
+                query,
+                || forward(WM_COPYDATA, wp, lp).0,
+                |h| explorer::explorer_trays().iter().any(|t| t.0 as isize == h),
+            );
+            LRESULT(ans)
+        }
+        _ => forward(WM_COPYDATA, wp, lp),
+    }
+}
+
+fn autohide_bar_reply(state: &ShellState, query: AppBarQuery, forward_fn: impl FnOnce() -> isize, is_explorer: impl Fn(isize) -> bool) -> isize {
+    if !state.active {
+        return forward_fn();
+    }
+    if state.autohide {
+        let screens: Vec<RectI> = state.bars.iter().map(|b| b.screen).collect();
+        if let Some(i) = match_monitor_bar(query.rect, &screens, state.primary)
+            && state.bars[i].edge == query.edge
+        {
+            return state.bars[i].hwnd;
+        }
+    }
+    let ext = forward_fn();
+    if ext != 0 && is_explorer(ext) { 0 } else { ext }
+}
+
+fn write_shared_taskbar_pos(shared_mem: u64, source_pid: u32, hwnd: u32, edge: u32, rect: RectI) -> bool {
+    if shared_mem == 0 || source_pid == 0 {
+        return false;
+    }
+    let handle = HANDLE(shared_mem as usize as *mut _);
+    // SAFETY: `SHLockShared` maps the caller-owned section created by the shell runtime.
+    let ptr = unsafe { SHLockShared(handle, source_pid) };
+    if ptr.is_null() {
+        return false;
+    }
+    let mut mbi = MEMORY_BASIC_INFORMATION::default();
+    let queried = unsafe { VirtualQuery(Some(ptr), &mut mbi, size_of::<MEMORY_BASIC_INFORMATION>()) };
+    let offset = (ptr as usize).saturating_sub(mbi.BaseAddress as usize);
+    let avail = mbi.RegionSize.saturating_sub(offset);
+    let writable = (mbi.Protect.0 & (PAGE_READWRITE.0 | PAGE_EXECUTE_READWRITE.0)) != 0;
+    let ok = if queried != 0 && mbi.State == MEM_COMMIT && writable && avail >= AB_SHARED_LEN {
+        // SAFETY: `VirtualQuery` confirmed at least `AB_SHARED_LEN` writable bytes from `ptr`.
+        let buf = unsafe { std::slice::from_raw_parts_mut(ptr.cast::<u8>(), AB_SHARED_LEN) };
+        write_taskbar_pos_shared(buf, hwnd, edge, rect)
+    } else {
+        false
+    };
+    unsafe {
+        let _ = SHUnlockShared(ptr);
+    }
+    ok
 }
 
 /// One `Shell_NotifyIcon` call: kept for our bar, then passed on so
@@ -571,6 +733,36 @@ mod tests {
         assert_eq!(rect_answer(QUERY_SIZE, Some(r)), (30 | (32 << 16)) as isize);
         assert_eq!(rect_answer(QUERY_POS, None), 0);
         assert_eq!(rect_answer(7, Some(r)), 0);
+    }
+
+    #[test]
+    fn autohide_bar_reply_suppresses_explorer_and_keeps_third_party_and_active_dock() {
+        let primary = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let side = RectI { left: -1920, top: 0, right: 0, bottom: 1080 };
+        let q = |edge: u32, rect: RectI| AppBarQuery { hwnd: 0, edge, rect, message: ABM_GETAUTOHIDEBAREX, shared_mem: 0, source_pid: 0 };
+        let always_show = ShellState {
+            active: true,
+            keeps_room: true,
+            autohide: false,
+            visible: true,
+            frame: RectI { top: 1043, ..primary },
+            bars: vec![
+                ShellBar { hwnd: 101, screen: primary, strip: RectI { top: 1043, ..primary }, edge: 3 },
+                ShellBar { hwnd: 102, screen: side, strip: RectI { left: -1920, top: 0, right: -1870, bottom: 1080 }, edge: 0 },
+            ],
+            primary: 0,
+        };
+        assert_eq!(autohide_bar_reply(&always_show, q(3, primary), || 999, |h| h == 999), 0);
+        assert_eq!(autohide_bar_reply(&always_show, q(3, primary), || 777, |h| h == 999), 777);
+
+        let auto = ShellState { keeps_room: false, autohide: true, visible: false, ..always_show.clone() };
+        assert_eq!(autohide_bar_reply(&auto, q(3, primary), || 999, |h| h == 999), 101);
+        assert_eq!(autohide_bar_reply(&auto, q(0, side), || 999, |h| h == 999), 102);
+        assert_eq!(autohide_bar_reply(&auto, q(3, side), || 999, |h| h == 999), 0);
+        assert_eq!(autohide_bar_reply(&auto, q(1, RectI::default()), || 999, |h| h == 999), 0);
+
+        let inactive = ShellState { active: false, ..always_show };
+        assert_eq!(autohide_bar_reply(&inactive, q(3, primary), || 999, |h| h == 999), 999);
     }
 
     /// Live check (run with --ignored): running apps re-add their icons to

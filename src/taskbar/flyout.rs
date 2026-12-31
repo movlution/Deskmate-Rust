@@ -9,10 +9,10 @@ use std::sync::Once;
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, SendInput, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, GWLP_USERDATA, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, LoadCursorW, PostMessageW,
-    RegisterClassExW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SwitchToThisWindow, WA_INACTIVE, WM_ACTIVATE,
+    RegisterClassExW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetWindowLongPtrW, SetWindowPos, WA_INACTIVE, WM_ACTIVATE,
     WM_CLOSE, WM_KEYDOWN, WNDCLASSEXW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use windows::core::{PCWSTR, Result, w};
@@ -332,17 +332,8 @@ impl Flyout {
         }
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE);
-            if !SetForegroundWindow(self.hwnd).as_bool() {
-                // Only the program that had the last input may come to the
-                // front, and the Windows key went to another. Input of
-                // nothing (a pointer moved by nothing) makes it ours.
-                let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
-                SendInput(&[nothing], size_of::<INPUT>() as i32);
-                if !SetForegroundWindow(self.hwnd).as_bool() {
-                    SwitchToThisWindow(self.hwnd, true);
-                }
-            }
         }
+        crate::platform::win_facts::focus_own_window(self.hwnd, true);
     }
 
     pub(super) fn snap_shown(&mut self) {

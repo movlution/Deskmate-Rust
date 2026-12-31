@@ -35,6 +35,11 @@ pub enum ShellTarget {
     Path(String),
 }
 
+/// A path's last part, and the folder it is in.
+pub(crate) fn split_path(path: &str) -> (&str, &str) {
+    path.rsplit_once('\\').map_or((path, ""), |(dir, name)| (name, dir))
+}
+
 /// Parses a `shell:AppsFolder\<id>` entry vs an ordinary file/program path.
 pub fn shell_target(entry: &str) -> ShellTarget {
     match entry.get(..APPS_FOLDER_SHELL.len()) {
@@ -139,28 +144,31 @@ fn item_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
     unsafe { take_shell_string(item.GetDisplayName(kind).ok()?) }
 }
 
-/// Enumerates `(display_name, app_id)` entries currently registered in
-/// Windows' Applications folder (`shell:AppsFolder`).
-pub fn list_apps_folder() -> Vec<(String, String)> {
-    let mut out = Vec::new();
+/// Visit valid Applications-folder entries on the caller's COM thread.
+/// Search needs errors, while best-effort consumers can keep a partial list.
+pub(crate) fn visit_apps_folder(mut visit: impl FnMut(String, String)) -> Result<()> {
     unsafe {
-        let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(w!("shell:AppsFolder"), None) else { return out };
-        let Ok(items) = folder.BindToHandler::<_, IEnumShellItems>(None, &BHID_EnumItems) else { return out };
+        let folder: IShellItem = SHCreateItemFromParsingName(w!("shell:AppsFolder"), None)?;
+        let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
         loop {
             let mut next = [None];
             let mut got = 0;
-            if items.Next(&mut next, Some(&mut got)).is_err() {
-                break;
-            }
+            items.Next(&mut next, Some(&mut got))?;
             let Some(item) = next[0].take().filter(|_| got == 1) else { break };
             if let (Some(name), Some(id)) = (item_name(&item, SIGDN_NORMALDISPLAY), item_name(&item, SIGDN_PARENTRELATIVEPARSING))
                 && valid_app_id(&id)
             {
-                out.push((name, id));
+                visit(name, id);
             }
         }
     }
-    out
+    Ok(())
+}
+
+pub fn list_apps_folder() -> Vec<(String, String)> {
+    let mut entries = Vec::new();
+    let _ = visit_apps_folder(|name, id| entries.push((name, id)));
+    entries
 }
 
 /// Pure matcher: selects a visible `AppsFolder` app ID belonging to packaged
@@ -366,6 +374,12 @@ pub fn dropped_files(data: &IDataObject) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_splits_into_name_and_folder() {
+        assert_eq!(split_path("C:\\a\\b.txt"), ("b.txt", "C:\\a"));
+        assert_eq!(split_path("b.txt"), ("b.txt", ""));
+    }
 
     #[test]
     fn apps_folder_family_and_name_matchers_prefer_primary_and_reject_ambiguity() {

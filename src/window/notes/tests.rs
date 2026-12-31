@@ -242,6 +242,23 @@ fn owned_notes_window_reuses_the_native_hwnd_across_minimize_close_and_reopen() 
     let mut detached = Ctx { cfg: &config, tx: &tx, hwnd, dev: &dev };
     notes.on_open(&mut detached);
     window.paint(&detached, &text, theme, &mut notes).expect("draw actual detached Notes");
+    #[cfg(not(feature = "store"))]
+    assert_eq!(crate::platform::win_facts::window_aumid(hwnd).as_deref(), Some(DetachedApp::Notes.app_id()));
+    {
+        let _keyboard = crate::ui::field::owned_notes_fixture_keyboard(hwnd);
+        let find = Input::Key { key: u16::from(b'F'), shift: false, ctrl: true, repeat: false };
+        assert!(window.input(find, &mut notes, &mut detached));
+        assert!(!window.input(Input::Char(6, TextInput::default()), &mut notes, &mut detached));
+        for c in "synthetic".encode_utf16() {
+            assert!(window.input(Input::Char(c, TextInput::default()), &mut notes, &mut detached));
+        }
+        window.paint(&detached, &text, theme, &mut notes).unwrap();
+        assert!(window.hits.iter().any(|h| h.action == Action::Note(NoteAction::Open(0))));
+        assert!(window.hits.iter().any(|h| h.action == Action::Note(NoteAction::ClearSearch)));
+        assert!(window.input(Input::Char(27, TextInput::default()), &mut notes, &mut detached));
+        window.paint(&detached, &text, theme, &mut notes).unwrap();
+        assert!(!window.hits.iter().any(|h| h.action == Action::Note(NoteAction::ClearSearch)));
+    }
     assert_eq!(checklist_hit(&window.hits, false), Some(unchecked.clone()));
     assert!(!window.hits.iter().any(|h| h.action == Action::Note(NoteAction::OpenFull)), "no nested duplicate launch");
     // Same detached HWND that the Dock opens. Hover, press and cancel on

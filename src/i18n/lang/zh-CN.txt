@@ -1,14 +1,7 @@
-# Deskmate translations: 简体中文 (Chinese, Simplified) (zh-CN)
-#
-# One entry per line: the English text, exactly as in keys.txt, then ONE TAB, then the translation.
-# Keep every {} : a number or a name goes there. You may move it within the sentence,
-# or write {0}, {1}... to put the values in another order.
-# Lines starting with # are comments. Text with no line here shows in English.
-# Don't translate Deskmate, Windows, or names of other products.
-
 +{} background	+{} 后台
 +{} more	+{} 项
 0 min	0 分钟
+1 day marked	已标记 1 天
 1 event	1 个日程
 10, 1:30, 2h	10, 1:30, 2h
 7 days	7 天
@@ -16,13 +9,22 @@ A note before events	日程前提醒
 A thin strip at the end of the dock	程序坞末端的细条
 AI	AI
 About this PC	系统信息
+Above normal	高于正常
+Access denied. Try running as administrator.	拒绝访问。请尝试以管理员身份运行。
 Accessibility	辅助功能
 Activation	激活
+Active	活动
+Active time	活动时间
+Adapter name	适配器名称
 Add	添加
 Add a custom HTTPS website	添加自定义 HTTPS 网站
 Add a task, e.g. Pay rent friday	添加待办，例如：交房租 18:00
 Add a time, like 6pm or tomorrow	请加上时间，例如 6pm 或 tomorrow
+Add event, e.g. 9am	添加日程，例如 9am
 Add website	添加网站
+Added to {} days	已添加到 {} 天
+Admin	管理员
+Administrator permission is required to change {}.	更改 {} 需要管理员权限。
 Advanced converter	高级转换器
 Airplane mode	飞行模式
 Alerts ({})	通知 ({})
@@ -33,30 +35,43 @@ All themes	所有主题
 Allow it in Windows Settings › Privacy & security › Notifications	请在 Windows 设置 › 隐私和安全性 › 通知中允许
 Alt+Space	Alt+Space
 Always	始终
+Always on top	总在最前
 An earlier update backup is still present. Deskmate did not overwrite it.	先前更新的备份仍然存在。Deskmate 未覆盖该备份。
 Animation speed	动画速度
 Animation speed for this theme	此主题的动画速度
 Anime	动漫
 Another copy of Deskmate is running from a different folder. Setup did not close it.	另一个 Deskmate 副本正在从其他文件夹运行。安装程序未将其关闭。
+Another program is set as Task Manager.	另一个程序已设置为任务管理器。
 App	应用
 App banners muted	已静音应用横幅
 App banners unmuted	已恢复应用横幅
-App cards on the primary desktop with the Balatro dock	使用 Balatro 程序坞时在主屏幕显示应用卡片
+App cards, calendar, todo, and notes on the primary desktop with the Balatro dock	使用 Balatro 程序坞时在主屏幕显示应用卡片、日历、待办和笔记
+App history	应用历史记录
 Appearance	外观
+Apply	应用
 Apps	应用
 Apps listed in the Task Manager tab	任务管理器标签页中显示的应用数
 Apps on each screen	每个屏幕上的应用
 Apps, Windows settings and your files, by name	按名称查找应用、Windows 设置和文件
+Arch	架构
 Area	区域
+Asked {} to close.	已请求关闭 {}。
 Audio session	音频会话
 Auto	自动
 Auto-hide	自动隐藏
+Automatic	自动
+Available	可用
+Avg. response time	平均响应时间
 Back	返回
 Background	背景
+Background processes	后台进程
 Backup lyrics source	备用歌词来源
+Base speed	基准速度
 Battery opens	单击电池时打开
 Behaviour	行为
+Below normal	低于正常
 Black	黑色
+Block Windows Task Manager	屏蔽 Windows 任务管理器
 Bluetooth	蓝牙
 Bluetooth and devices	蓝牙和其他设备
 Bluetooth devices	蓝牙设备
@@ -69,11 +84,15 @@ Built-in screen	内置屏幕
 Bulleted list	项目符号列表
 Busy	忙碌
 CPU	CPU
+CPU time	CPU 时间
+Cached	已缓存
 Calendar	日历
+Calendar is full	日历已满
 Calm	舒缓
 Camera	摄像头
 Can't be read	无法读取
 Cancel	取消
+Cannot register setup or temporary executable as Task Manager.	无法将安装程序或临时可执行文件注册为任务管理器。
 Caps Lock	大写锁定
 Casino	赌场
 Cast	投放
@@ -87,10 +106,12 @@ Checking the link…	正在检查链接…
 Checklist	待办清单
 Choose files	选择文件
 Choose files of the same type	请选择同一类型的文件
+Christmas Day	圣诞节
 City	城市
 Clear	清除
 Clear all	全部清除
 Clear all?	全部清除？
+Clear marked dates	清除标记的日期
 Clear sky	晴
 Clear unpinned?	清除未固定项？
 Clear?	清除？
@@ -108,13 +129,17 @@ Close Deskmate and reopen it without administrator rights to install the update.
 Close after leaving	离开后关闭
 Close all windows	关闭所有窗口
 Close window	关闭窗口
+Closed	已关闭
 Closed corners	收起时圆角
 Closed height	收起时高度
 Closed width	收起时宽度
 Closing…	正在关闭…
 Cloudy	阴
+Collecting app history…	正在收集应用历史记录…
 Color filters	颜色滤镜
 Colors	颜色
+Command sent with administrator permission.	已使用管理员权限发送命令。
+Committed	已提交
 Completed	已完成
 Connect	连接
 Connected	已连接
@@ -124,6 +149,7 @@ Convert	转换
 Convert files	转换文件
 Converted	已转换
 Copied	已复制
+Copied summary to clipboard.	已将摘要复制到剪贴板。
 Copied, and kept in the Tools tab	已复制，并保存在“工具”标签页中
 Copied; paste failed	已复制，但未能发送粘贴快捷键
 Copy	复制
@@ -133,11 +159,18 @@ Copy text, links, pictures or files and they show up here	复制文本、链接�
 Copy the ICS link, then press Paste link.	复制 ICS 链接，然后按“粘贴链接”。
 Copy the link, then press Paste link.	复制链接，然后按“粘贴链接”。
 Copy “Secret address in iCal format”, then press Paste link.	复制“iCal 格式的私密地址”，然后按“粘贴链接”。
+Cores	内核
 Could not mute app	无法静音此应用
 Could not open the app	无法打开应用
 Couldn't be opened	无法打开
 Couldn't copy	无法复制
+Couldn't copy to clipboard.	无法复制到剪贴板。
+Couldn't end {}. Try running as administrator.	无法结束 {}。请尝试以管理员身份运行。
 Couldn't keep a copy of your own wallpaper, so nothing was changed	无法保留你自己的壁纸副本，因此未做任何更改
+Couldn't open Task Manager.	无法打开任务管理器。
+Couldn't open file properties.	无法打开文件属性。
+Couldn't open service {}.	无法打开服务 {}。
+Couldn't open that file location.	无法打开该文件位置。
 Couldn't open the Notes window.	无法打开笔记窗口。
 Couldn't open the Todo window.	无法打开待办事项窗口。
 Couldn't paste image	无法粘贴图片
@@ -149,6 +182,8 @@ Couldn't save the picture	无法保存图片
 Couldn't save the picture: {}	无法保存图片：{}
 Couldn't update the task.	无法更新待办事项。
 Counts an app's new notifications on its icon	在应用图标上显示新通知数
+Create event	创建日程
+Create this task with administrator privileges	以系统管理员权限创建此任务
 Ctrl+Print Screen	Ctrl+Print Screen
 Ctrl+Shift+S	Ctrl+Shift+S
 Ctrl+Space	Ctrl+Space
@@ -159,11 +194,14 @@ Data & about	数据和关于
 Data folder	数据文件夹
 Data usage	数据使用量
 Date and time	日期和时间
+Dedicated GPU memory	专用 GPU 内存
 Default apps	默认应用
 Delete it?	删除？
 Delete note	删除笔记
 Delete settings and history too	同时删除设置和历史记录
+Delete usage history	删除使用历史记录
 Deleted	已删除
+Description	描述
 Design, palette and animation per theme	每个主题独立的设计、配色与动画
 Deskmate Settings	Deskmate 设置
 Deskmate Setup	Deskmate 安装程序
@@ -173,13 +211,24 @@ Deskmate is running	Deskmate 正在运行
 Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate 仍在保存，或有编辑器需要你处理。请等待保存完成，或关闭草稿，然后重试。
 Deskmate isn't in that folder any more	Deskmate 已不在该文件夹中
 Deskmate needs Windows 10 version 2004 or later.	Deskmate 需要 Windows 10 版本 2004 或更高版本。
+Deskmate now replaces Windows Task Manager on Ctrl+Shift+Esc.	Deskmate 现已在 Ctrl+Shift+Esc 时替换 Windows 任务管理器。
 Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate 已停止替换任务栏，但未能保存该设置。
 Deskmate's own dock	Deskmate 自己的程序坞
 Desktop launcher	桌面启动器
+Details	详细信息
 Device Manager	设备管理器
+Disable	禁用
+Disabled	已禁用
+Disabled {}	已禁用 {}
 Discard the unsaved Todo draft and continue?	放弃未保存的待办事项草稿并继续？
 Disconnect	断开连接
+Disconnect user?	断开用户连接？
+Disconnected	已断开
+Disconnected session {}.	已断开会话 {}。
+Disk	磁盘
+Disk I/O	磁盘 I/O
 Disk Management	磁盘管理
+Disk {}	磁盘 {}
 Display	屏幕
 Dock	程序坞
 Documents	文档
@@ -193,17 +242,32 @@ Drop files here	将文件拖放到此处
 Drop pictures, videos or documents here	将图片、视频或文档拖放到此处
 Duplicate	复制
 Dynamic Island and dock	灵动岛和程序坞
+Earth Day	世界地球日
+Easter Sunday	复活节
 Edit	编辑
+Efficiency	效率
+Efficiency mode	效率模式
+Elevation was canceled or denied.	提权已取消或被拒绝。
 Empty pill	空胶囊
+Enable	启用
+Enabled	已启用
+Enabled {}	已启用 {}
 End	结束
+End process tree	结束进程树
 End task	结束任务
+Ended process tree for {}	已结束 {} 的进程树
+Ended {}	已结束 {}
+Ending {}…	正在结束 {}…
 Energy saver	节能模式
 Enter	回车
+Enter a valid program or command.	请输入有效的程序或命令。
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter 打开  ·  Ctrl+Enter 显示所在文件夹  ·  Esc 关闭
 Enter to open	按 Enter 打开
 Entertainment	娱乐
 Environment variables	环境变量
 Esc	Esc
+Ethernet	以太网
+Event added	已添加日程
 Events from the calendars you use	来自你所用日历的日程
 Every screen	所有屏幕
 Extend	扩展
@@ -214,6 +278,7 @@ File shelf	文件架
 Files	文件
 Filter	筛选
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	找到“日历订阅 URL”（或项目的“项目日历源”）。
+Flat	平铺
 Floating	悬浮
 Floating shape only	仅限悬浮形状
 Fog	雾
@@ -236,6 +301,7 @@ From the section you switch "Daily" on for in the Wallpapers tab	来自你在“
 From the top	顶部
 Full width	全宽
 GPU	GPU
+GPU time	GPU 时间
 Game Mode	游戏模式
 Games and videos get the whole screen	让游戏和视频占满整个屏幕
 Gap from edge	与边缘的间距
@@ -247,10 +313,13 @@ Ghibli	吉卜力
 GitHub couldn't be asked	无法连接 GitHub
 Glass	玻璃
 Glide	滑翔
+Go to details	转到详细信息
 Google Calendar, Outlook or Todoist, by their secret link	通过私密链接添加 Google 日历、Outlook 或 Todoist
 Graphite	石墨
 Group Policy	组策略
+Grouped	分组
 HTTPS address	HTTPS 地址
+Handles	句柄
 Hang from the edge like the notch, float above it, or fill the whole edge	像刘海一样贴着边缘、悬浮在边缘上方，或铺满整条边缘
 Hanging	贴边
 Hanging joins the top edge like a laptop notch	贴边时会像笔记本电脑的刘海一样连接顶部边缘
@@ -265,6 +334,8 @@ Hide	隐藏
 Hide in fullscreen	全屏时隐藏
 Hide the dock	隐藏程序坞
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	开启后会隐藏 Windows 任务栏。右键单击程序坞可选择“显示 Windows 任务栏”。
+High	高
+High usage	高占用
 Hold it down and drag	按住并拖动
 Hotspot	热点
 Hover	悬停
@@ -274,6 +345,9 @@ How long the pointer rests before it opens	指针停留多久后打开
 How long volume, caps lock… popups stay	音量、大写锁定等弹窗的显示时长
 How quickly the island opens and closes	灵动岛打开和关闭的速度
 How thick the dock is	程序坞的粗细
+Human Rights Day	世界人权日
+IPv4 address	IPv4 地址
+IPv6 address	IPv6 地址
 Icon zoom	图标放大
 Icons grow under the pointer	指针下方的图标会放大
 Icons on a side dock	侧边程序坞上的图标
@@ -281,14 +355,35 @@ Image unavailable	图片不可用
 Images	图片
 Import	导入
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	在文件资源管理器和桌面中；方向键切换，空格键或 Esc 关闭
+In use	使用中
 In {} days	{} 天后
+Indonesian calendar events	印度尼西亚日历事件
 Install	安装
 Install and restart	安装并重启
 Install update	安装更新
 Installed apps	已安装的应用
 Installing. Windows asks for your permission for notifications…	正在安装。Windows 会请求通知权限…
 Installing…	正在安装…
+International Day for Tolerance	国际宽容日
+International Day of Clean Energy	国际清洁能源日
+International Day of Education	国际教育日
+International Day of Families	国际家庭日
+International Day of Forests	国际森林日
+International Day of Friendship	国际友谊日
+International Day of Happiness	国际幸福日
+International Day of Peace	国际和平日
+International Day of Persons with Disabilities	国际残疾人日
+International Day of Women and Girls in Science	妇女和女童参与科学国际日
+International Literacy Day	国际扫盲日
+International Migrants Day	国际移民日
+International Mother Language Day	国际母语日
+International Women's Day	国际妇女节
+International Workers' Day	国际劳动节
+International Youth Day	国际青年日
+International calendar events	国际日历事件
 Into another format	转为其他格式
+Invalid service name.	无效的服务名称。
+Invalid system tool.	无效的系统工具。
 Island	灵动岛
 Island in the music's colour	灵动岛随音乐变色
 It couldn't be put in that folder: {}	无法放入该文件夹：{}
@@ -303,8 +398,10 @@ Its settings are kept for the next time.	其设置已保留，供下次使用。
 Keep on the shelf	放到文件架
 Keep password copies	保留复制的密码
 Keep pill	保留胶囊
+Keep the full Task Manager window above other windows	将完整任务管理器窗口保持在其他窗口之上
 Keep what you copy	保留复制的内容
 Kept in the Tools tab	已保存在“工具”标签页中
+L1 / L2 / L3 cache	L1 / L2 / L3 缓存
 Language	语言
 Language and region	语言和区域
 Last: {}	上次：{}
@@ -315,6 +412,7 @@ LibreOffice isn't there any more	LibreOffice 已不存在
 LibreOffice took too long	LibreOffice 耗时过长
 Light	浅色
 Line on Show desktop	显示桌面上的线条
+Link speed	链接速度
 Links	链接
 Live captions	实时辅助字幕
 Loading controls…	正在加载控件…
@@ -322,15 +420,19 @@ Loading frequent items...	正在加载常用项目...
 Loading image	正在加载图片
 Loading notes…	正在加载笔记…
 Loading recent items...	正在加载最近使用的项目…
+Loading services…	正在加载服务…
+Loading startup apps…	正在加载启动应用…
 Local Security Policy	本地安全策略
 Location	位置
 Lock screen	锁屏界面
+Logical processors	逻辑处理器
 Look for updates	自动检查更新
 Looking for audio apps.	正在查找使用音频的应用。
 Looking for lyrics…	正在查找歌词…
 Looking outside…	正在获取天气…
 Looking…	正在查找…
 Looking… Windows may ask for your location first	正在查找… Windows 可能会先请求你的位置
+Low	低
 Lower shows more of what is behind the island and the dock	越低，越能看到灵动岛和程序坞后面的内容
 Lyrics and colours while something plays	播放时显示歌词和颜色
 MP4 Low bitrate	MP4 低码率
@@ -340,11 +442,14 @@ Make it…	转换为…
 Make them… (one PDF for all)	转换为…（全部合成一个 PDF）
 Manage	管理
 Manage assistants	管理助手
+Manual	手动
 Mark task complete	将任务标记为已完成
 Mark task incomplete	将任务标记为未完成
+Marked	已标记
 Master volume	主音量
 Measuring…	正在测量…
 Memory	内存
+Memory composition	内存组成
 Merge PDFs	合并 PDF
 Merge uses selected order	按选择顺序合并
 Microphone	麦克风
@@ -381,6 +486,7 @@ NET	网络
 NPU	NPU
 Name	名称
 Narrator	讲述人
+National holidays, joint leave and commemorative days (updates from public APIs when online)	国家法定假日、联合休假及纪念日（联网时通过公开 API 更新）
 Nature	自然
 Nearby sharing	就近共享
 Needs Office or LibreOffice (free)	需要 Office 或 LibreOffice（免费）
@@ -388,6 +494,8 @@ Needs a password: opening Windows' Wi-Fi list	需要密码：正在打开 Window
 Network and internet	网络和 Internet
 Network connections	网络连接
 New InPrivate window	新建 InPrivate 窗口
+New Year's Day	元旦
+New Year's Eve	跨年夜
 New incognito window	新建无痕窗口
 New note	新建笔记
 New notifications drop down from the island	新通知会从灵动岛下拉显示
@@ -403,6 +511,7 @@ Next: {}	下一个：{}
 Night light	夜间模式
 Night light can't be changed on this Windows build	此 Windows 版本无法更改夜间模式
 No Wi-Fi adapter	没有 WLAN 适配器
+No active network adapters.	没有活动的网络适配器。
 No apps have audio sessions yet.	尚无应用启动音频会话。
 No assistants selected	未选择助手
 No cards to deal	没有可发的牌
@@ -413,6 +522,9 @@ No frequent items	没有常用项目
 No lyrics for this track	此曲目没有歌词
 No matches	无匹配项
 No matching apps	没有匹配的应用
+No matching processes.	没有匹配的进程。
+No matching services.	没有匹配的服务。
+No matching startup apps.	没有匹配的启动应用。
 No more fit	已满
 No networks found	未找到网络
 No output device	没有输出设备
@@ -422,12 +534,15 @@ No recent apps yet · dealing your pinned apps	还没有最近使用的应用 ·
 No recent items	没有最近使用的项目
 No screenshot	没有屏幕截图
 No sound device	没有声音设备
+No user sessions found.	未找到用户会话。
 No wireless displays found	未找到无线显示器
+Non-paged pool	非分页缓冲池
 None. Use the bell-off button on a notification to mute its app.	无。在通知上使用静音铃铛按钮，即可将其应用静音。
 Normal	正常
 Not adjustable on this screen	此屏幕不可调节
 Not all converted	未全部转换
 Not available	不可用
+Not available in the Microsoft Store version.	Microsoft Store 版本中不可用。
 Not converted	未转换
 Not converted: {}	未转换：{}
 Not converted: {} and {} more	未转换：{} 及另外 {} 个
@@ -473,16 +588,20 @@ One moment	请稍候
 Only read: Deskmate never changes your calendar.	只读：Deskmate 绝不会更改你的日历。
 Only single-frame pictures are supported	仅支持单帧图片
 Only that screen's	仅该屏幕上的
+Only {} free slots left	仅剩 {} 个空位
 Opacity	不透明度
 Open	打开
+Open Deskmate Task Manager with Ctrl+Shift+Esc and dock menus	使用 Ctrl+Shift+Esc 和 Dock 菜单打开 Deskmate 任务管理器
 Open Deskmate when you sign in	登录时打开 Deskmate
 Open Google Calendar's settings with the button below.	使用下面的按钮打开 Google 日历的设置。
 Open Outlook's shared calendar settings with the button below.	使用下面的按钮打开 Outlook 的共享日历设置。
+Open Services	打开服务
 Open Todoist's integration settings with the button below.	使用下面的按钮打开 Todoist 的集成设置。
 Open after hovering	悬停后打开
 Open config file	打开配置文件
 Open corners	展开时圆角
 Open data folder	打开数据文件夹
+Open file location	打开文件所在的位置
 Open full Notes window	在独立窗口打开笔记
 Open full Todo window	打开完整待办事项窗口
 Open height	展开时高度
@@ -492,15 +611,23 @@ Open settings	打开设置
 Open width	展开时宽度
 Open with	打开方式
 Open {}	打开 {}
+Opened file location.	已打开文件位置。
+Opened file properties.	已打开文件属性。
+Opened search in browser.	已在浏览器中打开搜索。
 Opening…	正在打开…
 Opens the Search tab from any app	在任何应用中打开“搜索”标签页
+Order paused (Ctrl)	已暂停排序 (Ctrl)
+Other	其他
 Over maximised windows	窗口最大化时
+Overall	总体
 Overdue	已逾期
 Own Start menu	程序坞开始菜单
 PC screen only	仅电脑屏幕
 PDF to Word may change layout	PDF 转 Word 可能改变版式
+PID	PID
 Page	页
 Page {}	第 {} 页
+Paged pool	分页缓冲池
 Paired	已配对
 Partly cloudy	多云
 Partly muted	部分静音
@@ -512,6 +639,8 @@ Pause notch	暂停刘海
 Pause or resume recording	暂停或继续录制
 Pause or resume timer	暂停或继续计时器
 Paused	已暂停
+Peak memory	峰值内存
+Performance	性能
 Permission wasn't given	未获得许可
 Photos	照片
 Pick an area or a window, from any app	在任何应用中选择区域或窗口
@@ -532,25 +661,36 @@ Previous month	上个月
 Previous page	上一页
 Previous track	上一首
 Printers and scanners	打印机和扫描仪
+Priority	优先级
 Privacy and security	隐私和安全性
+Processes	进程
+Processor affinity: {}	处理器相关性：{}
 Programs and Features	程序和功能
 Project	投影
 Project page	项目主页
+Properties	属性
 Protected or signed PDF cannot be rewritten	受保护或已签名的 PDF 无法重写
+Publisher	发布者
 Push the pointer against the edge to bring the dock back	将指针推向边缘即可唤回程序坞
 Quick	快速
 Quick Controls	快捷控制
 Quick Settings on the dock, in the notch, or in Windows	在程序坞、岛或 Windows 中打开快速设置
+Quick note…	快速笔记…
 Quit	退出
 RAM	RAM
 Rain	雨
+Read speed	读取速度
 Ready to paste; each one is kept in the data folder too	可直接粘贴；每张也会保存在数据文件夹中
+Realtime	实时
+Receive	接收
 Recent	最近
 Recent items	最近使用的项目
 Recovered notes are available as separate copies.	已恢复的笔记作为独立副本提供。
 Recovered notes are available. Make space to import them.	有已恢复的笔记。请腾出空间后再导入。
 Recovery	恢复
-Refresh	刷新
+Registry (Machine)	注册表 (计算机)
+Registry (User)	注册表 (用户)
+Remind, e.g. Call 6pm	提醒，例如：打电话 18:00
 Reminder	提醒
 Reminder deleted	提醒已删除
 Remote Desktop	远程桌面
@@ -564,12 +704,25 @@ Remove reminder	移除提醒
 Removed	已移除
 Removing notifications…	正在移除通知…
 Removing. Windows may ask for your permission…	正在卸载。Windows 可能会请求你的许可…
+Replace Windows Task Manager	替换 Windows 任务管理器
+Requesting administrator permission…	正在请求管理员权限…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.	将指针停在屏幕顶部的灵动岛上即可打开。它会随 Windows 启动；此项及其他所有选项都在其设置中。
 Restart	重启
+Restarted service {}	已重启服务 {}
+Restarted {}	已重启 {}
+Restarting {}…	正在重启 {}…
+Restore Windows Task Manager	恢复 Windows 任务管理器
+Restored default Windows Task Manager.	已恢复默认 Windows 任务管理器。
+Resume	继续
+Resumed {}	已恢复 {}
 Retry	重试
 Retrying Clipboard history…	正在重试保存剪贴板历史记录…
 Right	右侧
 Rose	玫瑰
+Run	运行
+Run as administrator	以管理员身份运行
+Run new task	运行新任务
+Running	正在运行
 Same as Windows	与 Windows 相同
 Save	保存
 Saved as {}	已另存为 {}
@@ -587,12 +740,20 @@ Scroll over the dock to turn the volume	在程序坞上滚动以调节音量
 Scroll to view image	滚动查看图片
 Search	搜索
 Search key	搜索快捷键
+Search name, PID…	搜索名称、PID…
+Search online	联机搜索
 Search the web for “{}”	在网上搜索“{}”
 Second screen only	仅第二屏幕
 Secured	安全
 Select	选择
 Select an assistant to change its order	选择一个助手以调整顺序
+Select at least one processor.	请至少选择一个处理器。
 Selected	已选中
+Send	发送
+Services	服务
+Set affinity	设置相关性
+Set priority of {} to {}	已将 {} 的优先级设为 {}
+Set priority…	设置优先级…
 Set up	设置
 Setting up	正在设置
 Settings	设置
@@ -601,6 +762,7 @@ Settings changed. Try again.	设置已更改，请重试。
 Settings error	设置错误
 Settings, pause and quit; without it, open Settings from the Start menu	设置、暂停和退出；没有它时，从开始菜单打开设置
 Shape	形状
+Shared GPU memory	共享 GPU 内存
 Show	显示
 Show Windows taskbar	显示 Windows 任务栏
 Show Windows' taskbar	显示 Windows 任务栏
@@ -617,32 +779,53 @@ Shows volume; click opens Quick Settings, scroll adjusts volume	显示音量。�
 Shows when it's muted or in use; a click opens its settings	静音或使用中时显示；单击可打开其设置
 Shrink to a thin line so it never covers tabs	缩成细线，避免遮挡标签页
 Side	位置
+Sign out	注销
+Sign out user?	注销用户？
 Sign-in options	登录选项
+Signed out session {}.	已注销会话 {}。
 Size	大小
 Snow	雪
+Sockets	插槽
 Solid when closed	收起时不透明
 Some files are still in use: {}	部分文件仍在使用中：{}
 Sound	声音
 Sound devices	声音设备
 Sound on the dock	在程序坞显示声音
 Sound output	声音输出
+Source	来源
 Space	太空
 Space between an island dock and the screen edge	灵动岛样式程序坞与屏幕边缘的间距
 Speakers	扬声器
+Speed	速度
 Split PDF	拆分 PDF
 Start	开始
 Start at the top and add below, or centred along the side	从顶部开始并向下添加，或沿侧边居中
 Start settings	“开始”设置
 Start with Windows	随 Windows 启动
+Started service {}	已启动服务 {}
+Starting	正在启动
+Starting task…	正在启动任务…
 Startup apps	启动应用
+Startup folder (All users)	启动文件夹 (所有用户)
+Startup folder (User)	启动文件夹 (用户)
+Startup type	启动类型
 Startup, updates and where the island shows	启动、更新和灵动岛显示位置
+Status	状态
 Sticky keys	粘滞键
 Sticky keys aren't available	粘滞键不可用
+Stop	停止
 Stop timer	停止计时器
+Stopped	已停止
+Stopped service {}	已停止服务 {}
 Stopped; the rest wasn't converted	已停止；其余文件未转换
+Stopping	正在停止
 Stopping...	正在停止...
 Storage	存储
+Store app	应用商店应用
 Sunset	日落
+Suspend	挂起
+Suspended	已挂起
+Suspended {}	已挂起 {}
 Synced lyrics	同步歌词
 System Sounds	系统声音
 System properties	系统属性
@@ -650,8 +833,11 @@ Table	表格
 Table shown as rows	表格按行显示
 Tabs	标签页
 Task Manager	任务管理器
+Task Manager always on top	任务管理器总在最前
 Task Manager order	任务管理器排序
 Task Manager rows	任务管理器行数
+Task Manager update speed	任务管理器更新速度
+Task started.	任务已启动。
 Taskbar	任务栏
 Taskbar settings	任务栏设置
 Temperature	温度
@@ -671,6 +857,7 @@ That isn't a calendar link: copy the link first, then press Paste link.	这不�
 That kind of file can't be converted	无法转换此类文件
 That link gives a web page, not a calendar: copy the secret (iCal) address.	该链接指向网页而非日历：请复制私密（iCal）地址。
 That picture couldn't be written	无法写入该图片
+That session will remain running in the background.	该会话将继续在后台运行。
 That time is over	该时间已过
 The app volume mixer is unavailable.	应用音量混合器不可用。
 The closed island stays a thin line; hover it to see the music	收起的灵动岛保持为细线；悬停即可查看音乐
@@ -679,6 +866,7 @@ The last ones show here	最近的项目会显示在这里
 The link didn't answer: check the internet connection, or copy it again.	链接无响应：请检查网络连接，或重新复制。
 The picture service didn't answer	图片服务无响应
 The previous Deskmate process closed safely. No replacement was installed.	原有的 Deskmate 进程已安全退出。未安装新版本。
+The process has already exited.	进程已退出。
 The running Deskmate could not be verified or is restarting. Setup did not replace it.	无法验证正在运行的 Deskmate，或它正在重启。安装程序未将其替换。
 The shelf is full	文件架已满
 The update couldn't be put in place. Nothing has changed.	无法应用更新。未做任何更改。
@@ -710,8 +898,10 @@ This needs Microsoft Office or LibreOffice	需要 Microsoft Office 或 LibreOffi
 This note is too long to preview. Select Edit to read all of it.	这条笔记太长，无法预览。请选择“编辑”阅读全文。
 This notification has no direct target.	此通知没有可直接打开的目标。
 This picture is too large	此图片过大
+This process cannot be modified.	无法修改此进程。
 This theme	此主题
 This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	安装程序无法安全关闭此版本。请从通知区域的图标菜单退出 Deskmate，然后重试。
+Threads	线程
 Thunderstorm	雷暴
 Time's up	时间到
 Timer	计时器
@@ -735,34 +925,54 @@ Try again	重试
 Try another word, or another tab	换个词，或换个标签页试试
 Turn auto-hide off	关闭自动隐藏
 Turn auto-hide on	开启自动隐藏
+Turn off Efficiency mode	关闭效率模式
 Turn on	开启
 Turn on location for desktop apps to see networks	开启桌面应用的位置访问权限以查看网络
 Turn on the color filter shortcut in Settings once	请先在设置中开启一次颜色滤镜快捷键
+Turned Efficiency mode off for {}	已为 {} 关闭效率模式
+Turned Efficiency mode on for {}	已为 {} 开启效率模式
+Type an event title	请输入日程标题
+Type event below to add	在下方输入日程以添加
 Type your town to see it here	输入你所在的城镇即可在此显示
 Typing	输入
+UN international days and major global observances (updates from public feed when online)	联合国国际日与主要全球纪念日（联网时通过公开订阅更新）
 Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.	在“发布日历”下，选择一个日历和“可以查看所有详细信息”，然后点击“发布”。
 Undo	撤销
 Uninstall	卸载
+United Nations Day	联合国日
+Unknown	未知
 Unknown title	未知标题
 Unmute	取消静音
 Unmute {}	取消 {} 的静音
 Unpin clipboard item	取消固定剪贴板项目
 Unpin from taskbar	从任务栏取消固定
 Unread badges	未读徽章
+Unsaved work in that session may be lost.	该会话中未保存的工作可能会丢失。
 Until {}	直到 {}
 Untitled window	无标题窗口
+Up time	正常运行时间
 Up to 8 calendars can be followed.	最多可关注 8 个日历。
 Upcoming	即将到期
 Update	更新
 Update ready	更新已就绪
 Updated	已更新
+Updated processor affinity for {}	已更新 {} 的处理器相关性
 Updates	更新
 Updates come from the Microsoft Store	更新来自 Microsoft Store
+Updating Windows shortcut…	正在更新 Windows 快捷键…
+Updating affinity…	正在更新相关性…
+Updating service…	正在更新服务…
+Updating startup app…	正在更新启动应用…
+Usage history cleared.	使用历史记录已清除。
 Use Deskmate's taskbar	使用 Deskmate 的任务栏
 Use a unique HTTPS address and a name of 1–24 characters	请输入未使用的 HTTPS 地址和 1 至 24 个字符的名称
+User	用户
+Users	用户
+Utilization	利用率
 VPN	VPN
 Version {}	版本 {}
 Violet	紫罗兰
+Virtualization	虚拟化
 Voice access	语音访问
 Volume	音量
 Volume mixer	音量合成器
@@ -791,6 +1001,7 @@ Widgets	小组件
 Window animations	窗口动画
 Windows	Windows
 Windows Security	Windows 安全中心
+Windows Task Manager	Windows 任务管理器
 Windows Update	Windows 更新
 Windows accent colour	Windows 强调色
 Windows asks for your permission once	Windows 会请求一次你的许可
@@ -799,9 +1010,12 @@ Windows behind don't show through; music colours still do	后方窗口不会透�
 Windows can't read that picture	Windows 无法读取该图片
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows 无法仅在其中一台显示器上恢复空白背景。未更改任何壁纸。
 Windows could not change this app's audio.	Windows 无法更改此应用的音频。
+Windows couldn't complete that action for {}.	Windows 无法对 {} 完成该操作。
 Windows couldn't join {}	Windows 无法连接到 {}
 Windows couldn't list Wi-Fi networks	Windows 无法列出 WLAN 网络
+Windows couldn't start that program.	Windows 无法启动该程序。
 Windows couldn't switch the display mode	Windows 无法切换显示模式
+Windows did not apply the Task Manager change.	Windows 未应用任务管理器更改。
 Windows didn't allow it just now	Windows 刚刚未允许此操作
 Windows didn't change the mobile hotspot	Windows 未更改移动热点
 Windows didn't take the certificate	Windows 未接受该证书
@@ -812,8 +1026,11 @@ Windows go under the dock	窗口延伸到程序坞下方
 Windows has no support for this file's format	Windows 不支持此文件的格式
 Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.	Windows 未找到你的蓝牙设备。如果 Windows 自己的蓝牙页面也一直在搜索，可以让 Windows 查找问题。
 Windows kept {} on	Windows 使 {} 保持开启
+Windows may still open its own Task Manager on Ctrl+Shift+Esc.	按下 Ctrl+Shift+Esc 时 Windows 仍可能打开其自带任务管理器。
 Windows notifications in the island	灵动岛中的 Windows 通知
+Windows processes	Windows 进程
 Windows quick links (Win+X)	Windows 快速链接 (Win+X)
+Windows refused that session action.	Windows 拒绝了该会话操作。
 Windows refused the change	Windows 拒绝了此更改
 Windows refused the change ({})	Windows 拒绝了此更改（{}）
 Windows tool	Windows 工具
@@ -826,7 +1043,28 @@ With more than one screen	有多个屏幕时
 Without it, the strip lights up only under the pointer	关闭后，该区域仅在指针经过时亮起
 Work	工作
 Working on it…	正在处理…
+Working…	正在处理…
+World AIDS Day	世界艾滋病日
+World Book and Copyright Day	世界读书日
+World Braille Day	世界盲文日
+World Cancer Day	世界癌症日
+World Children's Day	世界儿童日
+World Day for Cultural Diversity	世界文化多样性促进对话和发展日
+World Day of Social Justice	世界社会公正日
+World Environment Day	世界环境日
+World Food Day	世界粮食日
+World Health Day	世界卫生日
+World Humanitarian Day	世界人道主义日
+World Mental Health Day	世界精神卫生日
+World Oceans Day	世界海洋日
+World Press Freedom Day	世界新闻自由日
+World Refugee Day	世界难民日
+World Science Day	争取和平与发展世界科学日
+World Teachers' Day	世界教师日
+World Tourism Day	世界旅游日
+World Water Day	世界水日
 Write something down…	写点什么…
+Write speed	写入速度
 W{}	第 {} 周
 Yesterday	昨天
 You're all caught up	已全部查看
@@ -838,6 +1076,7 @@ Your {} timer	你的 {} 计时器
 Yours	你的
 Zoom size	放大大小
 admin	管理员
+cmd, powershell, wt, regedit…	cmd, powershell, wt, regedit…
 min	分钟
 not on this PC yet	尚未下载到此电脑
 now	刚刚
@@ -850,6 +1089,8 @@ under 1 min	不到 1 分钟
 {} cleared	已清除 {} 条
 {} cleared; others remain	已清除 {} 条；仍有其他通知
 {} days ago	{} 天前
+{} days marked	已标记 {} 天
+{} days · {}	{} 天 · {}
 {} documents	{} 个文档
 {} done	已完成 {} 项
 {} events	{} 个日程
@@ -857,11 +1098,13 @@ under 1 min	不到 1 分钟
 {} free	可用 {}
 {} h	{} 小时
 {} h {} min	{} 小时 {} 分钟
+{} has already exited.	{} 已退出。
 {} is out of range	{} 不在范围内
 {} is ready	{} 已就绪
 {} is taken by another app. Pick other keys in Settings, Tabs.	{} 已被其他应用占用。请在“设置 › 标签页”中选择其他快捷键。
 {} min	{} 分钟
 {} more, scroll here	还有 {} 项，在此滚动
+{} of {} days · {}	{}/{} 天 · {}
 {} on the shelf	文件架上有 {} 项
 {} pictures	{} 张图片
 {} presentations	{} 个演示文稿

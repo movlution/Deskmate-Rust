@@ -31,6 +31,7 @@ const FEATURES: &[&str] = &[
     "screentime",
     "search",
     "shelf",
+    "switcher",
     "taskmgr",
     "todo",
     "tools",
@@ -644,15 +645,15 @@ fn layer_3_features_never_depend_on_hosts_or_unapproved_siblings() {
         ("notes", &[][..]),
         ("notifications", &["popups", "search", "settings", "setup"][..]),
         ("popups", &["controls", "notifications", "widgets"][..]),
-        ("preview", &["calendar", "search"][..]),
-        ("screentime", &["calendar"][..]),
+        ("preview", &[][..]),
+        ("screentime", &[][..]),
         ("search", &["clipboard"][..]),
         ("shelf", &["clipboard", "tools"][..]),
         ("taskmgr", &["search"][..]),
         ("todo", &["calendar"][..]),
         ("tools", &["clipboard", "popups"][..]),
-        ("wallpaper", &["calendar", "settings"][..]),
-        ("widgets", &["calendar", "popups", "settings"][..]),
+        ("wallpaper", &["settings"][..]),
+        ("widgets", &["popups", "settings"][..]),
     ]);
     let shared_lower: &[&str] = &["config", "events", "monitors", "panels", "platform", "render", "ui", "window"];
 
@@ -714,15 +715,19 @@ fn windows_shell_replacement_seams_have_single_owners() {
             violations.push(format!("{rel}: direct WH_KEYBOARD_LL / SetWindowsHookExW outside `platform/keyhook.rs`"));
         }
 
-        // 3. DWM attributes & frame extension: single build-gated owner in `platform/dwm.rs`.
+        // 3. DWM attributes, frame extension & thumbnails: single owner in `platform/dwm.rs`.
         if (has_ident(&code_no_strings, "DwmSetWindowAttribute")
             || has_ident(&code_no_strings, "DwmGetWindowAttribute")
             || has_ident(&code_no_strings, "DwmExtendFrameIntoClientArea")
+            || has_ident(&code_no_strings, "DwmRegisterThumbnail")
+            || has_ident(&code_no_strings, "DwmUnregisterThumbnail")
+            || has_ident(&code_no_strings, "DwmUpdateThumbnailProperties")
+            || has_ident(&code_no_strings, "DwmQueryThumbnailSourceSize")
             || has_ident(&code_no_strings, "DWMWA_USE_HOSTBACKDROPBRUSH")
             || has_ident(&code_no_strings, "DWMWA_SYSTEMBACKDROP_TYPE"))
             && rel != "src/platform/dwm.rs"
         {
-            violations.push(format!("{rel}: direct DWM attribute/backdrop call outside `platform/dwm.rs`"));
+            violations.push(format!("{rel}: direct DWM attribute/backdrop/thumbnail call outside `platform/dwm.rs`"));
         }
 
         // 4. AppBar registration & Explorer auto-hide: only `taskbar/appbar.rs` and `taskbar/explorer.rs`.
@@ -771,6 +776,9 @@ fn overlay_wm_app_messages_are_distinct() {
         ("WM_APP_SETUP_CLOSE_QUERY", events::WM_APP_SETUP_CLOSE_QUERY),
         ("WM_APP_SETUP_CLOSE_REQUEST", events::WM_APP_SETUP_CLOSE_REQUEST),
         ("WM_APP_ALT_TAB", events::WM_APP_ALT_TAB),
+        ("WM_APP_TASKMGR", events::WM_APP_TASKMGR),
+        ("WM_APP_SHOW_DESKTOP", events::WM_APP_SHOW_DESKTOP),
+        ("WM_APP_CAPS_LOCK", events::WM_APP_CAPS_LOCK),
         ("overlay::PRESENT", overlay::PRESENT),
         ("notch_access::ACT", notch_access::ACT),
         ("notch_access::NOTIFY", notch_access::NOTIFY),

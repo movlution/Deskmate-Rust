@@ -48,6 +48,7 @@ impl Host {
             None => self.number_keys = numkeys::NumberKeys::start(b.hwnd).map_err(|e| log::debug(&format!("taskbar: {e}"))).ok(),
         }
         numkeys::set_start_key(self.cfg.start_menu);
+        numkeys::set_show_desktop_key(desktop::is_active());
     }
 
     /// Runs `f` on the task list and redraws when a button changed (a title
@@ -123,6 +124,15 @@ impl Host {
 
     /// Re-reads one window: it gains, keeps or loses its button.
     pub(super) fn on_window(&mut self, w: isize) {
+        if self.dismiss_windows_start_if_active(HWND(w as *mut _)) {
+            return;
+        }
+        if desktop::is_active() && crate::platform::explorer::is_desktop_class(&winwatch::class_of(HWND(w as *mut _))) {
+            desktop::ensure_above_shell_desktop();
+        }
+        if self.show_desktop.is_active() {
+            self.show_desktop.reconcile_live(buttons::now_ms());
+        }
         let task = winwatch::task(HWND(w as *mut _));
         let iconic = task.is_none() && winwatch::is_minimized(w);
         let just_arrived = task.is_some() && self.tasks.window(w).is_none();

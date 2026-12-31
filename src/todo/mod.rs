@@ -5,7 +5,7 @@ pub mod panel;
 
 use serde::{Deserialize, Serialize};
 
-use crate::calendar::dates::Day;
+use crate::time::date::Day;
 use crate::calendar::words::{self, DAY_MIN};
 
 /// The most tasks there are; more are not taken.

@@ -25,6 +25,9 @@ pub const UNINSTALL_FROM: &str = "--uninstall-from";
 /// As an administrator: the certificate for notifications.
 pub const TRUST: &str = "--trust";
 pub const UNTRUST: &str = "--untrust";
+/// As an administrator: register or remove Deskmate as Windows' Task Manager.
+pub const REPLACE_TASKMGR: &str = crate::taskmgr::ifeo::REPLACE_ARG;
+pub const RESTORE_TASKMGR: &str = crate::taskmgr::ifeo::RESTORE_ARG;
 
 #[derive(Debug, PartialEq)]
 pub enum Job {
@@ -34,6 +37,7 @@ pub enum Job {
     Uninstall,
     UninstallFrom(PathBuf),
     Trust(bool),
+    TaskMgrReplace(bool),
 }
 
 /// What this start is for; None: it is the app. `args` without the program.
@@ -49,6 +53,8 @@ pub fn job(exe: &Path, args: &[String]) -> Option<Job> {
         Some(UNINSTALL_FROM) => folder().map(Job::UninstallFrom),
         Some(TRUST) => Some(Job::Trust(true)),
         Some(UNTRUST) => Some(Job::Trust(false)),
+        Some(REPLACE_TASKMGR) => Some(Job::TaskMgrReplace(true)),
+        Some(RESTORE_TASKMGR) => Some(Job::TaskMgrReplace(false)),
         Some(_) => None,
         // Browsers add a number to a second download's name.
         None => exe.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("setup")).then_some(Job::Install),
@@ -74,6 +80,7 @@ pub fn run(job: Job) -> i32 {
         Job::Update(dir) => install::update(&dir),
         Job::Uninstall => install::leave_and_uninstall(),
         Job::Trust(on) => identity::trust(on).map_err(|e| e.to_string()),
+        Job::TaskMgrReplace(on) => crate::taskmgr::ifeo::apply_elevated(on),
     };
     match done {
         Ok(()) => 0,
@@ -108,5 +115,7 @@ mod tests {
         assert_eq!(asked(r"C:\T\Deskmate-Setup.exe", &[UPDATE]), None);
         assert_eq!(asked(r"C:\T\Deskmate-Setup.exe", &[UNINSTALL_FROM, "P"]), None);
         assert_eq!(asked(r"C:\T\Deskmate-Setup.exe", &[TRUST]), Some(Job::Trust(true)));
+        assert_eq!(asked(r"C:\P\deskmate.exe", &[REPLACE_TASKMGR]), Some(Job::TaskMgrReplace(true)));
+        assert_eq!(asked(r"C:\P\deskmate.exe", &[RESTORE_TASKMGR]), Some(Job::TaskMgrReplace(false)));
     }
 }

@@ -61,8 +61,10 @@ mod frames;
 mod messages;
 mod notices;
 mod notes_window;
+mod taskmgr_window;
 mod todo_window;
 mod placement;
+mod productivity;
 mod reconfig;
 mod switch;
 mod watching;
@@ -111,6 +113,8 @@ const TIMER_CONFIG_RETRY: usize = 16;
 const TIMER_EVENT_RETRY: usize = 17;
 const TIMER_CLICK_OPEN_RETRY: usize = 34;
 const TIMER_ALT_TAB: usize = 35;
+const TIMER_KEYHOOK_SETTLE: usize = 36;
+const KEYHOOK_SETTLE_MS: u32 = 3_500;
 const CONFIG_RETRY_MS: u32 = 350;
 const CONFIG_READ_RETRIES: u8 = 3;
 const DAILY_MS: u32 = 30 * 60_000;
@@ -192,8 +196,14 @@ pub struct App {
     /// Absolute earliest publication time for the current closed-content transition.
     content_due: Option<u64>,
     panels: Vec<Box<dyn Panel>>,
+    desktop_todo: Option<crate::todo::panel::TodoPanel>,
+    desktop_notes: Option<crate::notes::panel::NotesPanel>,
+    desktop_calendar: Option<crate::calendar::panel::CalendarPanel>,
     notes_window: Option<crate::window::notes::Window>,
     todo_window: Option<crate::window::notes::Window>,
+    taskmgr_window: Option<crate::taskmgr::window::TaskMgrWindow>,
+    taskmgr_key: Option<crate::taskmgr::hotkey::TaskMgrKey>,
+    last_taskmgr_show_ms: u64,
     active: usize,
     /// A tab switch on its way.
     switch: Option<Switch>,
@@ -225,6 +235,7 @@ pub struct App {
     ack_hit: Option<usize>,
     /// The first half of a character that comes in two.
     half_char: Option<u16>,
+    suppress_escape_collapse: bool,
     /// The closed clock, a level's number and the cover, animated by redrawing.
     frames: frames::Frames,
     /// Exact currently selected popup visual generation; a redraw cannot
@@ -244,9 +255,11 @@ pub struct App {
     /// The first brightness broadcast after registering is the current value.
     brightness_primed: bool,
     caps_registered: bool,
+    fg_was_desktop: bool,
+    session_notified: bool,
     hotkeys: Hotkeys,
     refused: Refused,
-    switcher: taskbar::Switcher,
+    switcher: crate::switcher::Switcher,
     preview: Option<Preview>,
     picker: Option<Picker>,
     /// The screenshot waiting for the island to close is of the whole screen.
@@ -487,8 +500,14 @@ impl App {
             content_shown: true,
             content_due: None,
             panels,
+            desktop_todo: None,
+            desktop_notes: None,
+            desktop_calendar: None,
             notes_window: None,
             todo_window: None,
+            taskmgr_window: None,
+            taskmgr_key: None,
+            last_taskmgr_show_ms: 0,
             active: 0,
             switch: None,
             hits: Vec::new(),
@@ -506,6 +525,7 @@ impl App {
             press_lit: None,
             ack_hit: None,
             half_char: None,
+            suppress_escape_collapse: false,
             frames: frames::Frames::default(),
             popup_visual_generation: None,
             popups: PopupQueue::default(),
@@ -517,9 +537,11 @@ impl App {
             brightness: None,
             brightness_primed: false,
             caps_registered: false,
+            fg_was_desktop: false,
+            session_notified: false,
             hotkeys: Hotkeys::default(),
             refused: Refused::default(),
-            switcher: taskbar::Switcher::default(),
+            switcher: crate::switcher::Switcher::default(),
             preview: None,
             picker: None,
             shot_whole: None,
@@ -537,9 +559,16 @@ impl App {
     }
 
     pub fn new(holder: ConfigHolder, start_error: Option<config::ReloadError>, tx: EventSender, rx: Receiver<AppEvent>) -> Result<Self> {
-        crate::calendar::feeds::set_notes(holder.current.calendar.notes);
+        crate::calendar::feeds::configure(&holder.current.calendar);
         let hwnd = tx.hwnd();
         let mut app = Self::hidden(holder, tx, rx)?;
+        if app.cfg.has_confirmed_text() && (app.cfg.current.calendar.indonesia || app.cfg.current.calendar.international) {
+            crate::calendar::feeds::start(app.tx.clone());
+        }
+        app.session_notified = unsafe {
+            windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(hwnd, windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION)
+        }
+        .is_ok();
         config::watch::spawn(config::data_dir(), app.tx.clone());
         app.resize_content()?;
         overlay::set_click_through(hwnd, true);
@@ -696,9 +725,12 @@ impl App {
     }
 
     fn sync_theme_surfaces(&mut self) {
-        crate::window::cursor::sync(&self.cfg.current, self.paused);
-        taskbar::desktop::sync(&self.cfg.current, self.paused || self.taskbar_released, &self.dev);
         self.switcher.sync(&self.cfg.current, self.paused, self.hwnd(), TIMER_ALT_TAB, &self.dev);
+        self.sync_taskmgr_config();
+        self.sync_raw_keyboard();
+        crate::window::cursor::sync(&self.cfg.current, self.paused);
+        taskbar::desktop::sync(&self.cfg.current, self.paused || self.taskbar_released, &self.dev, &self.tx);
+        self.sync_desktop_productivity(true);
     }
 
     fn hwnd(&self) -> HWND {
@@ -855,6 +887,19 @@ impl App {
                 changed |= panel_changed && (self.size != SizeClass::Expanded || i == self.active);
             }
         }
+        if let Some(p) = self.desktop_notes.as_mut() {
+            let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd: detached.unwrap_or(hwnd), dev: &self.dev };
+            if p.on_event(e, &mut ctx) {
+                if let Some(window) = detached {
+                    crate::window::cursor::working(window, p.working());
+                    notes_changed = true;
+                }
+            }
+        }
+        if let Some(p) = self.desktop_calendar.as_mut() {
+            let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd, dev: &self.dev };
+            p.on_event(e, &mut ctx);
+        }
         if notes_changed {
             self.redraw_notes_window(true);
         }
@@ -876,9 +921,17 @@ impl App {
             self.update_bars();
         }
         self.refresh_rest();
-        let popups: Vec<PopupKind> = self.panels.iter_mut().flat_map(|p| p.take_popups()).collect();
+        let popups: Vec<PopupKind> = self
+            .panels
+            .iter_mut()
+            .flat_map(|p| p.take_popups())
+            .chain(self.desktop_calendar.iter_mut().flat_map(|p| p.take_popups()))
+            .collect();
         for k in popups {
             self.push_popup(k);
+        }
+        if matches!(e, AppEvent::NotesReady | AppEvent::ReminderDue | AppEvent::CalendarsChanged) {
+            self.sync_desktop_productivity(matches!(e, AppEvent::CalendarsChanged));
         }
     }
 
@@ -960,6 +1013,7 @@ impl App {
         self.dwell.closed_at(still_inside);
         self.cancel_pointer_interaction();
         self.half_char = None;
+        self.suppress_escape_collapse = false;
         unsafe {
             let _ = KillTimer(Some(self.hwnd()), TIMER_TICK);
         }
@@ -971,6 +1025,7 @@ impl App {
                 p.on_close(ctx);
             }
         });
+        self.sync_desktop_productivity(false);
         self.begin_closed_transition(self.rest_size());
     }
 
@@ -1030,6 +1085,10 @@ impl App {
         if !can_interact_with_panel(self.size, self.content_shown) {
             return;
         }
+        if matches!(a, Action::Task(crate::taskmgr::panel::TaskAction::OpenTaskManager)) && self.cfg.current.taskmgr.replace_windows {
+            self.open_taskmgr_window();
+            return;
+        }
         if matches!(a, Action::Todo(crate::todo::panel::TodoAction::OpenFull)) { self.open_todo_window(None); return; }
         if is_open_full_note(a) {
             self.open_notes_window(None);
@@ -1038,21 +1097,24 @@ impl App {
         if self.with_active(|p, ctx| p.on_action(a, ctx)) && should_redraw_surface(self.content_shown, self.rest_changed()) {
             self.redraw();
         }
+        if matches!(self.panels[self.active].id(), PanelId::Todo | PanelId::Notes | PanelId::Calendar) {
+            self.sync_desktop_productivity(false);
+        }
     }
 
-    fn on_click(&mut self, x_px: i32, y_px: i32) {
+    fn on_click_with_modifiers(&mut self, x_px: i32, y_px: i32, shift: bool, ctrl: bool) {
         let s = self.monitor.scale;
         let (x,y)=(x_px as f32/s,y_px as f32/s);
         let Some(i)=self.hits.iter().rposition(|h| h.rect.contains(x,y)) else {return};
         let action=self.hits[i].action.clone();
-        self.activate_notch_action_at(&action,Some(i));
+        self.activate_notch_action_at_with_modifiers(&action,Some(i),shift,ctrl);
     }
 
-    fn activate_notch_action(&mut self, action: &Action) {
-        self.activate_notch_action_at(action,None);
+    fn activate_notch_action_with_modifiers(&mut self, action: &Action, shift: bool, ctrl: bool) {
+        self.activate_notch_action_at_with_modifiers(action, None, shift, ctrl);
     }
 
-    fn activate_notch_action_at(&mut self, action: &Action, hit: Option<usize>) {
+    fn activate_notch_action_at_with_modifiers(&mut self, action: &Action, hit: Option<usize>, shift: bool, ctrl: bool) {
         match classify_click(self.size, self.content_shown, action) {
             ClickTarget::Ignore => return,
             ClickTarget::PopupNotif(key) => {
@@ -1071,6 +1133,10 @@ impl App {
         // Identical feedback for an accepted pointer, keyboard or accessibility
         // invocation. It acknowledges input; it never claims an OS job succeeded.
         self.acknowledge_notch_action(action,hit);
+        if matches!(action, Action::Task(crate::taskmgr::panel::TaskAction::OpenTaskManager)) && self.cfg.current.taskmgr.replace_windows {
+            self.open_taskmgr_window();
+            return;
+        }
         if matches!(action, Action::Todo(crate::todo::panel::TodoAction::OpenFull)) { self.open_todo_window(None); return; }
         if is_open_full_note(action) {
             self.open_notes_window(None);
@@ -1091,7 +1157,7 @@ impl App {
                 self.install_update();
                 false
             }
-            a => self.with_active(|p, ctx| p.on_action(a, ctx)),
+            a => self.with_active(|p, ctx| p.on_action_with_modifiers(a, shift, ctrl, ctx)),
         };
         if redraw && self.notch_keys.has_keyboard() {
             use crate::controls::tiles::CtlAction;
@@ -1108,6 +1174,9 @@ impl App {
             self.redraw();
         } else {
             self.sync_notch_access();
+        }
+        if matches!(self.panels[self.active].id(), PanelId::Todo | PanelId::Notes | PanelId::Calendar) {
+            self.sync_desktop_productivity(false);
         }
     }
 
@@ -1148,13 +1217,27 @@ impl App {
             AppEvent::OpenControls => self.open_controls(),
             AppEvent::ActivateDockNotes { ref display, source } => self.activate_dock_notes(display, source),
             AppEvent::NotesWindow(event) => self.on_notes_window(event),
-            AppEvent::ActivateDockTodo { ref display, source } => self.activate_dock_todo(display, source),
-            AppEvent::TodoWindow(event) => self.on_todo_window(event),
-            AppEvent::OpenTab(id) => {
-                if self.show_tab(id) {
-                    self.held_until = Some(Self::now_ms() + DOCK_HOLD_MS);
+            AppEvent::OpenTaskManager => {
+                if self.cfg.current.taskmgr.replace_windows {
+                    self.open_taskmgr_window();
+                } else {
+                    crate::taskmgr::endtask::open_task_manager();
                 }
             }
+            AppEvent::TaskMgrWindow(event) => self.on_taskmgr_window(event),
+            AppEvent::FullTaskSample { .. }
+            | AppEvent::FullTaskStartup { .. }
+            | AppEvent::FullTaskServices { .. }
+            | AppEvent::FullTaskActionResult { .. }
+            | AppEvent::FullTaskIcon(_) => self.on_taskmgr_event(&e),
+            AppEvent::SaveTaskMgrSetting { key, value } => self.save_taskmgr_setting(key, &value),
+            AppEvent::ActivateDockTodo { ref display, source } => self.activate_dock_todo(display, source),
+            AppEvent::TodoWindow(event) => self.on_todo_window(event),
+            AppEvent::Desktop(cmd) => self.on_desktop_cmd(cmd),
+            AppEvent::OpenTab(id) => {
+                self.open_held_tab(id);
+            }
+            AppEvent::OpenCalendarWithMarks { days, picked } => self.open_calendar_with_marks(days, picked),
             AppEvent::CloseIsland => self.collapse(),
             AppEvent::NotificationOpened(key) => {
                 self.route_to_panels(&AppEvent::NotificationOpened(key));
@@ -1279,7 +1362,13 @@ impl App {
     /// Noninteractive: perform both durability checks, no discard path.
     pub(crate) fn prepare_setup_close(&mut self) -> bool {
         let mut safe = true;
-        for panel in &mut self.panels {
+        for panel in self
+            .panels
+            .iter_mut()
+            .map(|p| p.as_mut())
+            .chain(self.desktop_notes.iter_mut().map(|p| p as &mut dyn Panel))
+            .chain(self.desktop_todo.iter_mut().map(|p| p as &mut dyn Panel))
+        {
             if matches!(panel.id(), PanelId::Notes | PanelId::Todo) {
                 // Do not run the saver through an unfinished composition or
                 // pending pasted image: its ACK can observe a change of focus.
@@ -1293,7 +1382,9 @@ impl App {
     /// A03: explicit app operations must never discard a live, unprotected draft.
     /// OS-forced logout remains on the separate window shutdown path.
     fn notes_can_leave(&mut self) -> bool {
-        if self.panels.iter_mut().find(|p| p.id() == PanelId::Notes).is_none_or(|p| p.prepare_remove()) {
+        if productivity::shared_panel(&mut self.panels, PanelId::Notes, &mut self.desktop_notes)
+            .is_none_or(|p| p.prepare_remove())
+        {
             return true;
         }
         let message = HSTRING::from(tr("Notes could not be saved. Retry, or copy edits before closing Deskmate."));
@@ -1305,7 +1396,11 @@ impl App {
     }
 
     fn todo_can_leave(&mut self) -> bool {
-        if self.panels.iter_mut().find(|p| p.id() == PanelId::Todo).is_none_or(|p| p.prepare_remove()) { return true; }
+        if productivity::shared_panel(&mut self.panels, PanelId::Todo, &mut self.desktop_todo)
+            .is_none_or(|p| p.prepare_remove())
+        {
+            return true;
+        }
         let message = HSTRING::from(tr("Discard the unsaved Todo draft and continue?"));
         // The default is No: an explicit Yes permits discarding only this
         // in-memory draft at exit, never overwriting a rejected task file.
@@ -1318,6 +1413,7 @@ impl App {
     fn run_tray(&mut self, cmd: TrayCommand) {
         match cmd {
             TrayCommand::OpenSettings => self.open_settings(),
+            TrayCommand::OpenTaskManager => self.open_taskmgr_window(),
             TrayCommand::TogglePause => self.set_paused(!self.paused),
             TrayCommand::Restart => {
                 if self.restarting || !self.notes_can_leave() || !self.todo_can_leave() {
@@ -1410,15 +1506,24 @@ impl App {
 impl Drop for App {
     fn drop(&mut self) {
         crate::window::cursor::sync(&self.cfg.current, true);
+        self.taskmgr_key = None;
+        self.close_taskmgr_window();
         taskbar::desktop::stop();
         self.switcher.stop();
         taskbar::shutdown();
         tools::convert::end();
         foreground::stop();
         popup::osd::stop();
+        crate::platform::keyhook::set_caps_lock_target(None);
         if self.caps_registered {
             sources::unregister_caps_lock();
             self.caps_registered = false;
+        }
+        if self.session_notified {
+            unsafe {
+                let _ = windows::Win32::System::RemoteDesktop::WTSUnRegisterSessionNotification(self.hwnd());
+            }
+            self.session_notified = false;
         }
         if let Some(h) = self.brightness.take() {
             sources::unregister_brightness(h);
@@ -1492,339 +1597,4 @@ fn music_colour(live: Option<crate::config::Rgba>, on: bool, size: SizeClass) ->
 }
 
 #[cfg(test)]
-mod tests {
-    use super::notices::app_of_popup;
-    use super::*;
-    use crate::config::Rgba;
-
-    fn notice(aumid: &str) -> PopupKind {
-        PopupKind::Notification { id: 1, at_ms: 0, app: "App".into(), title: "Hi".into(), body: String::new(), aumid: aumid.into() }
-    }
-
-    #[test]
-    fn a_notification_showing_opens_the_island_on_its_tab() {
-        let ids = [PanelId::Music, PanelId::Notifications];
-        assert_eq!(tab_on_open(Some(&notice("a.b")), &ids, 0), 1);
-        assert_eq!(tab_on_open(Some(&PopupKind::Error("x".into())), &ids, 0), 0, "other popups keep the tab");
-        assert_eq!(tab_on_open(None, &ids, 0), 0);
-        assert_eq!(tab_on_open(Some(&notice("a.b")), &[PanelId::Music], 0), 0, "no tab to show it in");
-    }
-
-    #[test]
-    fn a_click_on_a_notification_opens_the_app_it_came_from() {
-        assert_eq!(app_of_popup(Some(&notice("com.squirrel.Discord.Discord"))), Some("com.squirrel.Discord.Discord"));
-        assert_eq!(app_of_popup(Some(&notice(""))), None, "nothing known to open");
-        assert_eq!(app_of_popup(Some(&PopupKind::Error("x".into()))), None);
-        assert_eq!(app_of_popup(None), None);
-    }
-
-    #[test]
-    fn controls_hover_only_highlights_like_other_tabs() {
-        let cfg = Config::default();
-        let order = panel_ids(&cfg);
-        for (w, h) in [(520, 200), (560, 260)] {
-            let shoulder = crate::layout::shoulder_snapped_dip(&cfg.island, SizeClass::Expanded, 1.0);
-            let full = RectF { x: shoulder, y: 0.0, w: w as f32 - 2.0 * shoulder, h: h as f32 };
-            for (slug, hovered, focus) in
-                [("controls", PanelId::Controls, None), ("sibling", PanelId::Calendar, None), ("keyboard-reference", PanelId::Controls, Some(Action::SelectTab(PanelId::Controls)))]
-            {
-                crate::ui::painter::shot::themed(&format!("notch-hover-title-{slug}-{w}"), w, h, &cfg.themes["glass"], |p| {
-                    let mut hits = Vec::new();
-                    let area = draw_tabs(p, full, &order, PanelId::Notes, &mut hits);
-                    p.text("Sample note", RectF { h: 28.0, ..area }, &TextStyle { color: p.theme.text, ..TextStyle::default() });
-                    let tab = hits.iter().find(|hit| hit.action == Action::SelectTab(hovered)).unwrap();
-                    let mark = messages::notch_hover_mark(&hits, tab.rect.x + tab.rect.w / 2.0, tab.rect.y + tab.rect.h / 2.0).unwrap();
-                    assert_eq!(mark.rect, tab.rect);
-                    assert_eq!(mark.radius, TAB_HOVER_RADIUS);
-                    p.round_rect(mark.rect, mark.radius, mark.ink(p.theme));
-                    assert_eq!(draw_notch_keyboard_title(p, full, area, PanelId::Notes, &hits, focus.as_ref()), focus.is_some());
-                    assert!(messages::notch_hover_mark(&hits, full.x + 20.0, full.y + 16.0).is_none(), "the header's text is not itself a hover target");
-                });
-            }
-        }
-    }
-
-    #[test]
-    #[ignore = "synthetic Direct2D capture of the actual Notch target and painter paths"]
-    fn quick_controls_feedback_stays_on_its_tile_face() {
-        use crate::controls::{
-            panel::ControlsPanel,
-            tiles::{CtlAction, TileId},
-        };
-        use crate::ui::painter::shot;
-        let cfg = Config::default();
-        let order = panel_ids(&cfg);
-        let center = |r: RectF| (r.x + r.w * 0.5, r.y + r.h * 0.5);
-        let inside = |a: RectF, b: RectF| a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w + 0.01 && a.y + a.h <= b.y + b.h + 0.01;
-        let steps = [
-            ("wifi-details", CtlAction::More(TileId::Wifi)),
-            ("wifi-toggle", CtlAction::Toggle(TileId::Wifi)),
-            ("bluetooth-details", CtlAction::More(TileId::Bluetooth)),
-            ("bluetooth-toggle", CtlAction::Toggle(TileId::Bluetooth)),
-            ("neighbor-airplane", CtlAction::Toggle(TileId::Airplane)),
-        ];
-        for (w, h) in [(520, 200), (560, 260)] {
-            let shoulder = crate::layout::shoulder_snapped_dip(&cfg.island, SizeClass::Expanded, 1.0);
-            let full = RectF { x: shoulder, y: 0.0, w: w as f32 - shoulder * 2.0, h: h as f32 };
-            for theme_name in ["glass", "light"] {
-                let theme = &cfg.themes[theme_name];
-                let mut panel = ControlsPanel::for_tile_feedback_picture();
-                let mut hits = Vec::new();
-                let label = |tag: &str| format!("controls-feedback-{theme_name}-{w}-{tag}");
-                let paint_panel = |p: &mut Painter, panel: &mut ControlsPanel, hits: &mut Vec<HitRegion>| {
-                    let body = draw_tabs(p, full, &order, PanelId::Controls, hits);
-                    panel.draw(p, body, hits);
-                };
-                shot::themed(&label("idle"), w, h, theme, |p| paint_panel(p, &mut panel, &mut hits));
-                let target = |action: CtlAction| hits.iter().find(|hit| hit.action == Action::Ctl(action.clone())).unwrap();
-                let mut previous = None::<RectF>;
-                for (slug, action) in &steps {
-                    let hit = target(action.clone());
-                    let (x, y) = center(hit.rect);
-                    let mark = messages::notch_hover_mark(&hits, x, y).unwrap();
-                    assert!(inside(mark.rect, hit.rect));
-                    assert!(mark.rect.h == 2.0 && mark.rect.w <= 18.0);
-                    assert!(hit.rect.w >= 36.0 && hit.rect.h >= 45.0);
-                    assert_eq!(messages::notch_pressed_mark(&hits, hit).rect, mark.rect);
-                    assert_eq!(messages::notch_hover_mark(&hits, x, hit.rect.y + hit.rect.h - 1.0).unwrap().rect, mark.rect);
-                    assert!(previous.is_none_or(|r| r != mark.rect), "moving to a different action moves its own mark");
-                    previous = Some(mark.rect);
-                    shot::themed(&label(slug), w, h, theme, |p| {
-                        // The live compositor places the mark below the D2D content, too.
-                        p.round_rect(mark.rect, mark.radius, mark.ink(p.theme));
-                        paint_panel(p, &mut panel, &mut Vec::new());
-                    });
-                }
-                for id in [TileId::Wifi, TileId::Bluetooth] {
-                    let toggle = target(CtlAction::Toggle(id));
-                    let detail = target(CtlAction::More(id));
-                    assert!(toggle.rect.x + toggle.rect.w <= detail.rect.x + 0.01);
-                    for (tag, hit) in [("toggle", toggle), ("details", detail)] {
-                        let face = messages::notch_focus_face(&hits, hit);
-                        assert!(inside(face, hit.rect));
-                        shot::themed(&label(&format!("key-{id:?}-{tag}")), w, h, theme, |p| {
-                            paint_panel(p, &mut panel, &mut Vec::new());
-                            p.round_rect_stroke(face, 6.0, 2.0, p.theme.text);
-                        });
-                    }
-                }
-                assert!(messages::notch_hover_mark(&hits, full.x + full.w + 1.0, full.y + full.h + 1.0).is_none());
-                shot::themed(&label("leave"), w, h, theme, |p| paint_panel(p, &mut panel, &mut Vec::new()));
-            }
-        }
-    }
-
-    #[test]
-    fn choosing_windows_quick_settings_keeps_the_notch_controls_tab() {
-        use crate::config::BatteryOpens;
-        let mut cfg = Config::default();
-        assert!(panel_ids(&cfg).contains(&PanelId::Controls));
-        cfg.taskbar.battery = BatteryOpens::Windows;
-        // With the dock off, the battery button isn't there: the tab stays.
-        assert!(panel_ids(&cfg).contains(&PanelId::Controls));
-        cfg.taskbar.enabled = true;
-        let ids = panel_ids(&cfg);
-        assert!(ids.contains(&PanelId::Controls));
-        assert_eq!(ids, panel_ids(&Config::default()));
-    }
-
-    #[test]
-    fn a_solid_closed_island_hides_what_is_behind_but_the_open_one_stays_glass() {
-        use crate::config::{Backdrop, Rgba, Theme};
-        for size in [SizeClass::Slim, SizeClass::Idle, SizeClass::Collapsed] {
-            assert!(solid_closed(true, size));
-            assert!(!solid_closed(false, size));
-        }
-        assert!(!solid_closed(true, SizeClass::Expanded));
-        let glass = Theme { tint: Rgba(0x20, 0x30, 0x40, 0x80), ..Theme::default() };
-        let s = solid_of(glass.clone());
-        assert_eq!((s.backdrop, s.tint), (Backdrop::Solid, Rgba(0x20, 0x30, 0x40, 0xFF)));
-        assert_eq!(s.text, glass.text);
-    }
-
-    #[test]
-    fn the_music_colour_is_on_the_closed_island_only() {
-        let c = Some(Rgba(250, 250, 250, 255));
-        for size in [SizeClass::Slim, SizeClass::Idle, SizeClass::Collapsed, SizeClass::Level, SizeClass::Popup] {
-            assert_eq!(music_colour(c, true, size), c, "{size:?}");
-        }
-        assert_eq!(music_colour(c, true, SizeClass::Expanded), None, "open, the text must stay easy to read");
-        assert_eq!(music_colour(c, false, SizeClass::Collapsed), None, "not chosen");
-        assert_eq!(music_colour(None, true, SizeClass::Collapsed), None);
-    }
-
-    #[test]
-    fn notch_opened_from_the_dock_waits_for_the_pointer() {
-        assert!(held_open(Some(6_000), 1_000));
-        assert!(!held_open(Some(6_000), 6_000));
-        assert!(!held_open(None, 1_000));
-    }
-
-    #[test]
-    fn the_calendar_stands_in_for_silent_music_only() {
-        let (m, c) = (Some(0), Some(1));
-        assert_eq!(first_tab(0, m, c, false, false), (1, true));
-        assert_eq!(first_tab(1, m, c, true, true), (0, false));
-        // Picked by hand, it stays; other tabs always do.
-        assert_eq!(first_tab(1, m, c, true, false), (1, false));
-        assert_eq!(first_tab(4, m, c, false, false), (4, false));
-        assert_eq!(first_tab(0, m, None, false, false), (0, false));
-    }
-
-    #[test]
-    fn battery_opens_the_notch_tab_or_windows_quick_settings() {
-        assert_eq!(controls_action(true), ControlsAction::Notch);
-        assert_eq!(controls_action(false), ControlsAction::WindowsQuickSettings);
-    }
-
-    #[test]
-    fn characters_that_come_in_two_are_put_together() {
-        let mut half = None;
-        assert_eq!(joined(&mut half, u16::from(b'a')), Some('a'));
-        assert_eq!(joined(&mut half, 0xD83D), None);
-        assert_eq!(joined(&mut half, 0xDC4D), Some('👍'));
-        assert_eq!(joined(&mut half, 0xD83D), None);
-        assert_eq!(joined(&mut half, u16::from(b'b')), Some('b'));
-        assert_eq!(joined(&mut half, 0xDC4D), None);
-    }
-
-    #[test]
-    fn slim_line_redraws_when_the_music_colour_changes() {
-        let (a, b) = (Some(Rgba(1, 2, 3, 255)), Some(Rgba(9, 9, 9, 255)));
-        assert!(needs_redraw(SizeClass::Slim, true, a, b));
-        assert!(needs_redraw(SizeClass::Slim, true, None, a));
-        assert!(!needs_redraw(SizeClass::Slim, true, a, a));
-        assert!(needs_redraw(SizeClass::Collapsed, true, a, a));
-        assert!(!needs_redraw(SizeClass::Expanded, false, a, b));
-    }
-
-    #[test]
-    fn closing_transition_suppresses_panel_redraw_until_content_settles() {
-        let a = Some(Rgba(1, 2, 3, 255));
-        assert!(!should_redraw_panel_update(false, false, SizeClass::Collapsed, true, a, a));
-        assert!(!should_redraw_panel_update(false, false, SizeClass::Idle, true, None, None));
-        assert!(!should_redraw_panel_update(true, true, SizeClass::Collapsed, true, a, a));
-        assert!(should_redraw_panel_update(true, false, SizeClass::Collapsed, true, a, a));
-        assert!(!should_redraw_surface(false, false));
-        assert!(!should_redraw_surface(true, true));
-        assert!(should_redraw_surface(true, false));
-    }
-
-    #[test]
-    fn tabs_only_switch_while_expanded() {
-        for size in SizeClass::ALL {
-            assert_eq!(can_select_tab(size), size == SizeClass::Expanded, "{size:?}");
-        }
-    }
-
-    #[test]
-    fn the_closed_picture_and_bars_shrink_with_a_low_island() {
-        assert_eq!(live_sizes(34.0), (LIVE_ART, LIVE_BARS_H));
-        assert_eq!(live_sizes(18.0), (12.0, 8.0));
-    }
-
-    #[test]
-    fn a_press_opens_the_closed_island_only_when_it_opens_on_click() {
-        for size in SizeClass::ALL {
-            assert_eq!(press_opens(OpenOn::Click, size, false), size != SizeClass::Expanded, "{size:?}");
-            assert!(!press_opens(OpenOn::Hover, size, false), "{size:?}");
-            assert!(!press_opens(OpenOn::Click, size, true), "{size:?}");
-        }
-    }
-
-    #[test]
-    fn panel_interaction_requires_expanded_and_shown_content() {
-        for size in SizeClass::ALL {
-            assert_eq!(can_interact_with_panel(size, true), size == SizeClass::Expanded, "{size:?}");
-            assert!(!can_interact_with_panel(size, false), "{size:?}");
-        }
-    }
-
-    #[test]
-    fn closed_island_only_opens_tabs_when_visible_and_unpaused() {
-        assert!(can_open_tab(false, Presence::Normal));
-        assert!(can_open_tab(false, Presence::Slim));
-        assert!(!can_open_tab(true, Presence::Normal));
-        assert!(!can_open_tab(false, Presence::Hidden));
-        assert!(!can_open_tab(true, Presence::Hidden));
-    }
-
-    #[test]
-    fn clicks_are_gated_by_state_and_closing_transition() {
-        use crate::notifications::panel::NotifAction;
-        let key = crate::notifications::store::NotifItem { id: 7, at_ms: 1, aumid: "QA.App".into(), app: "QA".into(), title: "test".into(), body: "test".into() }.key();
-        let notif = Action::Notif(NotifAction::Open(key));
-        let tab_search = Action::SelectTab(PanelId::Search);
-        let focus_search = Action::Search(SearchAction::Focus);
-        let update = Action::Update;
-
-        // Expanded & shown: panel clicks work, including Notifications panel items.
-        assert_eq!(classify_click(SizeClass::Expanded, true, &tab_search), ClickTarget::Panel);
-        assert_eq!(classify_click(SizeClass::Expanded, true, &focus_search), ClickTarget::Panel);
-        assert_eq!(classify_click(SizeClass::Expanded, true, &update), ClickTarget::Panel);
-        assert_eq!(classify_click(SizeClass::Expanded, true, &notif), ClickTarget::Panel);
-
-        // Active notification popup: only NotifAction::Open triggers popup activation.
-        assert_eq!(classify_click(SizeClass::Popup, true, &notif), ClickTarget::PopupNotif(key));
-        assert_eq!(classify_click(SizeClass::Popup, true, &tab_search), ClickTarget::Ignore);
-
-        // During closing transition (content_shown == false) or other closed sizes: stale hits are ignored.
-        for size in SizeClass::ALL {
-            assert_eq!(classify_click(size, false, &notif), ClickTarget::Ignore, "{size:?}");
-            assert_eq!(classify_click(size, false, &tab_search), ClickTarget::Ignore, "{size:?}");
-            assert_eq!(classify_click(size, false, &focus_search), ClickTarget::Ignore, "{size:?}");
-            assert_eq!(classify_click(size, false, &update), ClickTarget::Ignore, "{size:?}");
-        }
-        for size in [SizeClass::Slim, SizeClass::Idle, SizeClass::Collapsed, SizeClass::Level] {
-            assert_eq!(classify_click(size, true, &notif), ClickTarget::Ignore, "{size:?}");
-            assert_eq!(classify_click(size, true, &tab_search), ClickTarget::Ignore, "{size:?}");
-        }
-    }
-
-    #[test]
-    fn shape_of_snaps_hanging_shoulders_to_whole_pixels() {
-        let cfg = crate::config::IslandCfg::default();
-        for scale in [1.0, 1.1, 1.25, 1.33, 1.5, 1.75] {
-            let (_, edge, sh) = shape_of(&cfg, SizeClass::Collapsed, scale);
-            assert_eq!(edge, Some(crate::render::shoulder::Edge::Top));
-            assert!((sh - sh.round()).abs() < 1e-3, "scale {scale}: shoulder {sh}");
-        }
-        assert_eq!(shape_of(&cfg, SizeClass::Slim, 1.25).2, 0.0);
-    }
-
-    #[test]
-    fn overlay_timer_ids_are_distinct() {
-        let ids = [
-            crate::window::cursor::TIMER,
-            TIMER_COLLAPSE,
-            TIMER_POLL,
-            TIMER_POPUP,
-            TIMER_TICK,
-            TIMER_CLIP,
-            TIMER_IDLE,
-            TIMER_DAILY,
-            TIMER_PREVIEW,
-            TIMER_SHOT,
-            TIMER_KEYS,
-            TIMER_SETTLE,
-            TIMER_DWELL,
-            TIMER_CONTENT,
-            TIMER_SWITCH,
-            TIMER_FRAMES,
-            TIMER_CONFIG_RETRY,
-            TIMER_EVENT_RETRY,
-            TIMER_CLICK_OPEN_RETRY,
-            TIMER_ALT_TAB,
-        ];
-        let unique: std::collections::HashSet<usize> = ids.iter().copied().collect();
-        assert_eq!(unique.len(), ids.len(), "duplicate overlay HWND timer IDs");
-        assert!(ids.iter().all(|&id| id != 0), "Win32 timer IDs must be non-zero");
-    }
-
-    #[test]
-    #[ignore = "a picture for the README"]
-    fn picture_closed() {
-        let theme = crate::config::Theme::default();
-        crate::ui::painter::shot::clear("closed", 160, 30, |p| draw_idle(p, RectF { x: 0.0, y: 0.0, w: 160.0, h: 30.0 }, &theme, None, None, &clock::clock_text().0, None));
-    }
-}
+mod tests;

@@ -10,14 +10,14 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
-use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP};
-use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, PostThreadMessageW, WM_APP, WM_KEYDOWN, WM_SYSKEYDOWN};
+use windows::Win32::UI::WindowsAndMessaging::{HC_ACTION, KBDLLHOOKSTRUCT, PostThreadMessageW, WM_APP, WM_KEYDOWN, WM_SYSKEYDOWN};
 
 use crate::controls::audio::Audio;
 use crate::log;
-use crate::platform::keyhook::KeyHook;
+use crate::platform::keyhook::{Decision, KeyHook, PRIO_MEDIA};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum VolumeKey {
@@ -70,9 +70,10 @@ pub struct VolumeKeys {
 
 impl VolumeKeys {
     pub fn start() -> Result<VolumeKeys, String> {
-        let hook = KeyHook::start_with_loop(
+        let hook = KeyHook::register_with_worker(
             "volume-keys",
-            hook_proc,
+            PRIO_MEDIA,
+            hook_handler,
             |thread_id| {
                 unsafe {
                     let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -109,22 +110,20 @@ fn apply(audio: &Audio, key: VolumeKey) -> windows::core::Result<()> {
 }
 
 /// Runs for every key on the system: decides fast and hands the work to
-/// the thread's loop.
-unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 {
-        // SAFETY: for HC_ACTION, lParam points to the key's KBDLLHOOKSTRUCT.
-        let k = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
-        if let Some(key) = take_key(k.vkCode, TAKING.load(Ordering::Relaxed)) {
-            if matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
-                unsafe {
-                    let _ = PostThreadMessageW(THREAD.load(Ordering::Relaxed), WM_VOLUME_KEY, WPARAM(key as usize), LPARAM(0));
-                }
+/// the worker thread's loop.
+unsafe fn hook_handler(code: i32, wp: WPARAM, _lp: LPARAM, k: &KBDLLHOOKSTRUCT) -> Decision {
+    if code == HC_ACTION as i32
+        && let Some(key) = take_key(k.vkCode, TAKING.load(Ordering::Relaxed))
+    {
+        if matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN) {
+            unsafe {
+                let _ = PostThreadMessageW(THREAD.load(Ordering::Relaxed), WM_VOLUME_KEY, WPARAM(key as usize), LPARAM(0));
             }
-            // Swallowed (down and up): Windows never sees it, so no popup.
-            return LRESULT(1);
         }
+        // Swallowed (down and up): Windows never sees it, so no popup.
+        return Decision::Swallow;
     }
-    unsafe { CallNextHookEx(None, code, wp, lp) }
+    Decision::Pass
 }
 
 #[cfg(test)]

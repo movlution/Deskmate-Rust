@@ -144,8 +144,17 @@ impl Host {
             r
         };
         self.sync_away_timer(i, was);
-        if let Err(e) = done {
-            log::debug(&format!("taskbar hide failed: {e}"));
+        match done {
+            Ok(()) => {
+                self.place_tray();
+                if next.place() == Place::Out && was.place() == Place::Gone {
+                    self.verify_kept_space();
+                }
+            }
+            Err(e) => {
+                self.place_tray();
+                log::debug(&format!("taskbar hide failed: {e}"));
+            }
         }
     }
 

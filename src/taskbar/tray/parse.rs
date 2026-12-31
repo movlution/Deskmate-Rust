@@ -2,6 +2,8 @@
 //! `WM_COPYDATA`: a signature, the operation, then a `NOTIFYICONDATAW` in
 //! its 32-bit layout (handles are 32 bits wide whatever the app's bitness).
 
+use crate::layout::RectI;
+
 pub const TRAY_SIGNATURE: u32 = 0x3475_3423;
 
 pub const NIM_ADD: u32 = 0;
@@ -100,6 +102,81 @@ pub fn icon_query(what: u32, hwnd: u32, uid: u32) -> Vec<u8> {
     head.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
+pub const ABM_GETSTATE: u32 = 4;
+pub const ABM_GETTASKBARPOS: u32 = 5;
+pub const ABM_GETAUTOHIDEBAR: u32 = 7;
+pub const ABM_GETAUTOHIDEBAREX: u32 = 11;
+
+pub const ABS_AUTOHIDE: u32 = 1;
+pub const ABS_ALWAYSONTOP: u32 = 2;
+
+pub const ABMDATA_LEN: usize = 64;
+pub const AB_SHARED_LEN: usize = 40;
+
+/// Wire payload of an appbar query sent through `WM_COPYDATA` (`dwData == 0`).
+/// Windows' shell runtime sends the normalized 40-byte `APPBARDATA` header
+/// inside a 64-byte `ABMDATA` packet from both 64-bit and WOW64 32-bit callers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppBarQuery {
+    pub hwnd: u32,
+    pub edge: u32,
+    pub rect: RectI,
+    pub message: u32,
+    pub shared_mem: u64,
+    pub source_pid: u32,
+}
+
+/// Decodes a `WM_COPYDATA` (`dwData == 0`) appbar query packet.
+pub fn parse_appbar_query(b: &[u8]) -> Option<AppBarQuery> {
+    if b.len() != ABMDATA_LEN || u32_at(b, 0) != Some(AB_SHARED_LEN as u32) {
+        return None;
+    }
+    Some(AppBarQuery {
+        hwnd: u32_at(b, 4)?,
+        edge: u32_at(b, 12)?,
+        rect: RectI { left: i32_at(b, 16)?, top: i32_at(b, 20)?, right: i32_at(b, 24)?, bottom: i32_at(b, 28)? },
+        message: u32_at(b, 40)?,
+        shared_mem: u64_at(b, 48)?,
+        source_pid: u32_at(b, 56)?,
+    })
+}
+
+/// Updates the shared-memory 40-byte appbar header returned for `ABM_GETTASKBARPOS`.
+pub fn write_taskbar_pos_shared(buf: &mut [u8], hwnd: u32, edge: u32, rect: RectI) -> bool {
+    if buf.len() < AB_SHARED_LEN || u32_at(buf, 0) != Some(AB_SHARED_LEN as u32) {
+        return false;
+    }
+    buf[4..8].copy_from_slice(&hwnd.to_le_bytes());
+    buf[12..16].copy_from_slice(&edge.to_le_bytes());
+    buf[16..20].copy_from_slice(&rect.left.to_le_bytes());
+    buf[20..24].copy_from_slice(&rect.top.to_le_bytes());
+    buf[24..28].copy_from_slice(&rect.right.to_le_bytes());
+    buf[28..32].copy_from_slice(&rect.bottom.to_le_bytes());
+    true
+}
+
+/// Picks the index in `monitors` overlapping `query_rect`, falling back to
+/// `primary` only when `query_rect` is empty (as in `ABM_GETAUTOHIDEBAR`).
+pub fn match_monitor_bar(query_rect: RectI, monitors: &[RectI], primary: usize) -> Option<usize> {
+    if monitors.is_empty() {
+        return None;
+    }
+    if query_rect.width() <= 0 || query_rect.height() <= 0 {
+        return (primary < monitors.len()).then_some(primary);
+    }
+    monitors
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| {
+            let w = (query_rect.right.min(m.right) - query_rect.left.max(m.left)).max(0);
+            let h = (query_rect.bottom.min(m.bottom) - query_rect.top.max(m.top)).max(0);
+            let area = i64::from(w) * i64::from(h);
+            (area > 0).then_some((area, i))
+        })
+        .max_by_key(|&(area, _)| area)
+        .map(|(_, i)| i)
+}
+
 /// `[signature][op]` before the icon data.
 const HEADER: usize = 8;
 const OFF_HWND: usize = 4;
@@ -116,6 +193,14 @@ const OFF_GUID: usize = 936;
 
 fn u32_at(b: &[u8], off: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(off..off + 4)?.try_into().ok()?))
+}
+
+fn i32_at(b: &[u8], off: usize) -> Option<i32> {
+    Some(i32::from_le_bytes(b.get(off..off + 4)?.try_into().ok()?))
+}
+
+fn u64_at(b: &[u8], off: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(b.get(off..off + 8)?.try_into().ok()?))
 }
 
 fn u128_at(b: &[u8], off: usize) -> Option<u128> {
@@ -215,5 +300,51 @@ pub(crate) mod tests {
         assert_eq!(parse_icon_query(&query(2, 5, 6, 0)), Some((2, TrayId::Window(5, 6))));
         assert_eq!(parse_icon_query(&query(1, 5, 6, 9)), Some((1, TrayId::Guid(9))));
         assert_eq!(parse_icon_query(&query(1, 5, 6, 9)[..20]), None);
+    }
+
+    fn appbar_packet(cb_size: u32, msg: u32, edge: u32, rect: RectI, shared_mem: u64, pid: u32) -> Vec<u8> {
+        let mut b = vec![0u8; ABMDATA_LEN];
+        b[0..4].copy_from_slice(&cb_size.to_le_bytes());
+        b[4..8].copy_from_slice(&0x1234u32.to_le_bytes());
+        b[12..16].copy_from_slice(&edge.to_le_bytes());
+        b[16..20].copy_from_slice(&rect.left.to_le_bytes());
+        b[20..24].copy_from_slice(&rect.top.to_le_bytes());
+        b[24..28].copy_from_slice(&rect.right.to_le_bytes());
+        b[28..32].copy_from_slice(&rect.bottom.to_le_bytes());
+        b[40..44].copy_from_slice(&msg.to_le_bytes());
+        b[48..56].copy_from_slice(&shared_mem.to_le_bytes());
+        b[56..60].copy_from_slice(&pid.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn appbar_query_parses_and_updates_shared_position() {
+        let mon = RectI { left: -1920, top: 0, right: 0, bottom: 1080 };
+        let pkt = appbar_packet(AB_SHARED_LEN as u32, ABM_GETTASKBARPOS, 3, mon, 0xABCD_EF01, 4242);
+        let q = parse_appbar_query(&pkt).unwrap();
+        assert_eq!(q, AppBarQuery { hwnd: 0x1234, edge: 3, rect: mon, message: ABM_GETTASKBARPOS, shared_mem: 0xABCD_EF01, source_pid: 4242 });
+        assert!(parse_appbar_query(&pkt[..63]).is_none());
+        assert!(parse_appbar_query(&appbar_packet(48, ABM_GETSTATE, 3, mon, 0, 1)).is_none());
+
+        let mut shared = vec![0u8; AB_SHARED_LEN];
+        shared[0..4].copy_from_slice(&(AB_SHARED_LEN as u32).to_le_bytes());
+        let bar = RectI { left: 0, top: 1043, right: 1920, bottom: 1080 };
+        assert!(write_taskbar_pos_shared(&mut shared, 0x9988, 3, bar));
+        assert_eq!(u32_at(&shared, 4), Some(0x9988));
+        assert_eq!(u32_at(&shared, 12), Some(3));
+        assert_eq!((i32_at(&shared, 16), i32_at(&shared, 20), i32_at(&shared, 24), i32_at(&shared, 28)), (Some(0), Some(1043), Some(1920), Some(1080)));
+        assert!(!write_taskbar_pos_shared(&mut shared[..39], 1, 3, bar));
+    }
+
+    #[test]
+    fn monitor_bar_matcher_prefers_overlapping_display_and_handles_empty_rect() {
+        let primary = RectI { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let left = RectI { left: -1920, top: 0, right: 0, bottom: 1080 };
+        let mons = [left, primary];
+        assert_eq!(match_monitor_bar(RectI::default(), &mons, 1), Some(1));
+        assert_eq!(match_monitor_bar(left, &mons, 1), Some(0));
+        assert_eq!(match_monitor_bar(RectI { left: -800, top: 100, right: 100, bottom: 500 }, &mons, 1), Some(0));
+        assert_eq!(match_monitor_bar(RectI { left: 3000, top: 0, right: 4000, bottom: 1000 }, &mons, 1), None);
+        assert_eq!(match_monitor_bar(RectI::default(), &[], 0), None);
     }
 }

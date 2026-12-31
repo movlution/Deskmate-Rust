@@ -38,8 +38,9 @@ powershell -ExecutionPolicy Bypass -File scripts\store.ps1      # the Microsoft 
 
 **One UI thread, one `App`** (`src/app.rs`; its window messages in
 `app/messages.rs`, popups in `app/notices.rs`, applying the config in
-`app/reconfig.rs`, its size and place in `app/placement.rs`, what the closed
-island watches in `app/watching.rs`). It owns the config, graphics,
+`app/reconfig.rs`, its size and place in `app/placement.rs`, shared
+Notes/Todo/Calendar ownership in `app/productivity.rs`, what the closed
+island watches in `app/watching.rs`, and unit tests in `app/tests.rs`). It owns the config, graphics,
 panels and tray icon, and reacts to window messages. Everything slow runs on a
 thread from `net::spawn` (COM ready, multithreaded) and answers with an
 `AppEvent` through `EventSender` (`src/events.rs`). Never block the UI thread.
@@ -88,14 +89,14 @@ rule 8).
 | `app.rs`, `layout.rs`, `presence.rs`, `monitors.rs` | the island: sizes, when it hides, goes slim or opens, which screen |
 | `window/` | the overlay window, theme pointer policy, artwork and session helper, tray icon, hotkeys, keyboard hook re-export, watching other windows |
 | `render/`, `ui/` | compositor visuals, devices, pictures; painter, tabs, text field, logos |
-| `music/`, `search/`, `ai/`, `calendar/` (with reminders), `notes/`, `widgets/`, `wallpaper/`, `tools/`, `shelf/`, `taskmgr/`, `screentime/`, `clipboard/`, `notifications/`, `controls/` | one per tab (Layer 3 features; never import `app` or `taskbar`) |
+| `music/`, `search/` (`ranking.rs` scores once per candidate, top 14), `ai/`, `calendar/` (with reminders), `notes/`, `widgets/`, `wallpaper/`, `tools/`, `shelf/`, `switcher/` (stock Balatro Alt+Tab switcher), `taskmgr/` (compact tab + full 7-page native window replacing Windows Task Manager; `rows.rs` separates table rules from `ui/updates.rs` and `ui/view.rs`), `screentime/`, `clipboard/`, `notifications/`, `controls/` | one per tab or standalone Layer 3 feature (never import `app` or `taskbar`) |
 | `popups/` | volume, brightness, Caps Lock and so on, and keeping Windows' own popups away (resolving Explorer via `platform::explorer`, never raw `FindWindowW`) |
 | `preview/` | Space on a file in Explorer |
 | `taskbar/` | the dock (Windows taskbar replacement, AppBar/WorkArea, `TrayHost`, Start menu, watchdog) |
-| `platform/` | Layer 1 OS adapters: `clock` (locale time/date), `cursor` (owned client pointers and reversible Windows session scheme), `dpapi` (per-user sealing), `dwm` (build-gated DWM attributes/backdrops), `explorer` (PID-safe real Explorer discovery & shell classes), `keyhook` (dedicated-thread `WH_KEYBOARD_LL`), `process` (snapshots/paths/System32), `registry` (HKCU + Store `reg.exe`), `shell/` (Shell lookup, icons, Explorer navigation, `CF_HDROP`), `win_facts` (window eligibility, AUMID, key chords) |
+| `platform/` | Layer 1 OS adapters: `clock` (locale time/date, `local_day_and_minute`, `today`, `file_day`, `format_day`, `week_start`), `cursor` (owned client pointers and reversible Windows session scheme), `dpapi` (per-user sealing), `dwm` (build-gated DWM attributes/backdrops and `Thumbnail` lifecycle), `explorer` (PID-safe real Explorer discovery, XAML tray children & shell classes), `keyhook` (single unified `WH_KEYBOARD_LL` hub on one `THREAD_PRIORITY_TIME_CRITICAL` thread with hybrid event-stream modifiers, off-hook menu masking & Raw-Input watchdog), `process` (snapshots/paths/System32), `registry` (HKCU + Store `reg.exe`), `shell/` (Shell lookup, `visit_apps_folder`, `split_path`, icons, Explorer navigation, `CF_HDROP`), `win_facts` (window eligibility, handles/titles, AUMID, foreground focus, key chords) |
 | `settings/` | the Settings window |
 | `setup/`, `update/` | installing, package identity, removing; updates |
-| `kept.rs`, `net.rs`, `log.rs`, `support.rs`, `autostart.rs`, `hex.rs`, `time.rs`, `store.rs` | Layer 0 core: small files in `data\`, web requests, debug output (never to disk), Windows 10/11 capability & build gates, starting with Windows, hex, monotonic/relative timestamps, Store flag |
+| `kept.rs`, `net.rs`, `log.rs`, `support.rs`, `autostart.rs`, `hex.rs`, `time.rs` + `time/date.rs`, `store.rs` | Layer 0 core: small files in `data\`, web requests, debug output (never to disk), Windows 10/11 capability & build gates, starting with Windows, hex, monotonic/relative timestamps and Gregorian day arithmetic, Store flag |
 | `arch_tests.rs` | `#[cfg(test)]` automated 5-layer dependency & Windows single-owner enforcement |
 
 Every file starts with a `//!` comment saying what it is for. Read that first.
@@ -109,11 +110,17 @@ Every file starts with a `//!` comment saying what it is for. Read that first.
   `taskbar::pace()`, the zoom from `Lens::step(pace)`.
 
 - **Hiding Windows' taskbar** (`explorer.rs`): it is set to auto-hide and its
-  windows are hidden. What it was before goes into `data\taskbar-hidden.txt`
-  *first*, so every way out can restore it: quitting, the next start, and the
-  watchdog (`--watchdog <pid>`, a second copy of the exe that waits for the
-  first to end). Never change this order. Explorer shows its bar again whenever
-  it likes, so a hook (`Keeper`) hides it at once; it must end before `restore`.
+  windows are suppressed with four reversible layers (empty `SetWindowRgn`
+  with `bRedraw = false`, `WS_EX_LAYERED` + `LWA_ALPHA = 0`, hiding Windows 11
+  XAML Island children `DesktopWindowContentBridge` / `CoreWindow`, and
+  `ShowWindow(SW_HIDE)` on the tray window). Its original auto-hide and
+  layered flags go into `data\taskbar-hidden.txt` *first*, so every way out
+  (quitting, the next start, and `--watchdog <pid>`) restores region, alpha,
+  extended style, XAML children, frame, visibility, and auto-hide cleanly.
+  Never change this order. `Keeper` watches `EVENT_OBJECT_SHOW` and
+  visibility-gated `EVENT_OBJECT_LOCATIONCHANGE` for Explorer's PID and
+  re-suppresses at once without triggering Explorer redraw loops; it must end
+  before `restore`.
 - **Calling a tucked dock** (`tuck.rs`, `hide.rs`): its window is then a strip of
   2 px, at the bottom along the whole edge. The time runs from the first touch,
   never from the last move.
@@ -157,17 +164,16 @@ Every file starts with a `//!` comment saying what it is for. Read that first.
   panics, and a panic ends the app (`panic = "abort"`).
 - **Pins** are imported from Windows once, then kept in the config.
 - **The Start menu** (`start.rs`, `power.rs`) is ours, from the Start button
-  and, in Real mode when no other app claims it, the Windows key (`[taskbar]
-  start_menu`, on at first; off gives Windows' own). The hook in `numkeys.rs`
-  lets the Windows key pass through to other hooks and Windows; only if no
-  other hook consumes the lone release, no external input arrives, and the
-  front window stays put after a brief settle timer does `numkeys.rs` keep
-  Windows' Start shut (VK 0xE8 + release on key-up) and open ours. While
-  ours is open the key is ours: 0xE8 goes out as it goes down, and its
-  release closes ours whatever other hooks say. Another app's hook (a
-  launcher, remote desktop) can keep the key from ours, so the menu's own
-  window does the same with the key it is sent (`win_key` in
-  `start_host.rs`). Apps and
+  and, in Real mode when enabled (`[taskbar] start_menu`, on at first; off
+  gives Windows' own), the Windows key and deliberate `Ctrl+Esc` when no other
+  app claims them. `WinMachine` in `numkeys.rs` passes `Win` presses and
+  releases down the hook chain (`CallNextHookEx`) so external launchers or
+  shortcuts mapped to `Win` (such as Raycast) run instead without opening
+  either Start menu. When unclaimed, `Win UP` is swallowed from `win32k` and
+  masked asynchronously via the `key-inject` worker thread with a FIFO echo
+  barrier (zero `SendInput` inside `WH_KEYBOARD_LL`), settling briefly (`START_SETTLE_MS = 50`) in `start_key.rs` before opening ours. `Win+1..9` stay local, `Win+L` calls `LockWorkStation()`, and other `Win+<key>` combos pass natively. `start_host.rs` keeps
+  `win_key` as a backstop only when `numkeys` is not tracking an active `Win` hold.
+  Apps and
   files come through the Search tab's `Shell` and `Files` (`AppEvent::Start`);
   their threads end when the menu closes. Opened apps go into
   `data\start.json`. Power choices only ask Windows, never force: an app with
@@ -205,11 +211,13 @@ There is **one exe with several jobs** (`src/setup/mod.rs`):
 | `--update <dir>` | takes the place of the app in `<dir>` and starts it |
 | `--uninstall` | copies itself to the temp folder and continues there as `--uninstall-from <dir>` |
 | `--trust`, `--untrust` | as administrator: the certificate, nothing else |
-| `--settings`, `--watchdog <pid>` | opens Settings; see "The dock" |
+| `--replace-taskmgr`, `--restore-taskmgr` | as administrator: generate unpackaged sibling `deskmate-taskmgr.exe` (`Personal` → `SetupApp` manifest patch so `CreateProcessInternalW` honors IFEO) and set or remove HKLM IFEO `taskmgr.exe\Debugger` (standalone only; refreshed on update and cleaned up on restore/uninstall) |
+| `--settings`, `--taskmgr`, `--watchdog <pid>` | opens Settings; opens full Task Manager; see "The dock" |
 | anything else | the app |
 
 Installing is per user: no administrator, an entry in `HKCU\...\Uninstall`, a
-Start menu shortcut, and the Run entry the app itself writes at its start.
+Start menu shortcut for Settings plus separate Deskmate Notes (`--notes`)
+and Deskmate Todo (`--todo`) shortcuts, and the Run entry the app itself writes at its start.
 Deskmate was called PixelPerch. Installing or updating over a PixelPerch closes
 it and removes what it left (`setup/former.rs`): its exe, list entry, Run entry,
 shortcut, package, and (with the next administrator question) its certificate.

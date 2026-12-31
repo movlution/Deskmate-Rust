@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::calendar::dates::Day;
+use crate::platform::clock;
 use crate::events::{AppEvent, EventSender};
 use crate::log;
 use crate::monitors;
@@ -317,7 +317,7 @@ pub fn look(tx: EventSender, section: Section, refresh: bool) {
 /// Today's pictures of a section, asked for once a day (Bing's can change
 /// at any time).
 fn todays(net: &Net, section: Section, size: (u32, u32)) -> Result<Listed, String> {
-    let day = Day::today().number();
+    let day = clock::today().number();
     let known: Listed = read_json(&list_file(section));
     if known.day == day && !known.pictures.is_empty() && !section.changes_any_time() {
         return Ok(known);
@@ -626,7 +626,7 @@ mod tests {
             let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
         }
         let net = Net::new().unwrap();
-        let (day, size) = (Day::today().number(), screen_size());
+        let (day, size) = (clock::today().number(), screen_size());
         for (s, name, _) in SECTIONS {
             let got = sources::fetch(&net, s, day, size).unwrap();
             let tomorrow = sources::fetch(&net, s, day + 1, size).unwrap();

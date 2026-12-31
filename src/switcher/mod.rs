@@ -3,47 +3,42 @@
 mod art;
 mod deck;
 mod flow;
+mod icons;
 mod keys;
 
-use std::{
-    cell::Cell,
-    sync::{
-        Arc, Once,
-        atomic::{AtomicUsize, Ordering},
-    },
-    time::Instant,
-};
+use std::{cell::Cell, cell::RefCell, time::Instant};
 use windows::{
     Foundation::Numerics::Vector2,
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+        Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::{
             Direct2D::ID2D1Bitmap1,
-            Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST},
+            Gdi::{MonitorFromWindow, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY},
         },
         System::LibraryLoader::GetModuleHandleW,
-        UI::{Input::KeyboardAndMouse::VK_MENU, WindowsAndMessaging::*},
+        UI::{
+            Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture, VK_MENU},
+            WindowsAndMessaging::*,
+        },
     },
     core::{Result, w},
 };
 use crate::{
     config::Config,
     events::WM_APP_ALT_TAB,
-    layout::RectI,
+    i18n::tr,
+    layout::{RectI, fitted},
     log,
-    platform::keyhook::KeyHook,
+    platform::{dwm::Thumbnail as Thumb, keyhook::KeyHook, win_facts},
     render::{device::RenderDevice, image::upload_pbgra, island::IslandVisual},
     ui::painter::{TextCache, draw_on},
-};
-use super::{
-    peek::{Thumb, fitted},
-    winwatch,
 };
 use keys::Action;
 
 const SHOW_MS: u32 = 65;
 const FRAME_MS: u32 = 15;
 const WATCH_MS: u32 = 180;
+
 fn enabled(cfg: &Config, paused: bool) -> bool {
     !paused && cfg.is_stock_balatro()
 }
@@ -64,6 +59,21 @@ fn tween(from: f32, active: bool, t: f32) -> f32 {
     end + (from - end) * u * u * (1.4 * u - 0.4)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ClickOutcome {
+    Card(usize),
+    Background,
+    Ignore,
+}
+
+fn match_press_release(pressed: Option<Option<usize>>, released: Option<usize>) -> ClickOutcome {
+    match (pressed, released) {
+        (Some(Some(a)), Some(b)) if a == b => ClickOutcome::Card(a),
+        (Some(None), None) => ClickOutcome::Background,
+        _ => ClickOutcome::Ignore,
+    }
+}
+
 struct Background {
     flow: flow::Flow,
     bitmap: ID2D1Bitmap1,
@@ -79,10 +89,10 @@ impl Background {
 #[derive(Default)]
 pub(crate) struct Switcher {
     hook: Option<KeyHook>,
-    live: Arc<AtomicUsize>,
     owner: HWND,
     timer: usize,
     back: Option<Background>,
+    icons: icons::IconCache,
     session: Option<Session>,
     retired: usize,
 }
@@ -91,6 +101,7 @@ struct Session {
     windows: Vec<isize>,
     selected: usize,
     view: Option<View>,
+    opened: Instant,
     changed: Instant,
     slots: Vec<deck::Slot>,
     closing: bool,
@@ -110,21 +121,18 @@ struct Card {
     lift: f32,
 }
 impl Card {
-    fn new(index: usize, handle: isize, active: bool) -> Self {
+    fn new(index: usize, handle: isize, active: bool, icons: &mut icons::IconCache) -> Self {
         let hwnd = HWND(handle as *mut _);
-        let mut title = winwatch::title_of(hwnd);
+        let mut title = win_facts::window_title(hwnd);
         if title.is_empty() {
-            title = crate::i18n::tr("Untitled window").into();
+            title = tr("Untitled window").into();
         }
-        let (name, icon) = super::enter(|slot| {
-            let h = slot.as_ref()?;
-            let task = h.tasks.window(handle)?;
-            let name = std::path::Path::new(&task.exe).file_stem()?.to_str()?.to_owned();
-            let group = h.tasks.groups().get(h.tasks.group_of(handle)?)?;
-            Some((name, h.icons.cached(&group.key)))
-        })
-        .flatten()
-        .unwrap_or_else(|| (title.rsplit(" - ").next().unwrap_or(&title).to_owned(), None));
+        let cached = icons.lookup(handle);
+        let (name, icon) = match cached {
+            Some((Some(n), ic)) => (n, ic),
+            Some((None, ic)) => (title.rsplit(" - ").next().unwrap_or(&title).to_owned(), ic),
+            None => (title.rsplit(" - ").next().unwrap_or(&title).to_owned(), None),
+        };
         let lift = if active { 1. } else { 0. };
         Self { index, name, title, icon, handle, thumb: None, last_rect: None, face: None, pose: deck::Pose::default(), density: 1., from: lift, lift }
     }
@@ -136,36 +144,42 @@ impl Switcher {
             self.stop();
             return;
         }
-        if self.hook.is_some() {
-            return;
-        }
         self.owner = owner;
         self.timer = timer;
-        match Background::new(dev) {
-            Ok(b) => self.back = Some(b),
-            Err(e) => {
-                log::debug(&format!("Alt+Tab background: {e}"));
-                return;
+        self.icons.set_owner(owner);
+        // Install the Alt+Tab hook first so startup or transient GPU/surface
+        // allocation delays cannot leave Alt+Tab falling back to Windows.
+        if self.hook.is_none() {
+            self.retired = keys::watermark();
+            match keys::start(owner) {
+                Ok(h) => self.hook = Some(h),
+                Err(e) => {
+                    log::debug(&e);
+                    return;
+                }
             }
         }
-        self.retired = keys::watermark();
-        match keys::start(owner, self.live.clone()) {
-            Ok(h) => self.hook = Some(h),
-            Err(e) => {
-                log::debug(&e);
-                self.back = None;
-            }
-        }
+        // The ~3 MB flow-field background is built by the first gesture's
+        // `frame()` (inside the 65 ms reveal grace), not at every start.
+        let _ = dev;
     }
+
     pub(crate) fn stop(&mut self) {
         self.hook = None;
         self.clear();
-        self.live.store(0, Ordering::Release);
+        self.icons.stop();
         self.back = None;
     }
+
+    /// Cancels any visible or pending Alt+Tab session without committing focus
+    /// (for display topology, DPI, lock, or sleep transitions).
+    pub(crate) fn cancel(&mut self) {
+        self.clear();
+    }
+
     fn retire(&mut self, id: usize) {
-        self.retired = id;
-        let _ = self.live.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Relaxed);
+        self.retired = self.retired.max(id);
+        keys::retire(id);
     }
 
     /// Retire input before transferring focus. The outgoing window is only
@@ -187,17 +201,18 @@ impl Switcher {
         {
             s.closing = true;
             v.last = Instant::now();
-            CLICK.set((0, 0));
+            clear_interaction();
             crate::window::overlay::set_click_through(v.window.0, true);
             gather = self.arm(FRAME_MS);
         }
         if !gather {
             self.clear();
         }
-        if choose && super::tasks::counts_as_task(&winwatch::facts(HWND(target as *mut _))) {
-            winwatch::activate(target);
+        if choose && win_facts::counts_as_task(&win_facts::window_facts(HWND(target as *mut _))) {
+            let _ = win_facts::focus_window(HWND(target as *mut _));
         }
     }
+
     fn clear(&mut self) {
         if let Some(s) = self.session.take() {
             self.retire(s.id);
@@ -206,22 +221,25 @@ impl Switcher {
             }
         }
     }
+
     fn arm(&mut self, ms: u32) -> bool {
-        let ok = unsafe { SetTimer(Some(self.owner), self.timer, ms, None) } != 0;
+        let ok = unsafe { SetTimer(Some(self.owner), self.timer, ms.max(1), None) } != 0;
         if ok && let Some(v) = self.session.as_mut().and_then(|s| s.view.as_mut()) {
-            v.interval = ms;
+            v.interval = ms.max(1);
         }
         ok
     }
+
     fn begin(&mut self, id: usize, reverse: bool) {
-        let windows = winwatch::task_handles();
-        let front = winwatch::active_task(None, |_| false);
+        let windows = win_facts::task_window_handles();
+        let front = win_facts::foreground_root_hwnd().map(|h| h.0 as isize);
         let current = windows.iter().position(|h| Some(*h) == front);
         let Some(selected) = advance(current, windows.len(), reverse) else {
             self.clear();
             self.retire(id);
             return;
         };
+        self.icons.request_for(&windows);
         // Switching focus changes Z order. Keep each visible window in its
         // previous slot when reversing a gather, but take the new MRU target.
         if let Some(s) = &mut self.session
@@ -234,24 +252,63 @@ impl Switcher {
             s.id = id;
             s.closing = false;
             v.last = Instant::now();
-            CLICK.set((self.owner.0 as isize, id));
+            v.settled = false;
             crate::window::overlay::set_click_through(v.window.0, false);
+            unsafe {
+                let _ = SetWindowPos(v.window.0, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            v.publish_hits(self.owner, id, i);
             s.select(i);
             return;
         }
         self.clear();
         let slots = deck::layout(windows.len(), (1400., 788.));
-        self.session = Some(Session { id, windows, slots, selected, view: None, changed: Instant::now(), closing: false });
+        let now = Instant::now();
+        self.session = Some(Session { id, windows, slots, selected, view: None, opened: now, changed: now, closing: false });
         if !self.arm(SHOW_MS) {
             self.close(true, false);
         }
     }
+
     pub(crate) fn input(&mut self, wp: WPARAM, lp: LPARAM, dev: &RenderDevice, cfg: &Config) {
+        let Some(action) = Action::decode(wp.0 & 255) else { return };
+        if action == Action::Icons {
+            let updates = self.icons.drain(dev);
+            if updates.is_empty() {
+                return;
+            }
+            if let Some(s) = &mut self.session
+                && !s.closing
+                && let Some(v) = &mut s.view
+            {
+                let mut touched = false;
+                for (hwnd, name, icon) in updates {
+                    for c in &mut v.cards {
+                        if c.handle == hwnd {
+                            if let Some(n) = &name {
+                                c.name = n.clone();
+                            }
+                            if icon.is_some() {
+                                c.icon = icon.clone();
+                            }
+                            c.face = None;
+                            touched = true;
+                        }
+                    }
+                }
+                if touched {
+                    v.settled = false;
+                    if !crate::window::motion::enabled() || v.interval == WATCH_MS {
+                        self.frame(dev, cfg);
+                    }
+                }
+            }
+            return;
+        }
         let id = lp.0 as usize;
         if self.hook.is_none() || id <= self.retired || id > keys::watermark() {
             return;
         }
-        let Some(action) = Action::decode(wp.0 & 255) else { return };
         if self.session.as_ref().is_none_or(|s| s.id != id) {
             if self.session.as_ref().is_some_and(|s| s.id > id) || !matches!(action, Action::Next | Action::Previous) {
                 return;
@@ -263,11 +320,13 @@ impl Switcher {
         match action {
             Action::Choose | Action::Cancel => self.close(action == Action::Choose, true),
             Action::Click => {
-                let hit = s.view.as_ref().and_then(|v| v.hit(wp.0 >> 8, s.selected));
-                if let Some(i) = hit {
-                    s.select(i);
+                let idx = keys::unpack_click(wp);
+                if s.view.as_ref().is_some_and(|v| idx < v.cards.len()) {
+                    s.select(idx);
+                    self.close(true, true);
+                } else {
+                    self.close(false, true);
                 }
-                self.close(hit.is_some(), true);
             }
             Action::Next | Action::Previous | Action::Up | Action::Down => {
                 let selected = match action {
@@ -279,23 +338,41 @@ impl Switcher {
                     self.frame(dev, cfg);
                 }
             }
+            Action::Icons => {}
         }
     }
+
     pub(crate) fn frame(&mut self, dev: &RenderDevice, cfg: &Config) {
         let Some(s) = self.session.as_mut() else { return };
-        if !s.closing && !keys::down(VK_MENU) && s.changed.elapsed().as_millis() > 100 {
+        if !s.closing && !keys::down(VK_MENU) && s.opened.elapsed().as_millis() > 100 {
             self.clear();
             return;
         }
+        if self.back.is_none() {
+            match Background::new(dev) {
+                Ok(b) => self.back = Some(b),
+                Err(e) => {
+                    self.fail(e);
+                    return;
+                }
+            }
+        }
         let Some(back) = self.back.as_mut() else { return };
         if s.view.is_none() {
-            if s.changed.elapsed().as_millis() < u128::from(SHOW_MS - 2) {
+            let elapsed = s.opened.elapsed().as_millis();
+            if elapsed + 2 < u128::from(SHOW_MS) {
+                let remain = (u128::from(SHOW_MS) - elapsed).max(1) as u32;
+                let _ = self.arm(remain);
+                return;
+            }
+            if !s.closing && !keys::down(VK_MENU) {
+                self.clear();
                 return;
             }
             match View::new(dev, self.owner, s.id) {
                 Ok(mut v) => {
                     s.slots = deck::layout(s.windows.len(), v.size());
-                    v.prepare(&s.windows, s.selected);
+                    v.prepare(&s.windows, s.selected, &mut self.icons);
                     s.changed = Instant::now();
                     s.view = Some(v);
                 }
@@ -323,10 +400,13 @@ impl Switcher {
             self.fail(e);
             return;
         }
-        if !v.settled || s.closing || t < 1. || v.cards[s.selected].lift != 1. {
+        if !v.settled || s.closing || t < 1. || v.cards.get(s.selected).is_some_and(|c| c.lift != 1.) {
             if let Err(e) = v.draw(dev, cfg, &s.slots, s.selected, p, t) {
                 self.fail(e);
                 return;
+            }
+            if !s.closing {
+                v.publish_hits(self.owner, s.id, s.selected);
             }
             v.settled = p >= 1. && t >= 1. && v.registered == v.cards.len() && !s.closing;
         }
@@ -335,10 +415,11 @@ impl Switcher {
             self.clear();
         }
     }
+
     fn fail(&mut self, e: windows::core::Error) {
         log::debug(&format!("Alt+Tab unavailable: {e}"));
         self.close(true, false);
-        self.stop();
+        self.back = None;
     }
 }
 
@@ -350,9 +431,24 @@ fn same_windows(old: &[isize], new: &[isize]) -> bool {
     new.iter().all(|h| ids.contains(h))
 }
 
+fn select_screen_rect(foreground: Option<RectI>, monitors: &[crate::monitors::MonitorInfo]) -> Option<RectI> {
+    foreground.or_else(|| monitors.iter().find(|m| m.primary).or_else(|| monitors.first()).map(|m| m.rect))
+}
+
 fn screen() -> Option<RectI> {
-    let monitor = unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONEAREST) };
-    crate::monitors::info_for(monitor).map(|m| m.rect)
+    let fg = unsafe { GetForegroundWindow() };
+    let monitor = unsafe {
+        if fg.is_invalid() {
+            MonitorFromWindow(HWND::default(), MONITOR_DEFAULTTOPRIMARY)
+        } else {
+            MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST)
+        }
+    };
+    let fg_rect = crate::monitors::info_for(monitor).map(|m| m.rect);
+    if fg_rect.is_some() {
+        return fg_rect;
+    }
+    select_screen_rect(None, &crate::monitors::enumerate())
 }
 
 impl Session {
@@ -360,6 +456,7 @@ impl Session {
         self.selected = i;
         if let Some(v) = &mut self.view {
             self.changed = Instant::now();
+            v.settled = false;
             for card in &mut v.cards {
                 card.from = card.lift;
             }
@@ -367,36 +464,138 @@ impl Session {
     }
 }
 
-thread_local! {static CLICK:Cell<(isize,usize)>=const{Cell::new((0,0))};}
+struct HitState {
+    owner: isize,
+    id: usize,
+    width: f32,
+    height: f32,
+    scale: f32,
+    selected: usize,
+    poses: Vec<deck::Pose>,
+    click_through: bool,
+}
+
+impl Default for HitState {
+    fn default() -> Self {
+        Self { owner: 0, id: 0, width: 0., height: 0., scale: 1., selected: 0, poses: Vec::new(), click_through: true }
+    }
+}
+
+impl HitState {
+    fn hit(&self, lp: LPARAM) -> Option<usize> {
+        if self.click_through || self.scale <= 0. {
+            return None;
+        }
+        let x = ((lp.0 as u32 as i16) as f32 - self.width / 2.) / self.scale;
+        let y = (((lp.0 as u32 >> 16) as i16) as f32 - self.height / 2.) / self.scale;
+        self.poses
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.contains(x, y))
+            .max_by_key(|(i, _)| *i == self.selected)
+            .map(|(i, _)| i)
+    }
+}
+
+thread_local! {
+    static HITS: RefCell<HitState> = RefCell::new(HitState::default());
+    static PRESS: Cell<Option<Option<usize>>> = const { Cell::new(None) };
+}
+
+fn clear_interaction() {
+    PRESS.set(None);
+    HITS.with_borrow_mut(|h| {
+        h.owner = 0;
+        h.id = 0;
+        h.click_through = true;
+        h.poses.clear();
+    });
+}
+
+fn post_action(owner: isize, wp: WPARAM, id: usize) {
+    if owner != 0 {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(owner as *mut _)), WM_APP_ALT_TAB, wp, LPARAM(id as isize));
+        }
+    }
+}
+
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if crate::window::cursor::handle(hwnd, msg, wp, lp) {
         return LRESULT(1);
     }
     match msg {
+        WM_NCHITTEST => {
+            if HITS.with_borrow(|h| h.click_through) {
+                LRESULT(HTTRANSPARENT as isize)
+            } else {
+                LRESULT(HTCLIENT as isize)
+            }
+        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_LBUTTONUP | WM_RBUTTONUP => {
-            let (target, id) = CLICK.get();
-            let action = if msg == WM_LBUTTONUP { Action::Click } else { Action::Cancel };
-            let data = WPARAM(((lp.0 as u32 as usize) << 8) | action as usize);
-            if target != 0 {
+        WM_MOUSEMOVE => {
+            let on_card = HITS.with_borrow(|h| h.hit(lp).is_some());
+            crate::window::cursor::hover(hwnd, crate::window::cursor::Target::button(on_card));
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let (active, hit) = HITS.with_borrow(|h| (!h.click_through, h.hit(lp)));
+            if active {
                 unsafe {
-                    let _ = PostMessageW(Some(HWND(target as *mut _)), WM_APP_ALT_TAB, data, LPARAM(id as isize));
+                    SetCapture(hwnd);
+                }
+                PRESS.set(Some(hit));
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let pressed = PRESS.take();
+            if unsafe { GetCapture() } == hwnd {
+                unsafe {
+                    let _ = ReleaseCapture();
                 }
             }
+            let (owner, id, released, ct) = HITS.with_borrow(|h| (h.owner, h.id, h.hit(lp), h.click_through));
+            if !ct {
+                match match_press_release(pressed, released) {
+                    ClickOutcome::Card(idx) => post_action(owner, keys::pack_click(idx), id),
+                    ClickOutcome::Background => post_action(owner, WPARAM(Action::Cancel as usize), id),
+                    ClickOutcome::Ignore => {}
+                }
+            }
+            LRESULT(0)
+        }
+        WM_RBUTTONUP => {
+            PRESS.set(None);
+            if unsafe { GetCapture() } == hwnd {
+                unsafe {
+                    let _ = ReleaseCapture();
+                }
+            }
+            let (owner, id, ct) = HITS.with_borrow(|h| (h.owner, h.id, h.click_through));
+            if !ct {
+                post_action(owner, WPARAM(Action::Cancel as usize), id);
+            }
+            LRESULT(0)
+        }
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            PRESS.set(None);
             LRESULT(0)
         }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
 }
+
 struct Popup(HWND);
 impl Drop for Popup {
     fn drop(&mut self) {
-        CLICK.set((0, 0));
+        clear_interaction();
         unsafe {
             let _ = DestroyWindow(self.0);
         }
     }
 }
+
 struct View {
     cards: Vec<Card>,
     visual: IslandVisual,
@@ -422,7 +621,7 @@ impl View {
         let scale = (width as f32 / 1400.).min(height as f32 / 788.);
         let class = w!("DeskmateAltTab");
         let instance = unsafe { GetModuleHandleW(None)? };
-        static ONCE: Once = Once::new();
+        static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| unsafe {
             RegisterClassExW(&WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
@@ -433,16 +632,27 @@ impl View {
                 ..Default::default()
             });
         });
-        let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
+        let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED;
         let window =
             Popup(unsafe { CreateWindowExW(ex, class, w!("Deskmate Alt+Tab"), WS_POPUP, screen.left, screen.top, width, height, None, None, Some(instance.into()), None)? });
+        unsafe {
+            SetLayeredWindowAttributes(window.0, COLORREF(0), 255, LWA_ALPHA)?;
+        }
         let mut visual = IslandVisual::beneath(dev, window.0)?;
         visual.resize_content(dev, width as f32, height as f32)?;
         visual.set_shape(Vector2 { x: width as f32, y: height as f32 }, Vector2 { x: 0., y: 0. }, 0., None, 0., false)?;
         let underlay = dev.create_surface(flow::W as f32, flow::H as f32)?;
         visual.pixel_backdrop(&underlay)?;
         visual.snap_pop(true)?;
-        CLICK.set((owner.0 as isize, id));
+        HITS.with_borrow_mut(|h| {
+            h.owner = owner.0 as isize;
+            h.id = id;
+            h.width = width as f32;
+            h.height = height as f32;
+            h.scale = scale;
+            h.click_through = false;
+            h.poses.clear();
+        });
         Ok(Self {
             cards: Vec::new(),
             visual,
@@ -462,18 +672,37 @@ impl View {
             registered: 0,
         })
     }
-    fn hit(&self, bits: usize, selected: usize) -> Option<usize> {
-        let x = ((bits as i16) as f32 - self.screen.width() as f32 / 2.) / self.scale;
-        let y = (((bits >> 16) as i16) as f32 - self.screen.height() as f32 / 2.) / self.scale;
+
+    fn publish_hits(&self, owner: HWND, id: usize, selected: usize) {
+        HITS.with_borrow_mut(|h| {
+            h.owner = owner.0 as isize;
+            h.id = id;
+            h.width = self.screen.width() as f32;
+            h.height = self.screen.height() as f32;
+            h.scale = self.scale;
+            h.selected = selected;
+            h.click_through = false;
+            h.poses.clear();
+            h.poses.extend(self.cards.iter().map(|c| c.pose));
+        });
+    }
+
+    #[cfg(test)]
+    fn hit(&self, x_px: f32, y_px: f32, selected: usize) -> Option<usize> {
+        let x = (x_px - self.screen.width() as f32 / 2.) / self.scale;
+        let y = (y_px - self.screen.height() as f32 / 2.) / self.scale;
         self.cards.iter().filter(|c| c.pose.contains(x, y)).max_by_key(|c| c.index == selected).map(|c| c.index)
     }
+
     fn size(&self) -> (f32, f32) {
         (self.screen.width() as f32 / self.scale, self.screen.height() as f32 / self.scale)
     }
-    fn prepare(&mut self, windows: &[isize], selected: usize) {
-        self.cards = windows.iter().enumerate().map(|(i, h)| Card::new(i, *h, i == selected)).collect();
+
+    fn prepare(&mut self, windows: &[isize], selected: usize, icons: &mut icons::IconCache) {
+        self.cards = windows.iter().enumerate().map(|(i, h)| Card::new(i, *h, i == selected, icons)).collect();
         self.last = Instant::now();
     }
+
     fn background(&mut self, dev: &RenderDevice, cfg: &Config, back: &mut Background, now: Instant, motion: bool) -> Result<()> {
         if let Some(last) = self.painted
             && (!motion || now.duration_since(last).as_millis() < 14)
@@ -493,6 +722,7 @@ impl View {
         self.painted = Some(now);
         Ok(())
     }
+
     fn draw(&mut self, dev: &RenderDevice, cfg: &Config, slots: &[deck::Slot], selected: usize, progress: f32, t: f32) -> Result<()> {
         let scale = self.scale;
         let (w, h) = self.size();
@@ -534,7 +764,9 @@ impl View {
             self.visual.set_backdrop_opacity(opacity)?;
             self.opacity = opacity;
         }
-        draw_on(self.visual.content_surface(), &dev.dwrite, &self.text, cfg.active_theme(), scale, |p| self.print.paint(p, (w, h), &mut self.cards, selected, progress, scale))?;
+        draw_on(self.visual.content_surface(), &dev.dwrite, &self.text, cfg.active_theme(), scale, |p| {
+            self.print.paint(p, (w, h), &mut self.cards, selected, progress, scale)
+        })?;
         if self.interval == 0 {
             unsafe {
                 SetWindowPos(self.window.0, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)?;
@@ -547,6 +779,7 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn only_the_builtin_theme_owns_alt_tab() {
         for (name, expected) in [("balatro", true), ("graphite", true), ("glass", false), ("light", false), ("black", false), ("unknown", false)] {
@@ -557,6 +790,7 @@ mod tests {
         let custom = crate::config::parse("theme='balatro'\n[themes.balatro]\nbackdrop='glass'\ntint='#31425AA0'\naccent='#CCAA99'").unwrap();
         assert!(!enabled(&custom, false));
     }
+
     #[test]
     fn cycle_wraps_and_skips_the_foreground_only_if_present() {
         assert_eq!(advance(None, 0, false), None);
@@ -567,6 +801,17 @@ mod tests {
         assert_eq!(advance(None, 7, true), Some(6));
         assert_eq!(advance(Some(4), 7, false), Some(5));
     }
+
+    #[test]
+    fn press_and_release_must_match_target() {
+        assert_eq!(match_press_release(Some(Some(2)), Some(2)), ClickOutcome::Card(2));
+        assert_eq!(match_press_release(Some(Some(2)), Some(3)), ClickOutcome::Ignore);
+        assert_eq!(match_press_release(Some(Some(2)), None), ClickOutcome::Ignore);
+        assert_eq!(match_press_release(Some(None), Some(2)), ClickOutcome::Ignore);
+        assert_eq!(match_press_release(Some(None), None), ClickOutcome::Background);
+        assert_eq!(match_press_release(None, Some(2)), ClickOutcome::Ignore);
+    }
+
     #[test]
     fn rapid_reversals_start_at_the_last_drawn_position_and_snap_without_motion() {
         let lift = tween(0., true, 0.25);
@@ -654,7 +899,8 @@ mod tests {
         let mut v = View::new(&dev, owner.0, 1).unwrap();
         let windows = [owner.0.0 as isize; 32];
         let slots = deck::layout(windows.len(), v.size());
-        v.prepare(&windows, 1);
+        let mut icons = icons::IconCache::default();
+        v.prepare(&windows, 1, &mut icons);
         let start = Instant::now();
         v.background(&dev, &cfg, &mut back, start, false).unwrap();
         v.background(&dev, &cfg, &mut back, start + std::time::Duration::from_millis(17), false).unwrap();
@@ -669,31 +915,61 @@ mod tests {
             assert_eq!(v.cards.len(), 32);
             assert_eq!(v.cards[selected].index, selected);
             assert_eq!(unsafe { GetForegroundWindow() }, before);
+            if selected == 31 && t == 1. {
+                let r = v.cards[2].pose.picture();
+                let (hx, hy) = ((r.x + r.w / 2.) * v.scale + v.screen.width() as f32 / 2., (r.y + r.h / 2.) * v.scale + v.screen.height() as f32 / 2.);
+                assert_eq!(v.hit(hx, hy, 31), Some(2));
+            }
         }
         assert!(v.cards.iter().all(|c| c.face.is_some()));
         assert_eq!(v.registered, 32);
+        let r = v.cards[2].pose.picture();
+        let (hx, hy) = ((r.x + r.w / 2.) * v.scale + v.screen.width() as f32 / 2., (r.y + r.h / 2.) * v.scale + v.screen.height() as f32 / 2.);
+        assert_eq!(v.hit(hx, hy, 31), None);
         let h = v.window.0;
+        let now = Instant::now();
         let mut switcher = Switcher {
             owner: owner.0,
             timer: 35,
             back: Some(back),
-            session: Some(Session { id: 1, slots, closing: false, windows: windows.to_vec(), selected: 6, view: Some(v), changed: Instant::now() }),
+            session: Some(Session { id: 1, slots, closing: false, windows: windows.to_vec(), selected: 6, view: Some(v), opened: now, changed: now }),
             ..Default::default()
         };
-        switcher.live.store(1, Ordering::Release);
+        keys::set_live_for_test(1);
         switcher.close(false, true);
-        assert_eq!(switcher.live.load(Ordering::Acquire), 0);
+        assert_eq!(keys::live_id(), 0);
         if let Some(s) = &switcher.session {
             assert!(s.closing);
-            assert_eq!(CLICK.get(), (0, 0));
+            assert!(HITS.with_borrow(|h| h.click_through));
             assert_eq!(s.view.as_ref().unwrap().interval, FRAME_MS);
             switcher.frame(&dev, &cfg);
         }
         let light = crate::config::parse("theme='light'").unwrap();
         switcher.sync(&light, false, owner.0, 35, &dev);
         assert!(switcher.session.is_none());
-        assert_eq!(switcher.live.load(Ordering::Acquire), 0);
+        assert_eq!(keys::live_id(), 0);
         assert_eq!(unsafe { GetForegroundWindow() }, before);
         assert!(!unsafe { IsWindow(Some(h)) }.as_bool());
+    }
+
+    #[test]
+    fn select_screen_rect_prefers_foreground_and_falls_back_to_primary() {
+        use crate::monitors::MonitorInfo;
+        let primary = MonitorInfo {
+            id: "DISPLAY1".into(),
+            rect: RectI { left: 0, top: 0, right: 1920, bottom: 1080 },
+            scale: 1.0,
+            primary: true,
+        };
+        let secondary = MonitorInfo {
+            id: "DISPLAY2".into(),
+            rect: RectI { left: 1920, top: 0, right: 3840, bottom: 1080 },
+            scale: 1.0,
+            primary: false,
+        };
+        assert_eq!(select_screen_rect(Some(secondary.rect), &[primary.clone(), secondary.clone()]), Some(secondary.rect));
+        assert_eq!(select_screen_rect(None, &[secondary.clone(), primary.clone()]), Some(primary.rect));
+        assert_eq!(select_screen_rect(None, &[secondary.clone()]), Some(secondary.rect));
+        assert_eq!(select_screen_rect(None, &[]), None);
     }
 }

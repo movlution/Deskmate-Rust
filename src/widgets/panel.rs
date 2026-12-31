@@ -10,6 +10,7 @@ use super::drives::{self, Drive, LINE_H};
 use super::sky::{self, Sky};
 use super::timer::{self, State, Timer, left_text, now_ms};
 use super::weather::{self, DAYS, DayAhead, Report, Trouble, degrees, degrees_unit};
+use crate::platform::clock;
 use crate::config::{Rgba, TempUnit, Theme};
 use crate::events::AppEvent;
 use crate::i18n::{tr, trf};
@@ -248,7 +249,7 @@ impl WidgetsPanel {
         let small = TextStyle { align: Align::Center, ..style(11.0, 600, theme.subtext) };
         for (i, d) in w.days.iter().skip(1).take(DAYS).enumerate() {
             let c = RectF { x: r.x + i as f32 * cw, y: r.y + 109.0, w: cw, h: r.h - 109.0 };
-            p.text(&d.day.text("ddd"), RectF { h: 16.0, ..c }, &small);
+            p.text(&clock::format_day(d.day, "ddd"), RectF { h: 16.0, ..c }, &small);
             sky::draw(p, RectF { y: c.y + 18.0, h: 26.0, ..c }, d.sky, true);
             p.text(&span(d), RectF { y: c.y + 47.0, h: 16.0, ..c }, &TextStyle { color: theme.text, ..small });
         }
@@ -651,7 +652,7 @@ mod tests {
     fn picture_widgets() {
         use super::super::sky::Sky;
         use super::super::weather::DayAhead;
-        let day = |n: u8, sky, high, low| DayAhead { day: crate::calendar::dates::Day { year: 2026, month: 12, day: n }, sky, high, low };
+        let day = |n: u8, sky, high, low| DayAhead { day: crate::time::date::Day { year: 2026, month: 12, day: n }, sky, high, low };
         let days = vec![day(7, Sky::Partly, 9.0, 3.0), day(8, Sky::Clear, 11.0, 2.0), day(9, Sky::Rain, 8.0, 5.0), day(10, Sky::Cloudy, 7.0, 4.0), day(11, Sky::Snow, 1.0, -3.0)];
         let report = Report { place: "Lisbon".into(), country: "PT".into(), now: 8.0, feels: 6.0, sky: Sky::Partly, words: "Partly cloudy", is_day: true, days };
         let drive = |letter, free: &str, value| Drive { letter, volume: Some(drives::VolumeId::fixture(letter as usize)), free: free.into(), value };

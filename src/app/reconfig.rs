@@ -17,6 +17,13 @@ fn notch_visual_boundary(previous:&Config,next:&Config)->bool {
         || previous.panels!=next.panels
 }
 
+fn wants_app_raw_keyboard(caps_lock: bool, hook_owns_raw: bool, hook_active: bool) -> bool {
+    // Never register keyboard raw input in-process while WH_KEYBOARD_LL is active:
+    // Windows skips WH_KEYBOARD_LL when an own-process window is foreground if
+    // the same process owns a keyboard Raw Input device.
+    caps_lock && !hook_owns_raw && !hook_active
+}
+
 fn search_key(enabled: bool, paused: bool, presence: Presence, configured: Hotkey) -> Hotkey {
     if enabled && can_open_tab(paused, presence) { configured } else { Hotkey::default() }
 }
@@ -32,15 +39,48 @@ mod shortcut_tests {
         assert_eq!(search_key(true, true, Presence::Normal, key), Hotkey::default());
         assert_eq!(search_key(true, false, Presence::Hidden, key), Hotkey::default());
         assert_eq!(search_key(false, false, Presence::Normal, key), Hotkey::default());
+        assert!(!wants_app_raw_keyboard(false, false, false));
+        assert!(wants_app_raw_keyboard(true, false, false));
+        assert!(!wants_app_raw_keyboard(true, true, false));
+        assert!(!wants_app_raw_keyboard(true, false, true));
+        assert!(!wants_app_raw_keyboard(true, true, true));
+        assert!(!wants_app_raw_keyboard(false, true, true));
     }
 }
 
 impl App {
+    /// Synchronizes keyboard `RIDEV_INPUTSINK` raw-input ownership:
+    /// whenever `WH_KEYBOARD_LL` is active, raw keyboard capture stays in the
+    /// out-of-process `--raw-keyboard` helper spawned by `keyhook-hub`
+    /// (forwarding Caps Lock edges asynchronously via `WM_APP_CAPS_LOCK`); `App`
+    /// registers in-process raw input ONLY when `caps_lock` popups are enabled
+    /// and no `WH_KEYBOARD_LL` hook is active.
+    pub(super) fn sync_raw_keyboard(&mut self) {
+        let caps_lock = self.cfg.has_confirmed_text() && self.cfg.current.popups.caps_lock;
+        let hook_owns_raw = crate::platform::keyhook::owns_raw_input();
+        let hook_active = crate::platform::keyhook::is_active();
+        crate::platform::keyhook::set_caps_lock_target(
+            (caps_lock && hook_owns_raw).then_some((self.hwnd(), crate::events::WM_APP_CAPS_LOCK)),
+        );
+        let want_app_raw = wants_app_raw_keyboard(caps_lock, hook_owns_raw, hook_active);
+        if want_app_raw != self.caps_registered {
+            if want_app_raw {
+                self.caps_registered = sources::register_caps_lock(self.hwnd()).is_ok();
+            } else {
+                sources::unregister_caps_lock();
+                self.caps_registered = false;
+            }
+        }
+        self.update_foreground_watch();
+    }
+
     /// Starts/stops popup sources to match `popups.*` flags.
     pub(super) fn update_sources(&mut self) {
         if !self.cfg.has_confirmed_text() {
             // In the startup fallback there are no saved opt-ins yet. Do not
-            // start background sources, claim hotkeys, or contact the updater.
+            // start background sources, claim hotkeys, or contact the updater,
+            // while keeping the keyhook watchdog active if any hook is live.
+            self.sync_raw_keyboard();
             return;
         }
         let p = self.cfg.current.popups.clone();
@@ -52,14 +92,6 @@ impl App {
             }
         } else {
             self.audio = None;
-        }
-        if p.caps_lock != self.caps_registered {
-            if p.caps_lock {
-                self.caps_registered = sources::register_caps_lock(hwnd).is_ok();
-            } else {
-                sources::unregister_caps_lock();
-                self.caps_registered = false;
-            }
         }
         if p.brightness && self.brightness.is_none() {
             self.brightness_primed = false;
@@ -92,6 +124,7 @@ impl App {
         } else if self.preview.is_none() {
             self.preview = Some(Preview::start(self.tx.clone(), TIMER_PREVIEW,self.cfg.current.taskbar.speed.pace()));
         }
+        self.sync_raw_keyboard();
         self.sync_preview_visual_theme();
     }
 
@@ -261,6 +294,7 @@ impl App {
             self.redraw();
             self.redraw_notes_window(false);
             self.redraw_todo_window(false);
+            self.redraw_taskmgr_window();
             self.sync_preview_visual_theme();
             crate::settings::window::reread();
         }
@@ -330,7 +364,7 @@ impl App {
             crate::settings::window::sync_accepted_config(&self.cfg.current);
         }
         self.set_island_theme();
-        crate::calendar::feeds::set_notes(self.cfg.current.calendar.notes);
+        crate::calendar::feeds::sync(&self.cfg.current.calendar, &self.tx);
         self.tray.set_shown(self.cfg.current.general.show_tray_icon);
         let cfg = &self.cfg.current;
         // After emergency restore, do not hide Windows' bar again until the file
@@ -370,7 +404,22 @@ impl App {
             }
             let active_id = old_order.get(self.active).copied();
             let (active, same) = compact_panel_after_reload(&new_order, active_id, self.notes_window_open(), self.todo_window_open());
-            let old = std::mem::take(&mut self.panels);
+            let mut old = std::mem::take(&mut self.panels);
+            if new_order.contains(&PanelId::Todo)
+                && let Some(p) = self.desktop_todo.take()
+            {
+                old.push(Box::new(p));
+            }
+            if new_order.contains(&PanelId::Notes)
+                && let Some(p) = self.desktop_notes.take()
+            {
+                old.push(Box::new(p));
+            }
+            if new_order.contains(&PanelId::Calendar)
+                && let Some(p) = self.desktop_calendar.take()
+            {
+                old.push(Box::new(p));
+            }
             self.panels = arrange_panels(&new_order, old, &self.tx);
             for panel in &mut self.panels { panel.set_motion_pace(self.cfg.current.taskbar.speed.pace()); }
             self.active = active;
@@ -388,6 +437,7 @@ impl App {
         self.redraw();
         self.redraw_notes_window(true);
         self.redraw_todo_window(true);
+        self.sync_desktop_productivity(true);
     }
 }
 

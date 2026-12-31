@@ -1,9 +1,7 @@
-# Turkish for Deskmate.
-# Matching translations adapted from PixelPerch (MIT), language additions 9769b840 and updates through a994b000.
-# Deskmate-only strings are maintained locally. English is the lookup key.
 +{} background	+{} arka planda
 +{} more	+{} daha
 0 min	0 dk
+1 day marked	1 gün işaretlendi
 1 event	1 etkinlik
 10, 1:30, 2h	10, 1:30, 2h
 7 days	7 gün
@@ -11,13 +9,22 @@ A note before events	Etkinliklerden önce hatırlatma
 A thin strip at the end of the dock	Dock'un sonunda ince bir şerit
 AI	Yapay zekâ
 About this PC	Hakkında
+Above normal	Normalin üstünde
+Access denied. Try running as administrator.	Erişim reddedildi. Yönetici olarak çalıştırmayı deneyin.
 Accessibility	Erişilebilirlik
 Activation	Etkinleştirme
+Active	Etkin
+Active time	Etkin süre
+Adapter name	Bağdaştırıcı adı
 Add	Ekle
 Add a custom HTTPS website	Özel HTTPS web sitesi ekle
 Add a task, e.g. Pay rent friday	Görev ekleyin, ör. Kirayı öde 18:00
 Add a time, like 6pm or tomorrow	Saat ekleyin, ör. 18:00 veya “tomorrow”
+Add event, e.g. 9am	Etkinlik ekleyin, ör. 9:00
 Add website	Web sitesi ekle
+Added to {} days	{} güne eklendi
+Admin	yönetici
+Administrator permission is required to change {}.	{} değiştirmek için yönetici izni gereklidir.
 Advanced converter	Gelişmiş dönüştürücü
 Airplane mode	Uçak modu
 Alerts ({})	Uyarılar ({})
@@ -28,30 +35,43 @@ All themes	Tüm temalar
 Allow it in Windows Settings › Privacy & security › Notifications	Windows Ayarları › Gizlilik ve güvenlik › Bildirimler bölümünden izin verin
 Alt+Space	Alt+Space
 Always	Her zaman
+Always on top	Her zaman üstte
 An earlier update backup is still present. Deskmate did not overwrite it.	Önceki güncellemenin yedeği hâlâ duruyor. Deskmate bu yedeğin üzerine yazmadı.
 Animation speed	Animasyon hızı
 Animation speed for this theme	Bu temanın animasyon hızı
 Anime	Anime
 Another copy of Deskmate is running from a different folder. Setup did not close it.	Deskmate’in başka bir kopyası farklı bir klasörden çalışıyor. Kurulum programı bu kopyayı kapatmadı.
+Another program is set as Task Manager.	Başka bir program Görev Yöneticisi olarak ayarlanmış.
 App	Uygulama
 App banners muted	Uygulama bildirim başlıkları sessizde
 App banners unmuted	Uygulama başlıklarının sesi açıldı
-App cards on the primary desktop with the Balatro dock	Balatro dock ile ana masaüstünde uygulama kartları
+App cards, calendar, todo, and notes on the primary desktop with the Balatro dock	Balatro dock ile ana masaüstünde uygulama kartları, takvim, yapılacaklar ve notlar
+App history	Uygulama geçmişi
 Appearance	Görünüm
+Apply	Uygula
 Apps	Uygulamalar
 Apps listed in the Task Manager tab	Görev Yöneticisi sekmesinde listelenen uygulamalar
 Apps on each screen	Her ekrandaki uygulamalar
 Apps, Windows settings and your files, by name	Uygulamalar, Windows ayarları ve dosyalarınız, ada göre
+Arch	Mimari
 Area	Alan
+Asked {} to close.	{} kapatılması istendi.
 Audio session	Ses oturumu
 Auto	Otomatik
 Auto-hide	Otomatik gizle
+Automatic	Otomatik
+Available	Kullanılabilir
+Avg. response time	Ort. yanıt süresi
 Back	Geri
 Background	Arka plan
+Background processes	Arka plan işlemleri
 Backup lyrics source	Yedek şarkı sözü kaynağı
+Base speed	Temel hız
 Battery opens	Pil simgesi şunu açar
 Behaviour	Davranış
+Below normal	Normalin altında
 Black	Siyah
+Block Windows Task Manager	Windows Görev Yöneticisi'ni engelle
 Bluetooth	Bluetooth
 Bluetooth and devices	Bluetooth ve cihazlar
 Bluetooth devices	Bluetooth cihazları
@@ -64,11 +84,15 @@ Built-in screen	Dahili ekran
 Bulleted list	Madde işaretli liste
 Busy	Meşgul
 CPU	CPU
+CPU time	CPU süresi
+Cached	Önbellekte
 Calendar	Takvim
+Calendar is full	Takvim dolu
 Calm	Sakin
 Camera	Kamera
 Can't be read	Okunamıyor
 Cancel	İptal
+Cannot register setup or temporary executable as Task Manager.	Kurulum veya geçici çalıştırılabilir dosya Görev Yöneticisi olarak kaydedilemez.
 Caps Lock	Caps Lock
 Casino	Kumarhane
 Cast	Yayınla
@@ -82,10 +106,12 @@ Checking the link…	Bağlantı denetleniyor…
 Checklist	Yapılacaklar listesi
 Choose files	Dosya seçin
 Choose files of the same type	Aynı türde dosyalar seçin
+Christmas Day	Noel
 City	Şehir
 Clear	Temizle
 Clear all	Tümünü temizle
 Clear all?	Tümü temizlensin mi?
+Clear marked dates	İşaretli tarihleri temizle
 Clear sky	Açık
 Clear unpinned?	Sabitlenmemişler temizlensin mi?
 Clear?	Temizlensin mi?
@@ -103,13 +129,17 @@ Close Deskmate and reopen it without administrator rights to install the update.
 Close after leaving	Ayrılınca kapanma süresi
 Close all windows	Tüm pencereleri kapat
 Close window	Pencereyi kapat
+Closed	Kapalı
 Closed corners	Köşeler (kapalı)
 Closed height	Yükseklik (kapalı)
 Closed width	Genişlik (kapalı)
 Closing…	Kapatılıyor…
 Cloudy	Bulutlu
+Collecting app history…	Uygulama geçmişi toplanıyor…
 Color filters	Renk filtreleri
 Colors	Renkler
+Command sent with administrator permission.	Komut yönetici izniyle gönderildi.
+Committed	Taahhüt edilen
 Completed	Tamamlananlar
 Connect	Bağlan
 Connected	Bağlı
@@ -119,6 +149,7 @@ Convert	Dönüştür
 Convert files	Dosyaları dönüştür
 Converted	Dönüştürüldü
 Copied	Kopyalandı
+Copied summary to clipboard.	Özet panoya kopyalandı.
 Copied, and kept in the Tools tab	Kopyalandı ve Araçlar sekmesinde saklandı
 Copied; paste failed	Kopyalandı; yapıştırılamadı
 Copy	Kopyala
@@ -128,11 +159,18 @@ Copy text, links, pictures or files and they show up here	Metin, bağlantı, res
 Copy the ICS link, then press Paste link.	ICS bağlantısını kopyalayıp “Bağlantıyı yapıştır” düğmesine basın.
 Copy the link, then press Paste link.	Bağlantıyı kopyalayıp “Bağlantıyı yapıştır” düğmesine basın.
 Copy “Secret address in iCal format”, then press Paste link.	“iCal biçimindeki gizli adres”i kopyalayıp “Bağlantıyı yapıştır” düğmesine basın.
+Cores	Çekirdek
 Could not mute app	Uygulamanın sesi kapatılamadı
 Could not open the app	Uygulama açılamadı
 Couldn't be opened	Açılamadı
 Couldn't copy	Kopyalanamadı
+Couldn't copy to clipboard.	Panoya kopyalanamadı.
+Couldn't end {}. Try running as administrator.	{} sonlandırılamadı. Yönetici olarak deneyin.
 Couldn't keep a copy of your own wallpaper, so nothing was changed	Kendi duvar kağıdınızın kopyası saklanamadı, bu yüzden hiçbir şey değiştirilmedi
+Couldn't open Task Manager.	Görev Yöneticisi açılamadı.
+Couldn't open file properties.	Dosya özellikleri açılamadı.
+Couldn't open service {}.	{} hizmeti açılamadı.
+Couldn't open that file location.	Dosya konumu açılamadı.
 Couldn't open the Notes window.	Notlar penceresi açılamadı.
 Couldn't open the Todo window.	Yapılacaklar penceresi açılamadı.
 Couldn't paste image	Görsel yapıştırılamadı
@@ -144,21 +182,26 @@ Couldn't save the picture	Resim kaydedilemedi
 Couldn't save the picture: {}	Resim kaydedilemedi: {}
 Couldn't update the task.	Görev güncellenemedi.
 Counts an app's new notifications on its icon	Bir uygulamanın yeni bildirimlerini simgesinde sayar
+Create event	Etkinlik oluştur
+Create this task with administrator privileges	Bu görevi yönetici ayrıcalıklarıyla oluştur
 Ctrl+Print Screen	Ctrl+Print Screen
 Ctrl+Shift+S	Ctrl+Shift+S
 Ctrl+Space	Ctrl+Space
 Custom effect: {}	Özel efekt: {}
-DISK	DİSK
+DISK	Disk
 Daily	Günlük
 Data & about	Veriler ve hakkında
 Data folder	Veri klasörü
 Data usage	Veri kullanımı
 Date and time	Tarih ve saat
+Dedicated GPU memory	Ayrılmış GPU belleği
 Default apps	Varsayılan uygulamalar
 Delete it?	Silinsin mi?
 Delete note	Notu sil
 Delete settings and history too	Ayarları ve geçmişi de sil
+Delete usage history	Kullanım geçmişini sil
 Deleted	Silindi
+Description	Açıklama
 Design, palette and animation per theme	Temaya özel tasarım, renk paleti ve animasyon
 Deskmate Settings	Deskmate Ayarları
 Deskmate Setup	Deskmate Kurulumu
@@ -168,13 +211,24 @@ Deskmate is running	Deskmate çalışıyor
 Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate hâlâ kaydediyor veya bir düzenleyicide işlem yapmanız gerekiyor. Kaydın bitmesini bekleyin ya da taslağı kapatıp yeniden deneyin.
 Deskmate isn't in that folder any more	Deskmate artık o klasörde değil
 Deskmate needs Windows 10 version 2004 or later.	Deskmate için Windows 10 sürüm 2004 veya üzeri gerekir.
+Deskmate now replaces Windows Task Manager on Ctrl+Shift+Esc.	Deskmate artık Ctrl+Shift+Esc tuşlarında Windows Görev Yöneticisi'nin yerini alıyor.
 Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate artık görev çubuğunun yerini almıyor ancak bu ayar kaydedilemedi.
 Deskmate's own dock	Deskmate'ün kendi dock'u
 Desktop launcher	Masaüstü başlatıcısı
+Details	Ayrıntılar
 Device Manager	Aygıt Yöneticisi
+Disable	Devre dışı bırak
+Disabled	Devre dışı
+Disabled {}	{} devre dışı bırakıldı
 Discard the unsaved Todo draft and continue?	Kaydedilmemiş görev taslağı atılsın ve devam edilsin mi?
 Disconnect	Bağlantıyı kes
+Disconnect user?	Kullanıcının bağlantısı kesilsin mi?
+Disconnected	Bağlantı kesildi
+Disconnected session {}.	{} oturumunun bağlantısı kesildi.
+Disk	Disk
+Disk I/O	Disk G/Ç
 Disk Management	Disk Yönetimi
+Disk {}	Disk {}
 Display	Ekran
 Dock	Dock
 Documents	Belgeler
@@ -188,17 +242,32 @@ Drop files here	Dosyaları buraya bırakın
 Drop pictures, videos or documents here	Resim, video veya belgeleri buraya bırakın
 Duplicate	Çoğalt
 Dynamic Island and dock	Dynamic Island ve dock
+Earth Day	Dünya Günü
+Easter Sunday	Paskalya Pazarı
 Edit	Düzenle
+Efficiency	Verimlilik
+Efficiency mode	Verimlilik modu
+Elevation was canceled or denied.	Yükseltme iptal edildi veya reddedildi.
 Empty pill	Boş kapsül
+Enable	Etkinleştir
+Enabled	Etkin
+Enabled {}	{} etkinleştirildi
 End	Sonlandır
+End process tree	İşlem ağacını sonlandır
 End task	Görevi sonlandır
+Ended process tree for {}	{} işlem ağacı sonlandırıldı
+Ended {}	{} sonlandırıldı
+Ending {}…	{} sonlandırılıyor…
 Energy saver	Enerji tasarrufu
 Enter	Enter
+Enter a valid program or command.	Geçerli bir program veya komut girin.
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter açar  ·  Ctrl+Enter klasörü gösterir  ·  Esc kapatır
 Enter to open	Açmak için Enter'a basın
 Entertainment	Eğlence
 Environment variables	Ortam değişkenleri
 Esc	Esc
+Ethernet	Ethernet
+Event added	Etkinlik eklendi
 Events from the calendars you use	Kullandığınız takvimlerdeki etkinlikler
 Every screen	Her ekran
 Extend	Genişlet
@@ -209,6 +278,7 @@ File shelf	Dosya rafı
 Files	Dosyalar
 Filter	Filtre
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	“Calendar Subscription URL” öğesini (veya bir projedeki “Project calendar feed” öğesini) bulun.
+Flat	Düz
 Floating	Yüzen
 Floating shape only	Yalnızca yüzen biçimde
 Fog	Sis
@@ -231,6 +301,7 @@ From the section you switch "Daily" on for in the Wallpapers tab	Duvar kağıtla
 From the top	Üstte
 Full width	Tam genişlik
 GPU	GPU
+GPU time	GPU süresi
 Game Mode	Oyun Modu
 Games and videos get the whole screen	Oyunlar ve videolar tüm ekranı kullanır
 Gap from edge	Kenara uzaklık
@@ -242,10 +313,13 @@ Ghibli	Ghibli
 GitHub couldn't be asked	GitHub'a ulaşılamadı
 Glass	Cam
 Glide	Süzülme
+Go to details	Ayrıntılara git
 Google Calendar, Outlook or Todoist, by their secret link	Gizli bağlantılarıyla Google Takvim, Outlook veya Todoist
 Graphite	Grafit
 Group Policy	Grup İlkesi
+Grouped	Gruplu
 HTTPS address	HTTPS adresi
+Handles	Tanıtıcılar
 Hang from the edge like the notch, float above it, or fill the whole edge	Çentik gibi kenara tutunur, kenarın üzerinde yüzer veya kenarı boydan boya kaplar
 Hanging	Sarkan
 Hanging joins the top edge like a laptop notch	Sarkan: dizüstü bilgisayar çentiği gibi üst kenara bitişir
@@ -260,6 +334,8 @@ Hide	Gizle
 Hide in fullscreen	Tam ekranda gizle
 Hide the dock	Dock'u gizle
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Açıkken Windows görev çubuğunu gizler. Geri getirmek için dock’a sağ tıklayıp “Windows görev çubuğunu göster”i seçin.
+High	Yüksek
+High usage	Yüksek kullanım
 Hold it down and drag	Basılı tutup sürükleyin
 Hotspot	Etkin nokta
 Hover	Üzerine gelme
@@ -269,6 +345,9 @@ How long the pointer rests before it opens	Açılmadan önce işaretçinin ne ka
 How long volume, caps lock… popups stay	Ses düzeyi, Caps Lock… açılır pencerelerinin ekranda kalma süresi
 How quickly the island opens and closes	Adanın ne kadar hızlı açılıp kapandığı
 How thick the dock is	Dock'un kalınlığı
+Human Rights Day	İnsan Hakları Günü
+IPv4 address	IPv4 adresi
+IPv6 address	IPv6 adresi
 Icon zoom	Simge yakınlaştırma
 Icons grow under the pointer	Simgeler işaretçinin altında büyür
 Icons on a side dock	Dikey dock'ta simgeler
@@ -276,14 +355,35 @@ Image unavailable	Görsel kullanılamıyor
 Images	Resimler
 Import	İçe aktar
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	Dosya Gezgini'nde ve masaüstünde; ok tuşlarıyla ilerlenir, Space veya Esc kapatır
+In use	Kullanımda
 In {} days	{} gün sonra
+Indonesian calendar events	Endonezya takvim etkinlikleri
 Install	Yükle
 Install and restart	Yükle ve yeniden başlat
 Install update	Güncellemeyi yükle
 Installed apps	Yüklü uygulamalar
 Installing. Windows asks for your permission for notifications…	Yükleniyor. Windows bildirimler için izninizi istiyor…
 Installing…	Yükleniyor…
+International Day for Tolerance	Uluslararası Hoşgörü Günü
+International Day of Clean Energy	Uluslararası Temiz Enerji Günü
+International Day of Education	Uluslararası Eğitim Günü
+International Day of Families	Uluslararası Aile Günü
+International Day of Forests	Uluslararası Orman Günü
+International Day of Friendship	Uluslararası Dostluk Günü
+International Day of Happiness	Uluslararası Mutluluk Günü
+International Day of Peace	Uluslararası Barış Günü
+International Day of Persons with Disabilities	Dünya Engelliler Günü
+International Day of Women and Girls in Science	Uluslararası Bilimde Kadın ve Kız Çocukları Günü
+International Literacy Day	Uluslararası Okuryazarlık Günü
+International Migrants Day	Uluslararası Göçmenler Günü
+International Mother Language Day	Uluslararası Ana Dil Günü
+International Women's Day	Dünya Kadınlar Günü
+International Workers' Day	Emek ve Dayanışma Günü
+International Youth Day	Uluslararası Gençlik Günü
+International calendar events	Uluslararası takvim etkinlikleri
 Into another format	Başka bir biçime
+Invalid service name.	Geçersiz hizmet adı.
+Invalid system tool.	Geçersiz sistem aracı.
 Island	Ada
 Island in the music's colour	Müziğin renginde ada
 It couldn't be put in that folder: {}	O klasöre konamadı: {}
@@ -298,8 +398,10 @@ Its settings are kept for the next time.	Ayarları bir sonraki sefer için sakla
 Keep on the shelf	Rafta tut
 Keep password copies	Parola kopyalarını sakla
 Keep pill	Kapsülü koru
+Keep the full Task Manager window above other windows	Tam Görev Yöneticisi penceresini diğer pencerelerin üstünde tut
 Keep what you copy	Kopyaladıklarınızı saklayın
 Kept in the Tools tab	Araçlar sekmesinde saklandı
+L1 / L2 / L3 cache	L1 / L2 / L3 önbellek
 Language	Dil
 Language and region	Dil ve bölge
 Last: {}	Son çalan: {}
@@ -310,6 +412,7 @@ LibreOffice isn't there any more	LibreOffice artık yüklü değil
 LibreOffice took too long	LibreOffice çok uzun sürdü
 Light	Açık
 Line on Show desktop	“Masaüstünü göster” çizgisi
+Link speed	Bağlantı hızı
 Links	Bağlantılar
 Live captions	Canlı altyazılar
 Loading controls…	Denetimler yükleniyor…
@@ -317,15 +420,19 @@ Loading frequent items...	Sık kullanılan öğeler yükleniyor...
 Loading image	Görsel yükleniyor
 Loading notes…	Notlar yükleniyor…
 Loading recent items...	Son öğeler yükleniyor...
+Loading services…	Hizmetler yükleniyor…
+Loading startup apps…	Başlangıç uygulamaları yükleniyor…
 Local Security Policy	Yerel Güvenlik İlkesi
 Location	Konum
 Lock screen	Kilit ekranı
+Logical processors	Mantıksal işlemciler
 Look for updates	Güncellemeleri ara
 Looking for audio apps.	Ses kullanan uygulamalar aranıyor.
 Looking for lyrics…	Şarkı sözleri aranıyor…
 Looking outside…	Hava durumu alınıyor…
 Looking…	Aranıyor…
 Looking… Windows may ask for your location first	Aranıyor… Windows önce konumunuzu sorabilir
+Low	Düşük
 Lower shows more of what is behind the island and the dock	Düşürdükçe ada ve dock'un arkası daha çok görünür
 Lyrics and colours while something plays	Bir şey çalarken şarkı sözleri ve renkler
 MP4 Low bitrate	MP4 düşük bit hızı
@@ -335,11 +442,14 @@ Make it…	Dönüştür…
 Make them… (one PDF for all)	Dönüştür… (hepsi tek PDF)
 Manage	Yönet
 Manage assistants	Asistanları yönet
+Manual	El ile
 Mark task complete	Görevi tamamlandı olarak işaretle
 Mark task incomplete	Görevi tamamlanmadı olarak işaretle
+Marked	İşaretli
 Master volume	Ana ses düzeyi
 Measuring…	Ölçülüyor…
 Memory	Bellek
+Memory composition	Bellek bileşimi
 Merge PDFs	PDF birleştir
 Merge uses selected order	Birleştirme seçim sırasını kullanır
 Microphone	Mikrofon
@@ -376,6 +486,7 @@ NET	AĞ
 NPU	NPU
 Name	Ad
 Narrator	Ekran Okuyucusu
+National holidays, joint leave and commemorative days (updates from public APIs when online)	Resmî tatiller, ortak izin günleri ve anma günleri (çevrimiçiyken açık API'lerle güncellenir)
 Nature	Doğa
 Nearby sharing	Yakındaki paylaşım
 Needs Office or LibreOffice (free)	Office veya LibreOffice (ücretsiz) gerekir
@@ -383,6 +494,8 @@ Needs a password: opening Windows' Wi-Fi list	Parola gerekiyor: Windows Wi-Fi li
 Network and internet	Ağ ve internet
 Network connections	Ağ bağlantıları
 New InPrivate window	Yeni InPrivate penceresi
+New Year's Day	Yılbaşı
+New Year's Eve	Yılbaşı Gecesi
 New incognito window	Yeni gizli pencere
 New note	Yeni not
 New notifications drop down from the island	Yeni bildirimler adadan aşağı açılır
@@ -398,6 +511,7 @@ Next: {}	Sıradaki: {}
 Night light	Gece ışığı
 Night light can't be changed on this Windows build	Bu Windows derlemesinde gece ışığı değiştirilemez
 No Wi-Fi adapter	Wi-Fi bağdaştırıcısı yok
+No active network adapters.	Etkin ağ bağdaştırıcısı yok.
 No apps have audio sessions yet.	Henüz ses oturumu olan bir uygulama yok.
 No assistants selected	Seçili asistan yok
 No cards to deal	Dağıtılacak kart yok
@@ -408,6 +522,9 @@ No frequent items	Sık kullanılan öğe yok
 No lyrics for this track	Bu parça için şarkı sözü yok
 No matches	Eşleşme yok
 No matching apps	Eşleşen uygulama yok
+No matching processes.	Eşleşen işlem yok.
+No matching services.	Eşleşen hizmet yok.
+No matching startup apps.	Eşleşen başlangıç uygulaması yok.
 No more fit	Yer kalmadı
 No networks found	Ağ bulunamadı
 No output device	Çıkış cihazı yok
@@ -417,12 +534,15 @@ No recent apps yet · dealing your pinned apps	Henüz son kullanılan uygulama y
 No recent items	Son kullanılan öğe yok
 No screenshot	Ekran görüntüsü alınamadı
 No sound device	Ses cihazı yok
+No user sessions found.	Kullanıcı oturumu bulunamadı.
 No wireless displays found	Kablosuz ekran bulunamadı
+Non-paged pool	Sayfalanmamış havuz
 None. Use the bell-off button on a notification to mute its app.	Yok. Bir uygulamayı sessize almak için bildirimindeki üstü çizili zil düğmesini kullanın.
 Normal	Normal
 Not adjustable on this screen	Bu ekranda ayarlanamaz
 Not all converted	Tümü dönüştürülmedi
 Not available	Kullanılamıyor
+Not available in the Microsoft Store version.	Microsoft Store sürümünde kullanılamaz.
 Not converted	Dönüştürülmedi
 Not converted: {}	Dönüştürülmedi: {}
 Not converted: {} and {} more	Dönüştürülmedi: {} ve {} tane daha
@@ -468,16 +588,20 @@ One moment	Bir saniye
 Only read: Deskmate never changes your calendar.	Salt okunur: Deskmate takviminizi asla değiştirmez.
 Only single-frame pictures are supported	Yalnızca tek kareli görseller desteklenir
 Only that screen's	Yalnızca o ekrandakiler
+Only {} free slots left	Yalnızca {} boş yer kaldı
 Opacity	Opaklık
 Open	Aç
+Open Deskmate Task Manager with Ctrl+Shift+Esc and dock menus	Deskmate Görev Yöneticisi'ni Ctrl+Shift+Esc ve dock menüleriyle aç
 Open Deskmate when you sign in	Oturum açınca Deskmate açılsın
 Open Google Calendar's settings with the button below.	Aşağıdaki düğmeyle Google Takvim ayarlarını açın.
 Open Outlook's shared calendar settings with the button below.	Aşağıdaki düğmeyle Outlook paylaşılan takvim ayarlarını açın.
+Open Services	Hizmetleri aç
 Open Todoist's integration settings with the button below.	Aşağıdaki düğmeyle Todoist tümleştirme ayarlarını açın.
 Open after hovering	Üzerine gelince açılma süresi
 Open config file	Yapılandırma dosyasını aç
 Open corners	Köşeler (açık)
 Open data folder	Veri klasörünü aç
+Open file location	Dosya konumunu aç
 Open full Notes window	Notlar'ı tam pencerede aç
 Open full Todo window	Tam yapılacaklar penceresini aç
 Open height	Yükseklik (açık)
@@ -487,15 +611,23 @@ Open settings	Ayarları aç
 Open width	Genişlik (açık)
 Open with	Birlikte aç
 Open {}	{} sayfasını aç
+Opened file location.	Dosya konumu açıldı.
+Opened file properties.	Dosya özellikleri açıldı.
+Opened search in browser.	Arama tarayıcıda açıldı.
 Opening…	Açılıyor…
 Opens the Search tab from any app	Arama sekmesini her uygulamadan açar
+Order paused (Ctrl)	Sıralama duraklatıldı (Ctrl)
+Other	Diğer
 Over maximised windows	Ekranı kaplayan pencerelerin üstünde
+Overall	Genel
 Overdue	Gecikmiş
 Own Start menu	Deskmate Başlat menüsü
 PC screen only	Yalnızca bilgisayar ekranı
 PDF to Word may change layout	PDF'den Word'e dönüştürme düzeni değiştirebilir
+PID	PID
 Page	Sayfa
 Page {}	Sayfa {}
+Paged pool	Sayfalanmış havuz
 Paired	Eşleştirildi
 Partly cloudy	Parçalı bulutlu
 Partly muted	Kısmen sessizde
@@ -507,7 +639,9 @@ Pause notch	Çentiği duraklat
 Pause or resume recording	Kaydı duraklat veya sürdür
 Pause or resume timer	Zamanlayıcıyı duraklat veya sürdür
 Paused	Duraklatıldı
-Permission wasn't given	İzin verilmedi
+Peak memory	Tepe bellek
+Performance	Performans
+Permission wasn't given	izin verilmedi
 Photos	Fotoğraflar
 Pick an area or a window, from any app	Herhangi bir uygulamadan bir alan veya pencere seçin
 Pin clipboard item	Pano öğesini sabitle
@@ -527,25 +661,36 @@ Previous month	Önceki ay
 Previous page	Önceki sayfa
 Previous track	Önceki parça
 Printers and scanners	Yazıcılar ve tarayıcılar
+Priority	Öncelik
 Privacy and security	Gizlilik ve güvenlik
+Processes	İşlemler
+Processor affinity: {}	İşlemci benzeşimi: {}
 Programs and Features	Programlar ve Özellikler
 Project	Yansıt
 Project page	Proje sayfası
+Properties	Özellikler
 Protected or signed PDF cannot be rewritten	Korumalı veya imzalı PDF yeniden yazılamaz
+Publisher	Yayımcı
 Push the pointer against the edge to bring the dock back	Dock'u geri getirmek için işaretçiyi kenara doğru itin
 Quick	Hızlı
 Quick Controls	Hızlı Denetimler
 Quick Settings on the dock, in the notch, or in Windows	Hızlı Ayarlar'ı Dock'ta, çentikte veya Windows'ta aç
+Quick note…	Hızlı not…
 Quit	Çıkış
 RAM	RAM
 Rain	Yağmur
+Read speed	Okuma hızı
 Ready to paste; each one is kept in the data folder too	Yapıştırmaya hazır; her biri ayrıca veri klasöründe saklanır
+Realtime	Gerçek zamanlı
+Receive	Alım
 Recent	Son kullanılanlar
 Recent items	Son öğeler
 Recovered notes are available as separate copies.	Kurtarılan notlar ayrı kopyalar olarak kullanılabilir.
 Recovered notes are available. Make space to import them.	Kurtarılan notlar var. İçe aktarmak için yer açın.
 Recovery	Kurtarma
-Refresh	Yenile
+Registry (Machine)	Kayıt defteri (Makine)
+Registry (User)	Kayıt defteri (Kullanıcı)
+Remind, e.g. Call 6pm	Anımsat, ör. Ara 18:00
 Reminder	Anımsatıcı
 Reminder deleted	Anımsatıcı silindi
 Remote Desktop	Uzak Masaüstü
@@ -559,12 +704,25 @@ Remove reminder	Anımsatıcıyı kaldır
 Removed	Kaldırıldı
 Removing notifications…	Bildirimler kaldırılıyor…
 Removing. Windows may ask for your permission…	Kaldırılıyor. Windows izninizi isteyebilir…
+Replace Windows Task Manager	Windows Görev Yöneticisi'ni değiştir
+Requesting administrator permission…	Yönetici izni isteniyor…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.	Açmak için işaretçiyi ekranın üstündeki adanın üzerinde bekletin. Windows ile başlar; bu ve diğer her şey Ayarlar'dadır.
 Restart	Yeniden başlat
+Restarted service {}	{} hizmeti yeniden başlatıldı
+Restarted {}	{} yeniden başlatıldı
+Restarting {}…	{} yeniden başlatılıyor…
+Restore Windows Task Manager	Windows Görev Yöneticisi'ni geri yükle
+Restored default Windows Task Manager.	Varsayılan Windows Görev Yöneticisi geri yüklendi.
+Resume	Sürdür
+Resumed {}	{} sürdürüldü
 Retry	Yeniden dene
 Retrying Clipboard history…	Pano geçmişi yeniden deneniyor…
 Right	Sağ
 Rose	Gül
+Run	Çalıştır
+Run as administrator	Yönetici olarak çalıştır
+Run new task	Yeni görev çalıştır
+Running	Çalışıyor
 Same as Windows	Windows ile aynı
 Save	Kaydet
 Saved as {}	{} olarak kaydedildi
@@ -582,12 +740,20 @@ Scroll over the dock to turn the volume	Ses düzeyini değiştirmek için dock �
 Scroll to view image	Görseli görmek için kaydırın
 Search	Ara
 Search key	Arama tuşu
+Search name, PID…	Ad, PID ara…
+Search online	Çevrimiçi ara
 Search the web for “{}”	Web'de ara: “{}”
 Second screen only	Yalnızca ikinci ekran
 Secured	Güvenli
 Select	Seç
 Select an assistant to change its order	Sırasını değiştirmek için bir asistan seçin
+Select at least one processor.	En az bir işlemci seçin.
 Selected	Seçildi
+Send	Gönderim
+Services	Hizmetler
+Set affinity	Benzeşimi ayarla
+Set priority of {} to {}	{} önceliği {} olarak ayarlandı
+Set priority…	Öncelik ayarla…
 Set up	Ayarla
 Setting up	Ayarlanıyor
 Settings	Ayarlar
@@ -596,6 +762,7 @@ Settings changed. Try again.	Ayarlar değişti. Tekrar deneyin.
 Settings error	Ayar hatası
 Settings, pause and quit; without it, open Settings from the Start menu	Ayarlar, duraklatma ve çıkış; simge gizliyse Ayarlar'ı Başlat menüsünden açın
 Shape	Şekil
+Shared GPU memory	Paylaşılan GPU belleği
 Show	Göster
 Show Windows taskbar	Windows görev çubuğunu göster
 Show Windows' taskbar	Windows görev çubuğunu göster
@@ -612,32 +779,53 @@ Shows volume; click opens Quick Settings, scroll adjusts volume	Ses düzeyini g�
 Shows when it's muted or in use; a click opens its settings	Mikrofon sessizdeyken veya kullanımdayken görünür. Ayarları açmak için tıklayın
 Shrink to a thin line so it never covers tabs	Sekmelerin üzerini örtmemek için ince bir çizgiye dönüşür
 Side	Kenar
+Sign out	Oturumu kapat
+Sign out user?	Kullanıcı oturumu kapatılsın mı?
 Sign-in options	Oturum açma seçenekleri
+Signed out session {}.	{} oturumu kapatıldı.
 Size	Boyut
 Snow	Kar
+Sockets	Yuva
 Solid when closed	Kapalıyken opak
 Some files are still in use: {}	Bazı dosyalar hâlâ kullanımda: {}
 Sound	Ses
 Sound devices	Ses aygıtları
 Sound on the dock	Görev çubuğunda ses
 Sound output	Ses çıkışı
+Source	Kaynak
 Space	Uzay
 Space between an island dock and the screen edge	Ada biçimli dock ile ekran kenarı arasındaki boşluk
 Speakers	Hoparlörler
+Speed	Hız
 Split PDF	PDF böl
 Start	Başlat
 Start at the top and add below, or centred along the side	Üstten başlar, yenileri altına eklenir; ya da kenarın ortasında durur
 Start settings	Başlat ayarları
 Start with Windows	Windows ile başlat
+Started service {}	{} hizmeti başlatıldı
+Starting	Başlatılıyor
+Starting task…	Görev başlatılıyor…
 Startup apps	Başlangıç uygulamaları
+Startup folder (All users)	Başlangıç klasörü (Tüm kullanıcılar)
+Startup folder (User)	Başlangıç klasörü (Kullanıcı)
+Startup type	Başlangıç türü
 Startup, updates and where the island shows	Başlangıç, güncellemeler ve adanın görüneceği yer
+Status	Durum
 Sticky keys	Yapışkan Tuşlar
 Sticky keys aren't available	Yapışkan Tuşlar kullanılamıyor
+Stop	Durdur
 Stop timer	Zamanlayıcıyı durdur
+Stopped	Durduruldu
+Stopped service {}	{} hizmeti durduruldu
 Stopped; the rest wasn't converted	Durduruldu; kalanlar dönüştürülmedi
+Stopping	Durduruluyor
 Stopping...	Durduruluyor...
 Storage	Depolama
+Store app	Mağaza uygulaması
 Sunset	Gün batımı
+Suspend	Askıya al
+Suspended	Askıda
+Suspended {}	{} askıya alındı
 Synced lyrics	Eşitlenmiş şarkı sözleri
 System Sounds	Sistem sesleri
 System properties	Sistem özellikleri
@@ -645,8 +833,11 @@ Table	Tablo
 Table shown as rows	Tablo satırlar hâlinde gösteriliyor
 Tabs	Sekmeler
 Task Manager	Görev Yöneticisi
+Task Manager always on top	Görev Yöneticisi her zaman üstte
 Task Manager order	Görev Yöneticisi sırası
 Task Manager rows	Görev Yöneticisi satırları
+Task Manager update speed	Görev Yöneticisi güncelleme hızı
+Task started.	Görev başlatıldı.
 Taskbar	Görev çubuğu
 Taskbar settings	Görev çubuğu ayarları
 Temperature	Sıcaklık
@@ -666,6 +857,7 @@ That isn't a calendar link: copy the link first, then press Paste link.	Takvim b
 That kind of file can't be converted	Bu tür dosyalar dönüştürülemez
 That link gives a web page, not a calendar: copy the secret (iCal) address.	Bu bağlantı bir web sayfası açıyor. Takvimin gizli iCal adresini kopyalayın.
 That picture couldn't be written	Bu resim yazılamadı
+That session will remain running in the background.	Bu oturum arka planda çalışmaya devam edecek.
 That time is over	Bu saat geçti
 The app volume mixer is unavailable.	Uygulama ses karıştırıcısı kullanılamıyor.
 The closed island stays a thin line; hover it to see the music	Kapalıyken ince bir çizgi görünür. Müzik bilgileri için işaretçiyi üzerine getirin
@@ -674,6 +866,7 @@ The last ones show here	Son ekran görüntüleri burada görünür
 The link didn't answer: check the internet connection, or copy it again.	Bağlantı yanıt vermedi: internet bağlantısını denetleyin veya yeniden kopyalayın.
 The picture service didn't answer	Resim hizmeti yanıt vermedi
 The previous Deskmate process closed safely. No replacement was installed.	Önceki Deskmate işlemi güvenli bir şekilde kapandı. Yeni bir sürüm yüklenmedi.
+The process has already exited.	İşlem zaten sonlandı.
 The running Deskmate could not be verified or is restarting. Setup did not replace it.	Çalışan Deskmate örneği doğrulanamadı veya yeniden başlatılıyor. Kurulum programı onu değiştirmedi.
 The shelf is full	Raf dolu
 The update couldn't be put in place. Nothing has changed.	Güncelleme uygulanamadı. Hiçbir değişiklik yapılmadı.
@@ -705,8 +898,10 @@ This needs Microsoft Office or LibreOffice	Bunun için Microsoft Office veya Lib
 This note is too long to preview. Select Edit to read all of it.	Bu not önizleme için çok uzun. Tamamını okumak için Düzenle'yi seçin.
 This notification has no direct target.	Bu bildirimin doğrudan bir hedefi yok.
 This picture is too large	Bu görsel çok büyük
+This process cannot be modified.	Bu işlem değiştirilemez.
 This theme	Bu tema
 This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	Kurulum programı bu sürümü güvenli bir şekilde kapatamıyor. Bildirim alanındaki simgenin menüsünden Deskmate’ten çıkın ve yeniden deneyin.
+Threads	İş parçacıkları
 Thunderstorm	Gök gürültülü fırtına
 Time's up	Süre doldu
 Timer	Zamanlayıcı
@@ -730,34 +925,54 @@ Try again	Yeniden dene
 Try another word, or another tab	Başka bir sözcük veya başka bir sekme deneyin
 Turn auto-hide off	Otomatik gizlemeyi kapat
 Turn auto-hide on	Otomatik gizlemeyi aç
+Turn off Efficiency mode	Verimlilik modunu kapat
 Turn on	Aç
 Turn on location for desktop apps to see networks	Ağları görmek için masaüstü uygulamalarında konumu açın
 Turn on the color filter shortcut in Settings once	Ayarlar'da renk filtresi kısayolunu bir kez açın
+Turned Efficiency mode off for {}	{} için verimlilik modu kapatıldı
+Turned Efficiency mode on for {}	{} için verimlilik modu açıldı
+Type an event title	Bir etkinlik başlığı yazın
+Type event below to add	Eklemek için aşağıya etkinlik yazın
 Type your town to see it here	Hava durumunu görmek için şehrinizi yazın
 Typing	Yazma
+UN international days and major global observances (updates from public feed when online)	BM uluslararası günleri ve başlıca küresel anmalar (çevrimiçiyken açık akışla güncellenir)
 Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.	“Takvim yayımla” altında bir takvim ve “Tüm ayrıntıları görüntüleyebilir” seçeneğini seçin, ardından Yayımla'ya basın.
 Undo	Geri al
 Uninstall	Kaldır
+United Nations Day	Birleşmiş Milletler Günü
+Unknown	Bilinmiyor
 Unknown title	Bilinmeyen başlık
 Unmute	Sesi aç
 Unmute {}	{} sesini aç
 Unpin clipboard item	Pano öğesinin sabitlemesini kaldır
 Unpin from taskbar	Görev çubuğundan sabitlemeyi kaldır
 Unread badges	Okunmamış rozetleri
+Unsaved work in that session may be lost.	Bu oturumdaki kaydedilmemiş çalışmalar kaybolabilir.
 Until {}	{} saatine kadar
 Untitled window	Adsız pencere
+Up time	Çalışma süresi
 Up to 8 calendars can be followed.	En fazla 8 takvim izlenebilir.
 Upcoming	Yaklaşan
 Update	Güncelle
 Update ready	Güncelleme hazır
 Updated	Güncellendi
+Updated processor affinity for {}	{} için işlemci benzeşimi güncellendi
 Updates	Güncellemeler
 Updates come from the Microsoft Store	Güncellemeler Microsoft Store'dan gelir
+Updating Windows shortcut…	Windows kısayolu güncelleniyor…
+Updating affinity…	Benzeşim güncelleniyor…
+Updating service…	Hizmet güncelleniyor…
+Updating startup app…	Başlangıç uygulaması güncelleniyor…
+Usage history cleared.	Kullanım geçmişi temizlendi.
 Use Deskmate's taskbar	Deskmate görev çubuğunu kullan
 Use a unique HTTPS address and a name of 1–24 characters	Benzersiz bir HTTPS adresi ve 1–24 karakterlik bir ad kullanın
+User	Kullanıcı
+Users	Kullanıcılar
+Utilization	Kullanım
 VPN	VPN
 Version {}	Sürüm {}
 Violet	Mor
+Virtualization	Sanallaştırma
 Voice access	Sesli erişim
 Volume	Ses düzeyi
 Volume mixer	Ses karıştırıcı
@@ -786,6 +1001,7 @@ Widgets	Pencere öğeleri
 Window animations	Pencere animasyonları
 Windows	Windows
 Windows Security	Windows Güvenliği
+Windows Task Manager	Windows Görev Yöneticisi
 Windows Update	Windows Update
 Windows accent colour	Windows vurgu rengi
 Windows asks for your permission once	Windows izninizi bir kez ister
@@ -794,9 +1010,12 @@ Windows behind don't show through; music colours still do	Arkadaki pencereler g�
 Windows can't read that picture	Windows bu resmi okuyamıyor
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows bu ekranlardan yalnızca birinde boş arka planı geri yükleyemiyor. Hiçbir duvar kâğıdı değiştirilmedi.
 Windows could not change this app's audio.	Windows bu uygulamanın sesini değiştiremedi.
+Windows couldn't complete that action for {}.	Windows, {} için bu işlemi tamamlayamadı.
 Windows couldn't join {}	Windows şu ağa bağlanamadı: {}
 Windows couldn't list Wi-Fi networks	Windows Wi-Fi ağlarını listeleyemedi
+Windows couldn't start that program.	Windows bu programı başlatamadı.
 Windows couldn't switch the display mode	Windows ekran modunu değiştiremedi
+Windows did not apply the Task Manager change.	Windows Görev Yöneticisi değişikliğini uygulamadı.
 Windows didn't allow it just now	Windows buna şu anda izin vermedi
 Windows didn't change the mobile hotspot	Windows mobil etkin noktayı değiştirmedi
 Windows didn't take the certificate	Windows sertifikayı kabul etmedi
@@ -807,8 +1026,11 @@ Windows go under the dock	Pencereler dock'un altına uzanır
 Windows has no support for this file's format	Windows bu dosyanın biçimini desteklemiyor
 Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.	Windows Bluetooth cihazlarınızı bulamadı. Windows'un kendi Bluetooth sayfası da aramaya devam ediyorsa Windows sorunu araştırabilir.
 Windows kept {} on	Windows şunu açık bıraktı: {}
+Windows may still open its own Task Manager on Ctrl+Shift+Esc.	Ctrl+Shift+Esc tuşlarında Windows kendi Görev Yöneticisi'ni hâlâ açabilir.
 Windows notifications in the island	Adada Windows bildirimleri
+Windows processes	Windows işlemleri
 Windows quick links (Win+X)	Windows hızlı bağlantıları (Win+X)
+Windows refused that session action.	Windows bu oturum işlemini reddetti.
 Windows refused the change	Windows değişikliği reddetti
 Windows refused the change ({})	Windows değişikliği reddetti ({})
 Windows tool	Windows aracı
@@ -821,7 +1043,28 @@ With more than one screen	Birden fazla ekranla
 Without it, the strip lights up only under the pointer	Bu kapalıyken şerit yalnızca işaretçinin altında yanar
 Work	İş
 Working on it…	Üzerinde çalışılıyor…
+Working…	Çalışıyor…
+World AIDS Day	Dünya AIDS Günü
+World Book and Copyright Day	Dünya Kitap ve Telif Hakkı Günü
+World Braille Day	Dünya Braille Günü
+World Cancer Day	Dünya Kanser Günü
+World Children's Day	Dünya Çocuk Günü
+World Day for Cultural Diversity	Dünya Kültürel Çeşitlilik Günü
+World Day of Social Justice	Dünya Sosyal Adalet Günü
+World Environment Day	Dünya Çevre Günü
+World Food Day	Dünya Gıda Günü
+World Health Day	Dünya Sağlık Günü
+World Humanitarian Day	Dünya İnsani Yardım Günü
+World Mental Health Day	Dünya Ruh Sağlığı Günü
+World Oceans Day	Dünya Okyanuslar Günü
+World Press Freedom Day	Dünya Basın Özgürlüğü Günü
+World Refugee Day	Dünya Mülteciler Günü
+World Science Day	Dünya Bilim Günü
+World Teachers' Day	Dünya Öğretmenler Günü
+World Tourism Day	Dünya Turizm Günü
+World Water Day	Dünya Su Günü
 Write something down…	Bir şeyler yazın…
+Write speed	Yazma hızı
 W{}	H{}
 Yesterday	Dün
 You're all caught up	Yeni bildirim yok
@@ -833,6 +1076,7 @@ Your {} timer	{} zamanlayıcınız
 Yours	Sizinki
 Zoom size	Yakınlaştırma boyutu
 admin	yönetici
+cmd, powershell, wt, regedit…	cmd, powershell, wt, regedit…
 min	dk
 not on this PC yet	henüz bu bilgisayarda değil
 now	şimdi
@@ -845,6 +1089,8 @@ under 1 min	1 dk'dan az
 {} cleared	{} temizlendi
 {} cleared; others remain	{} temizlendi; diğerleri duruyor
 {} days ago	{} gün önce
+{} days marked	{} gün işaretlendi
+{} days · {}	{} gün · {}
 {} documents	{} belge
 {} done	{} tamamlandı
 {} events	{} etkinlik
@@ -852,11 +1098,13 @@ under 1 min	1 dk'dan az
 {} free	{} boş
 {} h	{} sa
 {} h {} min	{} sa {} dk
+{} has already exited.	{} zaten sonlandı.
 {} is out of range	{} kapsama alanı dışında
 {} is ready	{} hazır
 {} is taken by another app. Pick other keys in Settings, Tabs.	{} başka bir uygulama tarafından kullanılıyor. Ayarlar, Sekmeler'den başka tuşlar seçin.
 {} min	{} dk
 {} more, scroll here	{} tane daha, buradan kaydırın
+{} of {} days · {}	{}/{} gün · {}
 {} on the shelf	Rafta {}
 {} pictures	{} resim
 {} presentations	{} sunu

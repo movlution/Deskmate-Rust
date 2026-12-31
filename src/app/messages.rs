@@ -3,7 +3,7 @@
 
 use super::*;
 use windows::Win32::UI::WindowsAndMessaging::{HTTRANSPARENT, WM_IME_CHAR, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KILLFOCUS, WM_NCHITTEST};
-use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE};
 
 // B01: an up event is not proof that this control was pressed.
 fn same_click(pressed: Option<&Action>, released: Option<&Action>) -> bool {
@@ -193,6 +193,22 @@ impl App {
                     self.tx.urgent_delivered();
                     self.tx.claim_wake();
                     self.arm_event_continuation();
+                    self.sync_raw_keyboard();
+                    if crate::platform::keyhook::is_active() {
+                        crate::platform::keyhook::rearm();
+                        unsafe {
+                            SetTimer(Some(self.hwnd()), TIMER_KEYHOOK_SETTLE, KEYHOOK_SETTLE_MS, None);
+                        }
+                    }
+                }
+                Some(LRESULT(0))
+            }
+            WM_TIMER if wparam.0 == TIMER_KEYHOOK_SETTLE => {
+                unsafe {
+                    let _ = KillTimer(Some(self.hwnd()), TIMER_KEYHOOK_SETTLE);
+                }
+                if !self.paused && crate::platform::keyhook::is_active() {
+                    crate::platform::keyhook::rearm();
                 }
                 Some(LRESULT(0))
             }
@@ -277,8 +293,18 @@ impl App {
             }
             WM_APP_SHOW => {
                 self.set_paused(false);
-                if wparam.0 == 1 {
-                    self.open_settings();
+                match wparam.0 {
+                    1 => self.open_settings(),
+                    2 => self.open_taskmgr_window(),
+                    code if code == crate::window::notes::DetachedApp::Notes.show_code() => {
+                        self.open_notes_window(None);
+                        if let Some(window) = &self.notes_window { window.focus_from_start(); }
+                    }
+                    code if code == crate::window::notes::DetachedApp::Todo.show_code() => {
+                        self.open_todo_window(None);
+                        if let Some(window) = &self.todo_window { window.focus_from_start(); }
+                    }
+                    _ => {}
                 }
                 Some(LRESULT(0))
             }
@@ -461,6 +487,7 @@ impl App {
                     repeat: lparam.0 & (1 << 30) != 0,
                     shift: unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0,
                 };
+                let suppress_escape = std::mem::take(&mut self.suppress_escape_collapse);
                 let c = joined(&mut self.half_char, wparam.0 as u16);
                 if let Some(ch) = c
                     && self.notch_keys.has_keyboard()
@@ -476,18 +503,30 @@ impl App {
                         return Some(LRESULT(0));
                     }
                     if ch == '\u{1b}' && !self.panels[self.active].holds_open() {
-                        self.collapse();
+                        if !suppress_escape {
+                            self.collapse();
+                        }
                         return Some(LRESULT(0));
                     }
                     if let Some(action) = self.key_focus.clone() {
                         if matches!(ch, '\r' | ' ') && lparam.0 & (1 << 30) == 0 && self.hits.iter().any(|h| h.action == action && !h.drag) {
-                            self.activate_access_action(&action);
+                            let ctrl = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
+                            self.activate_access_action_with_modifiers(&action, input.shift, ctrl);
                         }
                         return Some(LRESULT(0));
                     }
                 }
                 if c.is_some_and(|c| self.with_active(|p, ctx| p.on_text_input(c, input, ctx))) {
                     self.redraw();
+                    if matches!(self.panels[self.active].id(), PanelId::Todo | PanelId::Notes | PanelId::Calendar) {
+                        self.sync_desktop_productivity(false);
+                    }
+                }
+                Some(LRESULT(0))
+            }
+            crate::events::WM_APP_TASKMGR => {
+                if self.cfg.current.taskmgr.replace_windows && !self.paused {
+                    self.open_taskmgr_window();
                 }
                 Some(LRESULT(0))
             }
@@ -550,13 +589,19 @@ impl App {
                 let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
                 let ctrl = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
                 if self.notch_keys.has_keyboard()
-                    && let Some(action) = self.key_focus.as_ref()
-                    && self.hits.iter().any(|hit| hit.drag && &hit.action == action)
-                    && let Some(value) = self.panels[self.active].slider_value(action)
-                    && let Some(value) = super::access::new_slider_value(value, key)
+                    && let Some(action) = self.key_focus.clone()
                 {
-                    self.panel_action(&drag_action(action, value, true));
-                    return Some(LRESULT(0));
+                    if self.hits.iter().any(|hit| hit.drag && hit.action == action)
+                        && let Some(value) = self.panels[self.active].slider_value(&action)
+                        && let Some(value) = super::access::new_slider_value(value, key)
+                    {
+                        self.panel_action(&drag_action(&action, value, true));
+                        return Some(LRESULT(0));
+                    }
+                    if ctrl && matches!(key, VK_SPACE | VK_RETURN) && lparam.0 & (1 << 30) == 0 && self.hits.iter().any(|h| h.action == action && !h.drag) {
+                        self.activate_access_action_with_modifiers(&action, shift, ctrl);
+                        return Some(LRESULT(0));
+                    }
                 }
                 if matches!(key, VK_PRIOR | VK_NEXT) && ctrl {
                     let step = if key == VK_PRIOR { -1 } else { 1 };
@@ -569,7 +614,13 @@ impl App {
                     return Some(LRESULT(0));
                 }
                 if self.switch.is_none() && self.with_active(|p, ctx| p.on_key_with_modifiers(key, shift, ctrl, ctx)) {
+                    if key == VK_ESCAPE {
+                        self.suppress_escape_collapse = true;
+                    }
                     self.redraw();
+                    if matches!(self.panels[self.active].id(), PanelId::Todo | PanelId::Notes | PanelId::Calendar) {
+                        self.sync_desktop_productivity(false);
+                    }
                 }
                 Some(LRESULT(0))
             }
@@ -731,14 +782,45 @@ impl App {
                 } else { self.show_current_popup(); }
                 Some(LRESULT(0))
             }
+            crate::events::WM_APP_CAPS_LOCK => {
+                if self.cfg.current.popups.caps_lock {
+                    self.on_event(AppEvent::CapsLock(wparam.0 != 0));
+                }
+                Some(LRESULT(0))
+            }
             WM_INPUT => {
-                if let Some(on) = sources::caps_lock_from_raw_input(lparam) {
-                    self.on_event(AppEvent::CapsLock(on));
+                if let Some(ev) = sources::raw_keyboard_input(lparam) {
+                    let msg_time = unsafe { windows::Win32::UI::WindowsAndMessaging::GetMessageTime() } as u32;
+                    crate::platform::keyhook::note_raw_keyboard(Self::now_ms(), msg_time, ev.vkey, ev.up);
+                    if self.cfg.current.popups.caps_lock
+                        && let Some(on) = ev.caps_lock_on
+                    {
+                        self.on_event(AppEvent::CapsLock(on));
+                    }
                 }
                 // DefWindowProc must still run for WM_INPUT cleanup.
                 None
             }
+            windows::Win32::UI::WindowsAndMessaging::WM_WTSSESSION_CHANGE => {
+                let (cancel_switcher, rearm_and_resume) = session_change_actions(wparam.0 as u32);
+                if cancel_switcher {
+                    self.switcher.cancel();
+                }
+                if rearm_and_resume {
+                    crate::platform::keyhook::rearm();
+                    crate::taskbar::on_session_resume();
+                }
+                Some(LRESULT(0))
+            }
             WM_POWERBROADCAST => {
+                let (cancel_switcher, rearm_and_resume) = power_broadcast_actions(wparam.0 as u32);
+                if cancel_switcher {
+                    self.switcher.cancel();
+                }
+                if rearm_and_resume {
+                    crate::platform::keyhook::rearm();
+                    crate::taskbar::on_session_resume();
+                }
                 if let Some(b) = sources::brightness_from_broadcast(wparam, lparam) {
                     if self.brightness_primed {
                         self.on_event(AppEvent::Brightness(b));
@@ -798,7 +880,8 @@ impl App {
                 let (x, y) = self.island_px(lparam);
                 let (dx, dy) = self.dip_from_lparam(lparam);
                 if same_click(pressed.as_ref(), hit_test(&self.hits, dx, dy).map(|h| &h.action)) {
-                    self.on_click(x, y);
+                    let (shift, ctrl) = crate::platform::win_facts::click_modifiers(wparam.0);
+                    self.on_click_with_modifiers(x, y, shift, ctrl);
                 }
                 if !touch::from_finger() { self.update_hover_highlight(lparam); }
                 Some(LRESULT(0))
@@ -817,7 +900,9 @@ impl App {
                 Some(LRESULT(0))
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
-                taskbar::desktop::sync(&self.cfg.current, self.paused || self.taskbar_released, &self.dev);
+                self.switcher.cancel();
+                taskbar::desktop::sync(&self.cfg.current, self.paused || self.taskbar_released, &self.dev, &self.tx);
+                self.sync_desktop_productivity(true);
                 self.picker = None;
                 self.refresh_monitor();
                 self.on_foreground();
@@ -827,11 +912,39 @@ impl App {
             m if m == self.taskbar_created && m != 0 => {
                 self.tray.readd();
                 popup::osd::watch();
+                crate::platform::keyhook::rearm();
                 Some(LRESULT(0))
             }
             _ => None,
         }
     }
+}
+
+fn session_change_actions(event: u32) -> (bool, bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK,
+        WTS_SESSION_LOGOFF, WTS_SESSION_LOGON, WTS_SESSION_UNLOCK,
+    };
+    let cancel = matches!(
+        event,
+        WTS_SESSION_LOCK
+            | WTS_SESSION_UNLOCK
+            | WTS_SESSION_LOGON
+            | WTS_SESSION_LOGOFF
+            | WTS_CONSOLE_CONNECT
+            | WTS_CONSOLE_DISCONNECT
+            | WTS_REMOTE_CONNECT
+            | WTS_REMOTE_DISCONNECT
+    );
+    let resume = matches!(event, WTS_SESSION_UNLOCK | WTS_SESSION_LOGON | WTS_CONSOLE_CONNECT | WTS_REMOTE_CONNECT);
+    (cancel, resume)
+}
+
+fn power_broadcast_actions(event: u32) -> (bool, bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND};
+    let cancel = matches!(event, PBT_APMSUSPEND | PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND);
+    let resume = matches!(event, PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND);
+    (cancel, resume)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -986,5 +1099,24 @@ mod tests {
     fn a_held_part_is_rounded_like_a_tab_but_never_more_than_it_is_tall() {
         assert_eq!(press_radius(RectF { x: 0.0, y: 0.0, w: 200.0, h: 40.0 }), TAB_HOVER_RADIUS);
         assert_eq!(press_radius(RectF { x: 0.0, y: 0.0, w: 20.0, h: 6.0 }), 3.0);
+    }
+
+    #[test]
+    fn session_and_power_transitions_rearm_hooks_on_desktop_entry() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT,
+            WTS_REMOTE_CONNECT, WTS_SESSION_LOCK, WTS_SESSION_LOGOFF, WTS_SESSION_LOGON, WTS_SESSION_UNLOCK,
+        };
+        for ev in [WTS_SESSION_UNLOCK, WTS_SESSION_LOGON, WTS_CONSOLE_CONNECT, WTS_REMOTE_CONNECT] {
+            assert_eq!(session_change_actions(ev), (true, true));
+        }
+        for ev in [WTS_SESSION_LOCK, WTS_SESSION_LOGOFF, WTS_CONSOLE_DISCONNECT] {
+            assert_eq!(session_change_actions(ev), (true, false));
+        }
+        assert_eq!(session_change_actions(0), (false, false));
+
+        assert_eq!(power_broadcast_actions(PBT_APMRESUMEAUTOMATIC), (true, true));
+        assert_eq!(power_broadcast_actions(PBT_APMRESUMESUSPEND), (true, true));
+        assert_eq!(power_broadcast_actions(PBT_APMSUSPEND), (true, false));
     }
 }

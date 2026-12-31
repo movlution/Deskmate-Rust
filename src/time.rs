@@ -1,6 +1,8 @@
 //! Monotonic ticks, wall-clock timestamps, relative age formatting, and
 //! two-step confirmation timing shared by panels and hosts.
 
+pub(crate) mod date;
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use windows::Win32::System::SystemInformation::GetTickCount64;

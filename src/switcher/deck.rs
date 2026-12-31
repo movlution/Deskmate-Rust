@@ -62,10 +62,17 @@ pub(super) fn layout(n: usize, (w, h): (f32, f32)) -> Vec<Slot> {
 }
 
 pub(super) fn vertical(slots: &[Slot], selected: usize, up: bool) -> usize {
-    let current = slots[selected];
-    let rows = slots.last().unwrap().row + 1;
+    let Some(&current) = slots.get(selected) else {
+        return 0;
+    };
+    let rows = slots.last().map_or(1, |s| s.row + 1);
     let row = (current.row + if up { rows - 1 } else { 1 }) % rows;
-    slots.iter().enumerate().filter(|(_, s)| s.row == row).min_by(|(_, a), (_, b)| (a.x - current.x).abs().total_cmp(&(b.x - current.x).abs())).map_or(selected, |(i, _)| i)
+    slots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.row == row)
+        .min_by(|(_, a), (_, b)| (a.x - current.x).abs().total_cmp(&(b.x - current.x).abs()))
+        .map_or(selected, |(i, _)| i)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -142,6 +149,7 @@ mod tests {
         assert_eq!(vertical(&s, 8, false), 2);
         assert_eq!(vertical(&s, 2, true), 8);
         assert_eq!(vertical(&layout(5, (1400., 788.)), 3, true), 3);
+        assert_eq!(vertical(&[], 0, false), 0);
     }
     #[test]
     fn reverse_without_a_jump_and_snap_when_disabled() {

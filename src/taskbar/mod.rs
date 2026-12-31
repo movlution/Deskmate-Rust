@@ -12,8 +12,6 @@
 
 mod access;
 pub(crate) mod desktop;
-mod alt_tab;
-pub(crate) use alt_tab::Switcher;
 mod appbar;
 mod motion;
 mod windows_quick;
@@ -25,6 +23,7 @@ mod menus;
 mod messages;
 mod panes;
 mod shell_bar;
+mod show_desktop;
 mod start_host;
 mod start_key;
 mod status;
@@ -121,7 +120,7 @@ use crate::controls::audio::Audio;
 use crate::controls::tiles::volume_glyph;
 use crate::controls::service::ControlsState;
 use crate::platform::win_facts::send_keys;
-use crate::events::{AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_NUMBER, WM_APP_START, WM_APP_TASKS, WM_APP_DOCK_WINDOW};
+use crate::events::{AppEvent, EventSender, WM_APP_ANIM_DONE, WM_APP_NUMBER, WM_APP_SHOW_DESKTOP, WM_APP_START, WM_APP_TASKS, WM_APP_DOCK_WINDOW};
 use crate::events::WM_APP_APPBAR;
 use windows::Win32::UI::Shell::{ABN_FULLSCREENAPP, ABN_POSCHANGED};
 use crate::layout::RectI;
@@ -152,6 +151,7 @@ const TIMER_DOCK_POINTER: usize = 28;
 const TIMER_APPBAR_POSITION: usize = 29;
 const DOCK_POINTER_MS: u32 = 50;
 const DOCK_TOP_CHECK_MS: u64 = 250;
+const SPACE_VERIFY_COOLDOWN_MS: u64 = 2000;
 /// The next frame of the icons growing or shrinking.
 const TIMER_LENS: usize = 7;
 /// A second look at the windows; see `look_again`.
@@ -167,7 +167,7 @@ const TIMER_MOTION: usize = 18;
 const DEAD_MS: u32 = 1000;
 const DEAD_LOOKS: u32 = 4;
 const LOOK_MS: u32 = 500;
-const START_SETTLE_MS: u32 = 80;
+const START_SETTLE_MS: u32 = 50;
 const EXPLORER_MS: u32 = 500;
 const EXPLORER_LOOKS: u32 = 20;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -222,6 +222,7 @@ enum Deferred {
     OwnedDetachedCancel(isize, u64),
     DockArtReady,
     Displays,
+    SessionResume,
     Shutdown,
     Clock,
     /// A dock's resize animation ended (its raw HWND, and its generation).
@@ -244,6 +245,8 @@ enum Deferred {
     Controls(ControlsState),
     /// A reminder fired; refresh open calendar flyout if showing.
     ReminderDue,
+    /// Calendar feeds or built-in schedules updated; refresh open calendar flyout.
+    CalendarsChanged,
     /// A shell hook message (code, lParam).
     Shell(usize, isize),
     /// A window was cloaked or uncloaked.
@@ -269,6 +272,7 @@ enum Deferred {
     Number(usize, bool),
     /// The Windows key alone, with its press sequence and external-input snapshot.
     StartKey(usize, usize),
+    ShowDesktop,
     DockKeyboardLost(isize),
     /// Apps, icons or files for the Start menu.
     Start(crate::search::News),
@@ -370,6 +374,7 @@ struct Host {
     explorer_looks: u32,
     appbar_timer: Option<HWND>,
     next_layer_check: u64,
+    next_space_verify: u64,
     blur_available: bool,
     /// Looks left for tray icons of an app End task ended.
     dead_looks: u32,
@@ -438,6 +443,14 @@ struct Host {
     number_keys: Option<numkeys::NumberKeys>,
     /// Waiting briefly to see if another app handles a lone Windows key.
     pending_start: Option<PendingStart>,
+    /// Last `numkeys::start_seq()` already acted upon (prevents double-toggle on spam).
+    last_handled_start_seq: usize,
+    /// Timestamp (ms) of the last Start menu toggle to absorb rapid `Win` spam.
+    last_start_toggle_ms: u64,
+    /// Timestamp (ms) of the last reactive Windows Start menu dismissal.
+    last_start_dismiss_ms: u64,
+    /// Show Desktop minimize/restore state when Desktop Launcher owns Show Desktop.
+    show_desktop: show_desktop::ShowDesktopState,
     /// The Start menu's apps and what was opened from it.
     catalog: start::Catalog,
 }
@@ -479,6 +492,7 @@ fn run(job: Deferred) {
         Deferred::OwnedDetachedCancel(w,generation) => slot.iter_mut().for_each(|h| if crate::window::notes::open_generation(HWND(w as *mut _))==Some(generation) {h.cancel_owned_open(w);h.retire_detached_effects(w);}),
         Deferred::DockArtReady => slot.iter_mut().for_each(Host::pump_dock_art),
         Deferred::Displays => slot.iter_mut().for_each(Host::on_displays_changed),
+        Deferred::SessionResume => slot.iter_mut().for_each(Host::on_session_resume),
         Deferred::Shutdown => drop(slot.take()),
         Deferred::Clock => slot.iter_mut().for_each(Host::tick),
         Deferred::AnimDone(key, seq) => slot.iter_mut().for_each(|h| h.on_anim_done(key, seq)),
@@ -499,6 +513,7 @@ fn run(job: Deferred) {
             }
         }
         Deferred::ReminderDue => slot.iter_mut().for_each(Host::on_reminder_due),
+        Deferred::CalendarsChanged => slot.iter_mut().for_each(Host::on_calendars_changed),
         Deferred::Shell(code, lp) => slot.iter_mut().for_each(|h| h.on_shell(code, lp)),
         Deferred::Window(w) => slot.iter_mut().for_each(|h| h.on_window(w)),
         Deferred::WindowMotion(w, signal) => slot.iter_mut().for_each(|h| h.native_window_changed(w, signal)),
@@ -513,6 +528,7 @@ fn run(job: Deferred) {
         Deferred::NotificationOpenUnavailable => slot.iter_mut().for_each(Host::on_notification_open_unavailable),
         Deferred::Number(n, new) => slot.iter_mut().for_each(|h| h.on_number(n, new)),
         Deferred::StartKey(seq, ext_seq) => slot.iter_mut().for_each(|h| h.on_start_key(seq, ext_seq)),
+        Deferred::ShowDesktop => slot.iter_mut().for_each(Host::toggle_show_desktop),
         Deferred::DockKeyboardLost(w) => {
             let hwnd = HWND(w as *mut _);
             if !access::focused(hwnd) {
@@ -628,6 +644,10 @@ fn sync_slot(slot: &mut Option<Host>, cfg: &Config, dev: &RenderDevice, tx: &Eve
         h.notes_entry = notes_entry;
         h.todo_entry = todo_entry;
         numkeys::set_start_key(h.takeover.is_some() && h.cfg.start_menu);
+        numkeys::set_show_desktop_key(h.takeover.is_some() && desktop::is_active());
+        if !desktop::is_active() {
+            h.show_desktop.clear();
+        }
         if !h.cfg.start_menu {
             h.cancel_pending_start();
         }
@@ -717,6 +737,7 @@ pub fn on_event(e: &AppEvent) {
         AppEvent::Brightness(b) => run(Deferred::Brightness(*b)),
         AppEvent::Controls(s) => run(Deferred::Controls(s.clone())),
         AppEvent::ReminderDue => run(Deferred::ReminderDue),
+        AppEvent::CalendarsChanged => run(Deferred::CalendarsChanged),
         AppEvent::Notifications(all) => {
             if !NOTIFS_ENABLED.get() {
                 NOTES.with_borrow_mut(Vec::clear);
@@ -756,6 +777,11 @@ pub fn tracking_windows() -> bool {
 /// Monitors were added, removed, moved or rescaled.
 pub fn on_displays_changed() {
     run(Deferred::Displays);
+}
+
+/// Session unlocked or power resumed; re-verify Explorer suppression and work area.
+pub fn on_session_resume() {
+    run(Deferred::SessionResume);
 }
 
 /// Takes the bars down and gives Windows' taskbar back.
@@ -807,6 +833,10 @@ pub fn route(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         }
         if msg == WM_APP_START {
             QUEUE.with_borrow_mut(|q| q.push_back(Deferred::StartKey(wp.0, lp.0 as usize)));
+            return Some(LRESULT(0));
+        }
+        if msg == WM_APP_SHOW_DESKTOP {
+            QUEUE.with_borrow_mut(|q| q.push_back(Deferred::ShowDesktop));
             return Some(LRESULT(0));
         }
         if is_appbar_fullscreen(msg, wp) {
@@ -879,6 +909,7 @@ impl Host {
             explorer_looks: 0,
             appbar_timer: None,
             next_layer_check: 0,
+            next_space_verify: 0,
             blur_available: crate::render::blur_available(),
             dead_looks: 0,
             work_guard: workarea::Guard::default(),
@@ -919,6 +950,10 @@ impl Host {
             over: drop::DragOver::default(),
             number_keys: None,
             pending_start: None,
+            last_handled_start_seq: 0,
+            last_start_toggle_ms: 0,
+            last_start_dismiss_ms: 0,
+            show_desktop: show_desktop::ShowDesktopState::default(),
             catalog: start::Catalog::default(),
         };
         let monitors = monitors::try_enumerate().unwrap_or_default();
@@ -992,6 +1027,7 @@ impl Host {
                 self.takeover = Some(takeover);
                 self.explorer = explorer::explorer_main_tray().map(|t| t.0 as isize);
                 self.work_guard.begin_transition(&self.bars.iter().map(|b| b.monitor.rect).collect::<Vec<_>>());
+                self.place_tray();
                 self.keep_space();
                 self.watch_numbers();
             }
@@ -1024,6 +1060,7 @@ impl Host {
             self.refresh_hiding();
             if self.takeover.is_some() {
                 self.bars.iter().for_each(Bar::raise_if_covered);
+                self.verify_kept_space();
             }
         }
         self.pump_dock_art();
@@ -1194,6 +1231,12 @@ impl Host {
         }
     }
 
+    fn on_calendars_changed(&mut self) {
+        if self.flyout.as_ref().is_some_and(|f| f.cal.is_some()) {
+            self.draw_calendar();
+        }
+    }
+
     fn tick(&mut self) {
         // Explorer may have taken its strip back without a word.
         self.check_explorer();
@@ -1203,24 +1246,66 @@ impl Host {
         self.arm_clock();
     }
 
+    pub(super) fn dismiss_windows_start_if_active(&mut self, hwnd: HWND) -> bool {
+        let now = buttons::now_ms();
+        if !should_dismiss_start(self.takeover.is_some(), self.cfg.start_menu, now, self.last_start_dismiss_ms) {
+            return false;
+        }
+        let restore_fg = self.front.filter(|&h| !self.is_ours(h)).or_else(|| self.tasks.active()).map(|h| HWND(h as *mut _));
+        if explorer::dismiss_windows_start(hwnd, restore_fg, crate::platform::keyhook::OWN_MASK_INPUT) {
+            self.last_start_dismiss_ms = now;
+            self.rehide_explorer();
+            return true;
+        }
+        false
+    }
+
     fn on_foreground(&mut self) {
+        let front = winwatch::foreground();
+        let is_ours = front.is_some_and(|h| self.is_ours(h));
+        let is_launcher = front.is_some_and(desktop::owns_hwnd);
+        let is_shell_desktop = front.is_some_and(|h| !is_ours && !is_launcher && crate::platform::explorer::is_desktop_class(&winwatch::class_of(HWND(h as *mut _))));
+        if is_shell_desktop && desktop::is_active() {
+            desktop::ensure_above_shell_desktop();
+        }
+        if self.show_desktop.is_active() {
+            let hwnd_opt = front.map(|h| HWND(h as *mut _));
+            let front_root = crate::platform::win_facts::foreground_root_hwnd().map(|h| h.0 as isize);
+            let is_task = hwnd_opt.is_some_and(|hwnd| !is_ours && !is_launcher && !is_shell_desktop && crate::platform::win_facts::counts_as_task(&winwatch::facts(hwnd)));
+            let iconic = front.is_some_and(winwatch::is_minimized);
+            self.show_desktop.on_foreground_change(front, front_root, is_ours, is_launcher, is_shell_desktop, is_task, iconic, buttons::now_ms());
+        }
+        if is_ours {
+            if self.pending_start.is_some_and(|p| p.fg != front) {
+                self.cancel_pending_start();
+            }
+            self.front = front;
+            return;
+        }
+        // Reactive backstop: if Windows Start (`StartMenuExperienceHost.exe`)
+        // wakes up despite hooks (e.g., UIPI while an elevated window has focus),
+        // dismiss it cleanly without touching Search (`SearchHost.exe`) or Quick Settings.
+        if let Some(h) = front
+            && self.dismiss_windows_start_if_active(HWND(h as *mut _))
+        {
+            return;
+        }
         self.open_foreground_changed();
         self.native_motion_focus();
-        self.check_explorer();
+        self.check_explorer_restarted();
         // Explorer can show its bar again (e.g. around the Start menu).
         self.rehide_explorer();
-        if let Some(t) = &self.tray {
-            t.ensure_first();
-        }
         self.refresh_hiding();
         // Also called as the front window moves: the rest is only for a new one.
-        let front = winwatch::foreground();
         self.bars.iter().for_each(Bar::raise_strip);
         if self.pending_start.is_some_and(|p| p.fg != front) {
             self.cancel_pending_start();
         }
         if front != self.front {
             self.front = front;
+            if let Some(t) = &self.tray {
+                t.ensure_first();
+            }
             if let Some(h) = front
                 && !self.is_ours(h)
                 && self.tasks.window(h).is_some()
@@ -1322,6 +1407,23 @@ impl Host {
                 let _ = unsafe { KillTimer(Some(b.hwnd), id) };
             }
         }
+    }
+
+    fn on_session_resume(&mut self) {
+        if self.takeover.is_none() {
+            return;
+        }
+        self.check_explorer_restarted();
+        self.rehide_explorer();
+        self.next_space_verify = 0;
+        self.work_guard.begin_transition(&self.bars.iter().map(|b| b.monitor.rect).collect::<Vec<_>>());
+        self.refresh_hiding();
+        self.place_tray();
+        if let Some(t) = &self.tray {
+            t.ensure_first();
+        }
+        self.bars.iter().for_each(Bar::raise_if_covered);
+        self.recommit_space();
     }
 
     fn on_displays_changed(&mut self) {
@@ -1633,6 +1735,16 @@ fn click(h: BarHit) {
     }
 }
 
+impl Host {
+    pub(super) fn toggle_show_desktop(&mut self) {
+        self.close_flyout();
+        self.close_peek();
+        self.tip.hide();
+        self.show_desktop.toggle();
+        crate::platform::keyhook::rearm_if_cooled();
+    }
+}
+
 impl Drop for Host {
     /// Takes the bars down; in Real mode gives Windows' bar back, then
     /// ends the watchdog.
@@ -1647,6 +1759,7 @@ impl Drop for Host {
         }
         self.reset_native_motion();
         numkeys::set_start_key(false);
+        numkeys::set_show_desktop_key(false);
         self.number_keys = None;
         // Apps' icons go back to Windows' bar alone before it returns.
         self.tray = None;
@@ -1666,9 +1779,24 @@ impl Drop for Host {
     }
 }
 
+const START_DISMISS_COOLDOWN_MS: u64 = 80;
+
+fn should_dismiss_start(takeover: bool, custom_start: bool, now_ms: u64, last_dismiss_ms: u64) -> bool {
+    takeover && custom_start && (last_dismiss_ms == 0 || now_ms.saturating_sub(last_dismiss_ms) >= START_DISMISS_COOLDOWN_MS)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reactive_start_dismissal_respects_takeover_config_and_cooldown() {
+        assert!(!should_dismiss_start(false, true, 1_000, 0));
+        assert!(!should_dismiss_start(true, false, 1_000, 0));
+        assert!(should_dismiss_start(true, true, 1_000, 0));
+        assert!(!should_dismiss_start(true, true, 1_050, 1_000));
+        assert!(should_dismiss_start(true, true, 1_080, 1_000));
+    }
 
     #[test]
     fn replacing_explorer_requires_a_working_dock_for_every_requested_screen() {

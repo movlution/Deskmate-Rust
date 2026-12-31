@@ -1,14 +1,7 @@
-# Deskmate translations: Português (Brasil) (pt-BR)
-#
-# One entry per line: the English text, exactly as in keys.txt, then ONE TAB, then the translation.
-# Keep every {} : a number or a name goes there. You may move it within the sentence,
-# or write {0}, {1}... to put the values in another order.
-# Lines starting with # are comments. Text with no line here shows in English.
-# Don't translate Deskmate, Windows, or names of other products.
-
 +{} background	+{} em segundo plano
 +{} more	+{} mais
 0 min	0 min
+1 day marked	1 dia marcado
 1 event	1 evento
 10, 1:30, 2h	10, 1:30, 2h
 7 days	7 dias
@@ -16,13 +9,22 @@ A note before events	Um aviso antes dos eventos
 A thin strip at the end of the dock	Uma faixa fina no fim do dock
 AI	IA
 About this PC	Sobre este PC
+Above normal	Acima do normal
+Access denied. Try running as administrator.	Acesso negado. Tente executar como administrador.
 Accessibility	Acessibilidade
 Activation	Ativação
+Active	Ativo
+Active time	Tempo ativo
+Adapter name	Nome do adaptador
 Add	Adicionar
 Add a custom HTTPS website	Adicionar um site HTTPS personalizado
 Add a task, e.g. Pay rent friday	Adicione uma tarefa, ex.: Pagar o aluguel 18:00
 Add a time, like 6pm or tomorrow	Adicione um horário, como 18:00
+Add event, e.g. 9am	Adicione um evento, ex.: 9:00
 Add website	Adicionar site
+Added to {} days	Adicionado a {} dias
+Admin	admin
+Administrator permission is required to change {}.	Permissão de administrador necessária para alterar {}.
 Advanced converter	Conversor avançado
 Airplane mode	Modo avião
 Alerts ({})	Alertas ({})
@@ -33,30 +35,43 @@ All themes	Todos os temas
 Allow it in Windows Settings › Privacy & security › Notifications	Permita em Configurações do Windows › Privacidade e segurança › Notificações
 Alt+Space	Alt+Espaço
 Always	Sempre
+Always on top	Sempre no topo
 An earlier update backup is still present. Deskmate did not overwrite it.	Ainda existe um backup de uma atualização anterior. O Deskmate não o sobrescreveu.
 Animation speed	Velocidade da animação
 Animation speed for this theme	Velocidade de animação deste tema
 Anime	Anime
 Another copy of Deskmate is running from a different folder. Setup did not close it.	Outra cópia do Deskmate está em execução a partir de outra pasta. O instalador não a fechou.
+Another program is set as Task Manager.	Outro programa está definido como Gerenciador de Tarefas.
 App	Aplicativo
 App banners muted	Banners do app silenciados
 App banners unmuted	Banners do app reativados
-App cards on the primary desktop with the Balatro dock	Cartas de apps na área de trabalho principal com o dock Balatro
+App cards, calendar, todo, and notes on the primary desktop with the Balatro dock	Cartas de apps, calendário, tarefas e notas na área de trabalho principal com o dock Balatro
+App history	Histórico de aplicativos
 Appearance	Aparência
+Apply	Aplicar
 Apps	Aplicativos
 Apps listed in the Task Manager tab	Aplicativos listados na guia Gerenciador de Tarefas
 Apps on each screen	Aplicativos em cada tela
 Apps, Windows settings and your files, by name	Aplicativos, configurações do Windows e seus arquivos, por nome
+Arch	Arq.
 Area	Área
+Asked {} to close.	Solicitado o fechamento de {}.
 Audio session	Sessão de áudio
 Auto	Automático
 Auto-hide	Ocultar automaticamente
+Automatic	Automático
+Available	Disponível
+Avg. response time	Tempo médio de resposta
 Back	Voltar
 Background	Tela de fundo
+Background processes	Processos em segundo plano
 Backup lyrics source	Fonte de letras reserva
+Base speed	Velocidade base
 Battery opens	A bateria abre
 Behaviour	Comportamento
+Below normal	Abaixo do normal
 Black	Preto
+Block Windows Task Manager	Bloquear Gerenciador de Tarefas do Windows
 Bluetooth	Bluetooth
 Bluetooth and devices	Bluetooth e dispositivos
 Bluetooth devices	Dispositivos Bluetooth
@@ -69,11 +84,15 @@ Built-in screen	Tela integrada
 Bulleted list	Lista com marcadores
 Busy	Ocupado
 CPU	CPU
+CPU time	Tempo de CPU
+Cached	Em cache
 Calendar	Calendário
+Calendar is full	O calendário está cheio
 Calm	Calma
 Camera	Câmera
 Can't be read	Não pode ser lido
 Cancel	Cancelar
+Cannot register setup or temporary executable as Task Manager.	Não é possível registrar o instalador ou arquivo temporário como Gerenciador de Tarefas.
 Caps Lock	Caps Lock
 Casino	Cassino
 Cast	Transmitir
@@ -87,10 +106,12 @@ Checking the link…	Verificando o link…
 Checklist	Lista de tarefas
 Choose files	Escolher arquivos
 Choose files of the same type	Escolha arquivos do mesmo tipo
+Christmas Day	Natal
 City	Cidade
 Clear	Limpar
 Clear all	Limpar tudo
 Clear all?	Limpar tudo?
+Clear marked dates	Limpar datas marcadas
 Clear sky	Céu limpo
 Clear unpinned?	Limpar não fixados?
 Clear?	Limpar?
@@ -108,13 +129,17 @@ Close Deskmate and reopen it without administrator rights to install the update.
 Close after leaving	Fechar ao sair
 Close all windows	Fechar todas as janelas
 Close window	Fechar janela
+Closed	Fechado
 Closed corners	Cantos (fechada)
 Closed height	Altura (fechada)
 Closed width	Largura (fechada)
 Closing…	Fechando…
 Cloudy	Nublado
+Collecting app history…	Coletando histórico de apps…
 Color filters	Filtros de cor
 Colors	Cores
+Command sent with administrator permission.	Comando enviado com permissão de administrador.
+Committed	Confirmada
 Completed	Concluídas
 Connect	Conectar
 Connected	Conectado
@@ -124,6 +149,7 @@ Convert	Converter
 Convert files	Converter arquivos
 Converted	Convertido
 Copied	Copiado
+Copied summary to clipboard.	Resumo copiado para a área de transferência.
 Copied, and kept in the Tools tab	Copiado e guardado na guia Ferramentas
 Copied; paste failed	Copiado; falha ao enviar a colagem
 Copy	Copiar
@@ -133,11 +159,18 @@ Copy text, links, pictures or files and they show up here	Copie textos, links, i
 Copy the ICS link, then press Paste link.	Copie o link ICS e pressione Colar link.
 Copy the link, then press Paste link.	Copie o link e pressione Colar link.
 Copy “Secret address in iCal format”, then press Paste link.	Copie “Endereço secreto no formato iCal” e pressione Colar link.
+Cores	Núcleos
 Could not mute app	Não foi possível silenciar o app
 Could not open the app	Não foi possível abrir o app
 Couldn't be opened	Não foi possível abrir
 Couldn't copy	Não foi possível copiar
+Couldn't copy to clipboard.	Não foi possível copiar para a área de transferência.
+Couldn't end {}. Try running as administrator.	Não foi possível encerrar {}. Tente como administrador.
 Couldn't keep a copy of your own wallpaper, so nothing was changed	Não foi possível guardar uma cópia do seu papel de parede, então nada foi alterado
+Couldn't open Task Manager.	Não foi possível abrir o Gerenciador de Tarefas.
+Couldn't open file properties.	Não foi possível abrir as propriedades do arquivo.
+Couldn't open service {}.	Não foi possível abrir o serviço {}.
+Couldn't open that file location.	Não foi possível abrir o local do arquivo.
 Couldn't open the Notes window.	Não foi possível abrir a janela de notas.
 Couldn't open the Todo window.	Não foi possível abrir a janela de tarefas.
 Couldn't paste image	Não foi possível colar a imagem
@@ -149,21 +182,26 @@ Couldn't save the picture	Não foi possível salvar a imagem
 Couldn't save the picture: {}	Não foi possível salvar a imagem: {}
 Couldn't update the task.	Não foi possível atualizar a tarefa.
 Counts an app's new notifications on its icon	Conta as novas notificações de um aplicativo no ícone dele
+Create event	Criar evento
+Create this task with administrator privileges	Criar esta tarefa com privilégios de administrador
 Ctrl+Print Screen	Ctrl+Print Screen
 Ctrl+Shift+S	Ctrl+Shift+S
 Ctrl+Space	Ctrl+Espaço
 Custom effect: {}	Efeito personalizado: {}
-DISK	DISCO
+DISK	Disco
 Daily	Diário
 Data & about	Dados e sobre
 Data folder	Pasta de dados
 Data usage	Uso de dados
 Date and time	Data e hora
+Dedicated GPU memory	Memória GPU dedicada
 Default apps	Aplicativos padrão
 Delete it?	Excluir?
 Delete note	Excluir nota
 Delete settings and history too	Excluir também configurações e histórico
+Delete usage history	Excluir histórico de uso
 Deleted	Excluído
+Description	Descrição
 Design, palette and animation per theme	Design, paleta e animação por tema
 Deskmate Settings	Configurações do Deskmate
 Deskmate Setup	Instalação do Deskmate
@@ -173,13 +211,24 @@ Deskmate is running	O Deskmate está em execução
 Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	O Deskmate ainda está salvando as alterações ou um editor precisa da sua atenção. Aguarde o fim do salvamento ou feche o rascunho e tente novamente.
 Deskmate isn't in that folder any more	O Deskmate não está mais nessa pasta
 Deskmate needs Windows 10 version 2004 or later.	O Deskmate requer o Windows 10 versão 2004 ou posterior.
+Deskmate now replaces Windows Task Manager on Ctrl+Shift+Esc.	O Deskmate agora substitui o Gerenciador de Tarefas do Windows em Ctrl+Shift+Esc.
 Deskmate stopped replacing the taskbar, but couldn't save the setting.	O Deskmate deixou de substituir a barra de tarefas, mas não conseguiu salvar a configuração.
 Deskmate's own dock	O dock do próprio Deskmate
 Desktop launcher	Iniciador da área de trabalho
+Details	Detalhes
 Device Manager	Gerenciador de Dispositivos
+Disable	Desabilitar
+Disabled	Desabilitado
+Disabled {}	{} desabilitado
 Discard the unsaved Todo draft and continue?	Descartar o rascunho de tarefa não salvo e continuar?
 Disconnect	Desconectar
+Disconnect user?	Desconectar usuário?
+Disconnected	Desconectado
+Disconnected session {}.	Sessão {} desconectada.
+Disk	Disco
+Disk I/O	E/S de disco
 Disk Management	Gerenciamento de Disco
+Disk {}	Disco {}
 Display	Tela
 Dock	Dock
 Documents	Documentos
@@ -193,17 +242,32 @@ Drop files here	Solte arquivos aqui
 Drop pictures, videos or documents here	Solte imagens, vídeos ou documentos aqui
 Duplicate	Duplicar
 Dynamic Island and dock	Dynamic Island e dock
+Earth Day	Dia da Terra
+Easter Sunday	Domingo de Páscoa
 Edit	Editar
+Efficiency	Eficiência
+Efficiency mode	Modo de eficiência
+Elevation was canceled or denied.	A elevação foi cancelada ou negada.
 Empty pill	Pílula vazia
+Enable	Habilitar
+Enabled	Habilitado
+Enabled {}	{} habilitado
 End	Finalizar
+End process tree	Finalizar árvore de processos
 End task	Finalizar tarefa
+Ended process tree for {}	Árvore de processos finalizada para {}
+Ended {}	{} encerrado
+Ending {}…	Encerrando {}…
 Energy saver	Economia de energia
 Enter	Enter
+Enter a valid program or command.	Digite um programa ou comando válido.
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter abre  ·  Ctrl+Enter mostra a pasta  ·  Esc fecha
 Enter to open	Enter para abrir
 Entertainment	Lazer
 Environment variables	Variáveis de ambiente
 Esc	Esc
+Ethernet	Ethernet
+Event added	Evento adicionado
 Events from the calendars you use	Eventos dos calendários que você usa
 Every screen	Todas as telas
 Extend	Estender
@@ -214,6 +278,7 @@ File shelf	Prateleira de arquivos
 Files	Arquivos
 Filter	Filtro
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	Encontre “URL de assinatura do calendário” (ou o “Feed do calendário do projeto” de um projeto).
+Flat	Simples
 Floating	Flutuante
 Floating shape only	Só na forma flutuante
 Fog	Neblina
@@ -236,6 +301,7 @@ From the section you switch "Daily" on for in the Wallpapers tab	Da seção em q
 From the top	No topo
 Full width	Largura total
 GPU	GPU
+GPU time	Tempo de GPU
 Game Mode	Modo de Jogo
 Games and videos get the whole screen	Jogos e vídeos ficam com a tela inteira
 Gap from edge	Margem da borda
@@ -247,10 +313,13 @@ Ghibli	Ghibli
 GitHub couldn't be asked	Não foi possível consultar o GitHub
 Glass	Vidro
 Glide	Deslizar
+Go to details	Ir para detalhes
 Google Calendar, Outlook or Todoist, by their secret link	Google Calendar, Outlook ou Todoist, pelo link secreto
 Graphite	Grafite
 Group Policy	Política de Grupo
+Grouped	Agrupado
 HTTPS address	Endereço HTTPS
+Handles	Identificadores
 Hang from the edge like the notch, float above it, or fill the whole edge	Preso à borda como o entalhe, flutuando acima dela ou ocupando a borda inteira
 Hanging	Suspensa
 Hanging joins the top edge like a laptop notch	Suspensa se une à borda superior como o notch de um notebook
@@ -265,6 +334,8 @@ Hide	Ocultar
 Hide in fullscreen	Ocultar em tela cheia
 Hide the dock	Ocultar o dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Oculta a barra de tarefas do Windows enquanto ativado. Clique com o botão direito no dock para Mostrar barra de tarefas do Windows.
+High	Alta
+High usage	Alto uso
 Hold it down and drag	Mantenha pressionado e arraste
 Hotspot	Roteador
 Hover	Passar o ponteiro
@@ -274,6 +345,9 @@ How long the pointer rests before it opens	Quanto tempo o ponteiro fica parado a
 How long volume, caps lock… popups stay	Quanto tempo ficam os pop-ups de volume, caps lock…
 How quickly the island opens and closes	A rapidez com que a ilha abre e fecha
 How thick the dock is	A espessura do dock
+Human Rights Day	Dia dos Direitos Humanos
+IPv4 address	Endereço IPv4
+IPv6 address	Endereço IPv6
 Icon zoom	Zoom dos ícones
 Icons grow under the pointer	Os ícones crescem sob o ponteiro
 Icons on a side dock	Ícones em um dock lateral
@@ -281,14 +355,35 @@ Image unavailable	Imagem indisponível
 Images	Imagens
 Import	Importar
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	No Explorador e na área de trabalho; as setas avançam, Espaço ou Esc fecha
+In use	Em uso
 In {} days	Em {} dias
+Indonesian calendar events	Eventos do calendário da Indonésia
 Install	Instalar
 Install and restart	Instalar e reiniciar
 Install update	Instalar atualização
 Installed apps	Aplicativos instalados
 Installing. Windows asks for your permission for notifications…	Instalando. O Windows pede sua permissão para notificações…
 Installing…	Instalando…
+International Day for Tolerance	Dia Internacional da Tolerância
+International Day of Clean Energy	Dia Internacional da Energia Limpa
+International Day of Education	Dia Internacional da Educação
+International Day of Families	Dia Internacional das Famílias
+International Day of Forests	Dia Internacional das Florestas
+International Day of Friendship	Dia Internacional da Amizade
+International Day of Happiness	Dia Internacional da Felicidade
+International Day of Peace	Dia Internacional da Paz
+International Day of Persons with Disabilities	Dia Internacional das Pessoas com Deficiência
+International Day of Women and Girls in Science	Dia Internacional das Mulheres e Meninas na Ciência
+International Literacy Day	Dia Internacional da Alfabetização
+International Migrants Day	Dia Internacional dos Migrantes
+International Mother Language Day	Dia Internacional da Língua Materna
+International Women's Day	Dia Internacional da Mulher
+International Workers' Day	Dia do Trabalhador
+International Youth Day	Dia Internacional da Juventude
+International calendar events	Eventos do calendário internacional
 Into another format	Para outro formato
+Invalid service name.	Nome de serviço inválido.
+Invalid system tool.	Ferramenta do sistema inválida.
 Island	Ilha
 Island in the music's colour	Ilha na cor da música
 It couldn't be put in that folder: {}	Não foi possível colocar nessa pasta: {}
@@ -303,8 +398,10 @@ Its settings are kept for the next time.	As configurações ficam guardadas para
 Keep on the shelf	Manter na prateleira
 Keep password copies	Guardar cópias de senhas
 Keep pill	Manter pílula
+Keep the full Task Manager window above other windows	Manter a janela do Gerenciador de Tarefas acima de outras janelas
 Keep what you copy	Guardar o que você copia
 Kept in the Tools tab	Guardado na guia Ferramentas
+L1 / L2 / L3 cache	Cache L1 / L2 / L3
 Language	Idioma
 Language and region	Idioma e região
 Last: {}	Última: {}
@@ -315,6 +412,7 @@ LibreOffice isn't there any more	O LibreOffice não está mais instalado
 LibreOffice took too long	O LibreOffice demorou demais
 Light	Claro
 Line on Show desktop	Linha no Mostrar área de trabalho
+Link speed	Velocidade do link
 Links	Links
 Live captions	Legenda ao vivo
 Loading controls…	Carregando controles…
@@ -322,15 +420,19 @@ Loading frequent items...	Carregando itens frequentes...
 Loading image	Carregando imagem
 Loading notes…	Carregando notas…
 Loading recent items...	Carregando itens recentes…
+Loading services…	Carregando serviços…
+Loading startup apps…	Carregando apps de inicialização…
 Local Security Policy	Política de Segurança Local
 Location	Localização
 Lock screen	Tela de bloqueio
+Logical processors	Processadores lógicos
 Look for updates	Procurar atualizações
 Looking for audio apps.	Procurando apps que usam áudio.
 Looking for lyrics…	Procurando a letra…
 Looking outside…	Olhando lá fora…
 Looking…	Procurando…
 Looking… Windows may ask for your location first	Procurando… O Windows pode pedir sua localização antes
+Low	Baixa
 Lower shows more of what is behind the island and the dock	Mais baixa mostra mais do que está atrás da ilha e do dock
 Lyrics and colours while something plays	Letras e cores enquanto algo toca
 MP4 Low bitrate	MP4 taxa baixa
@@ -340,11 +442,14 @@ Make it…	Converter em…
 Make them… (one PDF for all)	Converter em… (um PDF para todas)
 Manage	Gerenciar
 Manage assistants	Gerenciar assistentes
+Manual	Manual
 Mark task complete	Marcar tarefa como concluída
 Mark task incomplete	Marcar tarefa como pendente
+Marked	Marcado
 Master volume	Volume geral
 Measuring…	Medindo…
 Memory	Memória
+Memory composition	Composição da memória
 Merge PDFs	Unir PDFs
 Merge uses selected order	A união segue a ordem selecionada
 Microphone	Microfone
@@ -381,6 +486,7 @@ NET	REDE
 NPU	NPU
 Name	Nome
 Narrator	Narrador
+National holidays, joint leave and commemorative days (updates from public APIs when online)	Feriados nacionais, recessos coletivos e datas comemorativas (atualiza por APIs públicas quando online)
 Nature	Natureza
 Nearby sharing	Compartilhamento por proximidade
 Needs Office or LibreOffice (free)	Precisa do Office ou LibreOffice (gratuito)
@@ -388,6 +494,8 @@ Needs a password: opening Windows' Wi-Fi list	Requer senha: abrindo a lista de W
 Network and internet	Rede e Internet
 Network connections	Conexões de rede
 New InPrivate window	Nova janela InPrivate
+New Year's Day	Ano Novo
+New Year's Eve	Véspera de Ano Novo
 New incognito window	Nova janela anônima
 New note	Nova nota
 New notifications drop down from the island	Novas notificações descem da ilha
@@ -403,6 +511,7 @@ Next: {}	Próximo: {}
 Night light	Luz noturna
 Night light can't be changed on this Windows build	Não é possível mudar a Luz noturna nesta versão do Windows
 No Wi-Fi adapter	Sem adaptador Wi-Fi
+No active network adapters.	Nenhum adaptador de rede ativo.
 No apps have audio sessions yet.	Ainda não há apps com sessões de áudio.
 No assistants selected	Nenhum assistente selecionado
 No cards to deal	Nenhuma carta para distribuir
@@ -413,6 +522,9 @@ No frequent items	Nenhum item frequente
 No lyrics for this track	Sem letra para esta faixa
 No matches	Nenhum resultado
 No matching apps	Nenhum app correspondente
+No matching processes.	Nenhum processo correspondente.
+No matching services.	Nenhum serviço correspondente.
+No matching startup apps.	Nenhum app de inicialização correspondente.
 No more fit	Não cabe mais
 No networks found	Nenhuma rede encontrada
 No output device	Nenhum dispositivo de saída
@@ -422,12 +534,15 @@ No recent apps yet · dealing your pinned apps	Ainda não há apps recentes · d
 No recent items	Nenhum item recente
 No screenshot	Nenhuma captura
 No sound device	Nenhum dispositivo de som
+No user sessions found.	Nenhuma sessão de usuário encontrada.
 No wireless displays found	Nenhuma tela sem fio encontrada
+Non-paged pool	Pool não paginável
 None. Use the bell-off button on a notification to mute its app.	Nenhum. Use o botão de sino cortado em uma notificação para silenciar o aplicativo.
 Normal	Normal
 Not adjustable on this screen	Não ajustável nesta tela
 Not all converted	Nem tudo foi convertido
 Not available	Não disponível
+Not available in the Microsoft Store version.	Não disponível na versão da Microsoft Store.
 Not converted	Não convertido
 Not converted: {}	Não convertido: {}
 Not converted: {} and {} more	Não convertidos: {} e mais {}
@@ -473,16 +588,20 @@ One moment	Um momento
 Only read: Deskmate never changes your calendar.	Somente leitura: o Deskmate nunca altera seu calendário.
 Only single-frame pictures are supported	Apenas imagens de um quadro são compatíveis
 Only that screen's	Só os daquela tela
+Only {} free slots left	Restam apenas {} espaços livres
 Opacity	Opacidade
 Open	Abrir
+Open Deskmate Task Manager with Ctrl+Shift+Esc and dock menus	Abrir o Gerenciador de Tarefas do Deskmate com Ctrl+Shift+Esc e menus do dock
 Open Deskmate when you sign in	Abrir o Deskmate ao entrar
 Open Google Calendar's settings with the button below.	Abra as configurações do Google Calendar com o botão abaixo.
 Open Outlook's shared calendar settings with the button below.	Abra as configurações de calendário compartilhado do Outlook com o botão abaixo.
+Open Services	Abrir Serviços
 Open Todoist's integration settings with the button below.	Abra as configurações de integrações do Todoist com o botão abaixo.
 Open after hovering	Abrir ao passar o ponteiro
 Open config file	Abrir arquivo de configuração
 Open corners	Cantos (aberta)
 Open data folder	Abrir pasta de dados
+Open file location	Abrir local do arquivo
 Open full Notes window	Abrir a janela completa de notas
 Open full Todo window	Abrir a janela completa de tarefas
 Open height	Altura (aberta)
@@ -492,15 +611,23 @@ Open settings	Abrir configurações
 Open width	Largura (aberta)
 Open with	Abrir com
 Open {}	Abrir {}
+Opened file location.	Local do arquivo aberto.
+Opened file properties.	Propriedades do arquivo abertas.
+Opened search in browser.	Pesquisa aberta no navegador.
 Opening…	Abrindo…
 Opens the Search tab from any app	Abre a guia Pesquisar de qualquer aplicativo
+Order paused (Ctrl)	Ordem pausada (Ctrl)
+Other	Outro
 Over maximised windows	Sobre janelas maximizadas
+Overall	Geral
 Overdue	Atrasadas
 Own Start menu	Menu Iniciar do dock
 PC screen only	Somente tela do PC
 PDF to Word may change layout	PDF para Word pode alterar o layout
+PID	PID
 Page	Página
 Page {}	Página {}
+Paged pool	Pool paginável
 Paired	Emparelhado
 Partly cloudy	Parcialmente nublado
 Partly muted	Parcialmente silenciado
@@ -512,7 +639,9 @@ Pause notch	Pausar notch
 Pause or resume recording	Pausar ou retomar a gravação
 Pause or resume timer	Pausar ou retomar o temporizador
 Paused	Pausado
-Permission wasn't given	A permissão não foi concedida
+Peak memory	Pico de memória
+Performance	Desempenho
+Permission wasn't given	a permissão não foi concedida
 Photos	Fotos
 Pick an area or a window, from any app	Escolha uma área ou janela, em qualquer aplicativo
 Pin clipboard item	Fixar item da área de transferência
@@ -532,25 +661,36 @@ Previous month	Mês anterior
 Previous page	Página anterior
 Previous track	Faixa anterior
 Printers and scanners	Impressoras e scanners
+Priority	Prioridade
 Privacy and security	Privacidade e segurança
+Processes	Processos
+Processor affinity: {}	Afinidade do processador: {}
 Programs and Features	Programas e Recursos
 Project	Projetar
 Project page	Página do projeto
+Properties	Propriedades
 Protected or signed PDF cannot be rewritten	PDF protegido ou assinado não pode ser reescrito
+Publisher	Editor
 Push the pointer against the edge to bring the dock back	Empurre o ponteiro contra a borda para trazer o dock de volta
 Quick	Rápida
 Quick Controls	Controles rápidos
 Quick Settings on the dock, in the notch, or in Windows	Configurações rápidas no dock, na ilha ou no Windows
+Quick note…	Nota rápida…
 Quit	Sair
 RAM	RAM
 Rain	Chuva
+Read speed	Velocidade de leitura
 Ready to paste; each one is kept in the data folder too	Prontas para colar; cada uma também fica na pasta de dados
+Realtime	Tempo real
+Receive	Receber
 Recent	Recentes
 Recent items	Itens recentes
 Recovered notes are available as separate copies.	As notas recuperadas estão disponíveis como cópias separadas.
 Recovered notes are available. Make space to import them.	Há notas recuperadas disponíveis. Libere espaço para importá-las.
 Recovery	Recuperação
-Refresh	Atualizar
+Registry (Machine)	Registro (Máquina)
+Registry (User)	Registro (Usuário)
+Remind, e.g. Call 6pm	Lembrar, ex.: Ligar 18:00
 Reminder	Lembrete
 Reminder deleted	Lembrete excluído
 Remote Desktop	Área de Trabalho Remota
@@ -564,12 +704,25 @@ Remove reminder	Remover lembrete
 Removed	Removido
 Removing notifications…	Removendo notificações…
 Removing. Windows may ask for your permission…	Removendo. O Windows pode pedir sua permissão…
+Replace Windows Task Manager	Substituir o Gerenciador de Tarefas do Windows
+Requesting administrator permission…	Solicitando permissão de administrador…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.	Pare o ponteiro sobre a ilha no topo da tela para abri-la. Ela inicia com o Windows; isso e todo o resto está nas Configurações dela.
 Restart	Reiniciar
+Restarted service {}	Serviço {} reiniciado
+Restarted {}	{} reiniciado
+Restarting {}…	Reiniciando {}…
+Restore Windows Task Manager	Restaurar Gerenciador de Tarefas do Windows
+Restored default Windows Task Manager.	Gerenciador de Tarefas padrão do Windows restaurado.
+Resume	Retomar
+Resumed {}	{} retomado
 Retry	Tentar novamente
 Retrying Clipboard history…	Tentando salvar o histórico da área de transferência novamente…
 Right	Direita
 Rose	Rosa
+Run	Executar
+Run as administrator	Executar como administrador
+Run new task	Executar nova tarefa
+Running	Em execução
 Same as Windows	Igual ao Windows
 Save	Salvar
 Saved as {}	Salvo como {}
@@ -587,12 +740,20 @@ Scroll over the dock to turn the volume	Role sobre o dock para mudar o volume
 Scroll to view image	Role para ver a imagem
 Search	Pesquisar
 Search key	Tecla de pesquisa
+Search name, PID…	Buscar nome, PID…
+Search online	Pesquisar online
 Search the web for “{}”	Pesquisar “{}” na web
 Second screen only	Somente segunda tela
 Secured	Protegida
 Select	Selecionar
 Select an assistant to change its order	Selecione um assistente para mudar sua posição
+Select at least one processor.	Selecione pelo menos um processador.
 Selected	Selecionado
+Send	Enviar
+Services	Serviços
+Set affinity	Definir afinidade
+Set priority of {} to {}	Prioridade de {} definida como {}
+Set priority…	Definir prioridade…
 Set up	Configurar
 Setting up	Configurando
 Settings	Configurações
@@ -601,6 +762,7 @@ Settings changed. Try again.	As configurações mudaram. Tente novamente.
 Settings error	Erro nas configurações
 Settings, pause and quit; without it, open Settings from the Start menu	Configurações, pausar e sair; sem ele, abra as configurações pelo menu Iniciar
 Shape	Forma
+Shared GPU memory	Memória GPU compartilhada
 Show	Mostrar
 Show Windows taskbar	Mostrar barra de tarefas do Windows
 Show Windows' taskbar	Mostrar a barra de tarefas do Windows
@@ -617,32 +779,53 @@ Shows volume; click opens Quick Settings, scroll adjusts volume	Mostra o volume.
 Shows when it's muted or in use; a click opens its settings	Mostra quando está mudo ou em uso; um clique abre as configurações
 Shrink to a thin line so it never covers tabs	Encolher para uma linha fina e nunca cobrir abas
 Side	Lado
+Sign out	Sair
+Sign out user?	Desconectar sessão do usuário?
 Sign-in options	Opções de entrada
+Signed out session {}.	Sessão {} encerrada.
 Size	Tamanho
 Snow	Neve
+Sockets	Soquetes
 Solid when closed	Opaca quando fechada
 Some files are still in use: {}	Alguns arquivos ainda estão em uso: {}
 Sound	Som
 Sound devices	Dispositivos de som
 Sound on the dock	Som no dock
 Sound output	Saída de som
+Source	Origem
 Space	Espaço
 Space between an island dock and the screen edge	Espaço entre um dock em ilha e a borda da tela
 Speakers	Alto-falantes
+Speed	Velocidade
 Split PDF	Dividir PDF
 Start	Iniciar
 Start at the top and add below, or centred along the side	Começar no topo e adicionar embaixo, ou centralizar ao longo da lateral
 Start settings	Configurações de Iniciar
 Start with Windows	Iniciar com o Windows
+Started service {}	Serviço {} iniciado
+Starting	Iniciando
+Starting task…	Iniciando tarefa…
 Startup apps	Aplicativos de inicialização
+Startup folder (All users)	Pasta de inicialização (Todos)
+Startup folder (User)	Pasta de inicialização (Usuário)
+Startup type	Tipo de inicialização
 Startup, updates and where the island shows	Inicialização, atualizações e onde a ilha aparece
+Status	Status
 Sticky keys	Teclas de aderência
 Sticky keys aren't available	Teclas de aderência não disponíveis
+Stop	Parar
 Stop timer	Parar o temporizador
+Stopped	Parado
+Stopped service {}	Serviço {} parado
 Stopped; the rest wasn't converted	Parado; o resto não foi convertido
+Stopping	Parando
 Stopping...	Parando...
 Storage	Armazenamento
+Store app	App da Loja
 Sunset	Pôr do sol
+Suspend	Suspender
+Suspended	Suspenso
+Suspended {}	{} suspenso
 Synced lyrics	Letras sincronizadas
 System Sounds	Sons do sistema
 System properties	Propriedades do sistema
@@ -650,8 +833,11 @@ Table	Tabela
 Table shown as rows	Tabela exibida por linhas
 Tabs	Guias
 Task Manager	Gerenciador de Tarefas
+Task Manager always on top	Gerenciador de Tarefas sempre no topo
 Task Manager order	Ordem do Gerenciador de Tarefas
 Task Manager rows	Linhas do Gerenciador de Tarefas
+Task Manager update speed	Velocidade de atualização do Gerenciador de Tarefas
+Task started.	Tarefa iniciada.
 Taskbar	Barra de tarefas
 Taskbar settings	Configurações da barra de tarefas
 Temperature	Temperatura
@@ -671,6 +857,7 @@ That isn't a calendar link: copy the link first, then press Paste link.	Isso nã
 That kind of file can't be converted	Esse tipo de arquivo não pode ser convertido
 That link gives a web page, not a calendar: copy the secret (iCal) address.	Esse link leva a uma página da web, não a um calendário: copie o endereço secreto (iCal).
 That picture couldn't be written	Não foi possível gravar essa imagem
+That session will remain running in the background.	Essa sessão continuará em execução em segundo plano.
 That time is over	Esse horário já passou
 The app volume mixer is unavailable.	O mixer de volume por app não está disponível.
 The closed island stays a thin line; hover it to see the music	A ilha fechada continua uma linha fina; passe o ponteiro para ver a música
@@ -679,6 +866,7 @@ The last ones show here	As últimas aparecem aqui
 The link didn't answer: check the internet connection, or copy it again.	O link não respondeu: verifique a conexão com a internet ou copie-o de novo.
 The picture service didn't answer	O serviço de imagens não respondeu
 The previous Deskmate process closed safely. No replacement was installed.	O processo anterior do Deskmate foi encerrado com segurança. Nenhuma nova versão foi instalada.
+The process has already exited.	O processo já foi encerrado.
 The running Deskmate could not be verified or is restarting. Setup did not replace it.	Não foi possível verificar o Deskmate em execução ou ele está reiniciando. O instalador não o substituiu.
 The shelf is full	A prateleira está cheia
 The update couldn't be put in place. Nothing has changed.	Não foi possível aplicar a atualização. Nada foi alterado.
@@ -710,8 +898,10 @@ This needs Microsoft Office or LibreOffice	Isso requer o Microsoft Office ou o L
 This note is too long to preview. Select Edit to read all of it.	Esta nota é longa demais para a prévia. Selecione Editar para ler o conteúdo completo.
 This notification has no direct target.	Esta notificação não tem um destino direto.
 This picture is too large	Esta imagem é grande demais
+This process cannot be modified.	Este processo não pode ser modificado.
 This theme	Este tema
 This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	O instalador não pode fechar esta versão com segurança. Encerre o Deskmate pelo menu do ícone na área de notificação e tente novamente.
+Threads	Threads
 Thunderstorm	Tempestade
 Time's up	Tempo esgotado
 Timer	Temporizador
@@ -735,34 +925,54 @@ Try again	Tentar novamente
 Try another word, or another tab	Tente outra palavra ou outra guia
 Turn auto-hide off	Desativar ocultar automaticamente
 Turn auto-hide on	Ativar ocultar automaticamente
+Turn off Efficiency mode	Desativar modo de eficiência
 Turn on	Ativar
 Turn on location for desktop apps to see networks	Ative a localização para aplicativos da área de trabalho para ver redes
 Turn on the color filter shortcut in Settings once	Ative o atalho do filtro de cor nas Configurações uma vez
+Turned Efficiency mode off for {}	Modo de eficiência desativado para {}
+Turned Efficiency mode on for {}	Modo de eficiência ativado para {}
+Type an event title	Digite um título para o evento
+Type event below to add	Digite um evento abaixo para adicionar
 Type your town to see it here	Digite sua cidade para vê-la aqui
 Typing	Digitação
+UN international days and major global observances (updates from public feed when online)	Dias internacionais da ONU e principais celebrações globais (atualiza por feed público quando online)
 Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.	Em “Publicar um calendário”, escolha um calendário e “Pode exibir todos os detalhes”, depois Publicar.
 Undo	Desfazer
 Uninstall	Desinstalar
+United Nations Day	Dia das Nações Unidas
+Unknown	Desconhecido
 Unknown title	Título desconhecido
 Unmute	Reativar som
 Unmute {}	Reativar o som de {}
 Unpin clipboard item	Desafixar item da área de transferência
 Unpin from taskbar	Desafixar da barra de tarefas
 Unread badges	Selos de não lidas
+Unsaved work in that session may be lost.	Trabalhos não salvos nessa sessão podem ser perdidos.
 Until {}	Até {}
 Untitled window	Janela sem título
+Up time	Tempo de atividade
 Up to 8 calendars can be followed.	É possível seguir até 8 calendários.
 Upcoming	Próximas
 Update	Atualizar
 Update ready	Atualização pronta
 Updated	Atualizado
+Updated processor affinity for {}	Afinidade do processador atualizada para {}
 Updates	Atualizações
 Updates come from the Microsoft Store	As atualizações vêm da Microsoft Store
+Updating Windows shortcut…	Atualizando atalho do Windows…
+Updating affinity…	Atualizando afinidade…
+Updating service…	Atualizando serviço…
+Updating startup app…	Atualizando app de inicialização…
+Usage history cleared.	Histórico de uso limpo.
 Use Deskmate's taskbar	Usar a barra de tarefas do Deskmate
 Use a unique HTTPS address and a name of 1–24 characters	Use um endereço HTTPS exclusivo e um nome de 1 a 24 caracteres
+User	Usuário
+Users	Usuários
+Utilization	Utilização
 VPN	VPN
 Version {}	Versão {}
 Violet	Violeta
+Virtualization	Virtualização
 Voice access	Acesso por voz
 Volume	Volume
 Volume mixer	Mixer de volume
@@ -791,6 +1001,7 @@ Widgets	Widgets
 Window animations	Animações de janelas
 Windows	Windows
 Windows Security	Segurança do Windows
+Windows Task Manager	Gerenciador de Tarefas do Windows
 Windows Update	Windows Update
 Windows accent colour	Cor de destaque do Windows
 Windows asks for your permission once	O Windows pede sua permissão uma vez
@@ -799,9 +1010,12 @@ Windows behind don't show through; music colours still do	As janelas atrás não
 Windows can't read that picture	O Windows não consegue ler essa imagem
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	O Windows não pode restaurar um fundo vazio em apenas um desses monitores. Nenhum papel de parede foi alterado.
 Windows could not change this app's audio.	O Windows não conseguiu alterar o áudio deste app.
+Windows couldn't complete that action for {}.	O Windows não conseguiu concluir essa ação para {}.
 Windows couldn't join {}	O Windows não conseguiu se conectar a {}
 Windows couldn't list Wi-Fi networks	O Windows não conseguiu listar as redes Wi-Fi
+Windows couldn't start that program.	O Windows não conseguiu iniciar esse programa.
 Windows couldn't switch the display mode	O Windows não conseguiu trocar o modo de exibição
+Windows did not apply the Task Manager change.	O Windows não aplicou a alteração do Gerenciador de Tarefas.
 Windows didn't allow it just now	O Windows não permitiu agora
 Windows didn't change the mobile hotspot	O Windows não alterou o hotspot móvel
 Windows didn't take the certificate	O Windows não aceitou o certificado
@@ -812,8 +1026,11 @@ Windows go under the dock	Janelas passam sob o dock
 Windows has no support for this file's format	O Windows não dá suporte ao formato deste arquivo
 Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.	O Windows não encontrou seus dispositivos Bluetooth. Se a própria página de Bluetooth dele também continuar procurando, o Windows pode procurar o problema.
 Windows kept {} on	O Windows manteve {} ativado
+Windows may still open its own Task Manager on Ctrl+Shift+Esc.	O Windows ainda pode abrir o próprio Gerenciador de Tarefas em Ctrl+Shift+Esc.
 Windows notifications in the island	Notificações do Windows na ilha
+Windows processes	Processos do Windows
 Windows quick links (Win+X)	Links rápidos do Windows (Win+X)
+Windows refused that session action.	O Windows recusou essa ação de sessão.
 Windows refused the change	O Windows recusou a alteração
 Windows refused the change ({})	O Windows recusou a alteração ({})
 Windows tool	Ferramenta do Windows
@@ -826,7 +1043,28 @@ With more than one screen	Com mais de uma tela
 Without it, the strip lights up only under the pointer	Sem ela, a faixa só se acende sob o ponteiro
 Work	Trabalho
 Working on it…	Trabalhando nisso…
+Working…	Trabalhando…
+World AIDS Day	Dia Mundial de Combate à AIDS
+World Book and Copyright Day	Dia Mundial do Livro
+World Braille Day	Dia Mundial do Braille
+World Cancer Day	Dia Mundial do Câncer
+World Children's Day	Dia Mundial da Criança
+World Day for Cultural Diversity	Dia Mundial da Diversidade Cultural
+World Day of Social Justice	Dia Mundial da Justiça Social
+World Environment Day	Dia Mundial do Meio Ambiente
+World Food Day	Dia Mundial da Alimentação
+World Health Day	Dia Mundial da Saúde
+World Humanitarian Day	Dia Mundial Humanitário
+World Mental Health Day	Dia Mundial da Saúde Mental
+World Oceans Day	Dia Mundial dos Oceanos
+World Press Freedom Day	Dia Mundial da Liberdade de Imprensa
+World Refugee Day	Dia Mundial do Refugiado
+World Science Day	Dia Mundial da Ciência
+World Teachers' Day	Dia Mundial dos Professores
+World Tourism Day	Dia Mundial do Turismo
+World Water Day	Dia Mundial da Água
 Write something down…	Anote algo…
+Write speed	Velocidade de gravação
 W{}	S{}
 Yesterday	Ontem
 You're all caught up	Você está em dia
@@ -838,6 +1076,7 @@ Your {} timer	Seu temporizador de {}
 Yours	Seu
 Zoom size	Tamanho do zoom
 admin	admin
+cmd, powershell, wt, regedit…	cmd, powershell, wt, regedit…
 min	min
 not on this PC yet	ainda não está neste PC
 now	agora
@@ -850,6 +1089,8 @@ under 1 min	menos de 1 min
 {} cleared	{} removidas
 {} cleared; others remain	{} removidas; outras permanecem
 {} days ago	Há {} dias
+{} days marked	{} dias marcados
+{} days · {}	{} dias · {}
 {} documents	{} documentos
 {} done	{} concluídas
 {} events	{} eventos
@@ -857,11 +1098,13 @@ under 1 min	menos de 1 min
 {} free	{} livres
 {} h	{} h
 {} h {} min	{} h {} min
+{} has already exited.	{} já foi encerrado.
 {} is out of range	{} está fora de alcance
 {} is ready	{} está pronto
 {} is taken by another app. Pick other keys in Settings, Tabs.	{} está em uso por outro aplicativo. Escolha outras teclas em Configurações, Guias.
 {} min	{} min
 {} more, scroll here	Mais {}, role aqui
+{} of {} days · {}	{} de {} dias · {}
 {} on the shelf	{} na prateleira
 {} pictures	{} imagens
 {} presentations	{} apresentações

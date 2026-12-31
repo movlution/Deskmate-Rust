@@ -261,7 +261,7 @@ fn whole(text: &str, at: usize) -> usize {
     cluster_edge(text, at, Edge::Floor)
 }
 
-pub(super) fn previous_grapheme(text: &str, at: usize) -> usize {
+pub(crate) fn previous_grapheme(text: &str, at: usize) -> usize {
     cluster_edge(text, at, Edge::Previous)
 }
 
@@ -270,7 +270,7 @@ fn after(text: &str, at: usize) -> usize {
 }
 
 /// Same boundary for Ctrl+Backspace in single- and multiline editors.
-pub(super) fn previous_word(text: &str, at: usize) -> usize {
+pub(crate) fn previous_word(text: &str, at: usize) -> usize {
     whole(text, word_start(text, at))
 }
 

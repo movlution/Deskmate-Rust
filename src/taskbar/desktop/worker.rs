@@ -75,31 +75,3 @@ impl Worker {
         Ok(Self { tx, rx, cancel })
     }
 }
-
-// A static PCM buffer stays alive until WinMM is done with asynchronous playback.
-pub(super) fn sound(hit: bool) {
-    use windows::{core::PCWSTR, Win32::Media::Audio::*};
-    use std::sync::OnceLock;
-    static HIT: OnceLock<Vec<u16>> = OnceLock::new();
-    static HOVER: OnceLock<Vec<u16>> = OnceLock::new();
-    let data = if hit { &HIT } else { &HOVER }.get_or_init(|| {
-        let n = if hit { 2400u32 } else { 760 };
-        let mut wav = b"RIFF".to_vec();
-        wav.extend((36 + n * 2).to_le_bytes());
-        wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-        wav.extend(16000u32.to_le_bytes());
-        wav.extend(32000u32.to_le_bytes());
-        wav.extend(b"\x02\0\x10\0data");
-        wav.extend((n * 2).to_le_bytes());
-        for i in 0..n {
-            let t = i as f32 / 16000.;
-            let f = if hit { if i < 900 { 587. } else { 880. } } else { 430. - t * 2800. };
-            let a = (t * f * std::f32::consts::TAU).sin() * (1. - i as f32 / n as f32).powi(2);
-            wav.extend(((a * 2600.) as i16).to_le_bytes());
-        }
-        wav.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect()
-    });
-    unsafe {
-        let _ = PlaySoundW(PCWSTR(data.as_ptr()), None, SND_ASYNC | SND_MEMORY | SND_NODEFAULT);
-    }
-}

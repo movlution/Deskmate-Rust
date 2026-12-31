@@ -168,6 +168,10 @@ impl App {
         // Clicked to search, or its key pressed: type at once.
         if self.panels[idx].id() == PanelId::Search {
             self.with_active(|p, ctx| p.on_action(&Action::Search(SearchAction::Focus), ctx));
+        } else if self.panels[idx].id() == PanelId::Calendar
+            && self.calendar_panel_mut().is_some_and(crate::calendar::panel::CalendarPanel::take_handoff_focus)
+        {
+            self.editor_focus = Some(Action::Cal(crate::calendar::panel::CalAction::Write));
         }
     }
 

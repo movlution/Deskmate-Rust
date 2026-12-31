@@ -12,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINF
 use windows::Win32::UI::WindowsAndMessaging::{GA_ROOTOWNER, GetAncestor, GetForegroundWindow, GetWindowThreadProcessId};
 
 use super::{App, Log};
-use crate::calendar::dates::Day;
+use crate::platform::clock;
 use crate::platform::process::{ProcReader, exe_path, file_description, image_display_name as display_fallback};
 use crate::platform::win_facts::{class_of, process_of};
 use crate::{kept, log, net};
@@ -65,7 +65,7 @@ fn save(s: &mut State, file: &Path) {
 impl Counter {
     pub fn start(file: PathBuf) -> Counter {
         let mut log: Log = kept::load(&file);
-        log.forget(Day::today().number());
+        log.forget(clock::today().number());
         let state = Arc::new(Mutex::new(State { log, saved_at: unsafe { GetTickCount64() }, ..State::default() }));
         let (shared, to) = (state.clone(), file.clone());
         net::spawn("screen-time", move || run(&shared, &to));
@@ -113,7 +113,7 @@ fn run(state: &Mutex<State>, file: &Path) {
         if s.off {
             return;
         }
-        let today = Day::today().number();
+        let today = clock::today().number();
         if here {
             let front = app.as_ref().map(|a| a.name.as_str());
             for name in running.iter().filter(|n| Some(n.as_str()) != front) {
@@ -268,7 +268,7 @@ mod tests {
     fn what_was_counted_is_kept_when_it_is_switched_off() {
         let file = kept::test_file("screentime");
         let c = Counter::start(file.clone());
-        let today = Day::today().number();
+        let today = clock::today().number();
         {
             let mut s = locked(&c.state);
             s.log.add(today, &App { name: "a".into(), exe: "a.exe".into() }, 90_000);

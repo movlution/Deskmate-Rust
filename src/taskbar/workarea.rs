@@ -154,10 +154,20 @@ impl Guard {
         if now.saturating_sub(self.since) >= GUARD_MS {
             self.since = now;
             self.count = 0;
+            self.failures = 0;
         }
         self.count += 1;
         self.count <= GUARD_MAX
     }
+}
+
+/// True when any strip in `here` still intrudes into its screen's work area.
+pub(super) fn needs_room(observed: &[(RectI, RectI)], here: &[RectI]) -> bool {
+    observed.iter().any(|&(screen, work)| here.iter().any(|&strip| taken(work, screen, strip).is_some()))
+}
+
+pub(super) fn any_missing_room(here: &[RectI]) -> bool {
+    !here.is_empty() && needs_room(&screens(), here)
 }
 
 fn rect_i(r: RECT) -> RectI {
@@ -427,5 +437,18 @@ mod tests {
         let wait = g.opens_in(20_100);
         assert_eq!(wait, GUARD_MS - 100);
         assert!(g.pass(20_100 + wait));
+    }
+
+    #[test]
+    fn transient_failures_recover_after_guard_window_and_missing_room_is_detected() {
+        let mut held = Vec::new();
+        let mut guard = Guard::default();
+        for n in 0..4 {
+            assert!(!matches!(reconcile(&[(SCREEN, SCREEN)], &[], &[BOTTOM], &[], &mut held, &mut guard, 1_000 + n, |_, _| false), Keep::Done));
+        }
+        assert!(matches!(reconcile(&[(SCREEN, SCREEN)], &[], &[BOTTOM], &[], &mut held, &mut guard, 1_010, |_, _| false), Keep::Failed));
+        assert!(matches!(reconcile(&[(SCREEN, SCREEN)], &[], &[BOTTOM], &[], &mut held, &mut guard, 1_000 + GUARD_MS, |_, _| false), Keep::Deferred(_)));
+        assert!(needs_room(&[(SCREEN, SCREEN)], &[BOTTOM]));
+        assert!(!needs_room(&[(SCREEN, RectI { bottom: 1020, ..SCREEN })], &[BOTTOM]));
     }
 }

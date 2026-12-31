@@ -1,3 +1,3 @@
-//! Re-exports the single platform low-level keyboard hook host.
+//! Re-exports the single platform low-level keyboard hook hub.
 
-pub use crate::platform::keyhook::KeyHook;
+pub use crate::platform::keyhook::{Decision, KeyHook, PRIO_PREVIEW, modifiers};

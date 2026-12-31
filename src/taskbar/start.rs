@@ -24,7 +24,8 @@ use crate::render::image::upload_pbgra;
 use crate::search::index::Files;
 use crate::search::recent::Recent;
 use crate::search::shell::Shell;
-use crate::search::{AppItem, Found, News, Target, icon_source, rank, score, split_path};
+use crate::platform::shell::split_path;
+use crate::search::{AppItem, Found, News, Target, icon_source, rank, retain_matching_files};
 use crate::ui::field::Field;
 use crate::ui::painter::{Align, Painter, TextStyle};
 
@@ -488,8 +489,7 @@ impl StartMenu {
             files.ask(self.asked, &self.field.text);
         }
         // Until the new files are there, the old ones that still fit stay.
-        let text = self.field.text.clone();
-        self.files.retain(|p| score(split_path(p).0, &text).is_some());
+        retain_matching_files(&mut self.files, &self.field.text);
         (self.sel, self.scroll, self.power, self.picked_result) = (None, 0.0, None, false);
         self.refresh(cat);
     }

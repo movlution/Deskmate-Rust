@@ -1,14 +1,56 @@
 //! Locale-aware Windows clock and date formatting plus minute-boundary timing,
 //! shared by the island, dock, calendar, and reminders.
 
-use windows::Win32::Foundation::SYSTEMTIME;
+use crate::time::date::Day;
+use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::Globalization::{
-    DATE_LONGDATE, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetTimeFormatEx, GetUserDefaultLocaleName, TIME_FORMAT_FLAGS, TIME_NOSECONDS, TIME_NOTIMEMARKER,
+    DATE_LONGDATE, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK, GetTimeFormatEx, GetUserDefaultLocaleName, TIME_FORMAT_FLAGS, TIME_NOSECONDS, TIME_NOTIMEMARKER,
 };
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::core::{PCWSTR, w};
+use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
+use windows::core::{HSTRING, PCWSTR, w};
 
 const MINUTE_MS: u32 = 60_000;
+
+fn local_parts(t: SYSTEMTIME) -> (Day, u16) {
+    let day = Day { year: t.wYear.into(), month: t.wMonth as u8, day: t.wDay as u8 };
+    (day, t.wHour * 60 + t.wMinute)
+}
+
+/// Capture both fields together so a reminder cannot straddle midnight.
+pub fn local_day_and_minute() -> (Day, u16) {
+    local_parts(unsafe { GetLocalTime() })
+}
+
+pub fn today() -> Day {
+    local_day_and_minute().0
+}
+
+/// The local date of a file timestamp in 100 ns units since 1601 UTC.
+pub fn file_day(t: u64) -> Option<Day> {
+    let ft = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
+    let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+    unsafe {
+        FileTimeToSystemTime(&ft, &mut utc).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
+    }
+    Some(local_parts(local).0)
+}
+
+/// Format a Gregorian day in the user's region using a Windows date picture.
+pub fn format_day(day: Day, picture: &str) -> String {
+    let t = SYSTEMTIME { wYear: day.year as u16, wMonth: day.month.into(), wDay: day.day.into(), ..Default::default() };
+    let picture = HSTRING::from(picture);
+    date_with_picture(PCWSTR::null(), Some(&t), PCWSTR(picture.as_ptr()))
+}
+
+/// The user's first day of the week: 0 = Monday .. 6 = Sunday.
+pub fn week_start() -> u8 {
+    let mut buf = [0u16; 4];
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut buf)) };
+    let digit = if n > 1 { char::from_u32(buf[0].into()).and_then(|c| c.to_digit(10)) } else { None };
+    digit.filter(|d| *d < 7).unwrap_or(0) as u8
+}
 
 /// Milliseconds from `sec:ms` past the minute to the next minute (1..=60000).
 pub fn ms_to_next_minute(sec: u16, ms: u16) -> u32 {
@@ -77,7 +119,7 @@ fn day_order(locale: &str) -> PCWSTR {
 }
 
 fn date_with_picture(locale: PCWSTR, day: Option<&SYSTEMTIME>, picture: PCWSTR) -> String {
-    let mut buf = [0u16; 64];
+    let mut buf = [0u16; 96];
     let n = unsafe { GetDateFormatEx(locale, ENUM_DATE_FORMATS_FLAGS(0), day.map(std::ptr::from_ref), picture, Some(&mut buf), PCWSTR::null()) };
     wide_to_string(&buf, n)
 }
@@ -113,6 +155,24 @@ fn wide_to_string(buf: &[u16], n: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn day_and_minute_use_one_clock_read_even_at_midnight() {
+        let t = SYSTEMTIME { wYear: 2028, wMonth: 2, wDay: 29, wHour: 23, wMinute: 59, ..Default::default() };
+        let (leap_day, minute) = local_parts(t);
+        assert_eq!(leap_day, Day { year: 2028, month: 2, day: 29 });
+        assert_eq!(minute, 1439);
+        let next = SYSTEMTIME { wYear: 2028, wMonth: 3, wDay: 1, ..Default::default() };
+        let (march, minute) = local_parts(next);
+        assert_eq!((march.number(), minute), (leap_day.number() + 1, 0));
+    }
+
+    #[test]
+    fn file_dates_and_week_settings_are_checked_at_the_windows_boundary() {
+        assert!(file_day(u64::MAX).is_none());
+        assert!(week_start() <= 6);
+        assert!(!format_day(Day { year: 2028, month: 2, day: 29 }, "dddd, d MMMM yyyy").is_empty());
+    }
 
     #[test]
     fn next_minute_delay_counts_to_the_top_of_the_minute() {

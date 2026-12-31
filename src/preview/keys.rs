@@ -4,16 +4,16 @@
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount64;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_ESCAPE, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_ESCAPE, VK_SPACE};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GUITHREADINFO, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_UP, PostMessageW,
+    GUITHREADINFO, GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLKHF_UP, PostMessageW,
 };
 
 use super::Signal;
 use crate::events::WM_APP_PREVIEW;
-use crate::window::keyhook::KeyHook;
+use crate::window::keyhook::{Decision, KeyHook, PRIO_PREVIEW};
 
 /// A space this soon after a letter belongs to the name being typed (ms).
 const NAME_MS: u64 = 1200;
@@ -24,6 +24,8 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 static TYPED_AT: AtomicU64 = AtomicU64::new(0);
 /// The key held down, whose repeats don't count.
 static HELD: AtomicU32 = AtomicU32::new(0);
+/// Most recent non-file foreground window (fast path avoiding cross-process calls).
+static LAST_NON_FILE_FG: AtomicIsize = AtomicIsize::new(0);
 
 pub struct Keys {
     _hook: KeyHook,
@@ -32,7 +34,8 @@ pub struct Keys {
 impl Keys {
     pub fn start(target: HWND) -> Result<Keys, String> {
         TARGET.store(target.0 as isize, Ordering::Relaxed);
-        Ok(Keys { _hook: KeyHook::start("preview-keys", hook_proc)? })
+        HELD.store(0, Ordering::Relaxed);
+        Ok(Keys { _hook: KeyHook::register("preview-keys", PRIO_PREVIEW, hook_handler)? })
     }
 }
 
@@ -65,7 +68,14 @@ pub fn shows_files(h: HWND) -> bool {
 fn in_file_list() -> bool {
     unsafe {
         let front = GetForegroundWindow();
+        if front.is_invalid() {
+            return false;
+        }
+        if front.0 as isize == LAST_NON_FILE_FG.load(Ordering::Relaxed) {
+            return false;
+        }
         if !shows_files(front) {
+            LAST_NON_FILE_FG.store(front.0 as isize, Ordering::Relaxed);
             return false;
         }
         let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
@@ -84,30 +94,29 @@ fn meaning(vk: u32, modified: bool, open: bool, since_letter: u64) -> Option<Sig
     }
 }
 
-fn modified() -> bool {
-    [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].iter().any(|k| unsafe { GetAsyncKeyState(i32::from(k.0)) } < 0)
-}
-
-unsafe extern "system" fn hook_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if code == HC_ACTION as i32 {
-        // SAFETY: for HC_ACTION, lParam points to the key's KBDLLHOOKSTRUCT.
-        let k = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
+unsafe fn hook_handler(code: i32, _wp: WPARAM, _lp: LPARAM, k: &KBDLLHOOKSTRUCT) -> Decision {
+    if code == HC_ACTION as i32 && (k.flags.0 & LLKHF_INJECTED.0) == 0 {
         if k.flags.0 & LLKHF_UP.0 != 0 {
             HELD.store(0, Ordering::Relaxed);
-        } else if HELD.swap(k.vkCode, Ordering::Relaxed) != k.vkCode && pressed(k.vkCode) {
-            return LRESULT(1);
+        } else if HELD.swap(k.vkCode, Ordering::Relaxed) != k.vkCode && pressed(k.vkCode, k.time) {
+            return Decision::Swallow;
         }
     }
-    unsafe { CallNextHookEx(None, code, wp, lp) }
+    Decision::Pass
 }
 
 /// A key went down. True when it is ours and Explorer shouldn't see it
 /// (the Space that opens goes on to it: it selects the file in focus).
-fn pressed(vk: u32) -> bool {
+fn pressed(vk: u32, time: u32) -> bool {
     let now = unsafe { GetTickCount64() };
     let names = (0x30..=0x5A).contains(&vk);
-    let ours = vk == u32::from(VK_SPACE.0) || (vk == u32::from(VK_ESCAPE.0) && OPEN.load(Ordering::Relaxed));
-    if !(names || ours) || !in_file_list() {
+    let open = OPEN.load(Ordering::Relaxed);
+    let ours = vk == u32::from(VK_SPACE.0) || (vk == u32::from(VK_ESCAPE.0) && open);
+    if !(names || ours) {
+        return false;
+    }
+    let modded = crate::window::keyhook::modifiers(time).any();
+    if modded || !in_file_list() {
         return false;
     }
     if names {
@@ -115,8 +124,7 @@ fn pressed(vk: u32) -> bool {
         return false;
     }
     let since = now.saturating_sub(TYPED_AT.load(Ordering::Relaxed));
-    let open = OPEN.load(Ordering::Relaxed);
-    let Some(s) = meaning(vk, modified(), open, since) else { return false };
+    let Some(s) = meaning(vk, modded, open, since) else { return false };
     unsafe {
         let _ = PostMessageW(Some(HWND(TARGET.load(Ordering::Relaxed) as *mut _)), WM_APP_PREVIEW, WPARAM(s as usize), LPARAM(0));
     }

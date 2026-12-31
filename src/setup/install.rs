@@ -21,6 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetWindowThreadProces
 use windows::core::{GUID, HSTRING, Interface, PCWSTR, PWSTR, w};
 
 use super::former;
+use crate::window::notes::DetachedApp;
+use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use super::identity::{self, Outcome};
 use crate::events::{WM_APP_SETUP_CLOSE_QUERY, WM_APP_SETUP_CLOSE_REQUEST, SETUP_CLOSE_READY, SETUP_CLOSE_BUSY, SETUP_CLOSE_BLOCKED, SETUP_CLOSE_ACCEPTED, setup_close_gate_name};
 use crate::log;
@@ -348,9 +350,7 @@ pub fn install(dir: &Path, notifications: bool) -> Result<Option<Outcome>, Strin
     if let Err(e) = list(dir, program.len()) {
         log::debug(&format!("setup: not in the list of apps: {e}"));
     }
-    if let Err(e) = shortcut(dir) {
-        log::debug(&format!("setup: no shortcut: {e}"));
-    }
+    shortcuts(dir, true);
     let known = notifications.then(|| identity::register(dir, true));
     drop(gate);
     start(dir)?;
@@ -390,6 +390,7 @@ fn update_locked(dir: &Path) -> Result<(), String> {
         staged.install(dir, UPDATE_BACKUP).map_err(|e| e.to_string())?;
         // An already enabled sparse package must be current before launching the app.
         identity::refresh(dir);
+        crate::taskmgr::ifeo::refresh_launcher_if_present(dir);
         drop(gate);
         match trial.start(dir) {
             Ok(()) => {}
@@ -403,6 +404,7 @@ fn update_locked(dir: &Path) -> Result<(), String> {
         former::clear(dir, known(&FOLDERID_Programs).as_deref());
         // Copies that were only unpacked aren't in Windows' list.
         if installed().is_some_and(|d| same_folder(&d, dir)) {
+            shortcuts(dir, false);
             let _ = list(dir, program.len()).inspect_err(|e| log::debug(&format!("setup: {e}")));
         }
         if let Err(e) = patiently(|| std::fs::remove_file(&backup)) {
@@ -553,20 +555,60 @@ fn list(dir: &Path, size: usize) -> windows::core::Result<()> {
     write_number("NoRepair", 1)
 }
 
-fn shortcut_file() -> Option<PathBuf> {
-    known(&FOLDERID_Programs).map(|d| d.join("Deskmate.lnk"))
+fn link_name(app: Option<DetachedApp>) -> &'static str {
+    match app {
+        None => "Deskmate.lnk",
+        Some(DetachedApp::Notes) => "Deskmate Notes.lnk",
+        Some(DetachedApp::Todo) => "Deskmate Todo.lnk",
+    }
 }
 
-/// In the Start menu. The app has no window to show, so it opens Settings.
-fn shortcut(dir: &Path) -> windows::core::Result<()> {
-    let Some(file) = shortcut_file() else { return Ok(()) };
+/// Never replace or remove a different shortcut that happens to have our name.
+fn owns_shortcut(file: &Path, app: DetachedApp) -> bool {
+    let read = || -> windows::core::Result<String> {
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.cast::<IPersistFile>()?.Load(&HSTRING::from(file), windows::Win32::System::Com::STGM_READ)?;
+            let store = link.cast::<IPropertyStore>()?;
+            Ok(store.GetValue(&crate::platform::win_facts::PKEY_APP_USER_MODEL_ID)?.to_string())
+        }
+    };
+    read().is_ok_and(|id| id == app.app_id())
+}
+
+fn shortcuts(dir: &Path, first_install: bool) {
+    let Some(programs) = known(&FOLDERID_Programs) else { return };
+    for app in DetachedApp::ALL.map(Some).into_iter().chain(first_install.then_some(None)) {
+        let name = link_name(app);
+        let file = programs.join(name);
+        if let Some(kind) = app && file.try_exists().unwrap_or(true) && !owns_shortcut(&file, kind) {
+            log::debug(&format!("setup: kept an unrelated {name}"));
+            continue;
+        }
+        if let Err(e) = shortcut(dir, &file, app) {
+            log::debug(&format!("setup: {name}: {e}"));
+        }
+    }
+}
+
+fn shortcut(dir: &Path, file: &Path, app: Option<DetachedApp>) -> windows::core::Result<()> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
         link.SetPath(&HSTRING::from(dir.join(EXE).as_path()))?;
-        link.SetArguments(w!("--settings"))?;
         link.SetWorkingDirectory(&HSTRING::from(dir))?;
-        link.SetDescription(&HSTRING::from(tr("Dynamic Island and dock")))?;
-        link.cast::<IPersistFile>()?.Save(&HSTRING::from(file.as_path()), true)
+        if let Some(app) = app {
+            link.SetArguments(&HSTRING::from(app.argument()))?;
+            link.SetIconLocation(&HSTRING::from(dir.join(EXE).as_path()), -app.icon_resource())?;
+            let label = match app { DetachedApp::Notes => tr("Open full Notes window"), DetachedApp::Todo => tr("Open full Todo window") };
+            link.SetDescription(&HSTRING::from(label))?;
+            let store: IPropertyStore = link.cast()?;
+            store.SetValue(&crate::platform::win_facts::PKEY_APP_USER_MODEL_ID, &app.app_id().into())?;
+            store.Commit()?;
+        } else {
+            link.SetArguments(w!("--settings"))?;
+            link.SetDescription(&HSTRING::from(tr("Dynamic Island and dock")))?;
+        }
+        link.cast::<IPersistFile>()?.Save(&HSTRING::from(file), true)
     }
 }
 
@@ -594,11 +636,19 @@ pub fn uninstall(dir: &Path, data: bool) -> Result<(), String> {
     }
     let _gate = quit_running(dir)?;
     identity::unregister();
+    if crate::taskmgr::ifeo::is_installed_for_deskmate() {
+        let _ = crate::taskmgr::ifeo::request_system_replace(false);
+    }
     if let Err(e) = crate::autostart::remove() {
         log::debug(&format!("setup: {e}"));
     }
-    if let Some(link) = shortcut_file() {
-        let _ = std::fs::remove_file(link);
+    if let Some(programs) = known(&FOLDERID_Programs) {
+        for app in DetachedApp::ALL.map(Some).into_iter().chain([None]) {
+            let file = programs.join(link_name(app));
+            if app.is_none_or(|kind| owns_shortcut(&file, kind)) {
+                let _ = std::fs::remove_file(file);
+            }
+        }
     }
     former::clear(dir, known(&FOLDERID_Programs).as_deref());
     remove_files(dir, data).map_err(|e| trf("Some files are still in use: {}", &[&e]))?;
@@ -614,7 +664,7 @@ fn free(exe: &Path) -> io::Result<()> {
 /// Only what is ours; the folder too, if nothing else is in it.
 fn remove_files(dir: &Path, data: bool) -> io::Result<()> {
     patiently(|| std::fs::remove_file(dir.join(EXE)))?;
-    for left in [OLD, NEW, UPDATE_BACKUP] {
+    for left in [OLD, NEW, UPDATE_BACKUP, crate::taskmgr::ifeo::LAUNCHER_EXE] {
         let _ = std::fs::remove_file(dir.join(left));
     }
     let kept = dir.join("data");
@@ -634,6 +684,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn productivity_shortcuts_round_trip_through_the_shell() {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize, STGM_READ};
+        let dir = folder("start-links");
+        let manifest = include_str!("../../package/store/AppxManifest.xml");
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+            for app in DetachedApp::ALL {
+                let path = dir.join(link_name(Some(app)));
+                shortcut(&dir, &path, None).unwrap();
+                assert!(!owns_shortcut(&path, app));
+                shortcut(&dir, &path, Some(app)).unwrap();
+                assert!(owns_shortcut(&path, app));
+                let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+                link.cast::<IPersistFile>().unwrap().Load(&HSTRING::from(path.as_path()), STGM_READ).unwrap();
+                let mut arg = [0u16; 64];
+                link.GetArguments(&mut arg).unwrap();
+                assert_eq!(String::from_utf16_lossy(&arg).trim_end_matches(char::from(0)), app.argument());
+                let mut icon = [0u16; 1024];
+                let mut index = 0;
+                link.GetIconLocation(&mut icon, &mut index).unwrap();
+                assert_eq!(index, -app.icon_resource());
+                let id = link.cast::<IPropertyStore>().unwrap().GetValue(&crate::platform::win_facts::PKEY_APP_USER_MODEL_ID).unwrap();
+                assert_eq!(id.to_string(), app.app_id());
+                assert!(manifest.contains(&format!("uap10:Parameters=\"{}\"", app.argument())));
+            }
+            CoUninitialize();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -778,8 +859,9 @@ mod tests {
         };
         let d = folder("remove");
         fill(&d);
+        std::fs::write(d.join(crate::taskmgr::ifeo::LAUNCHER_EXE), "x").unwrap();
         remove_files(&d, false).unwrap();
-        assert!(d.join("data").join("a").exists() && !d.join(EXE).exists());
+        assert!(d.join("data").join("a").exists() && !d.join(EXE).exists() && !d.join(crate::taskmgr::ifeo::LAUNCHER_EXE).exists());
         fill(&d);
         std::fs::write(d.join("mine.txt"), "x").unwrap();
         remove_files(&d, true).unwrap();

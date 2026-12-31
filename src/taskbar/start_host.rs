@@ -6,7 +6,7 @@ use windows::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_LWIN, VK_RWIN};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, KillTimer, SetTimer, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_CONTEXTMENU, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER,
 };
 use super::buttons::{OpenFlyout, now_ms};
 use super::bar::BarHit;
@@ -59,6 +59,18 @@ fn win_key(vk: u16, up: bool, held: &mut bool) -> WinKey {
     }
 }
 
+/// Classifies whether a window-procedure message carries a Start-flyout `Win` key event.
+fn flyout_win_msg(msg: u32, vk: u16) -> Option<bool> {
+    let win = vk == VK_LWIN.0 || vk == VK_RWIN.0;
+    match msg {
+        WM_KEYDOWN => Some(false),
+        WM_KEYUP => Some(true),
+        WM_SYSKEYDOWN if win => Some(false),
+        WM_SYSKEYUP if win => Some(true),
+        _ => None,
+    }
+}
+
 pub(super) fn windows_start() {
     send_keys(&[VK_LWIN.0]);
 }
@@ -78,7 +90,19 @@ impl Host {
         if !flyout::should_reopen(last, &kind, now_ms()) {
             return;
         }
-        let Some(anchor) = self.bars[i].part_on_screen(BarHit::Start) else { return windows_start() };
+        let Some(anchor) = self.bars[i].part_on_screen(BarHit::Start).or_else(|| {
+            if self.cfg.start_menu {
+                let _ = self.draw_bar(i);
+                self.bars[i].part_on_screen(BarHit::Start)
+            } else {
+                None
+            }
+        }) else {
+            if !self.cfg.start_menu {
+                windows_start();
+            }
+            return;
+        };
         self.tip.hide();
         self.close_peek();
         let start_return = self.start_focus_return();
@@ -95,16 +119,25 @@ impl Host {
             Ok(f) => {
                 let cat = &mut self.catalog;
                 let _ = f.draw(&self.dev, &self.text, &self.theme, |p| menu.draw(p, cat));
+                crate::window::cursor::working(f.hwnd, cat.loading());
+                let animating = menu.animating();
+                let flyout_hwnd = f.hwnd;
                 f.show();
                 // What is typed from now on comes here.
-                menu.field.focus(f.hwnd);
+                menu.field.focus(flyout_hwnd);
                 self.replace_flyout(OpenFlyout { start: Some(menu), start_return, ..OpenFlyout::plain(f, i, anchor) });
-                self.draw_start();
+                if animating {
+                    unsafe {
+                        SetTimer(Some(flyout_hwnd), TIMER_FLIP, FLIP_FRAME_MS, None);
+                    }
+                }
                 self.redraw(i);
             }
             Err(e) => {
                 log::debug(&format!("taskbar start menu failed: {e}"));
-                windows_start();
+                if !self.cfg.start_menu {
+                    windows_start();
+                }
             }
         }
     }
@@ -280,16 +313,28 @@ impl Host {
 
     pub(super) fn on_start_flyout(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         let hwnd = self.flyout.as_ref()?.flyout.hwnd;
-        self.flyout.as_mut()?.start.as_mut()?.now = now_ms();
-        if msg == WM_KEYDOWN || msg == WM_KEYUP {
+        let now = now_ms();
+        self.flyout.as_mut()?.start.as_mut()?.now = now;
+        if let Some(is_up) = flyout_win_msg(msg, wp.0 as u16) {
             let m = self.flyout.as_mut()?.start.as_mut()?;
-            match win_key(wp.0 as u16, msg == WM_KEYUP, &mut m.win_held) {
-                WinKey::Mask => super::numkeys::mask_start(),
-                WinKey::Close => self.close_flyout(),
-                WinKey::Nothing if msg == WM_KEYUP => return None,
+            match win_key(wp.0 as u16, is_up, &mut m.win_held) {
+                WinKey::Mask => {
+                    // Only inject the mask backstop if `numkeys` is NOT already
+                    // tracking this `Win` press (injecting `VK_NOTHING` mid-hold
+                    // would break external single-tap launchers like Raycast).
+                    if !super::numkeys::win_in_progress() {
+                        super::numkeys::mask_start_sync();
+                    }
+                }
+                WinKey::Close => {
+                    self.last_handled_start_seq = super::numkeys::start_seq();
+                    self.last_start_toggle_ms = now;
+                    self.close_flyout();
+                }
+                WinKey::Nothing if is_up => return None,
                 WinKey::Nothing => {}
             }
-            if msg == WM_KEYUP || matches!(VIRTUAL_KEY(wp.0 as u16), VK_LWIN | VK_RWIN) {
+            if is_up || matches!(VIRTUAL_KEY(wp.0 as u16), VK_LWIN | VK_RWIN) {
                 return Some(LRESULT(0));
             }
         }
@@ -415,6 +460,9 @@ mod tests {
         assert_eq!(win_key(0xE8, false, &mut held), WinKey::Nothing, "our own mask key");
         assert_eq!(win_key(LWIN, true, &mut held), WinKey::Close);
         assert!(!held);
+        assert_eq!(flyout_win_msg(WM_SYSKEYDOWN, VK_LWIN.0), Some(false));
+        assert_eq!(flyout_win_msg(WM_SYSKEYUP, VK_RWIN.0), Some(true));
+        assert_eq!(flyout_win_msg(WM_SYSKEYDOWN, u16::from(b'E')), None);
     }
 
     #[test]

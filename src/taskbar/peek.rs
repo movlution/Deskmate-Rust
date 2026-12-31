@@ -7,20 +7,17 @@ use std::sync::Once;
 
 use windows::Foundation::Numerics::Vector2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{
-    DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_SOURCECLIENTAREAONLY, DWM_TNP_VISIBLE, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail,
-    DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
-};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOPMOST, IDC_ARROW, LoadCursorW, MA_NOACTIVATE, RegisterClassExW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
     SetWindowPos, WM_MOUSEACTIVATE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
-use windows::core::{BOOL, PCWSTR, Result, w};
+use windows::core::{PCWSTR, Result, w};
 
 use super::geometry::{self, Side};
 use crate::config::{Rgba, Theme};
-use crate::layout::{RectF, RectI};
+use crate::layout::{RectF, RectI, fitted};
+use crate::platform::dwm::Thumbnail as Thumb;
 use crate::log;
 use crate::monitors::MonitorInfo;
 use crate::render::device::RenderDevice;
@@ -84,13 +81,6 @@ pub fn fits(n: usize, vertical: bool, room: f32) -> bool {
     n > 0 && (if vertical { h } else { w }) + 2.0 * DOCK_GAP <= room
 }
 
-/// A picture `src` large, whole, in the middle of `area`; never enlarged.
-pub fn fitted(src: (f32, f32), area: RectF) -> RectF {
-    let k = (area.w / src.0.max(1.0)).min(area.h / src.1.max(1.0)).min(1.0);
-    let (w, h) = (src.0 * k, src.1 * k);
-    RectF { x: area.x + (area.w - w) / 2.0, y: area.y + (area.h - h) / 2.0, w, h }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PeekHit {
     Open(usize),
@@ -100,46 +90,6 @@ pub enum PeekHit {
 pub fn hit(cards: &[Card], x: f32, y: f32) -> Option<PeekHit> {
     let i = cards.iter().position(|c| c.rect.contains(x, y))?;
     Some(if cards[i].close.contains(x, y) { PeekHit::Close(i) } else { PeekHit::Open(i) })
-}
-
-/// A window's live picture; unregistered when dropped.
-pub(super) struct Thumb(isize);
-
-impl Thumb {
-    /// Registers `source`'s picture on `dest`. `None` when Windows has none.
-    pub(super) fn new(dest: HWND, source: HWND) -> Option<Thumb> {
-        unsafe { DwmRegisterThumbnail(dest, source) }.ok().map(Thumb)
-    }
-
-    pub(super) fn source_size(&self) -> Option<(f32, f32)> {
-        let s = unsafe { DwmQueryThumbnailSourceSize(self.0) }.ok()?;
-        (s.cx > 0 && s.cy > 0).then_some((s.cx as f32, s.cy as f32))
-    }
-
-    /// Shows it at `r` (physical px in the popup).
-    pub(super) fn place(&self, r: RECT) -> Result<()> {
-        self.place_faded(r, 255)
-    }
-
-    pub(super) fn place_faded(&self, r: RECT, opacity: u8) -> Result<()> {
-        let p = DWM_THUMBNAIL_PROPERTIES {
-            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY,
-            rcDestination: r,
-            opacity,
-            fVisible: BOOL(i32::from(opacity != 0)),
-            fSourceClientAreaOnly: BOOL(0),
-            ..Default::default()
-        };
-        unsafe { DwmUpdateThumbnailProperties(self.0, &p) }
-    }
-}
-
-impl Drop for Thumb {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DwmUnregisterThumbnail(self.0);
-        }
-    }
 }
 
 fn register_class() {
@@ -360,14 +310,6 @@ mod tests {
         assert!(!fits(6, true, 864.0));
         assert!(fits(6, false, 1536.0));
         assert!(!fits(0, false, 1536.0));
-    }
-
-    #[test]
-    fn a_picture_keeps_its_shape_and_is_never_enlarged() {
-        let area = RectF { x: 10.0, y: 20.0, w: 200.0, h: 100.0 };
-        assert_eq!(fitted((1600.0, 800.0), area), area);
-        assert_eq!(fitted((800.0, 800.0), area), RectF { x: 60.0, y: 20.0, w: 100.0, h: 100.0 });
-        assert_eq!(fitted((50.0, 20.0), area), RectF { x: 85.0, y: 60.0, w: 50.0, h: 20.0 });
     }
 
     #[test]

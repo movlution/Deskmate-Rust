@@ -4,51 +4,27 @@
 
 use std::cell::Cell;
 
-use windows::Win32::Foundation::{HWND, LPARAM, PROPERTYKEY, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
-use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_MOUSE, IsWindowEnabled, SendInput};
-use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
     DeregisterShellHookWindow, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_HIDE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EnumWindows, GA_ROOT, GA_ROOTOWNER, GWL_EXSTYLE, GetAncestor,
-    GetForegroundWindow, GetLastActivePopup, GetPropW, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST, IsIconic,
-    IsWindow, IsWindowVisible, OBJID_WINDOW, PostMessageW, RegisterShellHookWindow, RegisterWindowMessageW, SC_CLOSE, SW_MINIMIZE, SW_RESTORE, SWP_ASYNCWINDOWPOS,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SetForegroundWindow, SetWindowPos, ShowWindowAsync, SwitchToThisWindow, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_SYSCOMMAND, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    GetForegroundWindow, GetLastActivePopup, GetPropW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HWND_NOTOPMOST, IsIconic, IsWindowVisible, OBJID_WINDOW,
+    PostMessageW, RegisterShellHookWindow, RegisterWindowMessageW, SC_CLOSE, SW_MINIMIZE, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+    SetWindowPos, ShowWindowAsync, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_SYSCOMMAND, WS_EX_TOPMOST,
 };
 #[cfg(test)]
-use windows::Win32::UI::WindowsAndMessaging::GetWindow;
+use windows::Win32::UI::WindowsAndMessaging::{GetWindow, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW};
 use windows::core::{BOOL, w};
 
 use super::tasks::{TaskWindow, counts_as_task};
 use crate::events::WM_APP_TASKS;
+pub(super) use crate::platform::win_facts::{PKEY_APP_USER_MODEL_ID, window_title as title_of};
 pub use crate::platform::win_facts::{class_of, process_aumid, process_of, window_facts as facts};
-
-/// `PKEY_AppUserModel_ID` (propkey.h), the app a window belongs to.
-pub(super) const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY { fmtid: windows::core::GUID::from_u128(0x9f4c2855_9f79_4b39_a8d0_e1d42de1d5f3), pid: 5 };
 
 thread_local! {
     static WINDOW_HOOKS: Cell<[isize; 2]> = const { Cell::new([0; 2]) };
     static TARGET: Cell<isize> = const { Cell::new(0) };
-}
-
-pub(super) fn title_of(hwnd: HWND) -> String {
-    unsafe {
-        let n = GetWindowTextLengthW(hwnd);
-        if n <= 0 {
-            return String::new();
-        }
-        let mut buf = vec![0u16; n as usize + 1];
-        let got = GetWindowTextW(hwnd, &mut buf);
-        String::from_utf16_lossy(&buf[..got.max(0) as usize])
-    }
-}
-
-fn aumid_of(hwnd: HWND) -> Option<String> {
-    unsafe {
-        let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd).ok()?;
-        let v = store.GetValue(&PKEY_APP_USER_MODEL_ID).ok()?;
-        Some(v.to_string()).filter(|s| !s.is_empty())
-    }
 }
 
 pub fn describe(hwnd: HWND) -> Option<TaskWindow> {
@@ -56,7 +32,7 @@ pub fn describe(hwnd: HWND) -> Option<TaskWindow> {
         return None;
     }
     let (pid, exe) = process_of(hwnd);
-    let aumid = aumid_of(hwnd).or_else(|| process_aumid(pid));
+    let aumid = crate::platform::win_facts::window_aumid(hwnd).or_else(|| process_aumid(pid));
     Some(TaskWindow { hwnd: hwnd.0 as isize, title: title_of(hwnd), aumid, exe })
 }
 
@@ -80,21 +56,15 @@ pub fn enum_tasks() -> Vec<TaskWindow> {
     out
 }
 
-/// The windows that have a button right now: cheaper than `enum_tasks`.
+/// The windows that have a button on the dock right now: cheaper than `enum_tasks`.
 pub fn task_handles() -> Vec<isize> {
-    unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
-        // SAFETY: lp is the &mut Vec passed below, alive for the call.
-        let out = unsafe { &mut *(lp.0 as *mut Vec<isize>) };
-        if !crate::window::notes::owns(hwnd) && !crate::window::notes::todo_owns(hwnd) && counts_as_task(&facts(hwnd)) {
-            out.push(hwnd.0 as isize);
-        }
-        BOOL(1)
-    }
-    let mut out: Vec<isize> = Vec::new();
-    unsafe {
-        let _ = EnumWindows(Some(each), LPARAM(&mut out as *mut Vec<isize> as isize));
-    }
-    out
+    crate::platform::win_facts::task_window_handles()
+        .into_iter()
+        .filter(|&h| {
+            let hwnd = HWND(h as *mut _);
+            !crate::window::notes::owns(hwnd) && !crate::window::notes::todo_owns(hwnd)
+        })
+        .collect()
 }
 
 /// Which window counts as in front right now: prefers the live foreground
@@ -103,37 +73,14 @@ pub fn effective_active(recorded: Option<isize>, live_fg: Option<isize>, fg_is_o
     if fg_is_ours { recorded } else { live_fg }
 }
 
-/// Brings a window forward, restoring it if minimised. Satisfies Windows'
-/// foreground lock and activates an owned modal dialog when one is open.
+/// Brings a window forward, restoring it if minimised.
 pub fn activate(h: isize) {
-    let hwnd = HWND(h as *mut _);
-    unsafe {
-        if !IsWindow(Some(hwnd)).as_bool() {
-            return;
-        }
-        let popup = GetLastActivePopup(hwnd);
-        let target = if popup != hwnd
-            && !popup.is_invalid()
-            && popup_can_activate(IsWindowVisible(popup).as_bool(), IsWindowEnabled(popup).as_bool(), GetWindowLongPtrW(popup, GWL_EXSTYLE) as u32)
-        {
-            popup
-        } else {
-            hwnd
-        };
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
-        }
-        if !SetForegroundWindow(target).as_bool() {
-            let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
-            SendInput(&[nothing], size_of::<INPUT>() as i32);
-            if !SetForegroundWindow(target).as_bool() {
-                SwitchToThisWindow(target, true);
-            }
-        }
-    }
+    let _ = crate::platform::win_facts::focus_window(HWND(h as *mut _));
 }
 
+#[cfg(test)]
 fn popup_can_activate(visible: bool, enabled: bool, style: u32) -> bool {
+    let _ = GetLastActivePopup;
     visible && enabled && style & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) == 0
 }
 

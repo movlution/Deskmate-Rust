@@ -5,16 +5,19 @@
 use std::ffi::c_void;
 use std::path::Path;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, PROPERTYKEY};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, PROPERTYKEY, RECT};
 use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-use windows::Win32::UI::Input::KeyboardAndMouse::{INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, IsWindowEnabled, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, IsWindowEnabled, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput, VIRTUAL_KEY,
+};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, EnumWindows, FindWindowExW, GW_OWNER, GWL_EXSTYLE, GetClassNameW, GetForegroundWindow, GetLastActivePopup,
-    GetPropW, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SW_RESTORE, SetForegroundWindow, ShowWindowAsync,
-    SwitchToThisWindow, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    ASFW_ANY, AllowSetForegroundWindow, BringWindowToTop, EnumWindows, FindWindowExW, GA_ROOTOWNER, GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GetAncestor, GetClassNameW,
+    GetForegroundWindow, GetLastActivePopup, GetPropW, GetWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, HWND_NOTOPMOST,
+    HWND_TOP, HWND_TOPMOST, IsIconic, IsWindow, IsWindowVisible, SW_RESTORE, SW_SHOW, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SetForegroundWindow, SetWindowPos, ShowWindow,
+    ShowWindowAsync, SwitchToThisWindow, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 use windows::core::{BOOL, GUID, HSTRING, PWSTR, w};
 
@@ -30,6 +33,43 @@ pub fn class_of(hwnd: HWND) -> String {
     let mut buf = [0u16; 256];
     let n = unsafe { GetClassNameW(hwnd, &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
+}
+
+/// Top-level window caption text, or empty string if unavailable.
+pub fn window_title(hwnd: HWND) -> String {
+    unsafe {
+        let n = GetWindowTextLengthW(hwnd);
+        if n <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; n as usize + 1];
+        let got = GetWindowTextW(hwnd, &mut buf);
+        String::from_utf16_lossy(&buf[..got.max(0) as usize])
+    }
+}
+
+/// `(thread_id, process_id)` identity for validating a cached HWND has not
+/// been recycled across processes/threads.
+pub fn window_identity(hwnd: HWND) -> Option<(u32, u32)> {
+    let mut pid = 0u32;
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    (tid != 0 && pid != 0).then_some((tid, pid))
+}
+
+/// All Alt+Tab-eligible top-level windows in top-to-bottom Z-order.
+pub fn task_window_handles() -> Vec<isize> {
+    unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(lp.0 as *mut Vec<isize>) };
+        if counts_as_task(&window_facts(hwnd)) {
+            out.push(hwnd.0 as isize);
+        }
+        BOOL(1)
+    }
+    let mut out = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut out as *mut Vec<isize> as isize));
+    }
+    out
 }
 
 /// What taskbar and foreground eligibility rules need to know about a window.
@@ -51,6 +91,183 @@ pub struct WinFacts {
 /// activatable, non-tool window.
 pub fn counts_as_task(f: &WinFacts) -> bool {
     f.visible && !f.cloaked && !f.deleted && !IGNORED_SHELL_CLASSES.contains(&f.class.as_str()) && (f.app_window || (!f.owned && !f.tool && !f.no_activate))
+}
+
+/// Pure eligibility rule for whether a window is currently visible on the desktop
+/// and should be cleared away by Show Desktop.
+pub fn is_visible_desktop_occupant(facts: &WinFacts, iconic: bool) -> bool {
+    !iconic && counts_as_task(facts)
+}
+
+/// Pure rule for which non-topmost windows must stay above `DeskmateDesktop`.
+/// Explorer's `Progman`/`WorkerW` and minimized windows stay below it so the
+/// Desktop Launcher never disappears under the native wallpaper.
+pub fn should_sit_above_desktop(facts: &WinFacts, not_self: bool, iconic: bool, topmost: bool, non_empty: bool) -> bool {
+    not_self
+        && !iconic
+        && !topmost
+        && non_empty
+        && facts.visible
+        && !facts.cloaked
+        && !facts.deleted
+        && !super::explorer::is_desktop_class(&facts.class)
+        && !super::explorer::is_explorer_tray_class(&facts.class)
+        && facts.class != "Windows.UI.Core.CoreWindow"
+        && (facts.app_window || (!facts.tool && !facts.no_activate))
+}
+
+/// Visible, non-minimized user application windows in top-to-bottom Z-order.
+pub fn visible_app_windows() -> Vec<HWND> {
+    unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let out = unsafe { &mut *(lp.0 as *mut Vec<HWND>) };
+        let iconic = unsafe { IsIconic(hwnd) }.as_bool();
+        if !iconic && is_visible_desktop_occupant(&window_facts(hwnd), iconic) {
+            out.push(hwnd);
+        }
+        BOOL(1)
+    }
+    let mut out = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut out as *mut Vec<HWND> as isize));
+    }
+    out
+}
+
+/// Root-owner handle of the current foreground window, if valid.
+pub fn foreground_root_hwnd() -> Option<HWND> {
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.is_invalid() {
+        return None;
+    }
+    let root = unsafe { GetAncestor(fg, GA_ROOTOWNER) };
+    Some(if root.is_invalid() { fg } else { root })
+}
+
+/// Z-order anchor for the primary desktop surface: immediately below the
+/// lowest visible non-minimized normal window, or `HWND_TOP` (top of non-topmost,
+/// above Explorer `Progman`/`WorkerW`) when no normal app windows are visible.
+pub fn desktop_insert_after(desktop_hwnd: HWND) -> HWND {
+    struct ZSearch {
+        desktop: HWND,
+        last_above: Option<HWND>,
+    }
+    unsafe extern "system" fn each(w: HWND, lp: LPARAM) -> BOOL {
+        let st = unsafe { &mut *(lp.0 as *mut ZSearch) };
+        if w == st.desktop {
+            return BOOL(1);
+        }
+        unsafe {
+            if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() {
+                return BOOL(1);
+            }
+            let ex = GetWindowLongPtrW(w, GWL_EXSTYLE) as u32;
+            if ex & WS_EX_TOPMOST.0 != 0 {
+                return BOOL(1);
+            }
+            let mut r = RECT::default();
+            let non_empty = GetWindowRect(w, &mut r).is_ok() && r.right > r.left && r.bottom > r.top;
+            let f = window_facts(w);
+            if should_sit_above_desktop(&f, true, false, false, non_empty) {
+                st.last_above = Some(w);
+            }
+        }
+        BOOL(1)
+    }
+    let mut state = ZSearch { desktop: desktop_hwnd, last_above: None };
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut state as *mut ZSearch as isize));
+    }
+    state.last_above.unwrap_or(HWND_TOP)
+}
+
+/// Z-order anchor when restoring user windows from Show Desktop: places
+/// `desktop_hwnd` below every user window (including ones just queued for
+/// `SW_RESTORE`) while staying above any visible Explorer desktop `WorkerW`.
+pub fn desktop_restore_anchor(desktop_hwnd: HWND) -> HWND {
+    use windows::Win32::UI::WindowsAndMessaging::HWND_BOTTOM;
+    let explorer_pid = super::explorer::explorer_process_id();
+    if explorer_pid == 0 {
+        return HWND_BOTTOM;
+    }
+    struct Walk {
+        desktop: HWND,
+        explorer_pid: u32,
+        above_shell: Option<HWND>,
+    }
+    unsafe extern "system" fn each(w: HWND, lp: LPARAM) -> BOOL {
+        let st = unsafe { &mut *(lp.0 as *mut Walk) };
+        if w == st.desktop {
+            return BOOL(1);
+        }
+        unsafe {
+            if !IsWindowVisible(w).as_bool() || IsIconic(w).as_bool() || is_cloaked(w) {
+                return BOOL(1);
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(w, Some(&mut pid));
+            if pid == st.explorer_pid && class_of(w) == "WorkerW" {
+                let has_defview = FindWindowExW(Some(w), None, w!("SHELLDLL_DefView"), None).is_ok_and(|c| !c.is_invalid());
+                if has_defview
+                    && let Ok(prev) = GetWindow(w, GW_HWNDPREV)
+                    && !prev.is_invalid()
+                    && prev != st.desktop
+                {
+                    st.above_shell = Some(prev);
+                    return BOOL(0);
+                }
+            }
+        }
+        BOOL(1)
+    }
+    let mut walk = Walk { desktop: desktop_hwnd, explorer_pid, above_shell: None };
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&mut walk as *mut Walk as isize));
+    }
+    walk.above_shell.unwrap_or(HWND_BOTTOM)
+}
+
+/// True if an Explorer desktop surface (`Progman`/`WorkerW`) currently sits
+/// above `desktop_hwnd` in Z-order and covers its area.
+pub fn window_covered_by_shell_desktop(desktop_hwnd: HWND) -> bool {
+    let mut dr = RECT::default();
+    if unsafe { !IsWindowVisible(desktop_hwnd).as_bool() || GetWindowRect(desktop_hwnd, &mut dr).is_err() } {
+        return false;
+    }
+    let explorer_pid = super::explorer::explorer_process_id();
+    let mut above = unsafe { GetWindow(desktop_hwnd, GW_HWNDPREV) };
+    for _ in 0..256 {
+        let Ok(w) = above else { break };
+        if w.is_invalid() {
+            break;
+        }
+        unsafe {
+            if IsWindowVisible(w).as_bool() && !IsIconic(w).as_bool() && !is_cloaked(w) {
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(w, Some(&mut pid));
+                if explorer_pid == 0 || pid == explorer_pid {
+                    let class = class_of(w);
+                    let is_shell = if class == "Progman" {
+                        true
+                    } else if class == "WorkerW" {
+                        let has_defview = FindWindowExW(Some(w), None, w!("SHELLDLL_DefView"), None).is_ok_and(|c| !c.is_invalid());
+                        let mut r = RECT::default();
+                        let covers_all = GetWindowRect(w, &mut r).is_ok() && r.left <= dr.left && r.right >= dr.right && r.top <= dr.top && r.bottom >= dr.bottom;
+                        has_defview || covers_all
+                    } else {
+                        false
+                    };
+                    if is_shell {
+                        let mut r = RECT::default();
+                        if GetWindowRect(w, &mut r).is_ok() && r.left < dr.right && r.right > dr.left && r.top < dr.bottom && r.bottom > dr.top {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        above = unsafe { GetWindow(w, GW_HWNDPREV) };
+    }
+    false
 }
 
 /// Reads live Win32 + DWM eligibility facts for `hwnd`.
@@ -102,6 +319,16 @@ pub fn process_aumid(pid: u32) -> Option<String> {
         }
         // `len` counts the terminating NUL.
         Some(String::from_utf16_lossy(&buf[..(len as usize - 1).min(buf.len())]))
+    }
+}
+
+/// Match an owned top-level window to its Start shortcut. Clear before destruction.
+#[cfg(not(feature = "store"))]
+pub(crate) fn set_window_app_id(hwnd: HWND, id: Option<&str>) -> windows::core::Result<()> {
+    use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+    unsafe {
+        let store: IPropertyStore = SHGetPropertyStoreForWindow(hwnd)?;
+        store.SetValue(&PKEY_APP_USER_MODEL_ID, &id.map(PROPVARIANT::from).unwrap_or_default())
     }
 }
 
@@ -160,13 +387,64 @@ pub fn focus_window(hwnd: HWND) -> bool {
             let _ = AttachThreadInput(our_tid, fg_tid, false);
         }
         if !raised {
-            let nothing = INPUT { r#type: INPUT_MOUSE, ..Default::default() };
+            let nothing = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } };
             SendInput(&[nothing], size_of::<INPUT>() as i32);
             if !SetForegroundWindow(target).as_bool() {
                 SwitchToThisWindow(target, true);
             }
         }
         true
+    }
+}
+
+/// Shows and reliably foregrounds one of Deskmate's own top-level windows
+/// even when Windows' foreground lock is held by another app after a global
+/// shortcut was intercepted.
+pub fn focus_own_window(hwnd: HWND, keep_topmost: bool) {
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return;
+        }
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        } else if !IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if GetForegroundWindow() == hwnd {
+            return;
+        }
+
+        // Stage 2: temporarily share input state with the current foreground thread.
+        let fg = GetForegroundWindow();
+        let fg_tid = if !fg.is_invalid() { GetWindowThreadProcessId(fg, None) } else { 0 };
+        let our_tid = GetCurrentThreadId();
+        if fg_tid != 0 && fg_tid != our_tid {
+            let attached = AttachThreadInput(our_tid, fg_tid, true).as_bool();
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            let _ = SetForegroundWindow(hwnd);
+            if attached {
+                let _ = AttachThreadInput(our_tid, fg_tid, false);
+            }
+            if GetForegroundWindow() == hwnd {
+                return;
+            }
+        }
+
+        // Stage 3: valid zero-delta mouse input + Z-order topmost pulse + retry.
+        let nothing = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dwFlags: MOUSEEVENTF_MOVE, ..Default::default() } } };
+        SendInput(&[nothing], size_of::<INPUT>() as i32);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        if !keep_topmost {
+            let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        }
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if GetForegroundWindow() != hwnd {
+            SwitchToThisWindow(hwnd, true);
+        }
     }
 }
 
@@ -266,6 +544,30 @@ fn exe_version_names(exe: &str) -> (Option<String>, Option<String>) {
         };
         (query("ProductName"), query("FileDescription"))
     }
+}
+
+/// Pure selector for an application's display name given PE version strings
+/// and its executable path.
+fn pick_exe_display_name(exe: &str, product_name: Option<&str>, file_desc: Option<&str>) -> Option<String> {
+    let usable = |s: Option<&str>| -> Option<String> {
+        let trimmed = s?.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        let generic = trimmed.is_empty()
+            || trimmed.len() > 48
+            || lower.starts_with("todo:")
+            || lower.contains("windows operating system")
+            || lower.ends_with(".exe");
+        (!generic).then(|| trimmed.to_string())
+    };
+    usable(file_desc)
+        .or_else(|| usable(product_name))
+        .or_else(|| Path::new(exe).file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).map(str::to_owned))
+}
+
+/// Human-friendly application name for `exe` using PE metadata with a file-stem fallback.
+pub fn exe_display_name(exe: &str) -> Option<String> {
+    let (prod, desc) = exe_version_names(exe);
+    pick_exe_display_name(exe, prod.as_deref(), desc.as_deref())
 }
 
 /// Finds the topmost external task window belonging to `aumid`, `exe`, or
@@ -368,6 +670,15 @@ pub fn send_keys(keys: &[u16]) {
     }
 }
 
+/// `(shift, ctrl)` held during a Win32 mouse message (`wParam`) or in the message queue.
+pub fn click_modifiers(wparam: usize) -> (bool, bool) {
+    use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_SHIFT};
+    let shift = (wparam & MK_SHIFT.0 as usize) != 0 || unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
+    let ctrl = (wparam & MK_CONTROL.0 as usize) != 0 || unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
+    (shift, ctrl)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -427,5 +738,49 @@ mod tests {
         assert!(matches_app_display_name(r"C:\Tools\app.exe", None, Some("Studio Messenger"), "Studio Messenger"));
         assert!(!matches_app_display_name(r"C:\Tools\other.exe", Some("Other"), Some("Other"), "Sample Mail"));
         assert!(!matches_app_display_name(r"C:\Tools\a.exe", None, None, "a"));
+    }
+
+    #[test]
+    fn desktop_occupant_and_z_order_rules_keep_apps_above_and_wallpaper_below() {
+        let app = WinFacts { visible: true, class: "Chrome_WidgetWin_1".into(), ..WinFacts::default() };
+        assert!(is_visible_desktop_occupant(&app, false));
+        assert!(!is_visible_desktop_occupant(&app, true));
+        assert!(!is_visible_desktop_occupant(&WinFacts { class: "DeskmateDesktop".into(), ..app.clone() }, false));
+
+        assert!(should_sit_above_desktop(&app, true, false, false, true));
+        assert!(!should_sit_above_desktop(&app, false, false, false, true));
+        assert!(!should_sit_above_desktop(&app, true, true, false, true));
+        assert!(!should_sit_above_desktop(&app, true, false, true, true));
+        assert!(!should_sit_above_desktop(&app, true, false, false, false));
+        assert!(!should_sit_above_desktop(&WinFacts { class: "Progman".into(), ..app.clone() }, true, false, false, true));
+        assert!(!should_sit_above_desktop(&WinFacts { class: "WorkerW".into(), ..app.clone() }, true, false, false, true));
+        assert!(!should_sit_above_desktop(&WinFacts { class: "DeskmateDesktop".into(), ..app.clone() }, true, false, false, true));
+        assert!(!should_sit_above_desktop(&WinFacts { class: "Windows.UI.Core.CoreWindow".into(), ..app.clone() }, true, false, false, true));
+        assert!(should_sit_above_desktop(&WinFacts { owned: true, ..app }, true, false, false, true));
+    }
+
+    #[test]
+    fn click_modifiers_detects_win32_wparam_flags() {
+        use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
+        assert_eq!(click_modifiers(MK_SHIFT.0 as usize).0, true);
+        assert_eq!(click_modifiers(MK_CONTROL.0 as usize).1, true);
+        assert_eq!(click_modifiers((MK_SHIFT.0 | MK_CONTROL.0) as usize), (true, true));
+    }
+
+    #[test]
+    fn exe_display_name_prefers_usable_pe_metadata_and_falls_back_to_stem() {
+        assert_eq!(
+            pick_exe_display_name(r"C:\Windows\explorer.exe", Some("Microsoft® Windows® Operating System"), Some("Windows Explorer")),
+            Some("Windows Explorer".into())
+        );
+        assert_eq!(
+            pick_exe_display_name(r"C:\Program Files\App\code.exe", Some("Visual Studio Code"), None),
+            Some("Visual Studio Code".into())
+        );
+        assert_eq!(
+            pick_exe_display_name(r"C:\Tools\demo.exe", Some("TODO: <Product name>"), Some("demo.exe")),
+            Some("demo".into())
+        );
+        assert_eq!(pick_exe_display_name("", None, None), None);
     }
 }

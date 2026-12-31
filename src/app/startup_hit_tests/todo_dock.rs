@@ -134,6 +134,11 @@ fn owned_todo_dock_notch_native_single_model() {
         assert!(notes::todo_owns(hwnd)&&notes::todo_running());assert!(!notes::owns(hwnd));
         assert!(state(island,|a|a.notes_window.is_none()));
         assert!(!file.exists(),"launch must not create an empty store");
+        #[cfg(not(feature = "store"))]
+        assert_eq!(crate::platform::win_facts::window_aumid(hwnd).as_deref(), Some(notes::DetachedApp::Todo.app_id()));
+        msg(island, crate::events::WM_APP_SHOW, notes::DetachedApp::Todo.show_code(), LPARAM(0));
+        pump();
+        assert!(notes::todo_owns(hwnd) && visible(hwnd) && !iconic(hwnd));
         full_click(island,TodoAction::Write);
         type_text(hwnd,"water synthetic plant tomorrow\r");
         wait("dated task durably written",||file.exists()&&records(&file).len()==1);
@@ -143,6 +148,14 @@ fn owned_todo_dock_notch_native_single_model() {
         type_text(hwnd,"synthetic beta task\r");
         wait("second task durably written",||records(&file).len()==2);
         let beta=records(&file).iter().find(|t|t.added_ms!=dated).unwrap().added_ms;
+        full_click(island, TodoAction::Edit(beta, false));
+        full_click(island, TodoAction::Due(crate::todo::panel::QuickDate::Tomorrow));
+        full_click(island, TodoAction::Add);
+        wait("quick date persisted", || records(&file).iter().any(|t| t.added_ms == beta && t.due.is_some()));
+        full_click(island, TodoAction::Remove(beta, false));
+        wait("removed", || records(&file).len() == 1);
+        full_click(island, TodoAction::Undo);
+        wait("undo restored identity and date", || records(&file).iter().any(|t| t.added_ms == beta && t.due.is_some()));
         let sealed=fs::read(&file).unwrap();
         assert!(sealed.starts_with(b"sealed:")&&!String::from_utf8_lossy(&sealed).contains("synthetic"));
         // Press/release on different controls must not change either task.

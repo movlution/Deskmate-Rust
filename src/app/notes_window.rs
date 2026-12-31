@@ -80,7 +80,10 @@ impl App {
     }
 
     fn open_notes_from(&mut self, requested: Option<&str>, source: Option<isize>) {
-        let Some(index) = self.panels.iter().position(|panel| panel.id() == PanelId::Notes) else { return };
+        let notch_index = self.panels.iter().position(|panel| panel.id() == PanelId::Notes);
+        if notch_index.is_none() && self.desktop_notes.is_none() {
+            self.desktop_notes = Some(crate::notes::panel::NotesPanel::new());
+        }
         if self.focus_notes_window() {
             return;
         }
@@ -102,17 +105,29 @@ impl App {
                 }
             }
         }
-        if self.size == SizeClass::Expanded && (self.active == index || self.shown_tab() == index) {
+        if let Some(index) = notch_index
+            && self.size == SizeClass::Expanded
+            && (self.active == index || self.shown_tab() == index)
+        {
             // Remove compact input and cached hit geometry before the full
             // surface can draw; the outgoing bitmap is only a transition.
             self.collapse_with_notes_handoff(true);
         }
 
-        let window = self.notes_window.as_mut().unwrap();
-        window.prepare(&monitor);
-        let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd: window.hwnd, dev: &self.dev };
-        self.panels[index].on_open(&mut ctx);
-        let result = window.paint(&ctx, &self.text, self.cfg.current.active_theme(), self.panels[index].as_mut());
+        let hwnd = self.notes_window.as_ref().unwrap().hwnd;
+        let (cfg, tx, dev, text) = (&self.cfg.current, &self.tx, &self.dev, &self.text);
+        let result = {
+            let mut ctx = Ctx { cfg, tx, hwnd, dev };
+            let panel = if let Some(index) = notch_index {
+                self.panels[index].as_mut()
+            } else {
+                self.desktop_notes.as_mut().unwrap()
+            };
+            panel.on_open(&mut ctx);
+            let window = self.notes_window.as_mut().unwrap();
+            window.prepare(&monitor);
+            window.paint(&ctx, text, cfg.active_theme(), panel)
+        };
         if let Err(e) = result {
             log::debug(&format!("Notes window first frame failed: {e}"));
             self.close_notes_window();
@@ -136,22 +151,26 @@ impl App {
         let Some(window) = self.notes_window.as_mut().filter(|w| w.is_open()) else { return };
         window.hide();
         taskbar::redraw_notes();
-        if let Some(panel) = self.panels.iter_mut().find(|p| p.id() == PanelId::Notes) {
+        if let Some(panel) = productivity::shared_panel(&mut self.panels, PanelId::Notes, &mut self.desktop_notes) {
             panel.notes_handoff();
         }
+        self.sync_desktop_productivity(false);
     }
 
     pub(super) fn redraw_notes_window(&mut self, model_changed: bool) {
         let Some(window) = self.notes_window.as_mut().filter(|w| w.is_open()) else { return };
-        let Some(panel) = self.panels.iter_mut().find(|p| p.id() == PanelId::Notes) else { return };
+        let hwnd = window.hwnd;
         if model_changed {
             // A storage completion or config/layout refresh might replace
             // an index-based hit underneath a button already pressed.
             window.invalidate_input();
         }
-        let ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd: window.hwnd, dev: &self.dev };
-        if let Err(e) = window.paint(&ctx, &self.text, self.cfg.current.active_theme(), panel.as_mut()) {
-            window.invalidate_input();
+        let (cfg, tx, dev, text) = (&self.cfg.current, &self.tx, &self.dev, &self.text);
+        let ctx = Ctx { cfg, tx, hwnd, dev };
+        let panel = productivity::shared_panel(&mut self.panels, PanelId::Notes, &mut self.desktop_notes);
+        let Some(panel) = panel else { return };
+        if let Err(e) = self.notes_window.as_mut().unwrap().paint(&ctx, text, cfg.active_theme(), panel) {
+            self.notes_window.as_mut().unwrap().invalidate_input();
             log::debug(&format!("Notes window draw failed: {e}"));
         }
     }
@@ -176,11 +195,16 @@ impl App {
             if let Some(g) = open_generation(hwnd) { taskbar::detached_sample(hwnd, g); }
             if event.input == Input::Observe { return; }
         }
-        let window = self.notes_window.as_mut().unwrap();
-        let Some(panel) = self.panels.iter_mut().find(|p| p.id() == PanelId::Notes) else { return };
-        let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd: window.hwnd, dev: &self.dev };
-        if window.input(event.input, panel.as_mut(), &mut ctx) {
+        let changed = {
+            let (cfg, tx, dev) = (&self.cfg.current, &self.tx, &self.dev);
+            let mut ctx = Ctx { cfg, tx, hwnd, dev };
+            let panel = productivity::shared_panel(&mut self.panels, PanelId::Notes, &mut self.desktop_notes);
+            let Some(panel) = panel else { return };
+            self.notes_window.as_mut().unwrap().input(event.input, panel, &mut ctx)
+        };
+        if changed {
             self.redraw_notes_window(false);
+            self.sync_desktop_productivity(false);
         }
     }
 }

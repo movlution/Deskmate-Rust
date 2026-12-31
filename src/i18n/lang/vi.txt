@@ -1,9 +1,7 @@
-# Vietnamese for Deskmate.
-# Matching translations adapted from PixelPerch (MIT), language additions 48f7c098 and updates through a994b000.
-# Deskmate-only strings are maintained locally. English is the lookup key.
 +{} background	+{} chạy nền
 +{} more	+{} nữa
 0 min	0 phút
+1 day marked	Đã đánh dấu 1 ngày
 1 event	1 sự kiện
 10, 1:30, 2h	10, 1:30, 2h
 7 days	7 ngày
@@ -11,13 +9,22 @@ A note before events	Nhắc nhở trước sự kiện
 A thin strip at the end of the dock	Một dải mỏng ở cuối dock
 AI	AI
 About this PC	Thông tin về PC này
+Above normal	Trên bình thường
+Access denied. Try running as administrator.	Bị từ chối truy cập. Hãy thử chạy với quyền quản trị viên.
 Accessibility	Hỗ trợ tiếp cận
 Activation	Kích hoạt
+Active	Đang hoạt động
+Active time	Thời gian hoạt động
+Adapter name	Tên bộ điều hợp
 Add	Thêm
 Add a custom HTTPS website	Thêm trang web HTTPS tùy chỉnh
 Add a task, e.g. Pay rent friday	Thêm việc, ví dụ: Trả tiền nhà 18:00
 Add a time, like 6pm or tomorrow	Thêm giờ, ví dụ 6pm hoặc “tomorrow”
+Add event, e.g. 9am	Thêm sự kiện, ví dụ 9:00
 Add website	Thêm trang web
+Added to {} days	Đã thêm vào {} ngày
+Admin	quản trị
+Administrator permission is required to change {}.	Cần quyền quản trị viên để thay đổi {}.
 Advanced converter	Bộ chuyển đổi nâng cao
 Airplane mode	Chế độ máy bay
 Alerts ({})	Thông báo ({})
@@ -28,30 +35,43 @@ All themes	Mọi chủ đề
 Allow it in Windows Settings › Privacy & security › Notifications	Cho phép trong Cài đặt Windows › Quyền riêng tư & bảo mật › Thông báo
 Alt+Space	Alt+Space
 Always	Luôn luôn
+Always on top	Luôn ở trên cùng
 An earlier update backup is still present. Deskmate did not overwrite it.	Vẫn còn bản sao lưu của lần cập nhật trước. Deskmate không ghi đè lên bản đó.
 Animation speed	Tốc độ hoạt ảnh
 Animation speed for this theme	Tốc độ hoạt ảnh của chủ đề này
 Anime	Anime
 Another copy of Deskmate is running from a different folder. Setup did not close it.	Một bản Deskmate khác đang chạy từ thư mục khác. Trình cài đặt không đóng bản đó.
+Another program is set as Task Manager.	Một chương trình khác đang được đặt làm Trình quản lý tác vụ.
 App	Ứng dụng
 App banners muted	Đã tắt biểu ngữ thông báo của ứng dụng
 App banners unmuted	Đã bật lại biểu ngữ ứng dụng
-App cards on the primary desktop with the Balatro dock	Thẻ ứng dụng trên màn hình chính với thanh dock Balatro
+App cards, calendar, todo, and notes on the primary desktop with the Balatro dock	Thẻ ứng dụng, lịch, việc cần làm và ghi chú trên màn hình chính với thanh dock Balatro
+App history	Lịch sử ứng dụng
 Appearance	Giao diện
+Apply	Áp dụng
 Apps	Ứng dụng
 Apps listed in the Task Manager tab	Ứng dụng hiển thị trong tab Trình quản lý tác vụ
 Apps on each screen	Ứng dụng trên mỗi màn hình
 Apps, Windows settings and your files, by name	Ứng dụng, cài đặt Windows và tệp của bạn, theo tên
+Arch	Kiến trúc
 Area	Vùng
+Asked {} to close.	Đã yêu cầu đóng {}.
 Audio session	Phiên âm thanh
 Auto	Tự động
 Auto-hide	Tự động ẩn
+Automatic	Tự động
+Available	Khả dụng
+Avg. response time	Thời gian phản hồi TB
 Back	Quay lại
 Background	Nền
+Background processes	Tiến trình nền
 Backup lyrics source	Nguồn lời bài hát dự phòng
+Base speed	Tốc độ cơ bản
 Battery opens	Nhấp vào pin để mở
 Behaviour	Hành vi
+Below normal	Dưới bình thường
 Black	Đen
+Block Windows Task Manager	Chặn Trình quản lý tác vụ Windows
 Bluetooth	Bluetooth
 Bluetooth and devices	Bluetooth & thiết bị
 Bluetooth devices	Thiết bị Bluetooth
@@ -64,11 +84,15 @@ Built-in screen	Màn hình tích hợp
 Bulleted list	Danh sách dấu đầu dòng
 Busy	Bận
 CPU	CPU
+CPU time	Thời gian CPU
+Cached	Đã lưu đệm
 Calendar	Lịch
+Calendar is full	Lịch đã đầy
 Calm	Êm dịu
 Camera	Máy ảnh
 Can't be read	Không đọc được
 Cancel	Hủy
+Cannot register setup or temporary executable as Task Manager.	Không thể đăng ký tệp cài đặt hoặc tệp tạm làm Trình quản lý tác vụ.
 Caps Lock	Caps Lock
 Casino	Sòng bài
 Cast	Truyền
@@ -82,10 +106,12 @@ Checking the link…	Đang kiểm tra liên kết…
 Checklist	Danh sách kiểm tra
 Choose files	Chọn tệp
 Choose files of the same type	Chọn các tệp cùng loại
+Christmas Day	Lễ Giáng Sinh
 City	Thành phố
 Clear	Xóa
 Clear all	Xóa tất cả
 Clear all?	Xóa tất cả?
+Clear marked dates	Xóa các ngày đã đánh dấu
 Clear sky	Trời quang
 Clear unpinned?	Xóa các mục chưa ghim?
 Clear?	Xóa?
@@ -103,13 +129,17 @@ Close Deskmate and reopen it without administrator rights to install the update.
 Close after leaving	Đóng sau khi rời đi
 Close all windows	Đóng tất cả cửa sổ
 Close window	Đóng cửa sổ
+Closed	Đã đóng
 Closed corners	Góc khi đóng
 Closed height	Chiều cao khi đóng
 Closed width	Chiều rộng khi đóng
 Closing…	Đang đóng…
 Cloudy	Nhiều mây
+Collecting app history…	Đang thu thập lịch sử ứng dụng…
 Color filters	Bộ lọc màu
 Colors	Màu sắc
+Command sent with administrator permission.	Đã gửi lệnh với quyền quản trị viên.
+Committed	Đã cam kết
 Completed	Đã hoàn thành
 Connect	Kết nối
 Connected	Đã kết nối
@@ -119,6 +149,7 @@ Convert	Chuyển đổi
 Convert files	Chuyển đổi tệp
 Converted	Đã chuyển đổi
 Copied	Đã sao chép
+Copied summary to clipboard.	Đã sao chép tóm tắt vào khay nhớ tạm.
 Copied, and kept in the Tools tab	Đã sao chép và lưu trong tab Công cụ
 Copied; paste failed	Đã sao chép nhưng không dán được
 Copy	Sao chép
@@ -128,11 +159,18 @@ Copy text, links, pictures or files and they show up here	Sao chép văn bản, 
 Copy the ICS link, then press Paste link.	Sao chép liên kết ICS, rồi nhấn Dán liên kết.
 Copy the link, then press Paste link.	Sao chép liên kết, rồi nhấn Dán liên kết.
 Copy “Secret address in iCal format”, then press Paste link.	Sao chép “Địa chỉ bí mật ở định dạng iCal” (“Secret address in iCal format”), rồi nhấn Dán liên kết.
+Cores	Nhân
 Could not mute app	Không thể tắt tiếng ứng dụng
 Could not open the app	Không mở được ứng dụng
 Couldn't be opened	Không thể mở
 Couldn't copy	Không thể sao chép
+Couldn't copy to clipboard.	Không thể sao chép vào khay nhớ tạm.
+Couldn't end {}. Try running as administrator.	Không thể kết thúc {}. Hãy thử chạy bằng quản trị viên.
 Couldn't keep a copy of your own wallpaper, so nothing was changed	Không thể lưu bản sao hình nền của bạn nên chưa có gì thay đổi
+Couldn't open Task Manager.	Không thể mở Trình quản lý tác vụ.
+Couldn't open file properties.	Không thể mở thuộc tính tệp.
+Couldn't open service {}.	Không thể mở dịch vụ {}.
+Couldn't open that file location.	Không thể mở vị trí tệp đó.
 Couldn't open the Notes window.	Không thể mở cửa sổ ghi chú.
 Couldn't open the Todo window.	Không thể mở cửa sổ việc cần làm.
 Couldn't paste image	Không thể dán hình ảnh
@@ -144,21 +182,26 @@ Couldn't save the picture	Không thể lưu ảnh
 Couldn't save the picture: {}	Không thể lưu ảnh: {}
 Couldn't update the task.	Không thể cập nhật công việc.
 Counts an app's new notifications on its icon	Hiện số thông báo mới của ứng dụng trên biểu tượng của nó
+Create event	Tạo sự kiện
+Create this task with administrator privileges	Tạo tác vụ này với quyền quản trị viên
 Ctrl+Print Screen	Ctrl+Print Screen
 Ctrl+Shift+S	Ctrl+Shift+S
 Ctrl+Space	Ctrl+Space
 Custom effect: {}	Hiệu ứng tùy chỉnh: {}
-DISK	ĐĨA
+DISK	Ổ đĩa
 Daily	Hằng ngày
 Data & about	Dữ liệu và thông tin ứng dụng
 Data folder	Thư mục dữ liệu
 Data usage	Mức sử dụng dữ liệu
 Date and time	Ngày & giờ
+Dedicated GPU memory	Bộ nhớ GPU chuyên dụng
 Default apps	Ứng dụng mặc định
 Delete it?	Xóa mục này?
 Delete note	Xóa ghi chú
 Delete settings and history too	Xóa cả cài đặt và lịch sử
+Delete usage history	Xóa lịch sử sử dụng
 Deleted	Đã xóa
+Description	Mô tả
 Design, palette and animation per theme	Thiết kế, bảng màu và hoạt ảnh theo từng chủ đề
 Deskmate Settings	Cài đặt Deskmate
 Deskmate Setup	Trình cài đặt Deskmate
@@ -168,13 +211,24 @@ Deskmate is running	Deskmate đang chạy
 Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.	Deskmate vẫn đang lưu hoặc một trình chỉnh sửa cần bạn xử lý. Hãy chờ lưu xong hoặc đóng bản nháp, rồi thử lại.
 Deskmate isn't in that folder any more	Deskmate không còn ở trong thư mục đó nữa
 Deskmate needs Windows 10 version 2004 or later.	Deskmate yêu cầu Windows 10 phiên bản 2004 trở lên.
+Deskmate now replaces Windows Task Manager on Ctrl+Shift+Esc.	Deskmate hiện thay thế Trình quản lý tác vụ Windows khi nhấn Ctrl+Shift+Esc.
 Deskmate stopped replacing the taskbar, but couldn't save the setting.	Deskmate không còn thay thế thanh tác vụ, nhưng không thể lưu cài đặt này.
 Deskmate's own dock	Dock riêng của Deskmate
 Desktop launcher	Trình khởi chạy trên màn hình
+Details	Chi tiết
 Device Manager	Trình quản lý thiết bị
+Disable	Tắt
+Disabled	Đã tắt
+Disabled {}	Đã tắt {}
 Discard the unsaved Todo draft and continue?	Bỏ bản nháp việc cần làm chưa lưu và tiếp tục?
 Disconnect	Ngắt kết nối
+Disconnect user?	Ngắt kết nối người dùng?
+Disconnected	Đã ngắt kết nối
+Disconnected session {}.	Đã ngắt kết nối phiên {}.
+Disk	Ổ đĩa
+Disk I/O	I/O ổ đĩa
 Disk Management	Quản lý ổ đĩa
+Disk {}	Ổ đĩa {}
 Display	Hiển thị
 Dock	Thanh Dock
 Documents	Tài liệu
@@ -188,17 +242,32 @@ Drop files here	Thả tệp vào đây
 Drop pictures, videos or documents here	Thả ảnh, video hoặc tài liệu vào đây
 Duplicate	Lặp lại
 Dynamic Island and dock	Dynamic Island và dock
+Earth Day	Ngày Trái Đất
+Easter Sunday	Lễ Phục Sinh
 Edit	Chỉnh sửa
+Efficiency	Hiệu suất
+Efficiency mode	Chế độ hiệu suất
+Elevation was canceled or denied.	Đã hủy hoặc từ chối nâng quyền.
 Empty pill	Dạng con nhộng trống
+Enable	Bật
+Enabled	Đã bật
+Enabled {}	Đã bật {}
 End	Kết thúc
+End process tree	Kết thúc cây tiến trình
 End task	Kết thúc tác vụ
+Ended process tree for {}	Đã kết thúc cây tiến trình của {}
+Ended {}	Đã kết thúc {}
+Ending {}…	Đang kết thúc {}…
 Energy saver	Trình tiết kiệm năng lượng
 Enter	Enter
+Enter a valid program or command.	Nhập chương trình hoặc lệnh hợp lệ.
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes	Enter để mở  ·  Ctrl+Enter hiện thư mục  ·  Esc để đóng
 Enter to open	Nhấn Enter để mở
 Entertainment	Giải trí
 Environment variables	Biến môi trường
 Esc	Esc
+Ethernet	Ethernet
+Event added	Đã thêm sự kiện
 Events from the calendars you use	Sự kiện từ các lịch bạn dùng
 Every screen	Mọi màn hình
 Extend	Mở rộng
@@ -209,6 +278,7 @@ File shelf	Ngăn tệp
 Files	Tệp
 Filter	Bộ lọc
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).	Tìm “Calendar Subscription URL” (hoặc “Project calendar feed” của một dự án).
+Flat	Phẳng
 Floating	Nổi
 Floating shape only	Chỉ dạng nổi
 Fog	Sương mù
@@ -231,6 +301,7 @@ From the section you switch "Daily" on for in the Wallpapers tab	Từ mục bạ
 From the top	Từ trên xuống
 Full width	Toàn chiều rộng
 GPU	GPU
+GPU time	Thời gian GPU
 Game Mode	Chế độ trò chơi
 Games and videos get the whole screen	Trò chơi và video chiếm toàn màn hình
 Gap from edge	Khoảng cách từ cạnh
@@ -242,10 +313,13 @@ Ghibli	Ghibli
 GitHub couldn't be asked	Không thể kết nối với GitHub
 Glass	Kính
 Glide	Lướt
+Go to details	Đi tới chi tiết
 Google Calendar, Outlook or Todoist, by their secret link	Google Calendar, Outlook hoặc Todoist, qua liên kết bí mật của chúng
 Graphite	Than chì
 Group Policy	Chính sách nhóm
+Grouped	Nhóm
 HTTPS address	Địa chỉ HTTPS
+Handles	Handle
 Hang from the edge like the notch, float above it, or fill the whole edge	Bám mép màn hình như phần khuyết, nổi phía trên hoặc chiếm toàn bộ mép
 Hanging	Treo
 Hanging joins the top edge like a laptop notch	Dạng treo nối liền cạnh trên như notch của laptop
@@ -260,6 +334,8 @@ Hide	Ẩn
 Hide in fullscreen	Ẩn khi toàn màn hình
 Hide the dock	Ẩn dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.	Ẩn thanh tác vụ của Windows khi bật. Nhấp chuột phải vào dock để chọn Hiện thanh tác vụ Windows.
+High	Cao
+High usage	Sử dụng cao
 Hold it down and drag	Giữ và kéo
 Hotspot	Điểm phát sóng
 Hover	Di chuột
@@ -269,6 +345,9 @@ How long the pointer rests before it opens	Thời gian con trỏ dừng trước
 How long volume, caps lock… popups stay	Thời gian hiện các popup âm lượng, caps lock…
 How quickly the island opens and closes	Tốc độ island mở và đóng
 How thick the dock is	Độ dày của dock
+Human Rights Day	Ngày Nhân quyền Quốc tế
+IPv4 address	Địa chỉ IPv4
+IPv6 address	Địa chỉ IPv6
 Icon zoom	Phóng to biểu tượng
 Icons grow under the pointer	Biểu tượng phóng to dưới con trỏ
 Icons on a side dock	Biểu tượng trên dock cạnh
@@ -276,14 +355,35 @@ Image unavailable	Hình ảnh không khả dụng
 Images	Ảnh
 Import	Nhập
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes	Trong Explorer và trên màn hình nền; phím mũi tên để chuyển tiếp, Space hoặc Esc để đóng
+In use	Đang dùng
 In {} days	Sau {} ngày
+Indonesian calendar events	Sự kiện lịch Indonesia
 Install	Cài đặt
 Install and restart	Cài đặt và khởi động lại
 Install update	Cài đặt bản cập nhật
 Installed apps	Ứng dụng đã cài đặt
 Installing. Windows asks for your permission for notifications…	Đang cài đặt. Windows sẽ xin phép bạn cho thông báo…
 Installing…	Đang cài đặt…
+International Day for Tolerance	Ngày Quốc tế Khoan dung
+International Day of Clean Energy	Ngày Quốc tế Năng lượng Sạch
+International Day of Education	Ngày Quốc tế Giáo dục
+International Day of Families	Ngày Quốc tế Gia đình
+International Day of Forests	Ngày Quốc tế Rừng
+International Day of Friendship	Ngày Quốc tế Hữu nghị
+International Day of Happiness	Ngày Quốc tế Hạnh phúc
+International Day of Peace	Ngày Quốc tế Hòa bình
+International Day of Persons with Disabilities	Ngày Quốc tế Người khuyết tật
+International Day of Women and Girls in Science	Ngày Quốc tế Phụ nữ và Trẻ em gái trong Khoa học
+International Literacy Day	Ngày Quốc tế Xóa mù chữ
+International Migrants Day	Ngày Quốc tế Người di cư
+International Mother Language Day	Ngày Quốc tế Tiếng mẹ đẻ
+International Women's Day	Ngày Quốc tế Phụ nữ
+International Workers' Day	Ngày Quốc tế Lao động
+International Youth Day	Ngày Quốc tế Thanh niên
+International calendar events	Sự kiện lịch quốc tế
 Into another format	Sang định dạng khác
+Invalid service name.	Tên dịch vụ không hợp lệ.
+Invalid system tool.	Công cụ hệ thống không hợp lệ.
 Island	Island
 Island in the music's colour	Đổi màu island theo nhạc
 It couldn't be put in that folder: {}	Không thể đặt vào thư mục đó: {}
@@ -298,8 +398,10 @@ Its settings are kept for the next time.	Cài đặt của nó được giữ l�
 Keep on the shelf	Giữ trên ngăn tệp
 Keep password copies	Lưu các bản sao mật khẩu
 Keep pill	Giữ dạng con nhộng
+Keep the full Task Manager window above other windows	Giữ cửa sổ Trình quản lý tác vụ luôn trên các cửa sổ khác
 Keep what you copy	Lưu những gì bạn sao chép
 Kept in the Tools tab	Được lưu trong tab Công cụ
+L1 / L2 / L3 cache	Bộ nhớ đệm L1 / L2 / L3
 Language	Ngôn ngữ
 Language and region	Ngôn ngữ & vùng
 Last: {}	Gần nhất: {}
@@ -310,6 +412,7 @@ LibreOffice isn't there any more	LibreOffice không còn ở đó nữa
 LibreOffice took too long	LibreOffice mất quá nhiều thời gian
 Light	Sáng
 Line on Show desktop	Đường kẻ khi Hiện màn hình nền
+Link speed	Tốc độ liên kết
 Links	Liên kết
 Live captions	Phụ đề trực tiếp
 Loading controls…	Đang tải các điều khiển…
@@ -317,15 +420,19 @@ Loading frequent items...	Đang tải các mục thường dùng...
 Loading image	Đang tải hình ảnh
 Loading notes…	Đang tải ghi chú…
 Loading recent items...	Đang tải các mục gần đây...
+Loading services…	Đang tải dịch vụ…
+Loading startup apps…	Đang tải ứng dụng khởi động…
 Local Security Policy	Chính sách bảo mật cục bộ
 Location	Vị trí
 Lock screen	Màn hình khóa
+Logical processors	Bộ xử lý logic
 Look for updates	Tìm bản cập nhật
 Looking for audio apps.	Đang tìm ứng dụng có âm thanh.
 Looking for lyrics…	Đang tìm lời bài hát…
 Looking outside…	Đang tải thông tin thời tiết…
 Looking…	Đang tìm…
 Looking… Windows may ask for your location first	Đang tìm… Windows có thể hỏi vị trí của bạn trước
+Low	Thấp
 Lower shows more of what is behind the island and the dock	Càng thấp càng thấy rõ những gì phía sau island và dock
 Lyrics and colours while something plays	Lời bài hát và màu sắc khi đang phát nhạc
 MP4 Low bitrate	MP4 bitrate thấp
@@ -335,11 +442,14 @@ Make it…	Chuyển sang…
 Make them… (one PDF for all)	Chuyển sang… (gộp thành một tệp PDF)
 Manage	Quản lý
 Manage assistants	Quản lý trợ lý
+Manual	Thủ công
 Mark task complete	Đánh dấu tác vụ đã hoàn thành
 Mark task incomplete	Đánh dấu tác vụ chưa hoàn thành
+Marked	Đã đánh dấu
 Master volume	Âm lượng chính
 Measuring…	Đang đo…
 Memory	Bộ nhớ
+Memory composition	Cấu thành bộ nhớ
 Merge PDFs	Gộp PDF
 Merge uses selected order	Gộp theo thứ tự đã chọn
 Microphone	Micrô
@@ -376,6 +486,7 @@ NET	MẠNG
 NPU	NPU
 Name	Tên
 Narrator	Trình tường thuật
+National holidays, joint leave and commemorative days (updates from public APIs when online)	Ngày lễ quốc gia, ngày nghỉ chung và ngày kỷ niệm (cập nhật qua API công khai khi trực tuyến)
 Nature	Thiên nhiên
 Nearby sharing	Chia sẻ lân cận
 Needs Office or LibreOffice (free)	Cần Office hoặc LibreOffice (miễn phí)
@@ -383,6 +494,8 @@ Needs a password: opening Windows' Wi-Fi list	Cần mật khẩu: đang mở dan
 Network and internet	Mạng & Internet
 Network connections	Kết nối mạng
 New InPrivate window	Cửa sổ InPrivate mới
+New Year's Day	Tết Dương lịch
+New Year's Eve	Giao thừa Dương lịch
 New incognito window	Cửa sổ ẩn danh mới
 New note	Ghi chú mới
 New notifications drop down from the island	Thông báo mới trượt xuống từ island
@@ -398,6 +511,7 @@ Next: {}	Tiếp theo: {}
 Night light	Ánh sáng ban đêm
 Night light can't be changed on this Windows build	Không thể đổi Ánh sáng ban đêm trên bản dựng Windows này
 No Wi-Fi adapter	Không có bộ điều hợp Wi-Fi
+No active network adapters.	Không có bộ điều hợp mạng hoạt động.
 No apps have audio sessions yet.	Chưa có ứng dụng nào có phiên âm thanh.
 No assistants selected	Chưa chọn trợ lý nào
 No cards to deal	Không có lá bài nào để chia
@@ -408,6 +522,9 @@ No frequent items	Không có mục thường dùng
 No lyrics for this track	Không có lời cho bài hát này
 No matches	Không có kết quả khớp
 No matching apps	Không có ứng dụng phù hợp
+No matching processes.	Không có tiến trình phù hợp.
+No matching services.	Không có dịch vụ phù hợp.
+No matching startup apps.	Không có ứng dụng khởi động phù hợp.
 No more fit	Không còn chỗ chứa thêm
 No networks found	Không tìm thấy mạng nào
 No output device	Không có thiết bị đầu ra
@@ -417,12 +534,15 @@ No recent apps yet · dealing your pinned apps	Chưa có ứng dụng gần đâ
 No recent items	Không có mục gần đây
 No screenshot	Không thể chụp màn hình
 No sound device	Không có thiết bị âm thanh
+No user sessions found.	Không tìm thấy phiên người dùng nào.
 No wireless displays found	Không tìm thấy màn hình không dây
+Non-paged pool	Pool không phân trang
 None. Use the bell-off button on a notification to mute its app.	Không có. Dùng nút chuông gạch chéo trên thông báo để tắt thông báo của ứng dụng đó.
 Normal	Bình thường
 Not adjustable on this screen	Không thể điều chỉnh trên màn hình này
 Not all converted	Chưa chuyển đổi hết
 Not available	Không khả dụng
+Not available in the Microsoft Store version.	Không khả dụng trong phiên bản Microsoft Store.
 Not converted	Chưa chuyển đổi
 Not converted: {}	Chưa chuyển đổi: {}
 Not converted: {} and {} more	Chưa chuyển đổi: {} và {} tệp khác
@@ -468,16 +588,20 @@ One moment	Chờ một chút
 Only read: Deskmate never changes your calendar.	Chỉ đọc: Deskmate không bao giờ thay đổi lịch của bạn.
 Only single-frame pictures are supported	Chỉ hỗ trợ ảnh một khung hình
 Only that screen's	Chỉ của màn hình đó
+Only {} free slots left	Chỉ còn {} chỗ trống
 Opacity	Độ mờ đục
 Open	Mở
+Open Deskmate Task Manager with Ctrl+Shift+Esc and dock menus	Mở Trình quản lý tác vụ Deskmate bằng Ctrl+Shift+Esc và menu dock
 Open Deskmate when you sign in	Mở Deskmate khi bạn đăng nhập
 Open Google Calendar's settings with the button below.	Mở cài đặt Google Calendar bằng nút bên dưới.
 Open Outlook's shared calendar settings with the button below.	Mở cài đặt lịch chia sẻ của Outlook bằng nút bên dưới.
+Open Services	Mở Dịch vụ
 Open Todoist's integration settings with the button below.	Mở cài đặt tích hợp của Todoist bằng nút bên dưới.
 Open after hovering	Mở sau khi di chuột
 Open config file	Mở tệp cấu hình
 Open corners	Góc khi mở
 Open data folder	Mở thư mục dữ liệu
+Open file location	Mở vị trí tệp
 Open full Notes window	Mở cửa sổ ghi chú đầy đủ
 Open full Todo window	Mở cửa sổ việc cần làm đầy đủ
 Open height	Chiều cao khi mở
@@ -487,15 +611,23 @@ Open settings	Mở cài đặt
 Open width	Chiều rộng khi mở
 Open with	Mở bằng
 Open {}	Mở {}
+Opened file location.	Đã mở vị trí tệp.
+Opened file properties.	Đã mở thuộc tính tệp.
+Opened search in browser.	Đã mở tìm kiếm trong trình duyệt.
 Opening…	Đang mở…
 Opens the Search tab from any app	Mở tab Tìm kiếm từ mọi ứng dụng
+Order paused (Ctrl)	Tạm dừng sắp xếp (Ctrl)
+Other	Khác
 Over maximised windows	Trên cửa sổ phóng to
+Overall	Tổng thể
 Overdue	Quá hạn
 Own Start menu	Menu Bắt đầu của Deskmate
 PC screen only	Chỉ màn hình PC
 PDF to Word may change layout	Chuyển PDF sang Word có thể thay đổi bố cục
+PID	PID
 Page	Trang
 Page {}	Trang {}
+Paged pool	Pool phân trang
 Paired	Đã ghép nối
 Partly cloudy	Có mây rải rác
 Partly muted	Tắt tiếng một phần
@@ -507,7 +639,9 @@ Pause notch	Tạm dừng notch
 Pause or resume recording	Tạm dừng hoặc tiếp tục ghi
 Pause or resume timer	Tạm dừng hoặc tiếp tục bộ đếm giờ
 Paused	Đã tạm dừng
-Permission wasn't given	Chưa được cấp quyền
+Peak memory	Bộ nhớ đỉnh
+Performance	Hiệu năng
+Permission wasn't given	chưa được cấp quyền
 Photos	Ảnh
 Pick an area or a window, from any app	Chọn một vùng hoặc cửa sổ, từ bất kỳ ứng dụng nào
 Pin clipboard item	Ghim mục trong bảng tạm
@@ -527,25 +661,36 @@ Previous month	Tháng trước
 Previous page	Trang trước
 Previous track	Bài trước
 Printers and scanners	Máy in & máy quét
+Priority	Ưu tiên
 Privacy and security	Quyền riêng tư & bảo mật
+Processes	Tiến trình
+Processor affinity: {}	Gắn kết bộ xử lý: {}
 Programs and Features	Chương trình và tính năng
 Project	Chiếu
 Project page	Trang dự án
+Properties	Thuộc tính
 Protected or signed PDF cannot be rewritten	Không thể ghi lại PDF được bảo vệ hoặc ký
+Publisher	Nhà phát hành
 Push the pointer against the edge to bring the dock back	Đẩy con trỏ vào cạnh màn hình để hiện lại dock
 Quick	Nhanh
 Quick Controls	Điều khiển nhanh
 Quick Settings on the dock, in the notch, or in Windows	Cài đặt nhanh trên thanh Dock, trong phần khuyết hoặc trong Windows
+Quick note…	Ghi chú nhanh…
 Quit	Thoát
 RAM	RAM
 Rain	Mưa
+Read speed	Tốc độ đọc
 Ready to paste; each one is kept in the data folder too	Sẵn sàng để dán; mỗi ảnh cũng được lưu trong thư mục dữ liệu
+Realtime	Thời gian thực
+Receive	Nhận
 Recent	Gần đây
 Recent items	Mục gần đây
 Recovered notes are available as separate copies.	Các ghi chú đã khôi phục có sẵn dưới dạng bản sao riêng.
 Recovered notes are available. Make space to import them.	Có ghi chú đã khôi phục. Hãy giải phóng chỗ để nhập chúng.
 Recovery	Khôi phục
-Refresh	Làm mới
+Registry (Machine)	Registry (Máy)
+Registry (User)	Registry (Người dùng)
+Remind, e.g. Call 6pm	Nhắc, ví dụ: Gọi điện 18:00
 Reminder	Lời nhắc
 Reminder deleted	Đã xóa lời nhắc
 Remote Desktop	Máy tính từ xa
@@ -559,12 +704,25 @@ Remove reminder	Xóa lời nhắc
 Removed	Đã xóa
 Removing notifications…	Đang xóa thông báo…
 Removing. Windows may ask for your permission…	Đang gỡ. Windows có thể xin phép bạn…
+Replace Windows Task Manager	Thay thế Trình quản lý tác vụ Windows
+Requesting administrator permission…	Đang yêu cầu quyền quản trị viên…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.	Đặt con trỏ lên island ở đầu màn hình để mở nó. Nó chạy cùng Windows; điều đó và mọi thứ khác đều nằm trong Cài đặt của nó.
 Restart	Khởi động lại
+Restarted service {}	Đã khởi động lại dịch vụ {}
+Restarted {}	Đã khởi động lại {}
+Restarting {}…	Đang khởi động lại {}…
+Restore Windows Task Manager	Khôi phục Trình quản lý tác vụ Windows
+Restored default Windows Task Manager.	Đã khôi phục Trình quản lý tác vụ Windows mặc định.
+Resume	Tiếp tục
+Resumed {}	Đã tiếp tục {}
 Retry	Thử lại
 Retrying Clipboard history…	Đang thử lại lịch sử bảng tạm…
 Right	Phải
 Rose	Hồng
+Run	Chạy
+Run as administrator	Chạy với quyền quản trị viên
+Run new task	Chạy tác vụ mới
+Running	Đang chạy
 Same as Windows	Giống Windows
 Save	Lưu
 Saved as {}	Đã lưu thành {}
@@ -582,12 +740,20 @@ Scroll over the dock to turn the volume	Cuộn trên dock để chỉnh âm lư�
 Scroll to view image	Cuộn để xem hình ảnh
 Search	Tìm kiếm
 Search key	Phím tìm kiếm
+Search name, PID…	Tìm tên, PID…
+Search online	Tìm kiếm trực tuyến
 Search the web for “{}”	Tìm “{}” trên web
 Second screen only	Chỉ màn hình thứ hai
 Secured	Có bảo mật
 Select	Chọn
 Select an assistant to change its order	Chọn trợ lý để đổi vị trí
+Select at least one processor.	Chọn ít nhất một bộ xử lý.
 Selected	Đã chọn
+Send	Gửi
+Services	Dịch vụ
+Set affinity	Đặt mức gắn kết
+Set priority of {} to {}	Đã đặt ưu tiên của {} thành {}
+Set priority…	Đặt mức ưu tiên…
 Set up	Thiết lập
 Setting up	Đang thiết lập
 Settings	Cài đặt
@@ -596,6 +762,7 @@ Settings changed. Try again.	Cài đặt đã thay đổi. Hãy thử lại.
 Settings error	Lỗi cài đặt
 Settings, pause and quit; without it, open Settings from the Start menu	Cài đặt, tạm dừng và thoát; nếu ẩn biểu tượng, hãy mở Cài đặt từ menu Bắt đầu
 Shape	Hình dạng
+Shared GPU memory	Bộ nhớ GPU dùng chung
 Show	Hiện
 Show Windows taskbar	Hiện thanh tác vụ Windows
 Show Windows' taskbar	Hiện thanh tác vụ của Windows
@@ -612,32 +779,53 @@ Shows volume; click opens Quick Settings, scroll adjusts volume	Hiển thị âm
 Shows when it's muted or in use; a click opens its settings	Hiện khi micrô bị tắt tiếng hoặc đang được dùng. Nhấp để mở cài đặt micrô
 Shrink to a thin line so it never covers tabs	Thu nhỏ thành đường mỏng để không bao giờ che các tab
 Side	Cạnh
+Sign out	Đăng xuất
+Sign out user?	Đăng xuất người dùng?
 Sign-in options	Tùy chọn đăng nhập
+Signed out session {}.	Đã đăng xuất phiên {}.
 Size	Kích thước
 Snow	Tuyết
+Sockets	Ổ cắm
 Solid when closed	Không trong suốt khi đóng
 Some files are still in use: {}	Một số tệp vẫn đang được sử dụng: {}
 Sound	Âm thanh
 Sound devices	Thiết bị âm thanh
 Sound on the dock	Âm thanh trên thanh dock
 Sound output	Đầu ra âm thanh
+Source	Nguồn
 Space	Vũ trụ
 Space between an island dock and the screen edge	Khoảng cách giữa dock dạng island và cạnh màn hình
 Speakers	Loa
+Speed	Tốc độ
 Split PDF	Tách PDF
 Start	Bắt đầu
 Start at the top and add below, or centred along the side	Bắt đầu từ trên và thêm xuống dưới, hoặc căn giữa dọc theo cạnh
 Start settings	Cài đặt Bắt đầu
 Start with Windows	Chạy cùng Windows
+Started service {}	Đã khởi động dịch vụ {}
+Starting	Đang khởi động
+Starting task…	Đang khởi chạy tác vụ…
 Startup apps	Ứng dụng khởi động
+Startup folder (All users)	Thư mục khởi động (Tất cả)
+Startup folder (User)	Thư mục khởi động (Người dùng)
+Startup type	Loại khởi động
 Startup, updates and where the island shows	Khởi động, cập nhật và nơi island hiển thị
+Status	Trạng thái
 Sticky keys	Phím cố định
 Sticky keys aren't available	Phím cố định không khả dụng
+Stop	Dừng
 Stop timer	Dừng bộ đếm giờ
+Stopped	Đã dừng
+Stopped service {}	Đã dừng dịch vụ {}
 Stopped; the rest wasn't converted	Đã dừng; phần còn lại chưa được chuyển đổi
+Stopping	Đang dừng
 Stopping...	Đang dừng...
 Storage	Lưu trữ
+Store app	Ứng dụng Store
 Sunset	Hoàng hôn
+Suspend	Tạm dừng
+Suspended	Đã tạm dừng
+Suspended {}	Đã tạm dừng {}
 Synced lyrics	Lời bài hát đồng bộ
 System Sounds	Âm thanh hệ thống
 System properties	Thuộc tính hệ thống
@@ -645,8 +833,11 @@ Table	Bảng
 Table shown as rows	Bảng được hiển thị theo hàng
 Tabs	Tab
 Task Manager	Trình quản lý tác vụ
+Task Manager always on top	Trình quản lý tác vụ luôn trên cùng
 Task Manager order	Thứ tự Trình quản lý tác vụ
 Task Manager rows	Số hàng Trình quản lý tác vụ
+Task Manager update speed	Tốc độ cập nhật Trình quản lý tác vụ
+Task started.	Đã khởi chạy tác vụ.
 Taskbar	Thanh tác vụ
 Taskbar settings	Cài đặt thanh tác vụ
 Temperature	Nhiệt độ
@@ -666,6 +857,7 @@ That isn't a calendar link: copy the link first, then press Paste link.	Đó kh�
 That kind of file can't be converted	Không thể chuyển đổi loại tệp đó
 That link gives a web page, not a calendar: copy the secret (iCal) address.	Liên kết đó trả về một trang web, không phải lịch: hãy sao chép địa chỉ bí mật (iCal).
 That picture couldn't be written	Không thể ghi ảnh đó
+That session will remain running in the background.	Phiên đó sẽ tiếp tục chạy ở chế độ nền.
 That time is over	Thời điểm đó đã qua
 The app volume mixer is unavailable.	Bộ trộn âm lượng ứng dụng không khả dụng.
 The closed island stays a thin line; hover it to see the music	Island khi đóng chỉ là một đường mỏng; di chuột vào để xem nhạc
@@ -674,6 +866,7 @@ The last ones show here	Ảnh chụp màn hình gần đây sẽ hiện ở đâ
 The link didn't answer: check the internet connection, or copy it again.	Liên kết không phản hồi: hãy kiểm tra kết nối internet, hoặc sao chép lại.
 The picture service didn't answer	Dịch vụ ảnh không phản hồi
 The previous Deskmate process closed safely. No replacement was installed.	Tiến trình Deskmate trước đó đã đóng an toàn. Không có phiên bản mới nào được cài đặt.
+The process has already exited.	Tiến trình đã thoát.
 The running Deskmate could not be verified or is restarting. Setup did not replace it.	Không thể xác minh phiên bản Deskmate đang chạy hoặc ứng dụng đang khởi động lại. Trình cài đặt không thay thế phiên bản này.
 The shelf is full	Ngăn tệp đã đầy
 The update couldn't be put in place. Nothing has changed.	Không thể áp dụng bản cập nhật. Không có gì thay đổi.
@@ -705,8 +898,10 @@ This needs Microsoft Office or LibreOffice	Cần có Microsoft Office hoặc Lib
 This note is too long to preview. Select Edit to read all of it.	Ghi chú quá dài để xem trước. Chọn Chỉnh sửa để đọc toàn bộ.
 This notification has no direct target.	Thông báo này không có đích mở trực tiếp.
 This picture is too large	Ảnh này quá lớn
+This process cannot be modified.	Không thể chỉnh sửa tiến trình này.
 This theme	Chủ đề này
 This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.	Trình cài đặt không thể đóng phiên bản này một cách an toàn. Hãy thoát Deskmate từ trình đơn của biểu tượng trong khay hệ thống, rồi thử lại.
+Threads	Luồng
 Thunderstorm	Dông
 Time's up	Hết giờ
 Timer	Hẹn giờ
@@ -730,34 +925,54 @@ Try again	Thử lại
 Try another word, or another tab	Thử từ khác, hoặc tab khác
 Turn auto-hide off	Tắt tự động ẩn
 Turn auto-hide on	Bật tự động ẩn
+Turn off Efficiency mode	Tắt chế độ hiệu suất
 Turn on	Bật
 Turn on location for desktop apps to see networks	Bật vị trí cho ứng dụng máy tính để xem các mạng
 Turn on the color filter shortcut in Settings once	Hãy bật phím tắt bộ lọc màu trong Cài đặt một lần
+Turned Efficiency mode off for {}	Đã tắt chế độ hiệu suất cho {}
+Turned Efficiency mode on for {}	Đã bật chế độ hiệu suất cho {}
+Type an event title	Nhập tiêu đề sự kiện
+Type event below to add	Nhập sự kiện bên dưới để thêm
 Type your town to see it here	Nhập tên thành phố để xem thời tiết
 Typing	Nhập liệu
+UN international days and major global observances (updates from public feed when online)	Các ngày quốc tế của Liên Hợp Quốc và sự kiện toàn cầu chính (cập nhật qua nguồn công khai khi trực tuyến)
 Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.	Dưới “Xuất bản lịch” (“Publish a calendar”), chọn một lịch và “Có thể xem tất cả chi tiết” (“Can view all details”), rồi nhấn Xuất bản (Publish).
 Undo	Hoàn tác
 Uninstall	Gỡ cài đặt
+United Nations Day	Ngày Liên Hợp Quốc
+Unknown	Không rõ
 Unknown title	Không rõ tiêu đề
 Unmute	Bật tiếng
 Unmute {}	Bật tiếng {}
 Unpin clipboard item	Bỏ ghim mục trong bảng tạm
 Unpin from taskbar	Bỏ ghim khỏi thanh tác vụ
 Unread badges	Huy hiệu chưa đọc
+Unsaved work in that session may be lost.	Công việc chưa lưu trong phiên đó có thể bị mất.
 Until {}	Đến {}
 Untitled window	Cửa sổ không có tiêu đề
+Up time	Thời gian hoạt động
 Up to 8 calendars can be followed.	Có thể theo dõi tối đa 8 lịch.
 Upcoming	Sắp tới
 Update	Cập nhật
 Update ready	Bản cập nhật đã sẵn sàng
 Updated	Đã cập nhật
+Updated processor affinity for {}	Đã cập nhật gắn kết bộ xử lý cho {}
 Updates	Cập nhật
 Updates come from the Microsoft Store	Bản cập nhật đến từ Microsoft Store
+Updating Windows shortcut…	Đang cập nhật phím tắt Windows…
+Updating affinity…	Đang cập nhật mức gắn kết…
+Updating service…	Đang cập nhật dịch vụ…
+Updating startup app…	Đang cập nhật ứng dụng khởi động…
+Usage history cleared.	Đã xóa lịch sử sử dụng.
 Use Deskmate's taskbar	Dùng thanh tác vụ của Deskmate
 Use a unique HTTPS address and a name of 1–24 characters	Dùng địa chỉ HTTPS chưa có và tên từ 1 đến 24 ký tự
+User	Người dùng
+Users	Người dùng
+Utilization	Mức sử dụng
 VPN	VPN
 Version {}	Phiên bản {}
 Violet	Tím
+Virtualization	Ảo hóa
 Voice access	Truy nhập bằng giọng nói
 Volume	Âm lượng
 Volume mixer	Bộ trộn âm lượng
@@ -786,6 +1001,7 @@ Widgets	Tiện ích
 Window animations	Hiệu ứng cửa sổ
 Windows	Windows
 Windows Security	Bảo mật Windows
+Windows Task Manager	Trình quản lý tác vụ Windows
 Windows Update	Windows Update
 Windows accent colour	Màu nhấn của Windows
 Windows asks for your permission once	Windows chỉ xin phép bạn một lần
@@ -794,9 +1010,12 @@ Windows behind don't show through; music colours still do	Ẩn các cửa sổ p
 Windows can't read that picture	Windows không đọc được ảnh đó
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.	Windows không thể khôi phục nền trống chỉ trên một trong các màn hình này. Không có hình nền nào bị thay đổi.
 Windows could not change this app's audio.	Windows không thể thay đổi âm thanh của ứng dụng này.
+Windows couldn't complete that action for {}.	Windows không thể hoàn tất tác vụ đó cho {}.
 Windows couldn't join {}	Windows không thể kết nối với {}
 Windows couldn't list Wi-Fi networks	Windows không thể liệt kê các mạng Wi-Fi
+Windows couldn't start that program.	Windows không thể khởi chạy chương trình đó.
 Windows couldn't switch the display mode	Windows không thể chuyển chế độ hiển thị
+Windows did not apply the Task Manager change.	Windows không áp dụng thay đổi Trình quản lý tác vụ.
 Windows didn't allow it just now	Windows vừa không cho phép điều đó
 Windows didn't change the mobile hotspot	Windows không thay đổi điểm phát sóng di động
 Windows didn't take the certificate	Windows không chấp nhận chứng chỉ
@@ -807,8 +1026,11 @@ Windows go under the dock	Cửa sổ nằm dưới dock
 Windows has no support for this file's format	Windows không hỗ trợ định dạng của tệp này
 Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.	Windows chưa tìm thấy thiết bị Bluetooth của bạn. Nếu trang Bluetooth của Windows cũng cứ tìm mãi, Windows có thể dò tìm sự cố.
 Windows kept {} on	Windows vẫn giữ {} đang bật
+Windows may still open its own Task Manager on Ctrl+Shift+Esc.	Windows vẫn có thể mở Trình quản lý tác vụ mặc định khi nhấn Ctrl+Shift+Esc.
 Windows notifications in the island	Thông báo Windows trong island
+Windows processes	Tiến trình Windows
 Windows quick links (Win+X)	Liên kết nhanh Windows (Win+X)
+Windows refused that session action.	Windows đã từ chối thao tác phiên đó.
 Windows refused the change	Windows từ chối thay đổi
 Windows refused the change ({})	Windows từ chối thay đổi ({})
 Windows tool	Công cụ Windows
@@ -821,7 +1043,28 @@ With more than one screen	Khi có nhiều hơn một màn hình
 Without it, the strip lights up only under the pointer	Nếu không bật, dải chỉ sáng lên dưới con trỏ
 Work	Công việc
 Working on it…	Đang xử lý…
+Working…	Đang xử lý…
+World AIDS Day	Ngày Thế giới Phòng chống AIDS
+World Book and Copyright Day	Ngày Sách và Bản quyền Thế giới
+World Braille Day	Ngày Chữ nổi Braille Thế giới
+World Cancer Day	Ngày Thế giới Phòng chống Ung thư
+World Children's Day	Ngày Thiếu nhi Thế giới
+World Day for Cultural Diversity	Ngày Thế giới về Đa dạng Văn hóa
+World Day of Social Justice	Ngày Công bằng Xã hội Thế giới
+World Environment Day	Ngày Môi trường Thế giới
+World Food Day	Ngày Lương thực Thế giới
+World Health Day	Ngày Sức khỏe Thế giới
+World Humanitarian Day	Ngày Nhân đạo Thế giới
+World Mental Health Day	Ngày Sức khỏe Tâm thần Thế giới
+World Oceans Day	Ngày Đại dương Thế giới
+World Press Freedom Day	Ngày Tự do Báo chí Thế giới
+World Refugee Day	Ngày Tị nạn Thế giới
+World Science Day	Ngày Khoa học Thế giới
+World Teachers' Day	Ngày Nhà giáo Thế giới
+World Tourism Day	Ngày Du lịch Thế giới
+World Water Day	Ngày Nước Thế giới
 Write something down…	Ghi gì đó xuống…
+Write speed	Tốc độ ghi
 W{}	Tuần {}
 Yesterday	Hôm qua
 You're all caught up	Bạn đã xem hết rồi
@@ -833,6 +1076,7 @@ Your {} timer	Bộ đếm giờ {} của bạn
 Yours	Của bạn
 Zoom size	Kích thước phóng to
 admin	quản trị
+cmd, powershell, wt, regedit…	cmd, powershell, wt, regedit…
 min	phút
 not on this PC yet	chưa có trên máy này
 now	bây giờ
@@ -845,6 +1089,8 @@ under 1 min	dưới 1 phút
 {} cleared	Đã xóa {}
 {} cleared; others remain	Đã xóa {}; vẫn còn mục khác
 {} days ago	{} ngày trước
+{} days marked	Đã đánh dấu {} ngày
+{} days · {}	{} ngày · {}
 {} documents	{} tài liệu
 {} done	Đã xong {}
 {} events	{} sự kiện
@@ -852,11 +1098,13 @@ under 1 min	dưới 1 phút
 {} free	{} trống
 {} h	{} giờ
 {} h {} min	{} giờ {} phút
+{} has already exited.	{} đã thoát.
 {} is out of range	{} nằm ngoài phạm vi
 {} is ready	{} đã sẵn sàng
 {} is taken by another app. Pick other keys in Settings, Tabs.	{} đang được ứng dụng khác sử dụng. Hãy chọn phím khác trong Cài đặt, Tab.
 {} min	{} phút
 {} more, scroll here	{} mục nữa, cuộn ở đây
+{} of {} days · {}	{}/{} ngày · {}
 {} on the shelf	{} trên ngăn tệp
 {} pictures	{} ảnh
 {} presentations	{} bản trình chiếu

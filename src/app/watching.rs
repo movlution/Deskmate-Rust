@@ -7,6 +7,24 @@ fn should_take_pointer(target: RectI, point: (i32, i32), interactive: bool, syst
     interactive && !system_drag && target.contains(point.0, point.1)
 }
 
+fn should_rearm_on_desktop_foreground(fg_is_desktop: bool, prev_fg_is_desktop: bool, hook_active: bool) -> bool {
+    hook_active && fg_is_desktop && !prev_fg_is_desktop
+}
+
+#[cfg(test)]
+mod desktop_keyhook_tests {
+    use super::*;
+
+    #[test]
+    fn desktop_foreground_transition_rearms_only_on_entry_while_hook_active() {
+        assert!(should_rearm_on_desktop_foreground(true, false, true));
+        assert!(!should_rearm_on_desktop_foreground(true, true, true));
+        assert!(!should_rearm_on_desktop_foreground(false, false, true));
+        assert!(!should_rearm_on_desktop_foreground(false, true, true));
+        assert!(!should_rearm_on_desktop_foreground(true, false, false));
+    }
+}
+
 /// Watch the pointer only when useful. A fixed hidden Notch still needs a
 /// slow chance to recover when a browser exits fullscreen without a WinEvent.
 fn poll_interval(visible: bool, paused: bool, follow: FollowMode, monitors: usize, hide_full: bool) -> Option<u32> {
@@ -18,6 +36,9 @@ fn poll_interval(visible: bool, paused: bool, follow: FollowMode, monitors: usiz
 
 impl App {
     pub(super) fn set_paused(&mut self, paused: bool) {
+        if self.paused == paused {
+            return;
+        }
         self.paused = paused;
         self.sync_theme_surfaces();
         if paused {
@@ -159,10 +180,25 @@ impl App {
     /// Foreground hooks run only when something depends on them.
     pub(super) fn update_foreground_watch(&self) {
         let i = &self.cfg.current.island;
-        if i.hide_in_fullscreen || i.dodge != Dodge::Off || taskbar::tracking_windows() {
+        if i.hide_in_fullscreen || i.dodge != Dodge::Off || taskbar::tracking_windows() || crate::platform::keyhook::is_active() {
             foreground::start(self.hwnd());
         } else {
             foreground::stop();
+        }
+    }
+
+    pub(super) fn sync_desktop_keyhook_focus(&mut self) {
+        let hook_active = crate::platform::keyhook::is_active() && !self.paused;
+        let fg_is_desktop = if hook_active {
+            let fg = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+            !fg.is_invalid() && crate::platform::explorer::is_desktop_class(&crate::platform::win_facts::class_of(fg))
+        } else {
+            false
+        };
+        let prev = self.fg_was_desktop;
+        self.fg_was_desktop = fg_is_desktop;
+        if should_rearm_on_desktop_foreground(fg_is_desktop, prev, hook_active) {
+            crate::platform::keyhook::rearm_if_cooled();
         }
     }
 
@@ -174,6 +210,7 @@ impl App {
     }
 
     pub(super) fn on_foreground(&mut self) {
+        self.sync_desktop_keyhook_focus();
         let new = self.compute_presence();
         if new != Presence::Hidden && !self.paused && (self.presence == Presence::Hidden || foreground::notch_covered(self.hwnd(), self.target_rect)) {
             self.raise();
@@ -222,7 +259,10 @@ impl App {
             // HWND. Never raise using stale state; and do not need a cursor
             // sample to withdraw or restore the native window.
             if self.cfg.current.island.hide_in_fullscreen { self.on_foreground(); }
-            else { self.keep_on_top(); }
+            else {
+                self.keep_on_top();
+                self.sync_desktop_keyhook_focus();
+            }
             if self.notch_visible() && self.shape_at_rest && !self.rest_region.bounded() && self.picker.is_none()
                 && self.size != SizeClass::Expanded && self.cfg.current.island.open_on == OpenOn::Click {
                 self.sync_rest_input();

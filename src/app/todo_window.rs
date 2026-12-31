@@ -52,7 +52,10 @@ impl App {
         self.open_todo_from(requested,None);
     }
     fn open_todo_from(&mut self, requested: Option<&str>, source: Option<isize>) {
-        let Some(idx) = self.panels.iter().position(|p| p.id() == PanelId::Todo) else { return; };
+        let notch_idx = self.panels.iter().position(|p| p.id() == PanelId::Todo);
+        if notch_idx.is_none() && self.desktop_todo.is_none() {
+            self.desktop_todo = Some(crate::todo::panel::TodoPanel::new());
+        }
         if self.focus_todo_window() { return; }
         let displays = monitors::enumerate();
         let monitor = requested.and_then(|id| displays.iter().find(|m| m.id == id))
@@ -71,12 +74,26 @@ impl App {
         }
         // The same panel owns all drafts and the protected snapshot; never
         // render or accept compact input while the native surface owns it.
-        if self.size == SizeClass::Expanded && (self.active == idx || self.shown_tab() == idx) { self.collapse(); }
-        let w = self.todo_window.as_mut().unwrap();
-        w.prepare(&monitor);
-        let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd: w.hwnd, dev: &self.dev };
-        self.panels[idx].on_open(&mut ctx);
-        if let Err(e) = w.paint(&ctx, &self.text, self.cfg.current.active_theme(), self.panels[idx].as_mut()) {
+        if let Some(idx) = notch_idx
+            && self.size == SizeClass::Expanded
+            && (self.active == idx || self.shown_tab() == idx)
+        {
+            self.collapse();
+        }
+        let hwnd = self.todo_window.as_ref().unwrap().hwnd;
+        let (cfg, tx, dev) = (&self.cfg.current, &self.tx, &self.dev);
+        let first_paint = {
+            let mut ctx = Ctx { cfg, tx, hwnd, dev };
+            let panel = if let Some(idx) = notch_idx {
+                self.panels[idx].as_mut()
+            } else {
+                self.desktop_todo.as_mut().unwrap()
+            };
+            panel.on_open(&mut ctx);
+            self.todo_window.as_mut().unwrap().prepare(&monitor);
+            self.todo_window.as_mut().unwrap().paint(&ctx, &self.text, cfg.active_theme(), panel)
+        };
+        if let Err(e) = first_paint {
             log::debug(&format!("Todo first paint failed: {e}"));
             self.close_todo_window();
             self.show_action_error(tr("Couldn't open the Todo window.").into());
@@ -97,19 +114,24 @@ impl App {
         let Some(w) = self.todo_window.as_mut().filter(|w| w.is_open()) else { return };
         let hwnd = w.hwnd;
         w.hide();
-        if let Some(panel) = self.panels.iter_mut().find(|p| p.id() == PanelId::Todo) {
-            let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd, dev: &self.dev };
+        let (cfg, tx, dev) = (&self.cfg.current, &self.tx, &self.dev);
+        let mut ctx = Ctx { cfg, tx, hwnd, dev };
+        if let Some(panel) = productivity::shared_panel(&mut self.panels, PanelId::Todo, &mut self.desktop_todo) {
             panel.on_close(&mut ctx);
         }
         taskbar::redraw_notes();
+        self.sync_desktop_productivity(false);
     }
     pub(super) fn redraw_todo_window(&mut self, model_changed: bool) {
         let Some(w) = self.todo_window.as_mut().filter(|w| w.is_open()) else { return };
-        let Some(panel) = self.panels.iter_mut().find(|p| p.id() == PanelId::Todo) else { return };
+        let hwnd = w.hwnd;
         if model_changed { w.invalidate_input(); }
-        let ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd: w.hwnd, dev: &self.dev };
-        if let Err(e) = w.paint(&ctx, &self.text, self.cfg.current.active_theme(), panel.as_mut()) {
-            w.invalidate_input();
+        let (cfg, tx, dev, text) = (&self.cfg.current, &self.tx, &self.dev, &self.text);
+        let ctx = Ctx { cfg, tx, hwnd, dev };
+        let panel = productivity::shared_panel(&mut self.panels, PanelId::Todo, &mut self.desktop_todo);
+        let Some(panel) = panel else { return };
+        if let Err(e) = self.todo_window.as_mut().unwrap().paint(&ctx, text, cfg.active_theme(), panel) {
+            self.todo_window.as_mut().unwrap().invalidate_input();
             log::debug(&format!("Todo paint failed: {e}"));
         }
     }
@@ -130,9 +152,16 @@ impl App {
             taskbar::redraw_notes();
             if event.input == Input::Observe { return; }
         }
-        let w = self.todo_window.as_mut().unwrap();
-        let Some(panel) = self.panels.iter_mut().find(|p| p.id() == PanelId::Todo) else { return };
-        let mut ctx = Ctx { cfg: &self.cfg.current, tx: &self.tx, hwnd: w.hwnd, dev: &self.dev };
-        if w.input(event.input, panel.as_mut(), &mut ctx) { self.redraw_todo_window(false); }
+        let changed = {
+            let (cfg, tx, dev) = (&self.cfg.current, &self.tx, &self.dev);
+            let mut ctx = Ctx { cfg, tx, hwnd, dev };
+            let panel = productivity::shared_panel(&mut self.panels, PanelId::Todo, &mut self.desktop_todo);
+            let Some(panel) = panel else { return };
+            self.todo_window.as_mut().unwrap().input(event.input, panel, &mut ctx)
+        };
+        if changed {
+            self.redraw_todo_window(false);
+            self.sync_desktop_productivity(false);
+        }
     }
 }

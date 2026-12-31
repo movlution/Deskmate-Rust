@@ -56,6 +56,13 @@ impl RectF {
     }
 }
 
+/// A picture `src` large, whole, in the middle of `area`; never enlarged.
+pub fn fitted(src: (f32, f32), area: RectF) -> RectF {
+    let k = (area.w / src.0.max(1.0)).min(area.h / src.1.max(1.0)).min(1.0);
+    let (w, h) = (src.0 * k, src.1 * k);
+    RectF { x: area.x + (area.w - w) / 2.0, y: area.y + (area.h - h) / 2.0, w, h }
+}
+
 /// Which size the island is showing.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SizeClass {
@@ -313,5 +320,13 @@ mod tests {
             assert_eq!(shoulder_snapped_dip(&hang, SizeClass::Slim, scale), 0.0);
             assert_eq!(shoulder_snapped_dip(&float, SizeClass::Expanded, scale), 0.0);
         }
+    }
+
+    #[test]
+    fn fitted_preserves_aspect_and_never_enlarges() {
+        let area = RectF { x: 10.0, y: 20.0, w: 200.0, h: 100.0 };
+        assert_eq!(fitted((1600.0, 800.0), area), area);
+        assert_eq!(fitted((800.0, 800.0), area), RectF { x: 60.0, y: 20.0, w: 100.0, h: 100.0 });
+        assert_eq!(fitted((50.0, 20.0), area), RectF { x: 85.0, y: 60.0, w: 50.0, h: 20.0 });
     }
 }

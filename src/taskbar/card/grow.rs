@@ -3,18 +3,14 @@
  //! DWM API acceptance is not a proof that every protected/iconic app has
  //! an image; the owner must be able to fall back to the native action.
 use windows::Win32::Foundation::{HWND,RECT,E_FAIL};
-use windows::Win32::Graphics::Dwm::{
-    DWM_THUMBNAIL_PROPERTIES,DWM_TNP_OPACITY,DWM_TNP_RECTDESTINATION,DWM_TNP_RECTSOURCE,DWM_TNP_SOURCECLIENTAREAONLY,DWM_TNP_VISIBLE,
-    DwmQueryThumbnailSourceSize,DwmRegisterThumbnail,DwmUnregisterThumbnail,DwmUpdateThumbnailProperties,
-};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow,GetAncestor,GetWindowRect,GetWindowThreadProcessId,GetWindowDisplayAffinity,IsIconic,IsWindow,IsWindowVisible,
     SetWindowPos,ShowWindow,SetTimer,KillTimer,SetWindowLongPtrW,GA_ROOT,GWLP_USERDATA,SW_HIDE,SWP_NOACTIVATE,SWP_NOZORDER,SWP_SHOWWINDOW,WDA_NONE,
 };
-use windows::core::{BOOL,Error,Result};
+use windows::core::{Error,Result};
 use super::{glide::Rect,title_motion};
-use crate::{layout::RectI,render::device::RenderDevice,taskbar::{geometry::Side,window_motion::{self,Frame,Identity,State}}};
+use crate::{layout::RectI,platform::dwm::Thumbnail,render::device::RenderDevice,taskbar::{geometry::Side,window_motion::{self,Frame,Identity,State}}};
 
 // Independent owned-HWND safety timer, never renewed. The Host's
 // explicit prelude/native-confirm/fade guards are still the normal owner.
@@ -55,9 +51,9 @@ fn eligible(hwnd:HWND,known_affinity:bool)->bool{
         None=>!known_affinity,
     }
 }
-fn dimensions(thumb:isize)->Option<(i32,i32)>{
-    let size=unsafe{DwmQueryThumbnailSourceSize(thumb)}.ok()?;
-    (size.cx>0&&size.cy>0&&size.cx<=32768&&size.cy<=32768).then_some((size.cx,size.cy))
+fn dimensions(thumb:&Option<Thumbnail>)->Option<(i32,i32)>{
+    let size=thumb.as_ref()?.raw_source_size()?;
+    (size.0>0&&size.1>0&&size.0<=32768&&size.1<=32768).then_some(size)
 }
 
 /// Exact source geometry, never inferred from an iconic HWND's -32000
@@ -83,7 +79,7 @@ fn owner(hwnd:HWND)->bool{
 }
 
 pub(super) struct Growth {
-    hwnd:HWND,thumb:isize,source:isize,identity:Identity,known_affinity:bool,
+    hwnd:HWND,thumb:Option<Thumbnail>,source:isize,identity:Identity,known_affinity:bool,
     source_size:(i32,i32),crop:RECT,frame:Frame,anchor:RectI,side:Side,screen:RectI,opening:bool,pace:f32,
     started:Option<u64>,started_instant:Option<std::time::Instant>,deadline:Option<u64>,endpoint_armed:bool,last:Option<(RECT,u8)>,finished:bool,
 }
@@ -117,15 +113,15 @@ impl Growth {
             unsafe{let _=DestroyWindow(hwnd);}
             return None;
         }
-        let thumb=match unsafe{DwmRegisterThumbnail(hwnd,src)}{
-            Ok(t)=>t,
-            Err(_)=>{unsafe{let _=DestroyWindow(hwnd);}return None}
+        let Some(thumb)=Thumbnail::new(hwnd,src)else{
+            unsafe{let _=DestroyWindow(hwnd);}
+            return None;
         };
         // From registration on, all early exits run Drop on the owned host.
-        let mut growth=Self{hwnd,thumb,source,identity:sample.identity,known_affinity,
+        let mut growth=Self{hwnd,thumb:Some(thumb),source,identity:sample.identity,known_affinity,
             source_size:(0,0),crop:RECT::default(),frame,anchor,side,screen,opening,
             pace:pace.clamp(0.25,1.5),started:None,started_instant:None,deadline:None,endpoint_armed:false,last:None,finished:false};
-        growth.source_size=dimensions(thumb)?;
+        growth.source_size=dimensions(&growth.thumb)?;
         growth.crop=exact_crop(frame.rect,outer,growth.source_size)?;
         // Fail before showing when the middle-card origin would be clipped
         // on a different monitor or in a very cramped/custom Dock layout.
@@ -150,7 +146,7 @@ impl Growth {
     }
     fn source_still_valid(&self)->bool{
         window_motion::same_identity(self.source,self.identity)&&eligible(HWND(self.source as *mut _),self.known_affinity)
-            &&dimensions(self.thumb)==Some(self.source_size)
+            &&dimensions(&self.thumb)==Some(self.source_size)
     }
 
     /// DWM can switch from an iconic source texture to the real native
@@ -162,7 +158,7 @@ impl Growth {
     fn revalidate_source(&mut self)->Result<bool>{
         let src=HWND(self.source as *mut _);
         if !window_motion::same_identity(self.source,self.identity)||!eligible(src,self.known_affinity){return fail()}
-        let Some(size)=dimensions(self.thumb)else{return fail()};
+        let Some(size)=dimensions(&self.thumb)else{return fail()};
         if size==self.source_size{return Ok(false)}
         let (end,_)=self.pose(title_motion::projection_end(true));
         let endpoint=self.last.is_some_and(|(dest,_)|dest==end);
@@ -174,7 +170,7 @@ impl Growth {
         let Some(crop)=exact_crop(self.frame.rect,outer,size)else{return fail()};
         // Re-observe exact state/frame/identity after the bounds query;
         // the same HWND could otherwise have moved on another thread.
-        if !eligible(src,self.known_affinity)||window_motion::snapshot(self.source)!=Some(sample)||dimensions(self.thumb)!=Some(size){return fail()}
+        if !eligible(src,self.known_affinity)||window_motion::snapshot(self.source)!=Some(sample)||dimensions(&self.thumb)!=Some(size){return fail()}
         self.source_size=size;
         self.crop=crop;
         Ok(true)
@@ -235,11 +231,8 @@ impl Growth {
         // handoff. Reissuing unchanged properties is unnecessary and can
         // race the iconic-to-visible texture replacement.
         if visible&&!crop_changed&&self.last==Some((dest,opacity)){return Ok(())}
-        let p=DWM_THUMBNAIL_PROPERTIES{
-            dwFlags:DWM_TNP_RECTDESTINATION|DWM_TNP_RECTSOURCE|DWM_TNP_VISIBLE|DWM_TNP_OPACITY|DWM_TNP_SOURCECLIENTAREAONLY,
-            rcDestination:dest,rcSource:self.crop,opacity,fVisible:BOOL(visible as i32),fSourceClientAreaOnly:BOOL(0),
-        };
-        if let Err(e)=unsafe{DwmUpdateThumbnailProperties(self.thumb,&p)}{self.hide();return Err(e)}
+        let Some(thumb)=self.thumb.as_ref()else{self.hide();return fail()};
+        if let Err(e)=thumb.place_cropped(dest,self.crop,opacity,visible){self.hide();return Err(e)}
         self.last=visible.then_some((dest,opacity));
         Ok(())
     }
@@ -312,7 +305,8 @@ impl Growth {
 impl Drop for Growth {
     fn drop(&mut self){
         self.hide();
-        unsafe{let _=DwmUnregisterThumbnail(self.thumb);let _=DestroyWindow(self.hwnd);}
+        drop(self.thumb.take());
+        unsafe{let _=DestroyWindow(self.hwnd);}
     }
 }
 

@@ -68,7 +68,7 @@ pub fn fmt_rate(bps: u64) -> String {
 }
 
 /// The last 60 readings of one metric, for a sparkline.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct History(VecDeque<f32>);
 
 impl History {
@@ -86,8 +86,12 @@ impl History {
 
     /// Points in 0..=1, scaled to the larger of the peak and `floor`.
     pub fn points(&self, floor: f32) -> Vec<f32> {
-        let peak = self.0.iter().copied().fold(floor, f32::max);
+        let peak = self.max_value(floor);
         self.0.iter().map(|v| v / peak).collect()
+    }
+
+    pub fn max_value(&self, floor: f32) -> f32 {
+        self.0.iter().copied().fold(floor, f32::max)
     }
 }
 

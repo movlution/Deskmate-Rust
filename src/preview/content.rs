@@ -9,10 +9,10 @@ use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_
 
 use windows::Win32::UI::Shell::StrCmpLogicalW;
 use windows::core::HSTRING;
-use crate::calendar::dates::Day;
+use crate::platform::clock;
 use crate::log;
 use crate::render::picture;
-use crate::search::split_path;
+use crate::platform::shell::split_path;
 use crate::platform::shell::icons::{icon_pixels, thumbnail_pixels};
 use crate::i18n::{tr, trf};
 
@@ -142,7 +142,7 @@ fn icon_body(path: &str) -> Body {
 
 /// The day a file was last changed, in the user's language.
 fn changed(m: &Metadata) -> Option<String> {
-    Day::of_file_time(m.last_write_time()).map(|d| d.text("d MMM yyyy"))
+    clock::file_day(m.last_write_time()).map(|d| clock::format_day(d, "d MMM yyyy"))
 }
 
 fn folder_fact(count: Option<usize>) -> String {

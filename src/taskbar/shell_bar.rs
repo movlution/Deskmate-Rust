@@ -22,12 +22,28 @@ impl Host {
         }
     }
 
-    /// Our tray window stands where the primary monitor's bar is.
+    /// Our tray window mirrors Deskmate's shell state and primary reserved strip.
     pub(super) fn place_tray(&self) {
-        let primary = self.bars.iter().find(|b| b.monitor.primary).or(self.bars.first());
-        if let (Some(t), Some(b)) = (&self.tray, primary) {
-            t.set_frame(b.rect);
-        }
+        let Some(t) = &self.tray else { return };
+        let primary_idx = self.bars.iter().position(|b| b.monitor.primary).unwrap_or(0);
+        let Some(primary) = self.bars.get(primary_idx) else { return };
+        let active = self.takeover.is_some();
+        let keeps_room = self.cfg.keeps_room();
+        let autohide = self.cfg.hiding() != crate::config::BarHide::Off;
+        let primary_strip = primary.effective_strip(&self.cfg);
+        let visible = active && keeps_room && primary.hiding.place() == Place::Out;
+        let frame = if active { primary_strip } else { primary.rect };
+        let bars = self
+            .bars
+            .iter()
+            .map(|b| tray::host::ShellBar {
+                hwnd: b.hwnd.0 as isize,
+                screen: b.monitor.rect,
+                strip: b.effective_strip(&self.cfg),
+                edge: appbar::edge_of(b.side),
+            })
+            .collect();
+        t.update_shell_state(tray::host::ShellState { active, keeps_room, autohide, visible, frame, bars, primary: primary_idx });
     }
 
     pub(super) fn on_tray_changed(&mut self) {
@@ -101,17 +117,43 @@ impl Host {
     }
 
     pub(super) fn negotiate_space(&mut self, shell_changed: bool) {
+        let mode = if shell_changed { appbar::SyncMode::Requery } else { appbar::SyncMode::IfChanged };
+        self.negotiate_space_mode(mode);
+    }
+
+    pub(super) fn recommit_space(&mut self) {
+        self.negotiate_space_mode(appbar::SyncMode::Recommit);
+    }
+
+    pub(super) fn verify_kept_space(&mut self) {
+        if self.takeover.is_none() || !self.cfg.keeps_room() || self.appbar_timer.is_some() {
+            return;
+        }
+        let now = buttons::now_ms();
+        if now < self.next_space_verify {
+            return;
+        }
+        let here: Vec<RectI> = self.bars.iter().map(|b| b.effective_strip(&self.cfg)).collect();
+        if workarea::any_missing_room(&here) {
+            self.next_space_verify = now.saturating_add(SPACE_VERIFY_COOLDOWN_MS);
+            self.recommit_space();
+        }
+    }
+
+    fn negotiate_space_mode(&mut self, mode: appbar::SyncMode) {
         if self.takeover.is_none() {
             return;
         }
         let stays = self.cfg.keeps_room();
+        // Publish our intended shell state before ABM_SETPOS broadcasts WM_SETTINGCHANGE.
+        self.place_tray();
         // Windows keeps a staying dock's strip itself; only if it refuses
         // do we set the work area for that dock (issue #11's flicker).
         let mut moved = Vec::new();
         for (i, b) in self.bars.iter_mut().enumerate() {
             let held = b.appbar.held();
             let want = stays.then(|| b.reservation_area(&self.cfg));
-            if !appbar::apply(b.hwnd, b.side, b.monitor.rect, &mut b.appbar, want, shell_changed) {
+            if !appbar::apply(b.hwnd, b.side, b.monitor.rect, &mut b.appbar, want, mode) {
                 log::debug("taskbar: no usable appbar space; restoring Explorer");
                 shutdown();
                 return;
@@ -120,14 +162,13 @@ impl Host {
                 moved.push(i);
             }
         }
+        self.place_tray();
         let ours: Vec<RectI> = self.bars.iter().filter_map(|b| b.appbar.held().map(|r| appbar::protected_area(r, b.monitor.rect, b.side))).collect();
         // ABM_SETPOS acknowledges a shell reservation, not the actual
         // per-monitor rcWork. Hidden Explorer or a tray proxy can leave rcWork
         // unchanged. Enforce only the missing depth via the existing guarded
         // fallback, preserving any larger independent reservation.
-        let here: Vec<RectI> = self.bars.iter().filter(|_| stays).map(|b| {
-            b.appbar.held().map(|r| appbar::protected_area(r, b.monitor.rect, b.side)).unwrap_or_else(|| b.reservation_area(&self.cfg))
-        }).collect();
+        let here: Vec<RectI> = self.bars.iter().filter(|_| stays).map(|b| b.effective_strip(&self.cfg)).collect();
         let mut gone = explorer::hidden_tray_rects();
         gone.extend_from_slice(&self.held);
         let now = buttons::now_ms();
@@ -157,9 +198,10 @@ impl Host {
         }
     }
 
-    /// Hides Explorer's taskbar again when it restarted (it then made a new
-    /// one), and keeps the space it held free.
-    pub(super) fn check_explorer(&mut self) {
+    /// Checks whether the watchdog is alive and whether Explorer restarted.
+    /// Calls `keep_space()` only on restart so rapid foreground changes don't
+    /// thrash `SHAppBarMessage` or `SPI_SETWORKAREA`.
+    pub(super) fn check_explorer_restarted(&mut self) {
         if self.takeover.as_mut().is_some_and(|guard| !guard.running()) {
             log::debug("taskbar: watchdog ended unexpectedly; restoring Explorer");
             shutdown();
@@ -195,7 +237,14 @@ impl Host {
                     SetTimer(Some(b.hwnd), TIMER_EXPLORER, EXPLORER_MS, None);
                 }
             }
+            self.keep_space();
         }
+    }
+
+    /// Hides Explorer's taskbar again when it restarted (it then made a new
+    /// one), and keeps the space it held free.
+    pub(super) fn check_explorer(&mut self) {
+        self.check_explorer_restarted();
         self.keep_space();
     }
 

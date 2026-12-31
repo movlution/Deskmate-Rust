@@ -1,20 +1,25 @@
 //! Hiding and restoring Windows' own taskbar.
 //!
 //! While ours runs, Windows' bar is switched to auto-hide (so the screen
-//! space it reserves is freed) and its windows are hidden. Its original
-//! auto-hide setting is written to a marker file *before* anything changes,
-//! so every restore path (quit, the watchdog, the next start) can put it
-//! back exactly.
+//! space it reserves is freed) and its windows are suppressed with three
+//! reversible layers: an empty clip region (`SetWindowRgn`), `WS_EX_LAYERED`
+//! with `LWA_ALPHA = 0`, and `ShowWindow(SW_HIDE)`. Its original auto-hide
+//! and layered-style settings are written to a marker file *before* anything
+//! changes, so every restore path (quit, the watchdog, the next start) can
+//! put it back exactly.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent};
 use windows::Win32::UI::Shell::{ABM_GETSTATE, ABM_GETTASKBARPOS, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA, SHAppBarMessage};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EVENT_OBJECT_SHOW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, OBJID_WINDOW, SW_HIDE, SW_SHOWNA, ShowWindow, WINEVENT_OUTOFCONTEXT,
+    EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, LWA_ALPHA, OBJID_WINDOW, SW_HIDE,
+    SW_SHOWNA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    WINEVENT_OUTOFCONTEXT, WS_EX_LAYERED,
 };
 
 use super::geometry::{Side, side_from_abe};
@@ -29,6 +34,8 @@ struct Marker {
     autohide_was: bool,
     // Legacy markers had only autohide_was; only normal startup recovers those.
     owner: Option<Owner>,
+    // Whether Explorer's main tray already had WS_EX_LAYERED before takeover.
+    layered_was: bool,
 }
 
 impl Marker {
@@ -37,6 +44,7 @@ impl Marker {
         if let Some(owner) = self.owner {
             text.push_str(&format!("owner={}:{}\n", owner.pid, owner.generation));
         }
+        text.push_str(&format!("layered_was={}\n", u8::from(self.layered_was)));
         text
     }
 
@@ -47,17 +55,31 @@ impl Marker {
             "0" => false,
             _ => return None,
         };
-        let owner = if let Some(line) = lines.next() {
-            let (pid, generation) = line.strip_prefix("owner=")?.split_once(':')?;
-            let owner = Owner { pid: pid.parse().ok()?, generation: generation.parse().ok()? };
-            if owner.pid == 0 || owner.generation == 0 || lines.next().is_some() {
+        let mut owner = None;
+        let mut layered_was = false;
+        if let Some(line) = lines.next() {
+            if let Some(rest) = line.strip_prefix("owner=") {
+                let (pid, generation) = rest.split_once(':')?;
+                let parsed = Owner { pid: pid.parse().ok()?, generation: generation.parse().ok()? };
+                if parsed.pid == 0 || parsed.generation == 0 {
+                    return None;
+                }
+                owner = Some(parsed);
+                if let Some(third) = lines.next() {
+                    layered_was = match third.strip_prefix("layered_was=")? {
+                        "1" => true,
+                        "0" => false,
+                        _ => return None,
+                    };
+                    if lines.next().is_some() {
+                        return None;
+                    }
+                }
+            } else {
                 return None;
             }
-            Some(owner)
-        } else {
-            None
-        };
-        Some(Self { autohide_was, owner })
+        }
+        Some(Self { autohide_was, owner, layered_was })
     }
 
     fn belongs_to(self, owner: Option<Owner>) -> bool {
@@ -94,7 +116,8 @@ fn remove_marker(path: &Path) -> io::Result<()> {
 }
 
 /// Windows' taskbar windows (main and per-monitor), never ours.
-pub use crate::platform::explorer::{explorer_main_tray, explorer_trays};
+pub use crate::platform::explorer::{dismiss_windows_start, explorer_main_tray, explorer_trays};
+use crate::platform::explorer::tray_xaml_children;
 
 /// Where Windows' taskbars are (screen px), only those shown or hidden.
 fn tray_rects(shown: bool) -> Vec<RectI> {
@@ -129,6 +152,68 @@ fn set_autohide(main: HWND, on: bool) {
     let mut d = appbar_data(main, if on { ABS_AUTOHIDE as isize } else { 0 });
     unsafe {
         SHAppBarMessage(ABM_SETSTATE, &mut d);
+    }
+}
+
+fn is_layered(h: HWND) -> bool {
+    let ex = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) };
+    (ex & WS_EX_LAYERED.0 as isize) != 0
+}
+
+/// Four-layer zero-flash suppression: empty window region (without forcing a
+/// synchronous Explorer redraw), `WS_EX_LAYERED` with alpha 0, hiding Windows 11
+/// XAML Island children (`DesktopWindowContentBridge` / `CoreWindow`), and
+/// `SW_HIDE` on the tray window. Skips cross-process writes when already fully
+/// suppressed unless `force` is set.
+fn suppress_tray(h: HWND, force: bool) {
+    unsafe {
+        let children = tray_xaml_children(h);
+        let vis = IsWindowVisible(h).as_bool();
+        let layered = is_layered(h);
+        let any_child_vis = children.iter().any(|&c| IsWindowVisible(c).as_bool());
+        if !force && !vis && layered && !any_child_vis {
+            return;
+        }
+        if force || vis || !layered {
+            let rgn = CreateRectRgn(0, 0, 0, 0);
+            if !rgn.is_invalid() && SetWindowRgn(h, Some(rgn), false) == 0 {
+                let _ = DeleteObject(rgn.into());
+            }
+        }
+        if force || !layered || vis {
+            if !layered {
+                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                let _ = SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED.0 as isize);
+            }
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), 0, LWA_ALPHA);
+        }
+        for c in children {
+            if force || IsWindowVisible(c).as_bool() {
+                let _ = ShowWindow(c, SW_HIDE);
+            }
+        }
+        if vis || force {
+            let _ = ShowWindow(h, SW_HIDE);
+        }
+    }
+}
+
+/// Reverses `suppress_tray` completely and refreshes Explorer's frame/XAML host.
+fn unsuppress_tray(h: HWND, layered_was: bool) {
+    unsafe {
+        let _ = SetWindowRgn(h, None, false);
+        if is_layered(h) {
+            let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+            if !layered_was {
+                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+                let _ = SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !(WS_EX_LAYERED.0 as isize));
+            }
+        }
+        for c in tray_xaml_children(h) {
+            let _ = ShowWindow(c, SW_SHOWNA);
+        }
+        let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        let _ = ShowWindow(h, SW_SHOWNA);
     }
 }
 
@@ -174,7 +259,7 @@ impl PendingTakeover {
         let lock = ShellLock::acquire(0)?;
         restore_marker(&self.path, None)?;
         let main = explorer_main_tray().ok_or("Windows' taskbar was not found")?;
-        let marker = Marker { autohide_was: autohide_on(main), owner: Some(self.watchdog.owner()) };
+        let marker = Marker { autohide_was: autohide_on(main), owner: Some(self.watchdog.owner()), layered_was: is_layered(main) };
         write_marker(&self.path, marker).map_err(|e| format!("can't save taskbar recovery: {e}"))?;
         let mut session = Takeover { path: self.path, marker, watchdog: self.watchdog, keeper: None, _lock: lock };
         if let Err(e) = session.hide(main) {
@@ -200,7 +285,9 @@ impl Takeover {
         if explorer_main_tray() != Some(main) || !autohide_on(main) {
             return Err("couldn't confirm that Explorer is set to auto-hide".into());
         }
-        self.rehide();
+        for h in explorer_trays() {
+            suppress_tray(h, true);
+        }
         if explorer_main_tray() != Some(main) || unsafe { IsWindowVisible(main) }.as_bool() {
             return Err("couldn't hide Explorer's taskbar".into());
         }
@@ -208,12 +295,10 @@ impl Takeover {
         Ok(())
     }
 
-    /// Hides the same Explorer again after it re-shows one of its bars.
+    /// Hides the same Explorer again after it re-shows or un-layers one of its bars.
     pub(super) fn rehide(&self) {
         for h in explorer_trays() {
-            unsafe {
-                let _ = ShowWindow(h, SW_HIDE);
-            }
+            suppress_tray(h, false);
         }
     }
 
@@ -232,11 +317,10 @@ fn is_tray_class(class: &str) -> bool {
     crate::platform::explorer::is_explorer_tray_class(class)
 }
 
-/// Hides Windows' taskbar the moment Explorer shows it, for as long as this
-/// lives: Explorer does so on its own now and then (an app asking for
-/// attention, a screen coming or going), without any window coming to the
-/// front, and its bar would stay beside ours until the next click.
-pub struct Keeper(HWINEVENTHOOK);
+/// Keeps Windows' taskbar suppressed the moment Explorer shows or moves it,
+/// for as long as this lives: Explorer can re-show its bar on its own (an app
+/// asking for attention, Start/Search churn, or a display change).
+pub struct Keeper(HWINEVENTHOOK, Option<HWINEVENTHOOK>);
 
 impl Keeper {
     /// Watches the Explorer that runs now; `None` without one.
@@ -248,8 +332,12 @@ impl Keeper {
             if pid == 0 {
                 return None;
             }
-            let hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_show), pid, 0, WINEVENT_OUTOFCONTEXT);
-            (!hook.is_invalid()).then_some(Keeper(hook))
+            let show = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, None, Some(on_tray_event), pid, 0, WINEVENT_OUTOFCONTEXT);
+            if show.is_invalid() {
+                return None;
+            }
+            let loc = SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(on_tray_event), pid, 0, WINEVENT_OUTOFCONTEXT);
+            Some(Keeper(show, (!loc.is_invalid()).then_some(loc)))
         }
     }
 }
@@ -258,27 +346,32 @@ impl Drop for Keeper {
     fn drop(&mut self) {
         unsafe {
             let _ = UnhookWinEvent(self.0);
+            if let Some(loc) = self.1.take() {
+                let _ = UnhookWinEvent(loc);
+            }
         }
     }
 }
 
-unsafe extern "system" fn on_show(_hook: HWINEVENTHOOK, _event: u32, hwnd: HWND, object: i32, child: i32, _thread: u32, _time: u32) {
+fn should_suppress_on_tray_event(event: u32, visible: bool) -> bool {
+    event == EVENT_OBJECT_SHOW || visible
+}
+
+unsafe extern "system" fn on_tray_event(_hook: HWINEVENTHOOK, event: u32, hwnd: HWND, object: i32, child: i32, _thread: u32, _time: u32) {
     if object == OBJID_WINDOW.0 && child == 0 && is_tray_class(&winwatch::class_of(hwnd)) {
-        // Not `ShowWindowAsync`: a hide still on its way could overtake
-        // `restore`.
-        unsafe {
-            let _ = ShowWindow(hwnd, SW_HIDE);
+        let vis = unsafe { IsWindowVisible(hwnd).as_bool() };
+        if should_suppress_on_tray_event(event, vis) {
+            // Not `ShowWindowAsync`: a hide still on its way could overtake `restore`.
+            suppress_tray(hwnd, false);
         }
     }
 }
 
-fn show_trays() -> Result<HWND, String> {
+fn show_trays(layered_was: bool) -> Result<HWND, String> {
     let main = explorer_main_tray().ok_or("Windows' taskbar was not found")?;
     let trays = explorer_trays();
     for &h in &trays {
-        unsafe {
-            let _ = ShowWindow(h, SW_SHOWNA);
-        }
+        unsuppress_tray(h, layered_was);
     }
     if !trays.contains(&main) || explorer_main_tray() != Some(main) || trays.iter().any(|h| !unsafe { IsWindowVisible(*h) }.as_bool()) {
         return Err("Explorer's taskbar couldn't be shown".into());
@@ -288,7 +381,7 @@ fn show_trays() -> Result<HWND, String> {
 
 /// The marker is only removed after Explorer is present and its state restored.
 fn restore(m: Marker, docks: &[RectI]) -> Result<(), String> {
-    let main = show_trays()?;
+    let main = show_trays(m.layered_was)?;
     // ABM_SETSTATE always returns true, so check the observed state instead.
     set_autohide(main, m.autohide_was);
     if explorer_main_tray() != Some(main) || autohide_on(main) != m.autohide_was {
@@ -307,7 +400,7 @@ fn restore_marker(path: &Path, owner: Option<Owner>) -> Result<(), String> {
             // During main startup there is no live dock under the lock.
             // Make Windows usable without guessing the lost auto-hide setting.
             if owner.is_none() {
-                let _ = show_trays();
+                let _ = show_trays(false);
             }
             return Err(e.to_string());
         }
@@ -352,9 +445,11 @@ mod tests {
 
     #[test]
     fn marker_round_trips() {
-        for v in [true, false] {
-            let marker = Marker { autohide_was: v, owner: Some(Owner { pid: 42, generation: 1 }) };
-            assert_eq!(Marker::parse(&marker.to_text()), Some(marker));
+        for autohide_was in [true, false] {
+            for layered_was in [true, false] {
+                let marker = Marker { autohide_was, owner: Some(Owner { pid: 42, generation: 1 }), layered_was };
+                assert_eq!(Marker::parse(&marker.to_text()), Some(marker));
+            }
         }
     }
 
@@ -369,18 +464,30 @@ mod tests {
 
     #[test]
     fn marker_parses_only_valid_legacy_or_owned_records() {
-        assert_eq!(Marker::parse("autohide_was=1\n"), Some(Marker { autohide_was: true, owner: None }));
+        assert_eq!(Marker::parse("autohide_was=1\n"), Some(Marker { autohide_was: true, owner: None, layered_was: false }));
+        assert_eq!(Marker::parse("autohide_was=0\nowner=42:1\n"), Some(Marker { autohide_was: false, owner: Some(Owner { pid: 42, generation: 1 }), layered_was: false }));
+        assert_eq!(Marker::parse("autohide_was=0\nowner=42:1\nlayered_was=1\n"), Some(Marker { autohide_was: false, owner: Some(Owner { pid: 42, generation: 1 }), layered_was: true }));
         assert_eq!(Marker::parse("garbage"), None);
         assert_eq!(Marker::parse("autohide_was=0\nowner=42:0"), None);
         assert_eq!(Marker::parse("autohide_was=0\nowner=42:1\ntrailing"), None);
+        assert_eq!(Marker::parse("autohide_was=0\nowner=42:1\nlayered_was=2\n"), None);
+        assert_eq!(Marker::parse("autohide_was=0\nowner=42:1\nlayered_was=0\nextra\n"), None);
     }
 
     #[test]
     fn an_old_watchdog_does_not_restore_another_takeover() {
         let owner = Owner { pid: 42, generation: 2 };
-        let marker = Marker { autohide_was: false, owner: Some(owner) };
+        let marker = Marker { autohide_was: false, owner: Some(owner), layered_was: false };
         assert!(marker.belongs_to(Some(owner)));
         assert!(marker.belongs_to(None));
         assert!(!marker.belongs_to(Some(Owner { generation: 1, ..owner })));
+    }
+
+    #[test]
+    fn tray_event_only_suppresses_on_show_or_when_visible() {
+        assert!(should_suppress_on_tray_event(EVENT_OBJECT_SHOW, false));
+        assert!(should_suppress_on_tray_event(EVENT_OBJECT_SHOW, true));
+        assert!(should_suppress_on_tray_event(EVENT_OBJECT_LOCATIONCHANGE, true));
+        assert!(!should_suppress_on_tray_event(EVENT_OBJECT_LOCATIONCHANGE, false));
     }
 }

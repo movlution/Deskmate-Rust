@@ -300,10 +300,12 @@ impl Host {
         let active = winwatch::active_task(self.tasks.active(), |h| self.is_ours(h));
         match click_action(&group, active) {
             TaskClick::Launch => {
+                self.show_desktop.clear();
                 self.close_peek();
                 self.launch_group_at(i, &group, anchor);
             }
             TaskClick::Activate(h) => {
+                self.show_desktop.clear();
                 self.close_peek();
                 self.focus_with_card(h, i, anchor);
             }
@@ -342,6 +344,7 @@ impl Host {
     }
 
     fn launch_group_at(&mut self, origin: usize, g: &Group, click: Option<RectI>) {
+        self.show_desktop.clear();
         let Some(e) = self.launch_entry(g) else { return };
         let bar = self.bars.get(origin).filter(|b| b.hiding.place() == super::hide::Place::Out && self.bar_groups(origin).iter().any(|shown| shown.same_slot(g))).map(|_| origin);
         let fallback = self.first_window(g).map(|w| w.exe.clone()).filter(|exe| !exe.is_empty() && *exe != e);
@@ -571,6 +574,7 @@ impl Host {
             return; // The dropped window closes immediately, without a fade.
         }
         if !f.fade_out() { return; }
+        self.fading.clear();
         self.fading.push(f);
         self.expire_fades();
     }

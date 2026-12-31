@@ -10,6 +10,7 @@ use std::sync::{
     mpsc::{Receiver, Sender, channel},
 };
 
+use crate::time::date::Day;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
@@ -53,6 +54,12 @@ pub const WM_APP_DOCK_WINDOW: u32 = WM_APP + 14;
 pub const WM_APP_SETUP_CLOSE_QUERY: u32 = WM_APP + 15;
 pub const WM_APP_SETUP_CLOSE_REQUEST: u32 = WM_APP + 16;
 pub const WM_APP_ALT_TAB: u32 = WM_APP + 17;
+/// Ctrl+Shift+Esc pressed while Deskmate replaces Windows Task Manager.
+pub const WM_APP_TASKMGR: u32 = WM_APP + 18;
+/// Win+D pressed while Deskmate handles Show Desktop via the Desktop Launcher.
+pub const WM_APP_SHOW_DESKTOP: u32 = WM_APP + 19;
+/// Caps Lock edge forwarded asynchronously from `keyhook-hub`'s raw-input sink.
+pub const WM_APP_CAPS_LOCK: u32 = WM_APP + 20;
 pub const SETUP_CLOSE_READY: usize = 0x4453_0101;
 pub const SETUP_CLOSE_BUSY: usize = 0x4453_0102;
 pub const SETUP_CLOSE_BLOCKED: usize = 0x4453_0103;
@@ -125,6 +132,37 @@ pub enum AppEvent {
     },
     /// A Task Manager application icon, including completion on lookup failure.
     TaskIcon(crate::search::News),
+    /// Open the full Deskmate Task Manager window.
+    OpenTaskManager,
+    /// Events from the full Deskmate Task Manager native window.
+    TaskMgrWindow(crate::taskmgr::window::Event),
+    /// Snapshot for the full Deskmate Task Manager window.
+    FullTaskSample {
+        generation: u64,
+        sample: Arc<crate::taskmgr::sampler::FullSample>,
+    },
+    /// On-demand startup app scan result for the full Task Manager.
+    FullTaskStartup {
+        generation: u64,
+        items: Vec<crate::taskmgr::startup::StartupItem>,
+    },
+    /// On-demand Windows services scan result for the full Task Manager.
+    FullTaskServices {
+        generation: u64,
+        items: Vec<crate::taskmgr::services::ServiceItem>,
+    },
+    /// Result of an async process/startup/service/session action.
+    FullTaskActionResult {
+        generation: u64,
+        feedback: crate::taskmgr::endtask::ActionFeedback,
+    },
+    /// Icon lookup completion for the full Task Manager.
+    FullTaskIcon(crate::search::News),
+    /// Persist a `[taskmgr]` setting without importing `settings` into Layer 3.
+    SaveTaskMgrSetting {
+        key: &'static str,
+        value: String,
+    },
     /// The Windows clipboard changed.
     ClipboardChanged,
     /// The clipboard worker finished reading and preparing a capture.
@@ -180,6 +218,8 @@ pub enum AppEvent {
     AudioOutputName(Option<String>),
     /// Open a specific tab in the island (from a dock flyout).
     OpenTab(crate::panels::PanelId),
+    /// Open the Calendar tab carrying marked dates and focused day from a flyout.
+    OpenCalendarWithMarks { days: Vec<Day>, picked: Day },
     /// Activate the dedicated Notes dock cell. Unlike the Notch action,
     /// a click can minimize the already foreground editor.
     ActivateDockNotes {
@@ -193,6 +233,26 @@ pub enum AppEvent {
     DockArtReady,
     /// Dismiss one notification (`Some(id)`) or all (`None`) from the dock's Calendar flyout.
     DismissNotif(Option<u32>),
+    /// Productivity actions dispatched from the primary-desktop launcher.
+    Desktop(DesktopCmd),
+}
+
+#[derive(Debug, Clone)]
+pub enum DesktopCmd {
+    OpenTab(crate::panels::PanelId),
+    OpenTodoWindow,
+    TodoAdd(String),
+    TodoToggle { id: u64, done: bool },
+    TodoRemove { id: u64, done: bool },
+    TodoClearDone,
+    TodoRetry,
+    OpenNotesWindow(Option<(usize, i64)>),
+    NoteAdd(String),
+    NoteToggleChecklist { note: usize, revision: u64, at: usize, checked: bool },
+    NoteRetry,
+    ReminderAdd { text: String, day: Day },
+    ReminderAddMany { text: String, days: Vec<Day> },
+    ReminderRemove { at: i64, what: String },
 }
 
 /// Cloneable, thread-safe handle for sending events to the UI thread.
@@ -217,8 +277,9 @@ impl EventSender {
 
     pub fn send(&self, e: AppEvent) {
         let urgent = matches!(&e, AppEvent::NotesWindow(_) | AppEvent::TodoWindow(_)
+            | AppEvent::TaskMgrWindow(_) | AppEvent::OpenTaskManager | AppEvent::SaveTaskMgrSetting { .. }
             | AppEvent::ActivateDockNotes { .. } | AppEvent::ActivateDockTodo { .. }
-            | AppEvent::DockMetricPreview | AppEvent::Run(_) | AppEvent::OpenTab(_) | AppEvent::OpenControls);
+            | AppEvent::DockMetricPreview | AppEvent::Run(_) | AppEvent::OpenTab(_) | AppEvent::OpenCalendarWithMarks { .. } | AppEvent::OpenControls | AppEvent::Desktop(_));
         if self.tx.send(e).is_ok() {
             if urgent { self.wake_urgent(); } else { self.wake_ui(); }
         }
@@ -335,6 +396,7 @@ mod tests {
             WM_APP_SETUP_CLOSE_QUERY,
             WM_APP_SETUP_CLOSE_REQUEST,
             WM_APP_ALT_TAB,
+            WM_APP_TASKMGR,
         ];
         for (i, a) in all.iter().enumerate() {
             assert!(all[i + 1..].iter().all(|b| b != a), "{a:#x} is used twice");

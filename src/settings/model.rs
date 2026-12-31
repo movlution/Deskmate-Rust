@@ -481,7 +481,7 @@ pub fn pages() -> Vec<Page> {
                     k!("From the Start button and the Windows key unless another app takes it; off opens Windows' own"),
                     toggle("taskbar", "start_menu", |c| c.taskbar.start_menu),
                 ),
-                row(k!("Desktop launcher"), k!("App cards on the primary desktop with the Balatro dock"), toggle("taskbar", "desktop_launcher", |c| c.taskbar.desktop_launcher)),
+                row(k!("Desktop launcher"), k!("App cards, calendar, todo, and notes on the primary desktop with the Balatro dock"), toggle("taskbar", "desktop_launcher", |c| c.taskbar.desktop_launcher)),
                 row(k!("Microphone on the dock"), k!("Shows when it's muted or in use; a click opens its settings"), toggle("taskbar", "mic", |c| c.taskbar.mic)),
                 row(k!("Wi-Fi on the dock"), k!("Shows network status; click opens Quick Settings"), toggle("taskbar", "wifi", |c| c.taskbar.wifi)),
                 row(k!("Sound on the dock"), k!("Shows volume; click opens Quick Settings, scroll adjusts volume"), toggle("taskbar", "sound", |c| c.taskbar.sound)),
@@ -547,6 +547,9 @@ pub fn pages() -> Vec<Page> {
                         },
                     ),
                     row(k!("Task Manager rows"), k!("Apps listed in the Task Manager tab"), slider("taskmgr", "rows", 4.0, 12.0, 1.0, "", |c| c.taskmgr.rows as f32)).apart(),
+                    row(k!("Replace Windows Task Manager"), k!("Open Deskmate Task Manager with Ctrl+Shift+Esc and dock menus"), toggle("taskmgr", "replace_windows", |c| c.taskmgr.replace_windows)),
+                    row(k!("Task Manager always on top"), k!("Keep the full Task Manager window above other windows"), toggle("taskmgr", "always_on_top", |c| c.taskmgr.always_on_top)),
+                    row(k!("Task Manager update speed"), "", Control::Choice { table: "taskmgr", key: "update_speed", options: &[("high", k!("High")), ("normal", k!("Normal")), ("low", k!("Low")), ("paused", k!("Paused"))], get: |c| c.taskmgr.update_speed.name() }),
                     row(
                         k!("Task Manager order"),
                         "",
@@ -582,7 +585,17 @@ pub fn pages() -> Vec<Page> {
             colour: Rgba(0xE8, 0x45, 0x45, 0xFF),
             rows: vec![
                 row(k!("Your calendars"), k!("Google Calendar, Outlook or Todoist, by their secret link"), Control::Calendars),
-                row(k!("A note before events"), k!("On the island, 10 minutes before each one starts"), toggle("calendar", "notes", |c| c.calendar.notes)),
+                row(
+                    k!("Indonesian calendar events"),
+                    k!("National holidays, joint leave and commemorative days (updates from public APIs when online)"),
+                    toggle("calendar", "indonesia", |c| c.calendar.indonesia),
+                ),
+                row(
+                    k!("International calendar events"),
+                    k!("UN international days and major global observances (updates from public feed when online)"),
+                    toggle("calendar", "international", |c| c.calendar.international),
+                ),
+                row(k!("A note before events"), k!("On the island, 10 minutes before each one starts"), toggle("calendar", "notes", |c| c.calendar.notes)).apart(),
             ],
         },
         Page {

@@ -4,10 +4,12 @@
 
 use std::collections::HashSet;
 
-use crate::calendar::dates::{Day, Month, distance, week_start};
+use crate::platform::clock;
+use crate::time::date::{Day, Month, distance};
 use crate::calendar::feeds;
 use crate::calendar::ics::Event;
-use crate::calendar::remind::{self, Reminder, when_text};
+use crate::calendar::marks::{DayMarks, run_rects};
+use crate::calendar::remind::{self, Reminder};
 use crate::calendar::words::DAY_MIN;
 use crate::config::{Rgba, Theme, data_dir};
 use crate::i18n::{tr, trf};
@@ -41,6 +43,7 @@ const DANGER: Rgba = Rgba(0xFF, 0x45, 0x3A, 0xFF);
 const GLYPH_BACK: char = '\u{E76B}';
 const GLYPH_ON: char = '\u{E76C}';
 const GLYPH_BELL: char = '\u{EA8F}';
+const GLYPH_CAL: char = '\u{E787}';
 const GLYPH_DONE: char = '\u{E73E}';
 const GLYPH_CLOSE: char = '\u{E711}';
 const GLYPH_ADD: char = '\u{E710}';
@@ -56,6 +59,7 @@ pub enum CalFlyoutAction {
     MoveMonth(i32),
     PickDay(Day),
     Today,
+    ClearMarks,
     SwitchTab(CalTab),
     OpenCalendarTab,
     OpenNotif(NotifKey),
@@ -67,7 +71,7 @@ pub enum CalFlyoutAction {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CalCommand {
     None,
-    OpenCalendarTab,
+    OpenCalendarTab { days: Vec<Day>, picked: Day },
     OpenNotif(NotifItem),
     DismissNotif(Option<u32>),
 }
@@ -94,7 +98,7 @@ struct PendingDismiss {
 
 pub struct CalState {
     pub month: Month,
-    pub picked: Day,
+    pub marks: DayMarks,
     pub week_starts: u8,
     pub tab: CalTab,
     wheel: i32,
@@ -130,25 +134,25 @@ fn clip_rect(r: RectF, bounds: RectF) -> Option<RectF> {
 fn event_time(e: &Event, day: Day) -> String {
     let midnight = day.number() * DAY_MIN;
     match () {
-        _ if e.all_day => "All day".into(),
-        _ if e.start < midnight => format!("Until {}", time_of((e.end - midnight).clamp(0, DAY_MIN - 1) as u16)),
+        _ if e.all_day => tr("All day").into(),
+        _ if e.start < midnight => trf("Until {}", &[&time_of((e.end - midnight).clamp(0, DAY_MIN - 1) as u16)]),
         _ => time_of((e.start - midnight) as u16),
     }
 }
 
 pub fn day_heading(picked: Day, today: Day) -> String {
-    if (picked.number() - today.number()).abs() <= 1 { distance(picked, today) } else { picked.text("ddd, d MMM") }
+    if (picked.number() - today.number()).abs() <= 1 { distance(picked, today) } else { clock::format_day(picked, "ddd, d MMM") }
 }
 
 impl CalState {
     pub fn open(mut notifications: Vec<NotifItem>) -> Self {
         sort_newest(&mut notifications);
-        let today = Day::today();
+        let today = clock::today();
         let reminders = kept::load::<Vec<Reminder>>(&data_dir().join("reminders.json"));
         CalState {
             month: Month::of(today),
-            picked: today,
-            week_starts: week_start(),
+            marks: DayMarks::new(today),
+            week_starts: clock::week_start(),
             tab: CalTab::Agenda,
             wheel: 0,
             scroll: 0.0,
@@ -303,7 +307,12 @@ impl CalState {
         true
     }
 
+    #[cfg(test)]
     pub fn click(&mut self, a: &CalFlyoutAction) -> (bool, CalCommand) {
+        self.click_with_modifiers(a, false, false)
+    }
+
+    pub fn click_with_modifiers(&mut self, a: &CalFlyoutAction, shift: bool, ctrl: bool) -> (bool, CalCommand) {
         let now = tick_ms();
         match a {
             CalFlyoutAction::MoveMonth(by) => {
@@ -313,18 +322,25 @@ impl CalState {
             }
             CalFlyoutAction::PickDay(d) => {
                 self.clear_armed = None;
-                self.picked = *d;
-                self.month = Month::of(*d);
+                self.marks.click(*d, shift, ctrl);
+                if !shift && !ctrl {
+                    self.month = Month::of(*d);
+                }
                 self.scroll = 0.0;
                 self.tab = CalTab::Agenda;
                 (true, CalCommand::None)
             }
             CalFlyoutAction::Today => {
                 self.clear_armed = None;
-                let t = Day::today();
-                self.picked = t;
+                let t = clock::today();
+                self.marks.reset(t);
                 self.month = Month::of(t);
                 self.scroll = 0.0;
+                (true, CalCommand::None)
+            }
+            CalFlyoutAction::ClearMarks => {
+                self.clear_armed = None;
+                self.marks.clear_marks();
                 (true, CalCommand::None)
             }
             CalFlyoutAction::SwitchTab(t) => {
@@ -363,7 +379,10 @@ impl CalState {
                 self.pending_dismiss = Some(PendingDismiss { ids, started: now });
                 (true, CalCommand::DismissNotif(None))
             }
-            CalFlyoutAction::OpenCalendarTab => (false, CalCommand::OpenCalendarTab),
+            CalFlyoutAction::OpenCalendarTab => (
+                false,
+                CalCommand::OpenCalendarTab { days: self.marks.days(), picked: self.marks.picked() },
+            ),
             CalFlyoutAction::OpenNotif(key) => {
                 if self.opening.is_some() {
                     return (false, CalCommand::None);
@@ -383,7 +402,7 @@ impl CalState {
         self.settle(tick_ms());
         self.hits.clear();
         let theme = p.theme.clone();
-        let today = Day::today();
+        let today = clock::today();
         let inner = RectF { x: PAD, y: PAD, w: WIDTH - 2.0 * PAD, h: HEIGHT - 2.0 * PAD };
 
         // Live Clock + Full Date
@@ -397,14 +416,14 @@ impl CalState {
 
         // Month Header
         let head = RectF { x: inner.x, y, w: inner.w, h: HEAD_H };
-        p.text(&self.month.first().text("MMMM yyyy"), RectF { w: inner.w - 120.0, ..head }, &TextStyle { size: 13.5, weight: 600, color: theme.text, ..TextStyle::default() });
+        p.text(&clock::format_day(self.month.first(), "MMMM yyyy"), RectF { w: inner.w - 120.0, ..head }, &TextStyle { size: 13.5, weight: 600, color: theme.text, ..TextStyle::default() });
         let next_btn = RectF { x: head.x + head.w - 26.0, y: head.y + 1.0, w: 26.0, h: 26.0 };
         let prev_btn = RectF { x: next_btn.x - 28.0, ..next_btn };
         for (r, g, by) in [(prev_btn, GLYPH_BACK, -1), (next_btn, GLYPH_ON, 1)] {
             p.icon(g, r, 10.5, theme.text);
             self.hits.push(CalHit { rect: r, hover: Some(r), action: CalFlyoutAction::MoveMonth(by) });
         }
-        if self.month != Month::of(today) || self.picked != today {
+        if self.month != Month::of(today) || self.marks.picked() != today || !self.marks.is_empty() {
             let today_lbl = tr("Today");
             let st = TextStyle { size: 11.5, weight: 600, color: theme.text, align: Align::Center, ..TextStyle::default() };
             let tw = (p.text_width(today_lbl, &st).ceil() + 18.0).clamp(52.0, 76.0);
@@ -441,23 +460,33 @@ impl CalState {
         let (cw, ch) = (r.w / 7.0, (r.h - NAMES_H) / 6.0);
         let name = TextStyle { size: 10.5, weight: 600, color: theme.subtext, align: Align::Center, ..TextStyle::default() };
         for (i, d) in days[..7].iter().enumerate() {
-            p.text(&d.text("ddd"), RectF { x: r.x + i as f32 * cw, y: r.y, w: cw, h: NAMES_H }, &name);
+            p.text(&clock::format_day(*d, "ddd"), RectF { x: r.x + i as f32 * cw, y: r.y, w: cw, h: NAMES_H }, &name);
         }
+        let grid_body = RectF { y: r.y + NAMES_H, h: (r.h - NAMES_H).max(0.0), ..r };
+        for run in run_rects(&days, &self.marks, grid_body, (MARK, MARK)) {
+            p.round_rect(run, MARK / 2.0, fade(theme.accent, 0x36));
+            p.round_rect_stroke(run, MARK / 2.0, 1.2, fade(theme.accent, 0xCC));
+        }
+        let picked = self.marks.picked();
         for (i, d) in days.iter().enumerate() {
             let cell = RectF { x: r.x + (i % 7) as f32 * cw, y: r.y + NAMES_H + (i / 7) as f32 * ch, w: cw, h: ch };
             let mark = RectF { x: cell.x + (cw - MARK) / 2.0, y: cell.y + (ch - MARK) / 2.0, w: MARK, h: MARK };
             let ours = Month::of(*d) == self.month;
+            let marked = self.marks.is_marked(*d);
             let color = if *d == today {
                 p.round_rect(mark, MARK / 2.0, theme.accent);
+                if marked {
+                    p.round_rect_stroke(mark.inset(1.5), (MARK - 3.0) / 2.0, 1.2, on_accent(theme.accent));
+                }
                 on_accent(theme.accent)
             } else {
-                if *d == self.picked {
-                    p.round_rect(mark, MARK / 2.0, fade(theme.text, 0x2C));
+                if *d == picked {
+                    p.round_rect(mark, MARK / 2.0, if marked { fade(theme.accent, 0x45) } else { fade(theme.text, 0x2C) });
                 }
                 let dim = fade(theme.subtext, theme.subtext.3 / 2);
-                if ours { theme.text } else { dim }
+                if ours || marked { theme.text } else { dim }
             };
-            let weight = if *d == today || *d == self.picked { 700 } else { 400 };
+            let weight = if *d == today || *d == picked || marked { 700 } else { 400 };
             let mine = self.reminders.iter().any(|rem| !rem.said && rem.day() == *d).then_some(theme.accent);
             let dots: Vec<Rgba> = mine.into_iter().chain(feeds::colours_on(*d)).take(3).collect();
             let dots: Vec<Rgba> = if *d == today { dots.iter().map(|_| on_accent(theme.accent)).collect() } else { dots };
@@ -471,7 +500,9 @@ impl CalState {
     }
 
     fn draw_section_head(&mut self, p: &mut Painter, r: RectF, today: Day, theme: &Theme) {
-        let label = day_heading(self.picked, today);
+        let picked = self.marks.picked();
+        let has_marks = !self.marks.is_empty();
+        let label = if has_marks { self.marks.count_label() } else { day_heading(picked, today) };
         let has_notes = !self.notifications.is_empty() || self.status.is_some();
         let armed = clear_confirmed(self.clear_armed, tick_ms());
         let clear_label = if armed { tr("Clear all?") } else { tr("Clear all") };
@@ -485,12 +516,14 @@ impl CalState {
         let show_clear = self.tab == CalTab::Notifications && !self.notifications.is_empty();
         let right_w = if show_clear {
             (p.text_width(tr("Clear all"), &clear_st).max(p.text_width(tr("Clear all?"), &clear_st)).ceil() + 16.0).clamp(62.0, 108.0)
+        } else if has_marks {
+            50.0
         } else {
             26.0
         };
         if has_notes {
             let tabs_max = (r.w - right_w - 8.0).max(110.0);
-            let ag_w = (tabs_max * 0.48).clamp(64.0, 96.0);
+            let ag_w = (tabs_max * 0.48).clamp(64.0, 114.0);
             let nt_w = (tabs_max - ag_w - 6.0).max(58.0);
             let ag = RectF { x: r.x, y: r.y + 2.0, w: ag_w, h: r.h - 4.0 };
             let nt_label = trf("Alerts ({})", &[&self.notifications.len()]);
@@ -504,6 +537,7 @@ impl CalState {
                 weight: if active { 600 } else { 400 },
                 color: if active { theme.text } else { theme.subtext },
                 align: Align::Center,
+                ellipsis: true,
                 ..TextStyle::default()
             };
             p.text(&label, ag, &st(self.tab == CalTab::Agenda));
@@ -511,7 +545,8 @@ impl CalState {
             self.hits.push(CalHit { rect: ag, hover: Some(ag), action: CalFlyoutAction::SwitchTab(CalTab::Agenda) });
             self.hits.push(CalHit { rect: nt, hover: Some(nt), action: CalFlyoutAction::SwitchTab(CalTab::Notifications) });
         } else {
-            p.text(&label, RectF { w: r.w - 40.0, ..r }, &TextStyle { size: 12.5, weight: 600, color: theme.text, ..TextStyle::default() });
+            let color = if has_marks { theme.accent } else { theme.text };
+            p.text(&label, RectF { w: r.w - right_w - 6.0, ..r }, &TextStyle { size: 12.5, weight: 600, color, ellipsis: true, ..TextStyle::default() });
         }
         if show_clear {
             let clr = RectF { x: r.x + r.w - right_w, y: r.y + 2.0, w: right_w, h: r.h - 4.0 };
@@ -525,20 +560,50 @@ impl CalState {
             p.text(clear_label, clr, &clear_st);
             self.hits.push(CalHit { rect: clr, hover: Some(clr), action: CalFlyoutAction::ClearAllNotifs });
         } else {
-            let add = RectF { x: r.x + r.w - 26.0, y: r.y, w: 26.0, h: r.h };
-            p.icon(GLYPH_ADD, add, 11.0, theme.subtext);
+            if has_marks {
+                let clr = RectF { x: r.x + r.w - 50.0, y: r.y + 2.0, w: 22.0, h: r.h - 4.0 };
+                p.round_rect(clr, clr.h / 2.0, fade(theme.text, 0x14));
+                p.icon(GLYPH_CLOSE, clr, 9.0, theme.subtext);
+                self.hits.push(CalHit { rect: clr, hover: Some(clr), action: CalFlyoutAction::ClearMarks });
+            }
+            let add = RectF { x: r.x + r.w - 26.0, y: r.y + 1.0, w: 26.0, h: r.h - 2.0 };
+            if has_marks {
+                p.round_rect(add, add.h / 2.0, theme.accent);
+                p.icon(GLYPH_ADD, add, 11.0, on_accent(theme.accent));
+            } else {
+                p.icon(GLYPH_ADD, add, 11.0, theme.subtext);
+            }
             self.hits.push(CalHit { rect: add, hover: Some(add), action: CalFlyoutAction::OpenCalendarTab });
         }
     }
 
     fn draw_agenda(&mut self, p: &mut Painter, r: RectF, theme: &Theme) {
-        let events = feeds::on(self.picked);
-        let rems: Vec<&Reminder> = self.reminders.iter().filter(|rem| rem.day() == self.picked).collect();
+        let picked = self.marks.picked();
+        let events = feeds::on(picked);
+        let rems: Vec<&Reminder> = self.reminders.iter().filter(|rem| rem.day() == picked).collect();
         if events.is_empty() && rems.is_empty() {
             let st = TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() };
+            if !self.marks.is_empty() {
+                p.text(&self.marks.summary(), RectF { h: 20.0, ..r }, &TextStyle { weight: 600, color: theme.text, ..st });
+                let btn_label = tr("Create event");
+                let btn_st = TextStyle {
+                    size: 11.5,
+                    weight: 600,
+                    color: on_accent(theme.accent),
+                    align: Align::Center,
+                    ..TextStyle::default()
+                };
+                let btn_w = (p.text_width(btn_label, &btn_st).ceil() + 34.0).clamp(112.0, r.w.min(190.0));
+                let btn = RectF { x: r.x, y: r.y + 24.0, w: btn_w, h: 24.0 };
+                p.round_rect(btn, btn.h / 2.0, theme.accent);
+                p.icon(GLYPH_ADD, RectF { x: btn.x + 10.0, y: btn.y, w: 12.0, h: btn.h }, 11.0, on_accent(theme.accent));
+                p.text(btn_label, RectF { x: btn.x + 22.0, y: btn.y, w: btn.w - 28.0, h: btn.h }, &btn_st);
+                self.hits.push(CalHit { rect: btn, hover: Some(btn), action: CalFlyoutAction::OpenCalendarTab });
+                return;
+            }
             p.text("Nothing scheduled", RectF { h: 20.0, ..r }, &st);
             if let Some(next) = self.reminders.iter().find(|rem| !rem.said) {
-                let when = when_text(next.at, remind::now());
+                let when = remind::when_label(next, remind::now());
                 p.text(&format!("Next: {when}"), RectF { y: r.y + 24.0, h: 17.0, ..r }, &TextStyle { weight: 600, ..st });
                 p.text(&next.what, RectF { y: r.y + 42.0, h: 18.0, ..r }, &TextStyle { color: theme.text, ..st });
             }
@@ -551,7 +616,7 @@ impl CalState {
         let mut items: Vec<Row> = events.into_iter().map(|(c, e)| Row::Ev(c, e)).chain(rems.into_iter().map(Row::Rem)).collect();
         items.sort_by_key(|it| match it {
             Row::Ev(_, e) => (!e.all_day, e.start),
-            Row::Rem(rem) => (true, rem.at),
+            Row::Rem(rem) => (!rem.all_day, rem.at),
         });
         let total = items.len() as f32 * ROW_H;
         self.scroll = self.scroll.clamp(0.0, (total - r.h).max(0.0));
@@ -563,7 +628,7 @@ impl CalState {
                 match it {
                     Row::Ev(col, ev) => {
                         p.round_rect(RectF { x: row.x + 2.0, y: row.y + 5.0, w: 3.0, h: ROW_H - 10.0 }, 1.5, col);
-                        let when = event_time(&ev, self.picked);
+                        let when = event_time(&ev, picked);
                         let bold = TextStyle { size: 11.5, weight: 600, color: theme.text, ..TextStyle::default() };
                         let tw = p.text_width(&when, &bold).ceil() + 2.0;
                         p.text(&when, RectF { x: row.x + 12.0, w: tw, ..row }, &bold);
@@ -571,9 +636,15 @@ impl CalState {
                         p.text(&ev.title, RectF { x: tx, w: row.x + row.w - tx, ..row }, &TextStyle { weight: 400, ..bold });
                     }
                     Row::Rem(rem) => {
-                        let (g, col) = if rem.said { (GLYPH_DONE, theme.subtext) } else { (GLYPH_BELL, theme.accent) };
+                        let (g, col) = if rem.said {
+                            (GLYPH_DONE, theme.subtext)
+                        } else if rem.all_day {
+                            (GLYPH_CAL, theme.accent)
+                        } else {
+                            (GLYPH_BELL, theme.accent)
+                        };
                         p.icon(g, RectF { x: row.x, w: 14.0, ..row }, 10.5, col);
-                        let at = time_of(rem.at.rem_euclid(DAY_MIN) as u16);
+                        let at = if rem.all_day { tr("All day").into() } else { time_of(rem.at.rem_euclid(DAY_MIN) as u16) };
                         let c = if rem.said { theme.subtext } else { theme.text };
                         let bold = TextStyle { size: 11.5, weight: 600, color: c, ..TextStyle::default() };
                         let tw = p.text_width(&at, &bold).ceil() + 2.0;
@@ -703,7 +774,32 @@ mod tests {
         assert_eq!(cal.click(&CalFlyoutAction::MoveMonth(1)), (true, CalCommand::None));
         assert_eq!(cal.month, cur.moved(1));
         assert_eq!(cal.click(&CalFlyoutAction::Today), (true, CalCommand::None));
-        assert_eq!(cal.month, Month::of(Day::today()));
+        assert_eq!(cal.month, Month::of(clock::today()));
+
+        // Shift and Ctrl marking on the Dock Calendar flyout carries over to OpenCalendarTab.
+        let d0 = Day { year: 2026, month: 12, day: 10 };
+        let d2 = Day { year: 2026, month: 12, day: 12 };
+        let d5 = Day { year: 2026, month: 12, day: 15 };
+        assert_eq!(cal.click_with_modifiers(&CalFlyoutAction::PickDay(d0), false, false), (true, CalCommand::None));
+        assert_eq!(cal.click_with_modifiers(&CalFlyoutAction::PickDay(d2), true, false), (true, CalCommand::None));
+        assert_eq!(cal.click_with_modifiers(&CalFlyoutAction::PickDay(d5), false, true), (true, CalCommand::None));
+        crate::ui::painter::shot::drawn(&crate::ui::painter::shot::device(), (WIDTH as u32, HEIGHT as u32), 1.0, (0, 0), Rgba(0, 0, 0, 0), |p| {
+            cal.draw(p);
+        });
+        assert!(cal.hits.iter().any(|h| h.action == CalFlyoutAction::ClearMarks), "clear-marks button must be drawn when dates are marked");
+        assert!(cal.hits.iter().filter(|h| h.action == CalFlyoutAction::OpenCalendarTab).count() >= 1);
+        assert_eq!(
+            cal.click(&CalFlyoutAction::OpenCalendarTab),
+            (
+                false,
+                CalCommand::OpenCalendarTab {
+                    days: vec![d0, Day { year: 2026, month: 12, day: 11 }, d2, d5],
+                    picked: d5,
+                }
+            )
+        );
+        assert_eq!(cal.click(&CalFlyoutAction::ClearMarks), (true, CalCommand::None));
+        assert!(cal.marks.is_empty());
 
         // Notifications are sorted newest-first and verified by exact identity on press/release.
         cal.set_notifications(vec![
@@ -765,5 +861,13 @@ mod tests {
         }
         // Clicking the Clear all button hits ClearAllNotifs, not a scrolled notification card.
         assert_eq!(cal.hit_at(clear_hit.x + 10.0, clear_hit.y + 6.0).map(|h| &h.action), Some(&CalFlyoutAction::ClearAllNotifs));
+    }
+
+    #[test]
+    fn event_time_formats_all_day_and_spanning_events() {
+        let d = Day { year: 2026, month: 5, day: 1 };
+        let midnight = d.number() * DAY_MIN;
+        assert_eq!(event_time(&Event { title: "Hari Buruh".into(), start: midnight, end: midnight + DAY_MIN, all_day: true }, d), "All day");
+        assert_eq!(event_time(&Event { title: "Shift".into(), start: midnight - 60, end: midnight + 90, all_day: false }, d), format!("Until {}", time_of(90)));
     }
 }

@@ -327,7 +327,7 @@ fn unescape(v: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::calendar::dates::Day;
+    use crate::time::date::Day;
 
     const DAY: i64 = 24 * 60;
 

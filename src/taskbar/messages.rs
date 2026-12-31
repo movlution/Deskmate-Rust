@@ -192,6 +192,7 @@ impl Host {
             WM_TIMER if wp.0 == TIMER_MOTION => self.on_motion_timer(i),
             WM_APP_NUMBER => self.on_number(wp.0, lp.0 != 0),
             WM_APP_START => self.on_start_key(wp.0, lp.0 as usize),
+            WM_APP_SHOW_DESKTOP => self.toggle_show_desktop(),
             WM_KILLFOCUS => self.clear_dock_keyboard(hwnd),
             WM_KEYDOWN if self.dock_keyboard_key(i, wp, lp) => {}
             WM_SYSKEYDOWN if access::local_f10(wp, lp) && self.dock_keyboard_key(i, wp, lp) => {}
@@ -344,6 +345,7 @@ impl Host {
             BarHit::Wifi | BarHit::Volume | BarHit::Battery => self.toggle_quick_settings(i, hit),
             BarHit::Clock => self.toggle_calendar(i),
             BarHit::Start if self.cfg.start_menu => self.toggle_start(i),
+            BarHit::Desktop => self.toggle_show_desktop(),
             _ => click(hit),
         }
     }

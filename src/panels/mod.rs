@@ -174,6 +174,10 @@ pub trait Panel {
     fn notes_handoff(&mut self) {}
     fn on_detached_focus_lost(&mut self) {}
     fn on_action(&mut self, a: &Action, ctx: &mut Ctx) -> bool;
+    /// Action triggered while Shift or Control may be held.
+    fn on_action_with_modifiers(&mut self, a: &Action, _shift: bool, _ctrl: bool, ctx: &mut Ctx) -> bool {
+        self.on_action(a, ctx)
+    }
     fn on_event(&mut self, e: &AppEvent, ctx: &mut Ctx) -> bool;
     fn strip_indicator(&self) -> Option<StripIndicator> {
         None
@@ -251,6 +255,9 @@ pub trait Panel {
     }
     /// Something live to show on the closed island (music playing).
     fn live(&self) -> Option<Live> {
+        None
+    }
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         None
     }
 }

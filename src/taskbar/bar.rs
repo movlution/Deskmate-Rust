@@ -702,6 +702,14 @@ impl Bar {
             cfg.height_dip() + rest_swell(), cfg.gap_dip() / zoom, self.side)
     }
 
+    pub(super) fn effective_strip(&self, cfg: &TaskbarCfg) -> RectI {
+        self.appbar
+            .held()
+            .filter(|r| contains(self.monitor.rect, *r))
+            .map(|r| super::appbar::protected_area(r, self.monitor.rect, self.side))
+            .unwrap_or_else(|| self.reservation_area(cfg))
+    }
+
     /// Fast scrub path: reserve one maximum-size texture for the gesture,
     /// retain the visible HWND and redraw/replace its hit map in the same turn.
     /// Shell reservations continue to use the committed config.
@@ -952,7 +960,11 @@ impl Bar {
     /// up-to-date dock size before `slide_in` reveals it.
     pub fn open_up(&mut self) {
         self.wave = None;
-        self.unpresent();
+        if self.tucking && self.presented {
+            overlay::set_click_through(self.hwnd, false);
+        } else {
+            self.unpresent();
+        }
         self.tucking = false;
         self.lens = Lens::default(); self.lens_tick=None;
         self.opening = true;

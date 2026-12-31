@@ -9,7 +9,7 @@ use windows::Win32::System::SystemInformation::GetTickCount64;
 use super::sources::{Picture, SECTIONS, Section};
 use crate::i18n::tr;
 use super::{News, Pick, choose, daily, look, screen_size};
-use crate::calendar::dates::Day;
+use crate::platform::clock;
 use crate::config::{Rgba, Theme};
 use crate::events::AppEvent;
 use crate::layout::RectF;
@@ -286,7 +286,7 @@ impl WallPanel {
     }
 
     fn look(&mut self, ctx: &Ctx) {
-        let today = Day::today().number();
+        let today = clock::today().number();
         let shelf = self.shelf();
         let refresh = !shelf.looking && stale(shelf.looked, now_ms(), today);
         shelf.looking |= refresh;
@@ -299,7 +299,7 @@ impl WallPanel {
     }
 
     fn start_daily(&mut self, ctx: &Ctx, section: Section) {
-        let today = Day::today().number();
+        let today = clock::today().number();
         if self.daily_running || !daily_due(self.daily_at, now_ms(), today, section) {
             return;
         }
@@ -338,7 +338,7 @@ impl WallPanel {
             News::Looked(s, r) => {
                 let shelf = self.shelves.entry(*s).or_default();
                 shelf.looking = false;
-                shelf.looked = Some((now_ms(), Day::today().number(), r.is_ok()));
+                shelf.looked = Some((now_ms(), clock::today().number(), r.is_ok()));
                 if *s == self.section {
                     self.trouble = r.clone().err();
                 }

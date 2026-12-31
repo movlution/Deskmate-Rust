@@ -15,6 +15,7 @@ use crate::events::WM_APP_TRAY;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TrayCommand {
     OpenSettings,
+    OpenTaskManager,
     TogglePause,
     Restart,
     Quit,
@@ -30,6 +31,7 @@ const ID_RESTART: u32 = 3;
 const ID_QUIT: u32 = 4;
 const ID_SHOW_TASKBAR: u32 = 5;
 const ID_UPDATE: u32 = 6;
+const ID_TASKMGR: u32 = 7;
 /// A separator line in `menu_items`.
 const SEPARATOR: u32 = 0;
 
@@ -38,7 +40,7 @@ const SEPARATOR: u32 = 0;
 /// "Install update" only when there is one.
 pub fn menu_items(paused: bool, taskbar: bool, update: bool) -> Vec<(u32, &'static str)> {
     let mut items = if update { vec![(ID_UPDATE, tr("Install update")), (SEPARATOR, "")] } else { Vec::new() };
-    items.extend([(ID_SETTINGS, tr("Settings")), (ID_PAUSE, if paused { tr("Show notch") } else { tr("Pause notch") })]);
+    items.extend([(ID_SETTINGS, tr("Settings")), (ID_TASKMGR, tr("Task Manager")), (ID_PAUSE, if paused { tr("Show notch") } else { tr("Pause notch") })]);
     if taskbar {
         items.push((ID_SHOW_TASKBAR, tr("Show Windows taskbar")));
     }
@@ -119,6 +121,7 @@ impl Tray {
             let _ = DestroyMenu(menu);
             match cmd.0 as u32 {
                 ID_SETTINGS => Some(TrayCommand::OpenSettings),
+                ID_TASKMGR => Some(TrayCommand::OpenTaskManager),
                 ID_PAUSE => Some(TrayCommand::TogglePause),
                 ID_RESTART => Some(TrayCommand::Restart),
                 ID_QUIT => Some(TrayCommand::Quit),

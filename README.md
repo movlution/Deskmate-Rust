@@ -104,6 +104,21 @@ takes its colour from your desktop picture and changes with it.
 
 *The pictures are drawn by the app itself with made-up content.*
 
+### Notes and Todo in Start
+
+Search for **Deskmate Notes** or **Deskmate Todo** in Start. Each opens its own
+window, even if you hide its island tab. Opening it again brings the same
+window forward. Your notes and tasks stay in sync with the island.
+
+- **Ctrl+F** searches. In Notes, search titles and text, use **↑** and **↓**
+  to choose a result, then **Enter** to open it. **Esc** clears the search.
+- **Ctrl+N** creates a blank note or focuses the new task field.
+- In Todo, choose **Today**, **Tomorrow** or **No date** before adding or
+  saving a task. A quick day defaults to 23:59 local time. Click the same
+  choice again to go back to automatic date detection.
+- **Undo** restores the last deleted task or group of cleared tasks until
+  another change is saved or the window closes.
+
 ### Keys
 
 | Key | What it does |
@@ -135,13 +150,18 @@ the PC was off, you see it at the next start.
 
 ### Your calendars
 
-The Calendar tab can show the events of Google Calendar, Outlook or Todoist
-too, each calendar with a colour of its own. In **Settings, Calendar**, pick
-where your calendar is, follow the three steps to copy its secret link, and
-press **Paste link**: Deskmate checks it at once and says how many events it
-found. There is no sign-in, and Deskmate only reads the calendar, every half
-hour. Ten minutes before an event, the island says so; that can be switched
-off on the same page.
+The Calendar tab and the dock's calendar flyout can show the events of Google
+Calendar, Outlook or Todoist too, each calendar with a colour of its own. In
+**Settings, Calendar**, pick where your calendar is, follow the three steps to
+copy its secret link, and press **Paste link**: Deskmate checks it at once and
+says how many events it found. There is no sign-in, and Deskmate only reads the
+calendar, every half hour. You can also switch on built-in **Indonesian calendar
+events** (national holidays, joint leave and commemorative days, updated from
+public holiday APIs when online) and **International calendar
+events** (UN international days and major global observances, updated from a
+public UN ICS feed when online). Ten minutes
+before a timed event, the island says so; that can be switched off on the same
+page.
 
 ### The file shelf
 
@@ -251,6 +271,8 @@ files is sent.
 | LRCLIB | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
 | NetEase Cloud Music | when LRCLIB has no lyrics for a song, with "Synced lyrics" and "Backup lyrics source" on | the song's title and artist |
 | Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted its link in Settings, Calendar | a request for that calendar, by its link |
+| Gliana Labs, Nager.Date & Google Calendar (public Indonesian holidays) | every half hour, once "Indonesian calendar events" is on in Settings, Calendar (off at first) | requests to public holiday APIs/feeds (no API key) for Indonesia |
+| UN International Days (public GitHub ICS) | every half hour, once "International calendar events" is on in Settings, Calendar (off at first) | a request for the public UN International Days ICS feed |
 | Google | only when you pick "Search the web for …" | the words you typed |
 
 As with any website, these services see your internet address. The whole

@@ -41,6 +41,8 @@ are ordinary files in both.
 | [LRCLIB](https://lrclib.net) | while music plays, with "Synced lyrics" on (off at first) | the song's title and artist |
 | [NetEase Cloud Music](https://music.163.com) | when LRCLIB has no lyrics for a song, with "Synced lyrics" and "Backup lyrics source" on | the song's title and artist |
 | Your calendar's service (Google Calendar, Outlook, Todoist) | every half hour, once you pasted a calendar's link in Settings | a request for that calendar, by its link |
+| [Gliana Labs](https://api.glianalabs.com), [Nager.Date](https://date.nager.at), and Google Calendar (public Indonesian holidays) | every half hour, once "Indonesian calendar events" is on in Settings, Calendar (off at first) | requests to public holiday APIs/feeds (no API key) for Indonesia |
+| [UN International Days](https://github.com/civilianEU/un-international-days) | every half hour, once "International calendar events" is on in Settings, Calendar (off at first) | a request for the public UN International Days ICS feed |
 | Google | only when you pick "Search the web for …", in your browser | the words you typed |
 | GitHub | only the copy from GitHub: every ten minutes, with "Look for updates" on | a request for the newest version |
 

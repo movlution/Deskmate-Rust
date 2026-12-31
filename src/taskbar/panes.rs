@@ -2,7 +2,7 @@
 
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::ScreenToClient;
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_RETURN, VK_SHIFT, VK_SPACE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetCapture, GetKeyState, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_CONTROL, VK_RETURN, VK_SHIFT, VK_SPACE};
 use windows::Win32::UI::WindowsAndMessaging::{
     KillTimer, SetTimer, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_TIMER,
 };
@@ -13,6 +13,7 @@ use super::flyout::{self, Flyout, FlyoutKind};
 use super::netwatch::NetIcon;
 use super::quick::{QuickAction, QuickSeed, QuickState};
 use super::{Host, NOTES, WM_MOUSELEAVE, point};
+use crate::platform::clock;
 use crate::events::AppEvent;
 use crate::log;
 use crate::panels::PanelId;
@@ -373,6 +374,14 @@ impl Host {
                 }
             }
             WM_LBUTTONUP | WM_KEYDOWN => {
+                let (shift, ctrl) = if msg == WM_LBUTTONUP {
+                    crate::platform::win_facts::click_modifiers(wp.0)
+                } else {
+                    (
+                        unsafe { GetKeyState(i32::from(VK_SHIFT.0)) < 0 },
+                        unsafe { GetKeyState(i32::from(VK_CONTROL.0)) < 0 },
+                    )
+                };
                 let (cmd, redraw) = {
                     let f = self.flyout.as_mut()?;
                     let (px, py) = point(lp);
@@ -399,13 +408,17 @@ impl Host {
                     let Some(act) = choice else {
                         return Some(LRESULT(0));
                     };
-                    let (r, cmd) = c.click(&act);
+                    let (r, cmd) = c.click_with_modifiers(&act, shift, ctrl);
                     (cmd, r)
                 };
                 match cmd {
-                    CalCommand::OpenCalendarTab => {
+                    CalCommand::OpenCalendarTab { days, picked } => {
                         self.close_flyout();
-                        self.tx.send(AppEvent::OpenTab(PanelId::Calendar));
+                        if days.is_empty() && picked == clock::today() {
+                            self.tx.send(AppEvent::OpenTab(PanelId::Calendar));
+                        } else {
+                            self.tx.send(AppEvent::OpenCalendarWithMarks { days, picked });
+                        }
                         return Some(LRESULT(0));
                     }
                     CalCommand::OpenNotif(item) => {

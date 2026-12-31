@@ -1,6 +1,7 @@
 +{} background
 +{} more
 0 min
+1 day marked
 1 event
 10, 1:30, 2h
 7 days
@@ -8,13 +9,22 @@ A note before events
 A thin strip at the end of the dock
 AI
 About this PC
+Above normal
+Access denied. Try running as administrator.
 Accessibility
 Activation
+Active
+Active time
+Adapter name
 Add
 Add a custom HTTPS website
 Add a task, e.g. Pay rent friday
 Add a time, like 6pm or tomorrow
+Add event, e.g. 9am
 Add website
+Added to {} days
+Admin
+Administrator permission is required to change {}.
 Advanced converter
 Airplane mode
 Alerts ({})
@@ -25,30 +35,43 @@ All themes
 Allow it in Windows Settings › Privacy & security › Notifications
 Alt+Space
 Always
+Always on top
 An earlier update backup is still present. Deskmate did not overwrite it.
 Animation speed
 Animation speed for this theme
 Anime
 Another copy of Deskmate is running from a different folder. Setup did not close it.
+Another program is set as Task Manager.
 App
 App banners muted
 App banners unmuted
-App cards on the primary desktop with the Balatro dock
+App cards, calendar, todo, and notes on the primary desktop with the Balatro dock
+App history
 Appearance
+Apply
 Apps
 Apps listed in the Task Manager tab
 Apps on each screen
 Apps, Windows settings and your files, by name
+Arch
 Area
+Asked {} to close.
 Audio session
 Auto
 Auto-hide
+Automatic
+Available
+Avg. response time
 Back
 Background
+Background processes
 Backup lyrics source
+Base speed
 Battery opens
 Behaviour
+Below normal
 Black
+Block Windows Task Manager
 Bluetooth
 Bluetooth and devices
 Bluetooth devices
@@ -61,11 +84,15 @@ Built-in screen
 Bulleted list
 Busy
 CPU
+CPU time
+Cached
 Calendar
+Calendar is full
 Calm
 Camera
 Can't be read
 Cancel
+Cannot register setup or temporary executable as Task Manager.
 Caps Lock
 Casino
 Cast
@@ -79,10 +106,12 @@ Checking the link…
 Checklist
 Choose files
 Choose files of the same type
+Christmas Day
 City
 Clear
 Clear all
 Clear all?
+Clear marked dates
 Clear sky
 Clear unpinned?
 Clear?
@@ -100,13 +129,17 @@ Close Deskmate and reopen it without administrator rights to install the update.
 Close after leaving
 Close all windows
 Close window
+Closed
 Closed corners
 Closed height
 Closed width
 Closing…
 Cloudy
+Collecting app history…
 Color filters
 Colors
+Command sent with administrator permission.
+Committed
 Completed
 Connect
 Connected
@@ -116,6 +149,7 @@ Convert
 Convert files
 Converted
 Copied
+Copied summary to clipboard.
 Copied, and kept in the Tools tab
 Copied; paste failed
 Copy
@@ -125,11 +159,18 @@ Copy text, links, pictures or files and they show up here
 Copy the ICS link, then press Paste link.
 Copy the link, then press Paste link.
 Copy “Secret address in iCal format”, then press Paste link.
+Cores
 Could not mute app
 Could not open the app
 Couldn't be opened
 Couldn't copy
+Couldn't copy to clipboard.
+Couldn't end {}. Try running as administrator.
 Couldn't keep a copy of your own wallpaper, so nothing was changed
+Couldn't open Task Manager.
+Couldn't open file properties.
+Couldn't open service {}.
+Couldn't open that file location.
 Couldn't open the Notes window.
 Couldn't open the Todo window.
 Couldn't paste image
@@ -141,6 +182,8 @@ Couldn't save the picture
 Couldn't save the picture: {}
 Couldn't update the task.
 Counts an app's new notifications on its icon
+Create event
+Create this task with administrator privileges
 Ctrl+Print Screen
 Ctrl+Shift+S
 Ctrl+Space
@@ -151,11 +194,14 @@ Data & about
 Data folder
 Data usage
 Date and time
+Dedicated GPU memory
 Default apps
 Delete it?
 Delete note
 Delete settings and history too
+Delete usage history
 Deleted
+Description
 Design, palette and animation per theme
 Deskmate Settings
 Deskmate Setup
@@ -165,13 +211,24 @@ Deskmate is running
 Deskmate is still saving or an editor needs attention. Finish saving or close the draft, then retry.
 Deskmate isn't in that folder any more
 Deskmate needs Windows 10 version 2004 or later.
+Deskmate now replaces Windows Task Manager on Ctrl+Shift+Esc.
 Deskmate stopped replacing the taskbar, but couldn't save the setting.
 Deskmate's own dock
 Desktop launcher
+Details
 Device Manager
+Disable
+Disabled
+Disabled {}
 Discard the unsaved Todo draft and continue?
 Disconnect
+Disconnect user?
+Disconnected
+Disconnected session {}.
+Disk
+Disk I/O
 Disk Management
+Disk {}
 Display
 Dock
 Documents
@@ -185,17 +242,32 @@ Drop files here
 Drop pictures, videos or documents here
 Duplicate
 Dynamic Island and dock
+Earth Day
+Easter Sunday
 Edit
+Efficiency
+Efficiency mode
+Elevation was canceled or denied.
 Empty pill
+Enable
+Enabled
+Enabled {}
 End
+End process tree
 End task
+Ended process tree for {}
+Ended {}
+Ending {}…
 Energy saver
 Enter
+Enter a valid program or command.
 Enter opens  ·  Ctrl+Enter shows the folder  ·  Esc closes
 Enter to open
 Entertainment
 Environment variables
 Esc
+Ethernet
+Event added
 Events from the calendars you use
 Every screen
 Extend
@@ -206,6 +278,7 @@ File shelf
 Files
 Filter
 Find “Calendar Subscription URL” (or a project's “Project calendar feed”).
+Flat
 Floating
 Floating shape only
 Fog
@@ -228,6 +301,7 @@ From the section you switch "Daily" on for in the Wallpapers tab
 From the top
 Full width
 GPU
+GPU time
 Game Mode
 Games and videos get the whole screen
 Gap from edge
@@ -239,10 +313,13 @@ Ghibli
 GitHub couldn't be asked
 Glass
 Glide
+Go to details
 Google Calendar, Outlook or Todoist, by their secret link
 Graphite
 Group Policy
+Grouped
 HTTPS address
+Handles
 Hang from the edge like the notch, float above it, or fill the whole edge
 Hanging
 Hanging joins the top edge like a laptop notch
@@ -257,6 +334,8 @@ Hide
 Hide in fullscreen
 Hide the dock
 Hides Windows' taskbar while on. Right-click the dock for Show Windows taskbar.
+High
+High usage
 Hold it down and drag
 Hotspot
 Hover
@@ -266,6 +345,9 @@ How long the pointer rests before it opens
 How long volume, caps lock… popups stay
 How quickly the island opens and closes
 How thick the dock is
+Human Rights Day
+IPv4 address
+IPv6 address
 Icon zoom
 Icons grow under the pointer
 Icons on a side dock
@@ -273,14 +355,35 @@ Image unavailable
 Images
 Import
 In Explorer and on the desktop; arrow keys go on, Space or Esc closes
+In use
 In {} days
+Indonesian calendar events
 Install
 Install and restart
 Install update
 Installed apps
 Installing. Windows asks for your permission for notifications…
 Installing…
+International Day for Tolerance
+International Day of Clean Energy
+International Day of Education
+International Day of Families
+International Day of Forests
+International Day of Friendship
+International Day of Happiness
+International Day of Peace
+International Day of Persons with Disabilities
+International Day of Women and Girls in Science
+International Literacy Day
+International Migrants Day
+International Mother Language Day
+International Women's Day
+International Workers' Day
+International Youth Day
+International calendar events
 Into another format
+Invalid service name.
+Invalid system tool.
 Island
 Island in the music's colour
 It couldn't be put in that folder: {}
@@ -295,8 +398,10 @@ Its settings are kept for the next time.
 Keep on the shelf
 Keep password copies
 Keep pill
+Keep the full Task Manager window above other windows
 Keep what you copy
 Kept in the Tools tab
+L1 / L2 / L3 cache
 Language
 Language and region
 Last: {}
@@ -307,6 +412,7 @@ LibreOffice isn't there any more
 LibreOffice took too long
 Light
 Line on Show desktop
+Link speed
 Links
 Live captions
 Loading controls…
@@ -314,15 +420,19 @@ Loading frequent items...
 Loading image
 Loading notes…
 Loading recent items...
+Loading services…
+Loading startup apps…
 Local Security Policy
 Location
 Lock screen
+Logical processors
 Look for updates
 Looking for audio apps.
 Looking for lyrics…
 Looking outside…
 Looking…
 Looking… Windows may ask for your location first
+Low
 Lower shows more of what is behind the island and the dock
 Lyrics and colours while something plays
 MP4 Low bitrate
@@ -332,11 +442,14 @@ Make it…
 Make them… (one PDF for all)
 Manage
 Manage assistants
+Manual
 Mark task complete
 Mark task incomplete
+Marked
 Master volume
 Measuring…
 Memory
+Memory composition
 Merge PDFs
 Merge uses selected order
 Microphone
@@ -373,6 +486,7 @@ NET
 NPU
 Name
 Narrator
+National holidays, joint leave and commemorative days (updates from public APIs when online)
 Nature
 Nearby sharing
 Needs Office or LibreOffice (free)
@@ -380,6 +494,8 @@ Needs a password: opening Windows' Wi-Fi list
 Network and internet
 Network connections
 New InPrivate window
+New Year's Day
+New Year's Eve
 New incognito window
 New note
 New notifications drop down from the island
@@ -395,6 +511,7 @@ Next: {}
 Night light
 Night light can't be changed on this Windows build
 No Wi-Fi adapter
+No active network adapters.
 No apps have audio sessions yet.
 No assistants selected
 No cards to deal
@@ -405,6 +522,9 @@ No frequent items
 No lyrics for this track
 No matches
 No matching apps
+No matching processes.
+No matching services.
+No matching startup apps.
 No more fit
 No networks found
 No output device
@@ -414,12 +534,15 @@ No recent apps yet · dealing your pinned apps
 No recent items
 No screenshot
 No sound device
+No user sessions found.
 No wireless displays found
+Non-paged pool
 None. Use the bell-off button on a notification to mute its app.
 Normal
 Not adjustable on this screen
 Not all converted
 Not available
+Not available in the Microsoft Store version.
 Not converted
 Not converted: {}
 Not converted: {} and {} more
@@ -465,16 +588,20 @@ One moment
 Only read: Deskmate never changes your calendar.
 Only single-frame pictures are supported
 Only that screen's
+Only {} free slots left
 Opacity
 Open
+Open Deskmate Task Manager with Ctrl+Shift+Esc and dock menus
 Open Deskmate when you sign in
 Open Google Calendar's settings with the button below.
 Open Outlook's shared calendar settings with the button below.
+Open Services
 Open Todoist's integration settings with the button below.
 Open after hovering
 Open config file
 Open corners
 Open data folder
+Open file location
 Open full Notes window
 Open full Todo window
 Open height
@@ -484,15 +611,23 @@ Open settings
 Open width
 Open with
 Open {}
+Opened file location.
+Opened file properties.
+Opened search in browser.
 Opening…
 Opens the Search tab from any app
+Order paused (Ctrl)
+Other
 Over maximised windows
+Overall
 Overdue
 Own Start menu
 PC screen only
 PDF to Word may change layout
+PID
 Page
 Page {}
+Paged pool
 Paired
 Partly cloudy
 Partly muted
@@ -504,6 +639,8 @@ Pause notch
 Pause or resume recording
 Pause or resume timer
 Paused
+Peak memory
+Performance
 Permission wasn't given
 Photos
 Pick an area or a window, from any app
@@ -524,25 +661,36 @@ Previous month
 Previous page
 Previous track
 Printers and scanners
+Priority
 Privacy and security
+Processes
+Processor affinity: {}
 Programs and Features
 Project
 Project page
+Properties
 Protected or signed PDF cannot be rewritten
+Publisher
 Push the pointer against the edge to bring the dock back
 Quick
 Quick Controls
 Quick Settings on the dock, in the notch, or in Windows
+Quick note…
 Quit
 RAM
 Rain
+Read speed
 Ready to paste; each one is kept in the data folder too
+Realtime
+Receive
 Recent
 Recent items
 Recovered notes are available as separate copies.
 Recovered notes are available. Make space to import them.
 Recovery
-Refresh
+Registry (Machine)
+Registry (User)
+Remind, e.g. Call 6pm
 Reminder
 Reminder deleted
 Remote Desktop
@@ -556,12 +704,25 @@ Remove reminder
 Removed
 Removing notifications…
 Removing. Windows may ask for your permission…
+Replace Windows Task Manager
+Requesting administrator permission…
 Rest the pointer on the island at the top of the screen to open it. It starts with Windows; that and everything else is in its Settings.
 Restart
+Restarted service {}
+Restarted {}
+Restarting {}…
+Restore Windows Task Manager
+Restored default Windows Task Manager.
+Resume
+Resumed {}
 Retry
 Retrying Clipboard history…
 Right
 Rose
+Run
+Run as administrator
+Run new task
+Running
 Same as Windows
 Save
 Saved as {}
@@ -579,12 +740,20 @@ Scroll over the dock to turn the volume
 Scroll to view image
 Search
 Search key
+Search name, PID…
+Search online
 Search the web for “{}”
 Second screen only
 Secured
 Select
 Select an assistant to change its order
+Select at least one processor.
 Selected
+Send
+Services
+Set affinity
+Set priority of {} to {}
+Set priority…
 Set up
 Setting up
 Settings
@@ -593,6 +762,7 @@ Settings changed. Try again.
 Settings error
 Settings, pause and quit; without it, open Settings from the Start menu
 Shape
+Shared GPU memory
 Show
 Show Windows taskbar
 Show Windows' taskbar
@@ -609,32 +779,53 @@ Shows volume; click opens Quick Settings, scroll adjusts volume
 Shows when it's muted or in use; a click opens its settings
 Shrink to a thin line so it never covers tabs
 Side
+Sign out
+Sign out user?
 Sign-in options
+Signed out session {}.
 Size
 Snow
+Sockets
 Solid when closed
 Some files are still in use: {}
 Sound
 Sound devices
 Sound on the dock
 Sound output
+Source
 Space
 Space between an island dock and the screen edge
 Speakers
+Speed
 Split PDF
 Start
 Start at the top and add below, or centred along the side
 Start settings
 Start with Windows
+Started service {}
+Starting
+Starting task…
 Startup apps
+Startup folder (All users)
+Startup folder (User)
+Startup type
 Startup, updates and where the island shows
+Status
 Sticky keys
 Sticky keys aren't available
+Stop
 Stop timer
+Stopped
+Stopped service {}
 Stopped; the rest wasn't converted
+Stopping
 Stopping...
 Storage
+Store app
 Sunset
+Suspend
+Suspended
+Suspended {}
 Synced lyrics
 System Sounds
 System properties
@@ -642,8 +833,11 @@ Table
 Table shown as rows
 Tabs
 Task Manager
+Task Manager always on top
 Task Manager order
 Task Manager rows
+Task Manager update speed
+Task started.
 Taskbar
 Taskbar settings
 Temperature
@@ -663,6 +857,7 @@ That isn't a calendar link: copy the link first, then press Paste link.
 That kind of file can't be converted
 That link gives a web page, not a calendar: copy the secret (iCal) address.
 That picture couldn't be written
+That session will remain running in the background.
 That time is over
 The app volume mixer is unavailable.
 The closed island stays a thin line; hover it to see the music
@@ -671,6 +866,7 @@ The last ones show here
 The link didn't answer: check the internet connection, or copy it again.
 The picture service didn't answer
 The previous Deskmate process closed safely. No replacement was installed.
+The process has already exited.
 The running Deskmate could not be verified or is restarting. Setup did not replace it.
 The shelf is full
 The update couldn't be put in place. Nothing has changed.
@@ -702,8 +898,10 @@ This needs Microsoft Office or LibreOffice
 This note is too long to preview. Select Edit to read all of it.
 This notification has no direct target.
 This picture is too large
+This process cannot be modified.
 This theme
 This version cannot be closed safely by Setup. Quit Deskmate from its tray menu, then retry.
+Threads
 Thunderstorm
 Time's up
 Timer
@@ -727,34 +925,54 @@ Try again
 Try another word, or another tab
 Turn auto-hide off
 Turn auto-hide on
+Turn off Efficiency mode
 Turn on
 Turn on location for desktop apps to see networks
 Turn on the color filter shortcut in Settings once
+Turned Efficiency mode off for {}
+Turned Efficiency mode on for {}
+Type an event title
+Type event below to add
 Type your town to see it here
 Typing
+UN international days and major global observances (updates from public feed when online)
 Under “Publish a calendar”, pick a calendar and “Can view all details”, then Publish.
 Undo
 Uninstall
+United Nations Day
+Unknown
 Unknown title
 Unmute
 Unmute {}
 Unpin clipboard item
 Unpin from taskbar
 Unread badges
+Unsaved work in that session may be lost.
 Until {}
 Untitled window
+Up time
 Up to 8 calendars can be followed.
 Upcoming
 Update
 Update ready
 Updated
+Updated processor affinity for {}
 Updates
 Updates come from the Microsoft Store
+Updating Windows shortcut…
+Updating affinity…
+Updating service…
+Updating startup app…
+Usage history cleared.
 Use Deskmate's taskbar
 Use a unique HTTPS address and a name of 1–24 characters
+User
+Users
+Utilization
 VPN
 Version {}
 Violet
+Virtualization
 Voice access
 Volume
 Volume mixer
@@ -783,6 +1001,7 @@ Widgets
 Window animations
 Windows
 Windows Security
+Windows Task Manager
 Windows Update
 Windows accent colour
 Windows asks for your permission once
@@ -791,9 +1010,12 @@ Windows behind don't show through; music colours still do
 Windows can't read that picture
 Windows cannot restore a blank background on just one of these monitors. No wallpapers were changed.
 Windows could not change this app's audio.
+Windows couldn't complete that action for {}.
 Windows couldn't join {}
 Windows couldn't list Wi-Fi networks
+Windows couldn't start that program.
 Windows couldn't switch the display mode
+Windows did not apply the Task Manager change.
 Windows didn't allow it just now
 Windows didn't change the mobile hotspot
 Windows didn't take the certificate
@@ -804,8 +1026,11 @@ Windows go under the dock
 Windows has no support for this file's format
 Windows hasn't found your Bluetooth devices. If its own Bluetooth page keeps searching too, Windows can look for the problem.
 Windows kept {} on
+Windows may still open its own Task Manager on Ctrl+Shift+Esc.
 Windows notifications in the island
+Windows processes
 Windows quick links (Win+X)
+Windows refused that session action.
 Windows refused the change
 Windows refused the change ({})
 Windows tool
@@ -818,7 +1043,28 @@ With more than one screen
 Without it, the strip lights up only under the pointer
 Work
 Working on it…
+Working…
+World AIDS Day
+World Book and Copyright Day
+World Braille Day
+World Cancer Day
+World Children's Day
+World Day for Cultural Diversity
+World Day of Social Justice
+World Environment Day
+World Food Day
+World Health Day
+World Humanitarian Day
+World Mental Health Day
+World Oceans Day
+World Press Freedom Day
+World Refugee Day
+World Science Day
+World Teachers' Day
+World Tourism Day
+World Water Day
 Write something down…
+Write speed
 W{}
 Yesterday
 You're all caught up
@@ -830,6 +1076,7 @@ Your {} timer
 Yours
 Zoom size
 admin
+cmd, powershell, wt, regedit…
 min
 not on this PC yet
 now
@@ -842,6 +1089,8 @@ under 1 min
 {} cleared
 {} cleared; others remain
 {} days ago
+{} days marked
+{} days · {}
 {} documents
 {} done
 {} events
@@ -849,11 +1098,13 @@ under 1 min
 {} free
 {} h
 {} h {} min
+{} has already exited.
 {} is out of range
 {} is ready
 {} is taken by another app. Pick other keys in Settings, Tabs.
 {} min
 {} more, scroll here
+{} of {} days · {}
 {} on the shelf
 {} pictures
 {} presentations

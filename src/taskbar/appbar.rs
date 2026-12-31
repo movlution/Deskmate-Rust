@@ -8,6 +8,13 @@ use super::geometry::Side;
 use crate::events::WM_APP_APPBAR;
 use crate::layout::RectI;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SyncMode {
+    IfChanged,
+    Requery,
+    Recommit,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Reservation {
     requested: Option<RectI>,
@@ -28,7 +35,7 @@ impl Reservation {
         self.held
     }
 
-    fn reconcile(&mut self, side: Side, screen: RectI, want: Option<RectI>, force: bool, mut send: impl FnMut(Command, RectI) -> Option<RectI>) -> bool {
+    fn reconcile(&mut self, side: Side, screen: RectI, want: Option<RectI>, mode: SyncMode, mut send: impl FnMut(Command, RectI) -> Option<RectI>) -> bool {
         let Some(want) = want else {
             if self.held.is_some() {
                 send(Command::Remove, RectI::default());
@@ -36,7 +43,7 @@ impl Reservation {
             *self = Self::default();
             return true;
         };
-        if !force && self.requested == Some(want) && self.held.is_some() {
+        if mode == SyncMode::IfChanged && self.requested == Some(want) && self.held.is_some() {
             return true;
         }
         if self.held.is_none() && send(Command::Register, want).is_none() {
@@ -49,14 +56,23 @@ impl Reservation {
             *self = Self::default();
             return false;
         };
-        if self.offered == Some(offer) && self.held.is_some() {
+        if mode != SyncMode::Recommit && self.offered == Some(offer) && self.held.is_some() {
             // ABM_SETPOS broadcasts ABN_POSCHANGED, possibly while we are
             // still inside the shell call. Re-query but don't echo the same
             // offer; remember both it and what the shell actually committed.
             self.requested = Some(want);
             return true;
         }
-        let held = send(Command::Commit, offer).filter(|&r| inside(r, screen) && thickness(r, side) >= thickness(want, side));
+        let held = send(Command::Commit, offer)
+            .or_else(|| {
+                if mode != SyncMode::Recommit || self.held.is_none() {
+                    return None;
+                }
+                send(Command::Register, want)?;
+                let retry_offer = send(Command::Query, want).and_then(|q| fit_offer(want, q, screen, side))?;
+                return send(Command::Commit, retry_offer);
+            })
+            .filter(|&r| inside(r, screen) && thickness(r, side) >= thickness(want, side));
         if held.is_none() {
             send(Command::Remove, RectI::default());
             *self = Self::default();
@@ -121,8 +137,8 @@ fn data(hwnd: HWND, side: Side, strip: RectI) -> APPBARDATA {
 
 /// False means a registered appbar failed to give a usable reservation;
 /// the host should release Explorer instead of forcing a conflicting strip.
-pub(super) fn apply(hwnd: HWND, side: Side, screen: RectI, bar: &mut Reservation, want: Option<RectI>, force: bool) -> bool {
-    bar.reconcile(side, screen, want, force, |cmd, rect| {
+pub(super) fn apply(hwnd: HWND, side: Side, screen: RectI, bar: &mut Reservation, want: Option<RectI>, mode: SyncMode) -> bool {
+    bar.reconcile(side, screen, want, mode, |cmd, rect| {
         let mut data = data(hwnd, side, rect);
         let message = match cmd {
             Command::Register => ABM_NEW,
@@ -136,7 +152,7 @@ pub(super) fn apply(hwnd: HWND, side: Side, screen: RectI, bar: &mut Reservation
 
 /// Detach before destroying or re-registering after Explorer restart.
 pub(super) fn remove(hwnd: HWND, bar: &mut Reservation) {
-    apply(hwnd, Side::Bottom, RectI::default(), bar, None, false);
+    apply(hwnd, Side::Bottom, RectI::default(), bar, None, SyncMode::IfChanged);
 }
 
 #[cfg(test)]
@@ -152,7 +168,7 @@ mod tests {
         let placed = RectI { top: 948, ..offered };
         let mut bar = Reservation::default();
         let mut ops = Vec::new();
-        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), false, |cmd, r| {
+        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), SyncMode::IfChanged, |cmd, r| {
             ops.push((cmd, r));
             Some(if cmd == Command::Query { offered } else { r })
         }));
@@ -165,31 +181,57 @@ mod tests {
     fn notification_requeries_but_does_not_echo_the_shell_commit() {
         let mut bar = Reservation::default();
         let held = RectI { left: STRIP.left + 3, ..STRIP };
-        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), false, |cmd, r| Some(if cmd == Command::Commit { held } else { r })));
-        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), false, |_, _| panic!("unchanged request should be cached")));
+        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), SyncMode::IfChanged, |cmd, r| Some(if cmd == Command::Commit { held } else { r })));
+        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), SyncMode::IfChanged, |_, _| panic!("unchanged request should be cached")));
         let mut ops = Vec::new();
-        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), true, |cmd, r| {
+        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), SyncMode::Requery, |cmd, r| {
             ops.push(cmd);
             Some(r)
         }));
         assert_eq!(ops, [Command::Query]);
         assert_eq!(bar.held(), Some(held));
         let shifted = RectI { top: 900, bottom: 960, ..STRIP };
-        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), true, |cmd, r| Some(if cmd == Command::Query { shifted } else { r })));
+        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), SyncMode::Requery, |cmd, r| Some(if cmd == Command::Query { shifted } else { r })));
         assert_eq!(bar.held(), Some(shifted));
+    }
+
+    #[test]
+    fn recommit_resends_commit_on_unchanged_offer_and_reregisters_if_dropped() {
+        let mut bar = Reservation::default();
+        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), SyncMode::IfChanged, |_, r| Some(r)));
+        let mut ops = Vec::new();
+        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), SyncMode::Recommit, |cmd, r| {
+            ops.push(cmd);
+            Some(r)
+        }));
+        assert_eq!(ops, [Command::Query, Command::Commit]);
+
+        let mut ops2 = Vec::new();
+        let mut unregistered = true;
+        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), SyncMode::Recommit, |cmd, r| {
+            ops2.push(cmd);
+            match cmd {
+                Command::Commit if unregistered => {
+                    unregistered = false;
+                    None
+                }
+                _ => Some(r),
+            }
+        }));
+        assert_eq!(ops2, [Command::Query, Command::Commit, Command::Register, Command::Query, Command::Commit]);
     }
 
     #[test]
     fn registration_refusal_keeps_the_legacy_fallback_but_invalid_negotiation_removes_it() {
         let mut bar = Reservation::default();
-        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), false, |cmd, _| {
+        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), SyncMode::IfChanged, |cmd, _| {
             assert_eq!(cmd, Command::Register);
             None
         }));
         assert_eq!(bar.held(), None);
         let outside = RectI { bottom: SCREEN.top + 5, top: SCREEN.top, ..STRIP };
         let mut ops = Vec::new();
-        assert!(!bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), true, |cmd, r| {
+        assert!(!bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), SyncMode::Requery, |cmd, r| {
             ops.push(cmd);
             Some(if cmd == Command::Query { outside } else { r })
         }));
@@ -200,12 +242,12 @@ mod tests {
     #[test]
     fn withholding_room_releases_held_strip_once_and_all_edges_preserve_thickness() {
         let mut bar = Reservation::default();
-        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), false, |_, r| Some(r)));
-        assert!(bar.reconcile(Side::Bottom, SCREEN, None, false, |cmd, r| {
+        assert!(bar.reconcile(Side::Bottom, SCREEN, Some(STRIP), SyncMode::IfChanged, |_, r| Some(r)));
+        assert!(bar.reconcile(Side::Bottom, SCREEN, None, SyncMode::IfChanged, |cmd, r| {
             assert_eq!(cmd, Command::Remove);
             Some(r)
         }));
-        assert!(bar.reconcile(Side::Bottom, SCREEN, None, false, |_, _| panic!("already removed")));
+        assert!(bar.reconcile(Side::Bottom, SCREEN, None, SyncMode::IfChanged, |_, _| panic!("already removed")));
         for side in [Side::Bottom, Side::Top, Side::Left, Side::Right] {
             let wanted = super::super::geometry::bar_rect(SCREEN, 1.25, 40.0, side);
             let shifted = RectI { left: -1900, top: -10, right: -20, bottom: 1030 };

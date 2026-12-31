@@ -11,12 +11,14 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::dates::Day;
+use crate::platform::clock;
+use crate::time::date::Day;
 use super::ics::{self, Event};
+use super::presets;
 use super::remind;
 use super::words::DAY_MIN;
 use crate::platform::dpapi as secret;
-use crate::config::{Rgba, data_dir};
+use crate::config::{CalendarCfg, Rgba, data_dir};
 use crate::events::{AppEvent, EventSender};
 use crate::net::{self, Net};
 use crate::{kept, log};
@@ -35,6 +37,8 @@ const MOST_FEEDS: usize = 8;
 const LONGEST_LINK: usize = 2048;
 /// A larger calendar file is refused.
 const MOST_BYTES: u32 = 10 * 1024 * 1024;
+/// A larger preset feed is refused.
+const PRESET_MOST_BYTES: u32 = 2 * 1024 * 1024;
 /// One colour per calendar, in turn.
 const COLOURS: [Rgba; 6] = [
     Rgba(0x4C, 0x9A, 0xFF, 0xFF),
@@ -108,14 +112,60 @@ struct State {
     /// Each with the id of the feed it came from.
     events: Vec<(u64, Event)>,
     check: Check,
+    indonesia: bool,
+    international: bool,
+    online_indonesia: Option<Vec<Event>>,
+    online_international: Option<Vec<Event>>,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { loaded: false, feeds: Vec::new(), events: Vec::new(), check: Check::Idle });
+static STATE: Mutex<State> = Mutex::new(State {
+    loaded: false,
+    feeds: Vec::new(),
+    events: Vec::new(),
+    check: Check::Idle,
+    indonesia: false,
+    international: false,
+    online_indonesia: None,
+    online_international: None,
+});
 /// Whether a note comes before events (`[calendar] notes`).
 static NOTES: AtomicBool = AtomicBool::new(true);
 
-pub fn set_notes(on: bool) {
-    NOTES.store(on, Ordering::Relaxed);
+pub fn configure(cfg: &CalendarCfg) {
+    NOTES.store(cfg.notes, Ordering::Relaxed);
+    let mut s = state();
+    s.indonesia = cfg.indonesia;
+    s.international = cfg.international;
+    if !s.indonesia {
+        s.online_indonesia = None;
+    }
+    if !s.international {
+        s.online_international = None;
+    }
+}
+
+pub fn sync(cfg: &CalendarCfg, tx: &EventSender) {
+    NOTES.store(cfg.notes, Ordering::Relaxed);
+    let (changed, need_fetch) = {
+        let mut s = state();
+        let changed = s.indonesia != cfg.indonesia || s.international != cfg.international;
+        s.indonesia = cfg.indonesia;
+        s.international = cfg.international;
+        if !s.indonesia {
+            s.online_indonesia = None;
+        }
+        if !s.international {
+            s.online_international = None;
+        }
+        (changed, (s.indonesia && s.online_indonesia.is_none()) || (s.international && s.online_international.is_none()))
+    };
+    let started = if cfg.indonesia || cfg.international { start_if_needed(tx.clone()) } else { false };
+    if need_fetch && !started {
+        wake();
+    }
+    if changed {
+        tx.send(AppEvent::CalendarsChanged);
+    }
 }
 
 /// Tells the fetching thread to fetch now.
@@ -136,16 +186,21 @@ fn file() -> std::path::PathBuf {
 }
 
 /// Loads the calendars and fetches their events now and every half hour,
-/// with a note `NOTE_BEFORE` minutes before each (see `set_notes`).
+/// with a note `NOTE_BEFORE` minutes before each (see `configure`).
 pub fn start(tx: EventSender) {
+    let _ = start_if_needed(tx);
+}
+
+fn start_if_needed(tx: EventSender) -> bool {
     if WAKE.get().is_some() {
-        return;
+        return false;
     }
     let (wake, woken) = mpsc::channel();
     if WAKE.set(Mutex::new(wake)).is_err() {
-        return;
+        return false;
     }
     net::spawn("calendars", move || run(&tx, &woken));
+    true
 }
 
 fn load() -> Vec<Feed> {
@@ -223,8 +278,13 @@ fn due<'a>(events: &'a [Event], now: i64, noted: &HashSet<(i64, std::sync::Arc<s
 
 /// The window of events kept: local minutes around today.
 fn window() -> (i64, i64) {
-    let today = Day::today().number();
+    let today = clock::today().number();
     ((today - DAYS_BACK) * DAY_MIN, (today + DAYS_ON) * DAY_MIN)
+}
+
+fn preset_window() -> (i64, i64) {
+    let today = clock::today().number();
+    ((today - 366) * DAY_MIN, (today + 800) * DAY_MIN)
 }
 
 fn local(t: chrono::DateTime<chrono::Utc>) -> chrono::NaiveDateTime {
@@ -233,16 +293,89 @@ fn local(t: chrono::DateTime<chrono::Utc>) -> chrono::NaiveDateTime {
 
 /// The calendar behind `link`: `Err` with why not.
 fn fetch(link: &str) -> Result<(Option<String>, Vec<Event>), Check> {
+    fetch_window(link, window())
+}
+
+fn fetch_window(link: &str, (from, to): (i64, i64)) -> Result<(Option<String>, Vec<Event>), Check> {
     let net = Net::new().map_err(|_| Check::NoAnswer)?;
     let bytes = net.bytes_up_to(link, MOST_BYTES).map_err(|_| Check::NoAnswer)?.ok_or(Check::NoAnswer)?;
     let text = String::from_utf8_lossy(&bytes);
-    let (from, to) = window();
     let events = ics::read(&text, from, to, &local).ok_or(Check::NotCalendar)?;
     Ok((ics::name(&text), events))
 }
 
+fn fetch_json_bytes(net: &Net, url: &str) -> Option<Vec<u8>> {
+    net.bytes_up_to(url, PRESET_MOST_BYTES).ok().flatten()
+}
+
+/// Fetches Indonesian public holidays via keyless public APIs:
+/// 1. Gliana Labs SKB 3 Menteri JSON API (`libur_nasional` + `cuti_bersama`)
+/// 2. Nager.Date Public Holidays JSON API for years not yet in Gliana
+/// 3. Google Calendar Indonesian holiday ICS if JSON APIs couldn't cover today's year
+fn fetch_indonesia_online() -> Result<Vec<Event>, Check> {
+    let net = Net::new().map_err(|_| Check::NoAnswer)?;
+    let today = clock::today();
+    let years = presets::indonesia_target_years(today, DAYS_ON);
+    let mut events = Vec::new();
+    let mut covered: HashSet<i32> = HashSet::new();
+    let mut gliana_years: HashSet<i32> = HashSet::new();
+
+    if let Some(bytes) = fetch_json_bytes(&net, &presets::gliana_indonesia_url(today.year))
+        && let Some((evs, available)) = presets::parse_gliana_indonesia(&bytes)
+    {
+        covered.insert(today.year);
+        events.extend(evs);
+        gliana_years.extend(available);
+    }
+    for &y in &years {
+        if !covered.contains(&y)
+            && gliana_years.contains(&y)
+            && let Some(bytes) = fetch_json_bytes(&net, &presets::gliana_indonesia_url(y))
+            && let Some((evs, _)) = presets::parse_gliana_indonesia(&bytes)
+        {
+            covered.insert(y);
+            events.extend(evs);
+        }
+    }
+    for &y in &years {
+        if !covered.contains(&y)
+            && let Some(bytes) = fetch_json_bytes(&net, &presets::nager_holidays_url(y, "ID"))
+            && let Some(evs) = presets::parse_nager_holidays(&bytes)
+        {
+            covered.insert(y);
+            events.extend(evs);
+        }
+    }
+    if !covered.contains(&today.year)
+        && let Ok((_, ics_evs)) = fetch_window(presets::INDONESIA_URL, preset_window())
+    {
+        events = presets::merge_indonesia_sources(events, &covered, ics_evs);
+    } else {
+        presets::dedup_day_events(&mut events);
+    }
+    if events.is_empty() {
+        log::debug("built-in Indonesian calendar public APIs couldn't be read");
+        return Err(Check::NoAnswer);
+    }
+    Ok(events)
+}
+
+fn fetch_international_online() -> Result<Vec<Event>, Check> {
+    let (_, mut events) = fetch_window(presets::INTERNATIONAL_ICS_URL, preset_window()).inspect_err(|_| {
+        log::debug("built-in International calendar feed couldn't be read");
+    })?;
+    presets::dedup_day_events(&mut events);
+    if events.is_empty() {
+        return Err(Check::NotCalendar);
+    }
+    Ok(events)
+}
+
 fn fetch_all() -> bool {
-    let feeds: Vec<(u64, String)> = state().feeds.iter().map(|f| (f.id, f.link.clone())).collect();
+    let (feeds, want_id, want_intl): (Vec<(u64, String)>, bool, bool) = {
+        let s = state();
+        (s.feeds.iter().map(|f| (f.id, f.link.clone())).collect(), s.indonesia, s.international)
+    };
     let fetched: Vec<_> = feeds
         .into_iter()
         .map(|(id, link)| {
@@ -254,9 +387,36 @@ fn fetch_all() -> bool {
             (id, found)
         })
         .collect();
-    let all = fetched.iter().all(|(_, found)| found.is_ok());
-    apply(&mut state(), fetched);
+    let id_fetched = want_id.then(fetch_indonesia_online);
+    let intl_fetched = want_intl.then(fetch_international_online);
+    let all = fetched.iter().all(|(_, found)| found.is_ok())
+        && id_fetched.as_ref().is_none_or(Result::is_ok)
+        && intl_fetched.as_ref().is_none_or(Result::is_ok);
+    let mut s = state();
+    apply(&mut s, fetched);
+    apply_indonesia(&mut s, id_fetched);
+    apply_international(&mut s, intl_fetched);
     all
+}
+
+fn apply_indonesia(s: &mut State, fetched: Option<Result<Vec<Event>, Check>>) {
+    if !s.indonesia {
+        s.online_indonesia = None;
+        return;
+    }
+    if let Some(Ok(list)) = fetched {
+        s.online_indonesia = Some(list);
+    }
+}
+
+fn apply_international(s: &mut State, fetched: Option<Result<Vec<Event>, Check>>) {
+    if !s.international {
+        s.online_international = None;
+        return;
+    }
+    if let Some(Ok(list)) = fetched {
+        s.online_international = Some(list);
+    }
 }
 
 /// Takes in what was fetched: for calendars still followed only (one may
@@ -401,18 +561,37 @@ fn touches(start: i64, end: i64, d: Day) -> bool {
 
 /// The events on day `d`, in their calendar's colour: all-day ones first.
 pub fn on(d: Day) -> Vec<(Rgba, Event)> {
-    let s = state();
+    on_in(&state(), d)
+}
+
+fn on_in(s: &State, d: Day) -> Vec<(Rgba, Event)> {
     let colour = |id: u64| s.feeds.iter().find(|f| f.id == id).map_or(COLOURS[0], |f| f.colour);
     let mut out: Vec<(Rgba, Event)> = s.events.iter().filter(|(_, e)| touches(e.start, e.end, d)).map(|(id, e)| (colour(*id), e.clone())).collect();
+    if s.indonesia {
+        out.extend(presets::indonesia_on(d, s.online_indonesia.as_deref()).into_iter().map(|e| (presets::INDONESIA_COLOUR, e)));
+    }
+    if s.international {
+        out.extend(presets::international_on(d, s.online_international.as_deref()).into_iter().map(|e| (presets::INTERNATIONAL_COLOUR, e)));
+    }
     out.sort_by_key(|(_, e)| (!e.all_day, e.start));
     out
 }
 
 /// The colours of the calendars with events on day `d`, once each.
 pub fn colours_on(d: Day) -> Vec<Rgba> {
-    let s = state();
+    colours_on_in(&state(), d)
+}
+
+fn colours_on_in(s: &State, d: Day) -> Vec<Rgba> {
     let seen: HashSet<u64> = s.events.iter().filter(|(_, e)| touches(e.start, e.end, d)).map(|(id, _)| *id).collect();
-    s.feeds.iter().filter(|f| seen.contains(&f.id)).map(|f| f.colour).collect()
+    let mut out: Vec<Rgba> = s.feeds.iter().filter(|f| seen.contains(&f.id)).map(|f| f.colour).collect();
+    if s.indonesia && presets::has_indonesia_on(d, s.online_indonesia.as_deref()) {
+        out.push(presets::INDONESIA_COLOUR);
+    }
+    if s.international && presets::has_international_on(d, s.online_international.as_deref()) {
+        out.push(presets::INTERNATIONAL_COLOUR);
+    }
+    out
 }
 
 /// Calendars and events as if fetched, for pictures.
@@ -420,6 +599,10 @@ pub fn colours_on(d: Day) -> Vec<Rgba> {
 pub fn pretend(names: &[&str], events: Vec<(usize, Event)>) {
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     s.loaded = true;
+    s.indonesia = false;
+    s.international = false;
+    s.online_indonesia = None;
+    s.online_international = None;
     s.feeds = names
         .iter()
         .enumerate()
@@ -433,6 +616,17 @@ pub fn pretend(names: &[&str], events: Vec<(usize, Event)>) {
         })
         .collect();
     s.events = events.into_iter().map(|(i, e)| (i as u64, e)).collect();
+}
+
+/// Calendars and events as if fetched, for pictures.
+#[cfg(test)]
+pub fn pretend_presets(indonesia: bool, international: bool) {
+    let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    s.loaded = true;
+    s.indonesia = indonesia;
+    s.international = international;
+    s.online_indonesia = None;
+    s.online_international = None;
 }
 
 #[cfg(test)]
@@ -514,7 +708,16 @@ mod tests {
     }
 
     fn three() -> State {
-        State { loaded: true, feeds: vec![followed(1, "https://a.com/1"), followed(2, "https://a.com/2"), followed(3, "https://a.com/3")], events: Vec::new(), check: Check::Idle }
+        State {
+            loaded: true,
+            feeds: vec![followed(1, "https://a.com/1"), followed(2, "https://a.com/2"), followed(3, "https://a.com/3")],
+            events: Vec::new(),
+            check: Check::Idle,
+            indonesia: false,
+            international: false,
+            online_indonesia: None,
+            online_international: None,
+        }
     }
 
     fn ids_of(s: &State) -> Vec<(u64, i64)> {
@@ -573,5 +776,44 @@ mod tests {
         assert_eq!(free_colour(&[feed(0), feed(2)]), 1);
         let all: Vec<Feed> = (0..COLOURS.len()).map(feed).collect();
         assert_eq!(free_colour(&all), 0);
+    }
+
+    #[test]
+    fn builtin_indonesia_and_international_calendars_combine_without_touching_user_feeds() {
+        let mut s = three();
+        s.indonesia = true;
+        s.international = true;
+        let may_1 = Day { year: 2026, month: 5, day: 1 };
+        let items = on_in(&s, may_1);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0], (presets::INDONESIA_COLOUR, Event { title: "Hari Buruh Internasional".into(), start: may_1.number() * DAY_MIN, end: (may_1.number() + 1) * DAY_MIN, all_day: true }));
+        assert_eq!(items[1], (presets::INTERNATIONAL_COLOUR, Event { title: "International Workers' Day".into(), start: may_1.number() * DAY_MIN, end: (may_1.number() + 1) * DAY_MIN, all_day: true }));
+        assert_eq!(colours_on_in(&s, may_1), [presets::INDONESIA_COLOUR, presets::INTERNATIONAL_COLOUR]);
+        assert_eq!(s.feeds.len(), 3, "preset calendars do not consume user feed slots");
+        let raw_events: Vec<Event> = items.into_iter().map(|(_, e)| e).collect();
+        assert!(due(&raw_events, may_1.number() * DAY_MIN - 5, &HashSet::new()).is_empty(), "all-day presets never pop up");
+
+        // Stale online Indonesian fetch is discarded if the option was disabled mid-flight.
+        s.indonesia = false;
+        apply_indonesia(&mut s, Some(Ok(vec![Event { title: "Hari Tahun Baru".into(), start: 0, end: DAY_MIN, all_day: true }])));
+        assert!(s.online_indonesia.is_none());
+        assert_eq!(colours_on_in(&s, may_1), [presets::INTERNATIONAL_COLOUR]);
+        // Stale online International fetch is discarded if disabled mid-flight too.
+        s.international = false;
+        apply_international(&mut s, Some(Ok(vec![Event { title: "World Cancer Day".into(), start: may_1.number() * DAY_MIN, end: (may_1.number() + 1) * DAY_MIN, all_day: true }])));
+        assert!(s.online_international.is_none());
+        assert!(colours_on_in(&s, may_1).is_empty());
+    }
+
+    #[test]
+    #[ignore = "fetches live public Indonesian and International holiday APIs"]
+    fn live_indonesian_and_international_public_apis_read() {
+        let id_events = fetch_indonesia_online().expect("read Indonesian public APIs");
+        assert!(!id_events.is_empty() && id_events.iter().all(|e| e.all_day && e.end > e.start));
+        let (_, google_ics) = fetch_window(presets::INDONESIA_URL, preset_window()).expect("read Google Indonesian ICS");
+        assert!(!google_ics.is_empty());
+        let intl_events = fetch_international_online().expect("read International UN ICS");
+        assert!(!intl_events.is_empty() && intl_events.iter().all(|e| e.all_day && e.end > e.start));
+        println!("Indonesia online events: {}, Google ID ICS events: {}, International UN events: {}", id_events.len(), google_ics.len(), intl_events.len());
     }
 }

@@ -145,6 +145,29 @@ impl Field {
         self.text = edited_limit(&self.text, c, limit);
     }
 
+    /// Shared detached-window search. Return the clear target only when drawn.
+    pub(crate) fn draw_search(&self, p: &mut Painter, r: RectF) -> Option<RectF> {
+        use crate::config::Rgba;
+        use crate::ui::painter::Align;
+        let theme = p.theme.clone();
+        let Rgba(red, green, blue, _) = theme.text;
+        p.round_rect(r, 9.0, Rgba(red, green, blue, if self.active() { 0x24 } else { 0x13 }));
+        if self.active() {
+            p.round_rect_stroke(r.inset(0.5), 9.0, 1.0, theme.accent_ink());
+        }
+        p.icon('\u{E721}', RectF { w: 30.0, ..r }, 13.0, theme.subtext);
+        let end = |w| RectF { x: r.x + r.w - w, w, ..r };
+        let right = if !self.text.is_empty() {
+            p.icon('\u{E711}', end(28.0), 10.0, theme.text);
+            28.0
+        } else if !self.active() && r.w >= 170.0 {
+            p.text("Ctrl+F", end(52.0), &TextStyle { size: 11.0, align: Align::Center, color: theme.subtext, ..Default::default() });
+            52.0
+        } else { 8.0 };
+        self.draw(p, RectF { x: r.x + 30.0, w: (r.w - 30.0 - right).max(0.0), ..r }, crate::i18n::tr("Search"), 13.0);
+        (!self.text.is_empty()).then(|| end(right))
+    }
+
     /// The text (or `hint` while empty and unused) in `r`, with a caret.
     pub fn draw(&self, p: &mut Painter, r: RectF, hint: &str, size: f32) {
         let hinting = self.text.is_empty() && !self.active();

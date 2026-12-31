@@ -139,12 +139,12 @@ pub(crate) fn with<R>(dev:&RenderDevice,tx:&EventSender,f:impl FnOnce(&Fixture)-
     let bar=b.hwnd;
     let mut host=Host{
         mode:Mode::Preview,side,cfg,theme_profile:Config::default().theme_profile_id().to_owned(),arcade_theme:true,arcade_start:false,notes_entry:true,todo_entry:true,todo_icon:crate::window::notes::todo_icon(dev).ok(),notes_icon:None,theme,dev:dev.clone(),tx:tx.clone(),text:TextCache::default(),
-        bars:vec![b],takeover:None,pending_takeover:None,explorer:None,explorer_looks:0,appbar_timer:None,next_layer_check:0,blur_available:false,dead_looks:0,
+        bars:vec![b],takeover:None,pending_takeover:None,explorer:None,explorer_looks:0,appbar_timer:None,next_layer_check:0,next_space_verify:0,blur_available:false,dead_looks:0,
         work_guard:Default::default(),held:vec![],hover:None,motion:true,mic:None,audio:None,volume:None,output_name:None,wheel_vol:0,net_watch:None,
         net_status:Default::default(),battery:None,quick_was_open:false,quick_brightness:None,power:vec![],tasks:tasks::TaskList::new(),front:None,
         watching:None,icons:Default::default(),card:Default::default(),native_motion:Default::default(),
         flyout:None,last_close:None,fading:vec![],tray:None,tray_view:Default::default(),tip:Default::default(),peek:None,aim:None,aim_wait:None,badges:Default::default(),
-        screens:Default::default(),press:None,armed:Default::default(),middle:Default::default(),over:Default::default(),number_keys:None,pending_start:None,catalog:Default::default()
+        screens:Default::default(),press:None,armed:Default::default(),middle:Default::default(),over:Default::default(),number_keys:None,pending_start:None,last_handled_start_seq:0,last_start_toggle_ms:0,last_start_dismiss_ms:0,show_desktop:Default::default(),catalog:Default::default()
     };
     assert!(host.draw_bar(0));host.bars[0].finish_reveal_without_notification().unwrap();
     EFFECTS.with_borrow_mut(Vec::clear);

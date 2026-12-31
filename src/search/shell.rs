@@ -7,14 +7,13 @@ use std::sync::{
     mpsc::{Receiver, Sender, channel},
 };
 
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
-use windows::Win32::UI::Shell::{BHID_EnumItems, IEnumShellItems, IShellItem, SHCreateItemFromParsingName, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING};
-use windows::core::{Result, w};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::core::Result;
 
 use super::{AppItem, News};
 use crate::events::{AppEvent, EventSender};
 use crate::log;
-use crate::platform::shell::{icons::icon_pixels, valid_app_id};
+use crate::platform::shell::{icons::icon_pixels, visit_apps_folder};
 
 type Generation = (Arc<AtomicU64>, u64);
 
@@ -83,34 +82,9 @@ fn run(asked: &Receiver<Ask>, tx: &EventSender, wrap: fn(News) -> AppEvent) {
     }
 }
 
-fn name_of(item: &IShellItem, kind: SIGDN) -> Option<String> {
-    unsafe {
-        let p = item.GetDisplayName(kind).ok()?;
-        let s = p.to_string().ok();
-        CoTaskMemFree(Some(p.0 as *const _));
-        s.filter(|s| !s.is_empty())
-    }
-}
-
-/// Every app in Windows' Applications folder (what Start lists).
 fn apps() -> Result<Vec<AppItem>> {
     let mut out = Vec::new();
-    unsafe {
-        let folder: IShellItem = SHCreateItemFromParsingName(w!("shell:AppsFolder"), None)?;
-        let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
-        loop {
-            let mut next = [None];
-            let mut got = 0;
-            items.Next(&mut next, Some(&mut got))?;
-            let Some(item) = next[0].take().filter(|_| got == 1) else { break };
-            let both = (name_of(&item, SIGDN_NORMALDISPLAY), name_of(&item, SIGDN_PARENTRELATIVEPARSING));
-            if let (Some(name), Some(id)) = both {
-                if valid_app_id(&id) {
-                    out.push(AppItem { name, id });
-                }
-            }
-        }
-    }
+    visit_apps_folder(|name, id| out.push(AppItem { name, id }))?;
     Ok(out)
 }
 
@@ -126,6 +100,18 @@ mod tests {
         generation.store(4, Ordering::Release);
         assert!(!current(&queued));
         assert!(current(&None)); // Start/Task Manager still work unchanged
+    }
+
+    #[test]
+    #[ignore = "requires the installed Start entries"]
+    fn installed_productivity_apps_are_searchable() {
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap(); }
+        let list = apps().unwrap();
+        for term in ["notes", "todo"] {
+            let expected = format!("deskmate {term}");
+            let found = super::super::rank(&list, &[], term);
+            assert!(found.iter().any(|item| item.name.eq_ignore_ascii_case(&expected) && matches!(item.target, super::super::Target::App(_))), "{term}");
+        }
     }
 
     /// Live check (run with --ignored): Windows lists its apps. Counts only.

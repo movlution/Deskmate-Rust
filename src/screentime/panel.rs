@@ -7,7 +7,8 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 use super::watch::Counter;
 use super::{DAYS, Log, MINUTE, Used, time_text, week};
-use crate::calendar::dates::{Day, distance};
+use crate::platform::clock;
+use crate::time::date::{Day, distance};
 use crate::time::{clear_confirmed, tick_ms};
 use crate::config::{Rgba, data_dir};
 use crate::events::AppEvent;
@@ -92,7 +93,7 @@ impl TimePanel {
     fn read(&mut self, ctx: &Ctx) {
         let Some(c) = &self.counter else { return };
         self.log = c.log();
-        for Used { name, .. } in self.log.apps(week(Day::today().number())).iter().take(MOST) {
+        for Used { name, .. } in self.log.apps(week(clock::today().number())).iter().take(MOST) {
             if !self.icons.contains_key(name) {
                 let icon = self.log.exe(name).and_then(|exe| exe_icon(ctx.dev, exe).ok());
                 self.icons.insert(name.clone(), icon);
@@ -136,8 +137,8 @@ impl TimePanel {
         p.text(&time_text(total), RectF { h: 34.0, ..r }, &TextStyle { size: 25.0, weight: 600, color: theme.text, ..TextStyle::default() });
         let about = match self.shown {
             Shown::Week => trf("{} a day", &[&time_text(total / self.log.used_days(week(today)).max(1) as u64)]),
-            Shown::Today => Day::from_number(today).text("dddd d MMMM"),
-            Shown::Day(d) => format!("{}, {}", Day::from_number(d).text("dddd"), distance(Day::from_number(d), Day::from_number(today)).to_lowercase()),
+            Shown::Today => clock::format_day(Day::from_number(today), "dddd d MMMM"),
+            Shown::Day(d) => format!("{}, {}", clock::format_day(Day::from_number(d), "dddd"), distance(Day::from_number(d), Day::from_number(today)).to_lowercase()),
         };
         p.text(&about, RectF { y: r.y + 33.0, h: 18.0, ..r }, &TextStyle { size: 12.0, color: theme.subtext, ..TextStyle::default() });
     }
@@ -163,7 +164,7 @@ impl TimePanel {
             };
             p.round_rect(bar, (BAR_W / 3.0).min(h / 2.0), color);
             let st = TextStyle { size: 11.0, weight: if on { 600 } else { 400 }, color: if on { theme.text } else { theme.subtext }, align: Align::Center, ..TextStyle::default() };
-            p.text(&Day::from_number(d).text("ddd"), RectF { y: r.y + r.h - LABEL_H, h: LABEL_H, ..cell }, &st);
+            p.text(&clock::format_day(Day::from_number(d), "ddd"), RectF { y: r.y + r.h - LABEL_H, h: LABEL_H, ..cell }, &st);
             hits.push(HitRegion { rect: cell, action: Action::Time(TimeAction::Day(d)), drag: false });
         }
     }
@@ -227,7 +228,7 @@ impl Panel for TimePanel {
     }
 
     fn draw(&mut self, p: &mut Painter, area: RectF, hits: &mut Vec<HitRegion>) {
-        let today = Day::today().number();
+        let today = clock::today().number();
         if let Some(c) = &self.counter {
             self.log = c.log();
         }
@@ -247,7 +248,7 @@ impl Panel for TimePanel {
         match a {
             TimeAction::Today => self.shown = Shown::Today,
             TimeAction::Week => self.shown = Shown::Week,
-            TimeAction::Day(d) if *d == Day::today().number() => self.shown = Shown::Today,
+            TimeAction::Day(d) if *d == clock::today().number() => self.shown = Shown::Today,
             TimeAction::Day(d) => self.shown = Shown::Day(*d),
             TimeAction::Clear if !clear_confirmed(self.clear_armed, tick_ms()) => self.clear_armed = Some(tick_ms()),
             TimeAction::Clear => {
@@ -291,7 +292,7 @@ mod tests {
 
     fn filled(p: &mut Painter) -> TimePanel {
         let mut t = TimePanel::bare();
-        let today = Day::today().number();
+        let today = clock::today().number();
         let apps = [
             ("Browser", '\u{E774}', Rgba(0x2B, 0x7C, 0xD3, 0xFF), 124),
             ("Code editor", '\u{E943}', Rgba(0x3A, 0x8F, 0xB7, 0xFF), 96),

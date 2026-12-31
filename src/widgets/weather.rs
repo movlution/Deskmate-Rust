@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::sky::Sky;
-use crate::calendar::dates::Day;
+use crate::time::date::Day;
 use crate::config::TempUnit;
 use crate::events::{AppEvent, EventSender};
 use crate::log;

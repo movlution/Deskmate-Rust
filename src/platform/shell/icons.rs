@@ -71,10 +71,20 @@ pub(crate) fn thumbnail_pixels(path: &str, px: i32) -> Result<(u32, u32, Vec<u8>
     shell_pixels(&wic, path, px, SIIGBF_THUMBNAILONLY)
 }
 
+/// Our own program's icon resource (`icon_id`), as premultiplied pixels.
+pub(crate) fn exe_resource_icon_pixels(icon_id: u16, px: i32) -> Result<(u32, u32, Vec<u8>)> {
+    let wic: IWICImagingFactory = unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)? };
+    own_icon_resource(&wic, icon_id, px)
+}
+
 /// Our own program's icon, as premultiplied pixels.
 fn own_icon(wic: &IWICImagingFactory, px: i32) -> Result<(u32, u32, Vec<u8>)> {
+    own_icon_resource(wic, 1, px)
+}
+
+fn own_icon_resource(wic: &IWICImagingFactory, icon_id: u16, px: i32) -> Result<(u32, u32, Vec<u8>)> {
     unsafe {
-        let h = LoadImageW(Some(GetModuleHandleW(None)?.into()), PCWSTR(1 as _), IMAGE_ICON, px, px, LR_DEFAULTCOLOR)?;
+        let h = LoadImageW(Some(GetModuleHandleW(None)?.into()), PCWSTR(usize::from(icon_id) as _), IMAGE_ICON, px, px, LR_DEFAULTCOLOR)?;
         let icon = HICON(h.0);
         let bmp = wic.CreateBitmapFromHICON(icon);
         let _ = DestroyIcon(icon);

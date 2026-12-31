@@ -3,6 +3,8 @@
 
 use super::*;
 
+const START_TOGGLE_COOLDOWN_MS: u64 = 180;
+
 /// Is this still the human Win tap the hook withheld from Windows?
 fn current_win_tap(p: PendingStart, now_seq: usize, now_ext_seq: usize, now_fg: Option<isize>) -> bool {
     p.seq == now_seq && p.ext_seq == now_ext_seq && p.fg == now_fg
@@ -11,26 +13,62 @@ fn current_win_tap(p: PendingStart, now_seq: usize, now_ext_seq: usize, now_fg: 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum StartRoute { Ignore, Windows, Dock }
 
-/// Only the validated lone-key path can give a masked tap back to Windows.
+/// When our custom Start menu is enabled (`custom == true`), NEVER yield back
+/// to Windows Start (never self-inject `VK_LWIN`).
 fn key_route(current: bool, custom: bool, place: Option<Place>) -> StartRoute {
-    if !current { StartRoute::Ignore }
-    else if custom && place.is_some_and(allows_start_surface) { StartRoute::Dock }
-    else { StartRoute::Windows }
+    if !current {
+        StartRoute::Ignore
+    } else if custom {
+        if place.is_some_and(allows_start_surface) {
+            StartRoute::Dock
+        } else {
+            StartRoute::Ignore
+        }
+    } else {
+        StartRoute::Windows
+    }
 }
 
 pub(super) fn allows_start_surface(place: Place) -> bool { place != Place::Gone }
 
+fn should_accept_start_seq(seq: usize, last_handled: usize) -> bool {
+    seq != 0 && seq != last_handled
+}
+
+fn should_toggle_start(now_ms: u64, last_toggle_ms: u64) -> bool {
+    last_toggle_ms == 0 || now_ms.saturating_sub(last_toggle_ms) >= START_TOGGLE_COOLDOWN_MS
+}
+
 impl Host {
-    /// The Windows key alone: waits briefly in case another app claims it,
-    /// then opens our Start menu on the screen of the pointer.
+    /// Opens or closes our Start menu on a validated lone Windows key tap,
+    /// settling briefly first so any external launcher or shortcut bound to
+    /// `Win` (such as Raycast) can inject keys or take the foreground.
     pub(super) fn on_start_key(&mut self, seq: usize, ext_seq: usize) {
+        if !should_accept_start_seq(seq, self.last_handled_start_seq) {
+            return;
+        }
         let p = PendingStart { seq, ext_seq, fg: numkeys::fg_at_down() };
-        if !current_win_tap(p, numkeys::start_seq(), numkeys::external_seq(), winwatch::foreground()) { return; }
+        if !current_win_tap(p, numkeys::start_seq(), numkeys::external_seq(), winwatch::foreground()) {
+            return;
+        }
+        let now = buttons::now_ms();
+        if !should_toggle_start(now, self.last_start_toggle_ms) {
+            self.last_handled_start_seq = seq;
+            self.cancel_pending_start();
+            return;
+        }
         if self.flyout.as_ref().is_some_and(|f| f.start.is_some()) {
+            self.last_handled_start_seq = seq;
+            self.last_start_toggle_ms = now;
             self.cancel_pending_start();
             return self.close_flyout();
         }
-        // No unvalidated native fallback on a stale queued key or disappearing host.
+        let last = self.last_close.as_ref().map(|(k, t)| (k, *t));
+        if !flyout::should_reopen(last, &flyout::FlyoutKind::Start, now) {
+            self.cancel_pending_start();
+            return;
+        }
+        // Wait briefly in case another app claims Win via async injection or focus.
         let Some(b) = self.bars.first() else { return };
         self.pending_start = Some(p);
         unsafe {
@@ -53,7 +91,18 @@ impl Host {
             let _ = KillTimer(Some(hwnd), TIMER_START_KEY);
         }
         let Some(p) = self.pending_start.take() else { return };
+        if !should_accept_start_seq(p.seq, self.last_handled_start_seq) {
+            return;
+        }
         if self.flyout.as_ref().is_some_and(|f| f.start.is_some()) {
+            return;
+        }
+        let now = buttons::now_ms();
+        if !should_toggle_start(now, self.last_start_toggle_ms) {
+            return;
+        }
+        let last = self.last_close.as_ref().map(|(k, t)| (k, *t));
+        if !flyout::should_reopen(last, &flyout::FlyoutKind::Start, now) {
             return;
         }
         self.refresh_hiding();
@@ -65,6 +114,8 @@ impl Host {
             StartRoute::Dock => {}
         }
         let Some(i) = target else { return };
+        self.last_handled_start_seq = p.seq;
+        self.last_start_toggle_ms = now;
         if self.bars[i].hiding.place() != Place::Out {
             self.call_out(i);
         }
@@ -74,19 +125,36 @@ impl Host {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
-    fn only_a_current_lone_win_tap_yields_to_windows_on_the_presentation_monitor() {
+    fn duplicate_start_sequences_are_ignored() {
+        assert!(!should_accept_start_seq(0, 0));
+        assert!(!should_accept_start_seq(5, 5));
+        assert!(should_accept_start_seq(6, 5));
+    }
+
+    #[test]
+    fn start_toggle_cooldown_absorbs_rapid_spam() {
+        assert!(should_toggle_start(1_000, 0));
+        assert!(!should_toggle_start(1_050, 1_000));
+        assert!(!should_toggle_start(1_179, 1_000));
+        assert!(should_toggle_start(1_180, 1_000));
+    }
+
+    #[test]
+    fn custom_start_menu_never_yields_back_to_windows_start() {
         for place in [Place::Out, Place::Tucked, Place::Gone] {
             assert_eq!(key_route(false, true, Some(place)), StartRoute::Ignore);
             assert_eq!(key_route(false, false, Some(place)), StartRoute::Ignore);
         }
-        assert_eq!(key_route(true, true, Some(Place::Gone)), StartRoute::Windows);
+        assert_eq!(key_route(true, true, Some(Place::Gone)), StartRoute::Ignore);
+        assert_eq!(key_route(true, true, None), StartRoute::Ignore);
         assert_eq!(key_route(true, true, Some(Place::Out)), StartRoute::Dock);
         assert_eq!(key_route(true, true, Some(Place::Tucked)), StartRoute::Dock);
         assert_eq!(key_route(true, false, Some(Place::Out)), StartRoute::Windows);
         assert!(!allows_start_surface(Place::Gone), "a hidden Dock click must never open either menu");
     }
-    use super::*;
 
     #[test]
     fn start_menu_only_opens_when_nothing_else_reacted_to_the_windows_key() {

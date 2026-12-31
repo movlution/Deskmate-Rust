@@ -27,7 +27,10 @@ fn named(action: &Action, active: PanelId, index: Option<usize>, level: Option<f
                 TodoAction::OpenFull => plain(k!("Open full Todo window")),
                 TodoAction::Search => field(k!("Search")),
                 TodoAction::Add => plain(k!("Add")),
-                TodoAction::Filter(_) => plain(k!("Filter")),
+                TodoAction::ClearSearch => plain(k!("Clear")),
+                TodoAction::Due(day) => plain(day.label()),
+                TodoAction::Undo => plain(k!("Undo")),
+                TodoAction::Filter(filter) => Some((format!("{} · {}", tr("Filter"), tr(filter.label())), Role::Button)),
                 TodoAction::Edit(_, _) => numbered(k!("Edit")),
                 TodoAction::FocusEdit => field(k!("Edit")),
                 TodoAction::CancelEdit => plain(k!("Cancel")),
@@ -38,6 +41,8 @@ fn named(action: &Action, active: PanelId, index: Option<usize>, level: Option<f
                 TodoAction::Retry => plain(k!("Retry")),
             }
         }
+        Action::Note(NoteAction::Search) => field(k!("Search")),
+        Action::Note(NoteAction::ClearSearch) => plain(k!("Clear")),
         Action::Note(NoteAction::New) => plain("New note"),
         Action::Note(NoteAction::FocusEdit) => field("Write something down…"),
         Action::Note(NoteAction::OpenFull) => plain(k!("Open full Notes window")),
@@ -73,9 +78,11 @@ fn named(action: &Action, active: PanelId, index: Option<usize>, level: Option<f
         Action::Clip(ClipAction::Undo) | Action::Cal(CalAction::Undo) | Action::Search(SearchAction::Undo) => plain("Undo"),
         Action::Cal(CalAction::Move(by)) if *by < 0 => plain(k!("Previous month")),
         Action::Cal(CalAction::Move(_)) => plain(k!("Next month")),
-        Action::Cal(CalAction::Pick(day)) => Some((day.text("dddd, d MMMM yyyy"), Role::Button)),
+        Action::Cal(CalAction::Pick(day)) => Some((clock::format_day(*day, "dddd, d MMMM yyyy"), Role::Button)),
         Action::Cal(CalAction::Today) => plain("Today"),
+        Action::Cal(CalAction::ClearMarks) => plain(k!("Clear marked dates")),
         Action::Cal(CalAction::Write) => field("Reminder"),
+        Action::Cal(CalAction::Submit) => plain(k!("Create event")),
         Action::Cal(CalAction::Remove(..)) => numbered(k!("Remove reminder")),
         Action::Widget(WidgetAction::OpenDrive(letter, _)) => Some((format!("{}: {}", tr("Open"), trf("Drive {}", &[letter])), Role::Button)),
         Action::Widget(WidgetAction::ChoosePlace(_, name)) => Some((name.clone(), Role::Button)),
@@ -112,6 +119,7 @@ fn named(action: &Action, active: PanelId, index: Option<usize>, level: Option<f
         Action::Notif(NotifAction::SetUp) => plain("Set up"),
         Action::Notif(NotifAction::OpenWindowsSettings) => plain("Open settings"),
         Action::Notif(NotifAction::RetryAccess) => plain("Retry"),
+        Action::Task(crate::taskmgr::panel::TaskAction::OpenTaskManager) => plain(k!("Task Manager")),
         Action::Notif(NotifAction::Enable) => plain("Turn on"),
         _ => None,
     }
@@ -290,10 +298,14 @@ impl App {
     }
 
     pub(super) fn activate_access_action(&mut self, action: &Action) {
+        self.activate_access_action_with_modifiers(action, false, false);
+    }
+
+    pub(super) fn activate_access_action_with_modifiers(&mut self, action: &Action, shift: bool, ctrl: bool) {
         if self.is_notch_field(action) {
             self.notch_keys.focus(self.hwnd());
         }
-        self.activate_notch_action(action);
+        self.activate_notch_action_with_modifiers(action, shift, ctrl);
         if self.panels[self.active].holds_open() {
             // The editor now receives the keyboard, not the navigation layer.
             self.key_focus = None;

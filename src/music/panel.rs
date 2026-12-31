@@ -422,6 +422,14 @@ fn now_ms() -> u64 {
     unsafe { GetTickCount64() }
 }
 
+fn has_lyric_lines(lines: &[LyricLine]) -> bool {
+    lines.iter().any(|l| !l.text.trim().is_empty())
+}
+
+fn shows_live_indicator(playing: bool, lyrics_on: bool, has_lyrics: bool) -> bool {
+    playing && (!lyrics_on || has_lyrics)
+}
+
 pub struct MusicPanel {
     pace: f32,
     wave_clock: (u64, u64), // wall tick, accumulated visual phase (base ms)
@@ -530,6 +538,10 @@ impl MusicPanel {
 
     fn lines_for(&self, key: &TrackKey) -> Option<&Vec<LyricLine>> {
         self.lyrics.iter().find(|(k, _)| k == key).map(|(_, l)| l)
+    }
+
+    fn lines_for_track(&self, title: &str, artist: &str) -> Option<&[LyricLine]> {
+        self.lyrics.iter().find(|(k, _)| k.0 == title && k.1 == artist).map(|(_, l)| l.as_slice())
     }
 
     /// Asks LRCLIB once per track, only when lyrics are turned on.
@@ -813,10 +825,17 @@ impl Panel for MusicPanel {
                 self.volume = Some((*level, *muted));
                 self.snap.is_some()
             }
+            AppEvent::ConfigChanged => {
+                let was_on = self.lyrics_on;
+                let was_live = self.live().is_some();
+                self.maybe_fetch_lyrics(ctx);
+                was_on != self.lyrics_on || was_live != self.live().is_some()
+            }
             AppEvent::Lyrics { key, lines } => {
                 if self.lyrics_pending.as_ref() == Some(key) {
                     self.lyrics_pending = None;
                 }
+                self.lyrics.retain(|(k, _)| k != key);
                 if self.lyrics.len() >= LYRICS_CACHE {
                     self.lyrics.pop_front();
                 }
@@ -851,7 +870,8 @@ impl Panel for MusicPanel {
 
     fn live(&self) -> Option<Live> {
         let s = self.snap.as_ref()?;
-        if !s.playing {
+        let has_lyrics = self.lines_for_track(&s.title, &s.artist).is_some_and(has_lyric_lines);
+        if !shows_live_indicator(s.playing, self.lyrics_on, has_lyrics) {
             return None;
         }
         Some(Live { art: self.art.clone(), color: self.art_accent.unwrap_or(Rgba(0xFF, 0xFF, 0xFF, 0xFF)) })
@@ -890,6 +910,90 @@ mod tests {
 
     fn key() -> TrackKey {
         ("Evening over the hills".into(), "The Paper Lanterns".into())
+    }
+
+    #[test]
+    fn live_indicator_requires_lyrics_when_synced_lyrics_are_enabled() {
+        for (playing, lyrics_on, has_lyrics, expected) in [
+            (false, false, false, false),
+            (false, false, true, false),
+            (false, true, false, false),
+            (false, true, true, false),
+            (true, false, false, true),
+            (true, false, true, true),
+            (true, true, false, false),
+            (true, true, true, true),
+        ] {
+            assert_eq!(shows_live_indicator(playing, lyrics_on, has_lyrics), expected, "{playing} {lyrics_on} {has_lyrics}");
+        }
+        assert!(!has_lyric_lines(&[]));
+        assert!(!has_lyric_lines(&[LyricLine { at_ms: 0, text: "   ".into() }]));
+        assert!(has_lyric_lines(&[LyricLine { at_ms: 0, text: "la".into() }]));
+
+        let mut m = playing();
+        assert!(m.live().is_some(), "synced lyrics cached while playing");
+
+        m.lyrics.clear();
+        m.lyrics.push_back((key(), Vec::new()));
+        assert!(m.live().is_none(), "empty cached lyrics keep idle view");
+
+        m.lyrics.clear();
+        m.lyrics_pending = Some(key());
+        assert!(m.live().is_none(), "pending lookup keeps idle view");
+
+        m.lyrics_pending = None;
+        m.lyrics.push_back((key(), vec![LyricLine { at_ms: 0, text: "  \t ".into() }]));
+        assert!(m.live().is_none(), "whitespace-only lyrics keep idle view");
+
+        m.lyrics.clear();
+        m.lyrics.push_back((("Other".into(), "Artist".into()), vec![LyricLine { at_ms: 0, text: "hi".into() }]));
+        assert!(m.live().is_none(), "lyrics for another track do not count");
+
+        m.lyrics_on = false;
+        m.lyrics.clear();
+        assert!(m.live().is_some(), "with synced lyrics off, media indicator still shows");
+
+        let mut paused = playing();
+        if let Some(s) = paused.snap.as_mut() {
+            s.playing = false;
+        }
+        assert!(paused.live().is_none(), "paused track never shows live indicator");
+    }
+
+    #[test]
+    fn lyrics_event_and_config_toggle_update_live_indicator() {
+        let _queue = crate::ui_thread().unwrap();
+        let dev = crate::render::device::RenderDevice::new().unwrap();
+        let (tx, _rx) = EventSender::new(Default::default());
+        let mut m = playing();
+        m.lyrics.clear();
+        m.lyrics_pending = Some(key());
+
+        let mut cfg = crate::config::Config::default();
+        cfg.music.lyrics = true;
+        let mut ctx = Ctx { cfg: &cfg, tx: &tx, hwnd: Default::default(), dev: &dev };
+
+        assert!(m.live().is_none());
+        assert!(m.on_event(&AppEvent::Lyrics { key: key(), lines: Vec::new() }, &mut ctx));
+        assert!(m.live().is_none());
+
+        let lines = vec![LyricLine { at_ms: 1_000, text: "Hello world".into() }];
+        assert!(m.on_event(&AppEvent::Lyrics { key: key(), lines }, &mut ctx));
+        assert!(m.live().is_some());
+
+        m.lyrics.clear();
+        m.lyrics_pending = Some(key());
+        assert!(m.live().is_none());
+
+        let mut off_cfg = cfg.clone();
+        off_cfg.music.lyrics = false;
+        let mut off_ctx = Ctx { cfg: &off_cfg, tx: &tx, hwnd: Default::default(), dev: &dev };
+        assert!(m.on_event(&AppEvent::ConfigChanged, &mut off_ctx));
+        assert!(m.live().is_some());
+
+        let mut on_ctx = Ctx { cfg: &cfg, tx: &tx, hwnd: Default::default(), dev: &dev };
+        assert!(m.on_event(&AppEvent::ConfigChanged, &mut on_ctx));
+        assert!(m.live().is_none());
     }
 
     #[test]

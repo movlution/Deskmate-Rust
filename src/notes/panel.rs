@@ -36,6 +36,7 @@ use crate::ui::textbox::TextBox;
 const LIST_W: f32 = 158.0;
 const GAP: f32 = 10.0;
 const ROW_H: f32 = 30.0;
+const NOTE_CARD_H: f32 = 56.0;
 const ROW_GAP: f32 = 3.0;
 const ROW_STEP: f32 = ROW_H + ROW_GAP;
 const RADIUS: f32 = 14.0;
@@ -51,6 +52,8 @@ const GLYPH_DELETE: char = '\u{E74D}';
 #[derive(Clone, Debug, PartialEq)]
 pub enum NoteAction {
     New,
+    Search,
+    ClearSearch,
     FocusEdit,
     ShowPreview,
     ShowEditor,
@@ -115,6 +118,11 @@ impl ImageNotice {
 #[derive(Default)]
 pub struct NotesPanel {
     notes: Vec<Note>,
+    search: crate::ui::field::Field,
+    matches: Vec<usize>,
+    search_row: usize,
+    results_current: bool,
+    detached: bool,
     open: usize,
     text: TextBox,
     format_view: FormatView,
@@ -268,6 +276,8 @@ impl NotesPanel {
 
     /// There always is an open one: a blank one when there are none.
     fn open_note(&mut self, i: usize) {
+        self.search.let_go();
+        self.results_current = false;
         self.clear_slash_input();
         if self.notes.is_empty() {
             self.notes.push(Note { text: "".into(), at_ms: now_unix_ms() });
@@ -375,6 +385,26 @@ impl NotesPanel {
         let physical = input.physical && key_ready && !self.ime_composing;
         if self.unavailable() {
             return false;
+        }
+        if self.search.active() {
+            if c == '\r' {
+                self.refresh_matches();
+                if let Some(&index) = self.matches.get(self.search_row) {
+                    self.search.let_go();
+                    if index != self.open { self.open_note(index); }
+                    self.reveal_open = true;
+                }
+            } else {
+                self.search.type_char(c);
+                self.search_row = 0;
+                self.results_current = false;
+                self.scroll = 0.0;
+                if c == '\u{1b}' {
+                    self.search.let_go();
+                    self.reveal_open = true;
+                }
+            }
+            return true;
         }
         if c == '\u{13}' {
             self.dismiss_slash();
@@ -499,6 +529,7 @@ impl NotesPanel {
 
     fn mark_dirty(&mut self, immediate: bool) {
         self.discard_pending_image();
+        self.results_current = false;
         self.dirty = true;
         self.revision = self.revision.wrapping_add(1);
         self.queue_save(immediate);
@@ -520,6 +551,7 @@ impl NotesPanel {
             return;
         }
         self.notes.retain(|n| !n.is_blank());
+        self.search.text.clear();
         self.notes.insert(0, Note { text: "".into(), at_ms: now_unix_ms() });
         self.scroll = 0.0;
         self.open_note(0);
@@ -549,42 +581,71 @@ impl NotesPanel {
         }
     }
 
+    /// Only rescan on a changed collection or query. Hits carry the source
+    /// index, so filtering never swaps the editor or changes stored order.
+    fn refresh_matches(&mut self) {
+        if self.results_current { return; }
+        let query = self.search.text.trim().to_lowercase();
+        self.matches.clear();
+        self.matches.extend(self.notes.iter().enumerate().filter_map(|(i, n)| {
+            (query.is_empty() || n.text.to_lowercase().contains(&query)).then_some(i)
+        }));
+        self.search_row = self.search_row.min(self.matches.len().saturating_sub(1));
+        self.results_current = true;
+    }
+
     fn draw_list(&mut self, p: &mut Painter, r: RectF, hits: &mut Vec<HitRegion>) {
         if r.h < ROW_H || r.w <= 0.0 {
             return;
         }
         let theme = p.theme.clone();
         let new = RectF { h: ROW_H, ..r };
-        p.round_rect(new, ROW_H / 2.0, faint(theme.text, 0x1C));
+        p.round_rect(new, if self.detached { 9.0 } else { ROW_H / 2.0 },
+            if self.detached { faint(theme.accent, 0x29) } else { faint(theme.text, 0x1C) });
         p.icon(GLYPH_NEW, RectF { x: new.x + 10.0, w: 16.0, ..new }, 11.0, theme.accent);
         let full = self.notes.iter().filter(|n| !n.is_blank()).count() >= MOST;
         p.text(
             if full { tr("No more fit") } else { tr("New note") },
-            RectF { x: new.x + 34.0, w: new.w - 40.0, ..new },
+            RectF { x: new.x + 34.0, w: new.w - if self.detached && new.w > 175.0 && !full { 90.0 } else { 40.0 }, ..new },
             &TextStyle { size: 12.5, weight: 600, color: theme.text, ..TextStyle::default() },
         );
-        hits.push(HitRegion { rect: new, action: Action::Note(NoteAction::New), drag: false });
+        if !full {
+            if self.detached && new.w > 175.0 {
+                p.text("Ctrl+N", RectF { x: new.x + new.w - 52.0, w: 44.0, ..new }, &TextStyle { size: 11.0, color: theme.subtext, align: Align::Right, ..Default::default() });
+            }
+            hits.push(HitRegion { rect: new, action: Action::Note(NoteAction::New), drag: false });
+        }
 
         let list = RectF { y: r.y + ROW_H + 6.0, h: r.h - ROW_H - 6.0, ..r };
         if list.h <= 0.0 {
             return;
         }
         self.list = list;
-        let all = self.notes.len() as f32 * ROW_STEP - ROW_GAP;
-        if std::mem::take(&mut self.reveal_open) {
-            let top = self.open as f32 * ROW_STEP;
-            self.scroll = into_view(self.scroll, top, top + ROW_H, list.h);
+        self.refresh_matches();
+        let height = if self.detached { NOTE_CARD_H } else { ROW_H };
+        let step = height + ROW_GAP;
+        let all = self.matches.len() as f32 * step - ROW_GAP;
+        if self.matches.is_empty() {
+            p.text(tr("No matches"), RectF { h: 40.0, ..list }, &TextStyle { size: 13.0, color: theme.subtext, align: Align::Center, ..Default::default() });
+        }
+        if std::mem::take(&mut self.reveal_open) && let Some(pos) = self.matches.iter().position(|&i| i == self.open) {
+            let top = pos as f32 * step;
+            self.scroll = into_view(self.scroll, top, top + height, list.h);
         }
         self.scroll = self.scroll.min(all - list.h).max(0.0);
         p.push_clip(list);
-        for (i, n) in self.notes.iter().enumerate() {
-            let row = RectF { y: list.y + i as f32 * ROW_STEP - self.scroll, h: ROW_H, ..list };
+        for (pos, &i) in self.matches.iter().enumerate() {
+            let n = &self.notes[i];
+            let row = RectF { y: list.y + pos as f32 * step - self.scroll, h: height, ..list };
             if row.y + row.h <= list.y || row.y >= list.y + list.h {
                 continue;
             }
             let on = i == self.open;
+            if self.search.active() && pos == self.search_row {
+                p.round_rect_stroke(row.inset(1.0), 9.0, 1.0, theme.accent_ink());
+            }
             if on {
-                p.round_rect(row, 9.0, faint(theme.text, 0x1C));
+                p.round_rect(row, 9.0, if self.detached { faint(theme.accent, 0x21) } else { faint(theme.text, 0x1C) });
                 p.round_rect(RectF { x: row.x + 4.0, y: row.y + 8.0, w: 3.0, h: row.h - 16.0 }, 1.5, theme.accent);
             }
             let color = if on { theme.text } else { theme.subtext };
@@ -593,7 +654,17 @@ impl NotesPanel {
             // Sidebar labels can name a heading without mirroring syntax;
             // the editor, saved text, and accessibility identifiers stay unchanged.
             let title = if matches!(parsed.kind, format::LineKind::Heading(_)) && !parsed.content.trim().is_empty() { parsed.content } else { title };
-            p.text(title, RectF { x: row.x + 12.0, w: row.w - 20.0, ..row }, &TextStyle { size: 12.5, weight: if on { 600 } else { 400 }, color, ..TextStyle::default() });
+            let line = RectF { x: row.x + 12.0, w: row.w - 22.0, ..row };
+            if self.detached {
+                let detail = n.text.lines().map(str::trim).filter(|l| !l.is_empty()).nth(1);
+                let head = if detail.is_some() { RectF { y: row.y + 6.0, h: 22.0, ..line } } else { line };
+                p.text(title, head, &TextStyle { size: 14.0, weight: 600, color: theme.text, ..Default::default() });
+                if let Some(detail) = detail {
+                    p.text(detail, RectF { y: row.y + 28.0, h: 21.0, ..line }, &TextStyle { size: 12.0, color: theme.subtext, ..Default::default() });
+                }
+            } else {
+                p.text(title, line, &TextStyle { size: 12.5, weight: if on { 600 } else { 400 }, color, ..TextStyle::default() });
+            }
             let top = row.y.max(list.y);
             let seen = RectF { y: top, h: (row.y + row.h).min(list.y + list.h) - top, ..row };
             hits.push(HitRegion { rect: seen, action: Action::Note(NoteAction::Open(i)), drag: false });
@@ -717,6 +788,7 @@ impl NotesPanel {
             return;
         }
         let full = view == Surface::Detached;
+        self.detached = full;
         let (lw, gap) = if full { ((area.w * 0.28).clamp(158.0, 244.0).min(area.w * 0.44), 14.0) } else { (LIST_W.min(area.w * 0.49), GAP) };
         let list = RectF { w: lw, ..area };
         if full {
@@ -724,8 +796,16 @@ impl NotesPanel {
             p.round_rect(list, RADIUS, faint(theme.text, 0x0E));
             let inset = list.inset(10.0);
             let headline = RectF { x: inset.x + 3.0, h: 26.0, ..inset };
-            p.text(tr("Your notes"), headline, &TextStyle { size: 16.0, weight: 700, color: theme.text, ..TextStyle::default() });
-            self.draw_list(p, RectF { y: inset.y + 33.0, h: (inset.h - 33.0).max(0.0), ..inset }, hits);
+            self.refresh_matches();
+            let badge = RectF { x: inset.x + inset.w - 34.0, y: inset.y + 2.0, w: 34.0, h: 22.0 };
+            p.round_rect(badge, 10.0, faint(theme.text, 0x16));
+            p.text(&self.matches.len().to_string(), badge, &TextStyle { size: 12.0, weight: 600, color: theme.text, align: Align::Center, ..Default::default() });
+            p.text(tr("Your notes"), RectF { w: headline.w - 41.0, ..headline }, &TextStyle { size: 16.0, weight: 700, color: theme.text, ..TextStyle::default() });
+            let search = RectF { y: inset.y + 35.0, h: 34.0, ..inset };
+            let clear = self.search.draw_search(p, search);
+            hits.push(HitRegion { rect: RectF { w: search.w - clear.map_or(0.0, |r| r.w), ..search }, action: Action::Note(NoteAction::Search), drag: false });
+            if let Some(rect) = clear { hits.push(HitRegion { rect, action: Action::Note(NoteAction::ClearSearch), drag: false }); }
+            self.draw_list(p, RectF { y: inset.y + 77.0, h: (inset.h - 77.0).max(0.0), ..inset }, hits);
         } else {
             self.draw_list(p, list, hits);
         }
@@ -740,6 +820,15 @@ impl NotesPanel {
         }
     }
     pub(super) fn handle_key_input(&mut self, key: VIRTUAL_KEY, shift: bool, ctrl: bool, hwnd: HWND) -> bool {
+        if self.search.active() && !self.ime_composing && !self.unavailable() && matches!(key, VK_UP | VK_DOWN) {
+            self.refresh_matches();
+            if self.matches.is_empty() { return false; }
+            self.search_row = if key == VK_UP { self.search_row.saturating_sub(1) } else { (self.search_row + 1).min(self.matches.len() - 1) };
+            let top = self.search_row as f32 * (NOTE_CARD_H + ROW_GAP);
+            self.scroll = into_view(self.scroll, top, top + NOTE_CARD_H, self.list.h);
+            self.reveal_open = false;
+            return true;
+        }
         self.slash_key_ready = self.text.keys.active() && !self.ime_composing && slash_text_key(key);
         if self.unavailable() || !self.text.keys.active() {
             return false;
@@ -763,11 +852,89 @@ impl NotesPanel {
     }
 }
 
+impl NotesPanel {
+    pub(crate) fn ensure_loaded(&mut self, tx: &EventSender) {
+        if self.file.is_none() {
+            self.load(data_dir().join("notes.json"), Some(tx.clone()));
+        } else if self.read_problem {
+            self.retry();
+        }
+    }
+
+    pub(crate) fn desktop_snapshot(&self) -> (Vec<(usize, Note)>, u64, bool, bool) {
+        let mut list: Vec<(usize, Note)> = self.notes.iter().enumerate().filter(|(_, n)| !n.is_blank()).map(|(i, n)| (i, n.clone())).collect();
+        list.sort_by_key(|(_, n)| std::cmp::Reverse(n.at_ms));
+        (list, self.revision, self.reading, self.read_problem || self.save_problem.is_some())
+    }
+
+    pub(crate) fn desktop_add_note(&mut self, text: &str) -> bool {
+        let trimmed = text.trim();
+        if self.unavailable() || trimmed.is_empty() || self.notes.iter().filter(|n| !n.is_blank()).count() >= MOST {
+            return false;
+        }
+        self.written();
+        let note = Note { text: text.trim_end().into(), at_ms: now_unix_ms() };
+        if !self.text.keys.active() && !self.format_view.showing && self.notes.get(self.open).is_some_and(Note::is_blank) {
+            self.notes[self.open] = note;
+            self.text.set(&self.notes[self.open].text);
+            self.mark_dirty(true);
+        } else {
+            self.notes.insert(0, note);
+            self.open = self.open.saturating_add(1).min(self.notes.len().saturating_sub(1));
+            self.reveal_open = true;
+            self.mark_dirty(true);
+        }
+        true
+    }
+
+    pub(crate) fn desktop_select_note(&mut self, index: usize, at_ms: i64) {
+        if self.unavailable() || self.ime_composing || self.pending_image.is_some() {
+            return;
+        }
+        if self.notes.get(index).is_some_and(|n| n.at_ms == at_ms && !n.is_blank()) {
+            self.written();
+            self.open_note(index);
+        }
+    }
+
+    pub(crate) fn desktop_toggle_checklist(&mut self, note: usize, revision: u64, at: usize, checked: bool) -> bool {
+        if self.unavailable() || self.revision != revision || note >= self.notes.len() {
+            return false;
+        }
+        if note == self.open {
+            if self.text.keys.has_keyboard() || self.ime_composing {
+                return false;
+            }
+            let (caret, anchor) = self.text.positions();
+            if self.apply_text_edit(format::toggle_checklist(self.text.text(), at, checked, caret, anchor)) {
+                self.queue_save(true);
+                return true;
+            }
+            return false;
+        }
+        let Some(edit) = format::toggle_checklist(&self.notes[note].text, at, checked, 0, 0) else {
+            return false;
+        };
+        let mut updated = self.notes[note].text.to_string();
+        updated.replace_range(edit.range, &edit.replacement);
+        self.notes[note] = Note { text: updated.into(), at_ms: now_unix_ms() };
+        self.mark_dirty(true);
+        true
+    }
+
+    pub(crate) fn desktop_retry(&mut self) {
+        self.retry();
+    }
+}
+
 impl Panel for NotesPanel {
     fn working(&self) -> bool { self.reading || self.pending.is_some() || self.pending_image.is_some() || (self.format_view.showing && self.media_view.loading()) }
 
     fn id(&self) -> PanelId {
         PanelId::Notes
+    }
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 
     fn on_open(&mut self, ctx: &mut Ctx) {
@@ -779,6 +946,8 @@ impl Panel for NotesPanel {
     }
 
     fn on_close(&mut self, _ctx: &mut Ctx) {
+        self.search = Default::default();
+        self.results_current = false;
         self.clear_slash_input();
         self.text.keys.release();
         self.written();
@@ -830,6 +999,7 @@ impl Panel for NotesPanel {
     }
 
     fn on_detached_focus_lost(&mut self) {
+        self.search.let_go();
         self.clear_slash_input();
         self.text.keys.release();
     }
@@ -852,7 +1022,20 @@ impl Panel for NotesPanel {
             return false;
         }
         self.written();
+        self.search.let_go();
         match a {
+            NoteAction::Search | NoteAction::ClearSearch => {
+                self.delete_armed = None;
+                self.text.keys.let_go();
+                if *a == NoteAction::ClearSearch {
+                    self.search.text.clear();
+                    self.results_current = false;
+                }
+                self.search_row = 0;
+                self.scroll = 0.0;
+                self.reveal_open = false;
+                self.search.focus(ctx.hwnd);
+            }
             NoteAction::New => {
                 self.new_note();
                 self.text.keys.focus(ctx.hwnd);
@@ -899,7 +1082,10 @@ impl Panel for NotesPanel {
                 return !ctx.hwnd.is_invalid()
                     && media_ui::activate_link(self.text.text(), self.format_view.showing, (self.open, self.revision), a, |url| media_ui::open_web(ctx.hwnd, url));
             }
-            NoteAction::Open(i) => self.open_note(*i),
+            NoteAction::Open(i) => {
+                if *i != self.open { self.open_note(*i); }
+                self.reveal_open = true;
+            }
             NoteAction::Delete => self.delete(),
             NoteAction::RetrySave | NoteAction::SlashPopup | NoteAction::SlashSelect { .. } => (),
             NoteAction::ImportRecovery => {
@@ -942,6 +1128,8 @@ impl Panel for NotesPanel {
     }
 
     fn notes_handoff(&mut self) {
+        self.search = Default::default();
+        self.results_current = false;
         self.clear_slash_input();
         // A deliberate host change moves focus itself. Preserve text, caret
         // and both history stacks; ordinary quick-panel close isn't a handoff.
@@ -988,6 +1176,7 @@ impl Panel for NotesPanel {
         if self.unavailable() || self.format_view.showing || !self.painted_editor.is_some_and(|area| area.contains(x, y)) || !self.text.press(x, y) {
             return false;
         }
+        self.search.let_go();
         self.text.keys.focus(ctx.hwnd);
         true
     }
@@ -1003,7 +1192,7 @@ impl Panel for NotesPanel {
     }
 
     fn holds_open(&self) -> bool {
-        self.text.keys.has_keyboard()
+        self.search.has_keyboard() || self.text.keys.has_keyboard()
     }
 
     fn on_wheel(&mut self, delta: i32) -> bool {
@@ -1034,6 +1223,38 @@ impl Drop for NotesPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_matches_body_without_writing_or_renumbering_the_editor() {
+        let mut panel = NotesPanel::new();
+        panel.notes = ["Travel\nTrain", "Plan\nCafé in town", "CAFÉ menu"].map(|text| Note { text: text.into(), at_ms: 10 }).to_vec();
+        panel.open_note(0);
+        panel.search = crate::ui::field::Field::typed("");
+        let input = |panel: &mut NotesPanel, c| panel.handle_text_input(c, TextInput::default(), HWND::default());
+        for c in "café".chars() { assert!(input(&mut panel, c)); }
+        panel.refresh_matches();
+        assert_eq!(panel.matches, [1, 2]);
+        assert!(panel.handle_key_input(VK_DOWN, false, false, HWND::default()));
+        assert_eq!(panel.search_row, 1);
+        assert!(panel.handle_key_input(VK_UP, false, false, HWND::default()));
+        assert_eq!(panel.search_row, 0);
+        assert_eq!(panel.text.text(), "Travel\nTrain");
+        assert!(input(&mut panel, '\r'));
+        assert_eq!(panel.open, 1);
+        assert_eq!(panel.text.text(), "Plan\nCafé in town");
+        assert!(!panel.dirty && !panel.search.active());
+        panel.search = crate::ui::field::Field::typed("café");
+        assert!(input(&mut panel, 'x'));
+        assert!(input(&mut panel, '\r'));
+        assert!(panel.matches.is_empty() && panel.search.active());
+        assert!(input(&mut panel, '\u{1b}'));
+        panel.refresh_matches();
+        assert_eq!(panel.matches, [0, 1, 2]);
+        assert!(!panel.search.active() && !panel.dirty);
+        panel.new_note();
+        panel.refresh_matches();
+        assert_eq!(panel.matches, [0, 1, 2, 3]);
+    }
 
     #[test]
     fn notes_media_ack_is_anchored_and_one_literal_undo_step() {
@@ -1499,6 +1720,39 @@ mod tests {
         assert!(n.slash_snapshot().is_some());
         assert!(n.handle_key_input(VK_NEXT, false, false, HWND::default()));
         assert!(n.slash_snapshot().is_none(), "Page Down dismisses slash popup");
+    }
+
+    #[test]
+    #[ignore = "synthetic detached productivity windows"]
+    fn picture_productivity() {
+        let mut notes = NotesPanel::new();
+        notes.notes = ["Studio day\n\nBring the portable lights and the blue backdrop.\n\nMeet at the north entrance at 9 am.\n\nEquipment\n• Camera and tripod\n• Spare batteries\n• Reflector", "Book list\nThe Design of Everyday Things", "Weekend plans\nVisit the new gallery", "Project ideas\nMake a field guide"].into_iter()
+            .map(|text| Note { text: text.into(), at_ms: now_unix_ms() - 300_000 }).collect();
+        notes.open_note(0);
+        let mut todo = crate::todo::panel::TodoPanel::arcade_fixture();
+        let cfg = crate::config::Config::default();
+        let mut custom = cfg.active_theme().clone();
+        custom.accent = Rgba(230, 156, 90, 255);
+        for (name, panel) in [("notes", &mut notes as &mut dyn Panel), ("todo", &mut todo as &mut dyn Panel)] {
+            for (w, h) in [(880, 540), (540, 300)] {
+                for (style, scale, theme) in [
+                    ("glass", 1.0, cfg.active_theme()),
+                    ("balatro", 1.25, &cfg.themes["balatro"]),
+                    ("custom", 1.5, &custom),
+                    ("light", 2.0, &cfg.themes["light"]),
+                ] {
+                    shot::themed_at(&format!("{name}-{style}"), w, h, scale, theme, |p| {
+                        let area = RectF { w: w as f32, h: h as f32, ..Default::default() };
+                        let mut hits = vec![];
+                        panel.draw_detached(p, area, &mut hits);
+                        for hit in hits {
+                            let r = hit.rect;
+                            assert!(r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= area.w && r.y + r.h <= area.h && r.w > 0.0 && r.h > 0.0, "{:?}", hit.action);
+                        }
+                    });
+                }
+            }
+        }
     }
 
     #[test]

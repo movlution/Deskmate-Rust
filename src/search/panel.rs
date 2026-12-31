@@ -33,7 +33,7 @@ use std::sync::atomic::AtomicUsize;
 static PASTE_JOBS: AtomicUsize = AtomicUsize::new(0);
 static PATH_JOBS: AtomicUsize = AtomicUsize::new(0);
 fn search_worker(name: &'static str, count: &'static AtomicUsize, job: impl FnOnce() + Send + 'static) -> bool {
-    if count.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < 2).then_some(n + 1)).is_err() { return false; }
+    if count.try_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < 2).then_some(n + 1)).is_err() { return false; }
     struct Slot(&'static AtomicUsize);
     impl Drop for Slot { fn drop(&mut self) { self.0.fetch_sub(1, Ordering::AcqRel); } }
     let slot = Slot(count);
@@ -169,8 +169,7 @@ impl SearchPanel {
             if let Some(i) = &self.index { i.ask(self.asked, &self.field.text); }
         }
         // Until the new files are there, the old ones that still fit stay.
-        let text = self.field.text.clone();
-        self.files.retain(|p| super::score(super::split_path(p).0, &text).is_some());
+        super::retain_matching_files(&mut self.files, &self.field.text);
         self.selected = 0;
         self.web_meant = false;
         self.refresh();

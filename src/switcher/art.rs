@@ -4,7 +4,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use crate::{
     config::Rgba,
     layout::RectF,
-    ui::painter::{Painter, TextStyle, Align},
+    ui::painter::{Align, Painter, TextStyle},
 };
 use super::Card;
 

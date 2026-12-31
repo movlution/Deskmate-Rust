@@ -26,6 +26,7 @@ mod shelf;
 mod setup;
 mod store;
 mod support;
+mod switcher;
 mod taskbar;
 mod time;
 mod popups;
@@ -49,7 +50,7 @@ use windows::Win32::Foundation::{CloseHandle, HANDLE, LPARAM, WAIT_ABANDONED, WA
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 use windows::Win32::System::WinRT::{CreateDispatcherQueueController, DQTAT_COM_STA, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions};
-use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, FindWindowW, GetMessageW, MSG, PostMessageW, TranslateMessage};
+use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, DispatchMessageW, FindWindowW, GetMessageW, MSG, PostMessageW, TranslateMessage};
 use windows::System::DispatcherQueueController;
 use windows::core::{Result, w};
 
@@ -123,6 +124,23 @@ fn restart_process(post_quit: impl FnOnce() -> Result<()>) -> std::result::Resul
     )
 }
 
+fn is_taskmgr_launch(args: &[String]) -> bool {
+    args.iter().any(|a| {
+        if a == "--taskmgr" {
+            return true;
+        }
+        let lower = a.trim_matches('"').to_ascii_lowercase();
+        lower == "taskmgr.exe" || lower.ends_with(r"\taskmgr.exe") || lower.ends_with("/taskmgr.exe")
+    })
+}
+
+fn show_mode(args: &[String]) -> usize {
+    use window::notes::DetachedApp;
+    if args.iter().any(|a| a == "--settings") { return 1; }
+    if is_taskmgr_launch(args) { return 2; }
+    DetachedApp::ALL.into_iter().find(|app| args.iter().skip(1).any(|a| a == app.argument())).map_or(0, DetachedApp::show_code)
+}
+
 fn run() -> Result<()> {
     // `deskmate.exe --settings` opens the Settings window.
     let args: Vec<String> = std::env::args().collect();
@@ -132,6 +150,7 @@ fn run() -> Result<()> {
         taskbar::watchdog::run(pid);
         return Ok(());
     }
+    if platform::keyhook::dispatch_raw_helper(&args) { return Ok(()); }
     if window::cursor::dispatch(&args) { return Ok(()); }
     // Installing, updating, removing.
     let exe = std::env::current_exe().unwrap_or_default();
@@ -141,6 +160,23 @@ fn run() -> Result<()> {
         std::process::exit(setup::run(job));
     }
     let settings = args.iter().any(|a| a == "--settings");
+    let mode = show_mode(&args);
+    if taskmgr::ifeo::is_launcher_exe(&exe) {
+        let mode = if settings { 1 } else { 2 };
+        if let Ok(existing) = unsafe { FindWindowW(window::overlay::CLASS_NAME, None) } {
+            unsafe {
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
+                let _ = PostMessageW(Some(existing), events::WM_APP_SHOW, WPARAM(mode), LPARAM(0));
+            }
+            return Ok(());
+        }
+        let main_exe = exe.with_file_name("deskmate.exe");
+        if main_exe.is_file() {
+            let arg = if settings { "--settings" } else { "--taskmgr" };
+            let _ = std::process::Command::new(&main_exe).arg(arg).spawn();
+            return Ok(());
+        }
+    }
     let restart = args.iter().any(|a| a == RESTART_AFTER_EXIT);
     unsafe {
         let mut instance = InstanceMutex { handle: CreateMutexW(None, false, w!("Local\\Deskmate.Personal.SingleInstance"))?, owned: false };
@@ -150,7 +186,8 @@ fn run() -> Result<()> {
                 if restart {
                     log::debug("restart: the previous instance is still running");
                 } else if let Ok(existing) = FindWindowW(window::overlay::CLASS_NAME, None) {
-                    let _ = PostMessageW(Some(existing), events::WM_APP_SHOW, WPARAM(settings as usize), LPARAM(0));
+                    let _ = AllowSetForegroundWindow(ASFW_ANY);
+                    let _ = PostMessageW(Some(existing), events::WM_APP_SHOW, WPARAM(mode), LPARAM(0));
                 }
                 return Ok(());
             }
@@ -170,8 +207,8 @@ fn run() -> Result<()> {
         let app = app::App::new(cfg, cfg_err, tx, rx)?;
         window::overlay::attach(hwnd, Box::new(app));
         update::mark_ready();
-        if settings {
-            let _ = PostMessageW(Some(hwnd), events::WM_APP_SHOW, WPARAM(1), LPARAM(0));
+        if mode != 0 {
+            let _ = PostMessageW(Some(hwnd), events::WM_APP_SHOW, WPARAM(mode), LPARAM(0));
         }
 
         let mut msg = MSG::default();
@@ -185,8 +222,29 @@ fn run() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::restart_handoff;
+    use super::{is_taskmgr_launch, restart_handoff};
     use std::cell::RefCell;
+
+    #[test]
+    fn start_commands_are_distinct_and_exact() {
+        for (arg, code) in [("--notes", 3), ("--todo", 4), ("--settings", 1), ("--taskmgr", 2), ("--notes.txt", 0), ("", 0)] {
+            assert_eq!(super::show_mode(&["deskmate.exe".into(), arg.into()]), code);
+        }
+    }
+
+    #[test]
+    fn taskmgr_launch_recognizes_flag_and_ifeo_paths() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(is_taskmgr_launch(&a(&["deskmate.exe", "--taskmgr"])));
+        assert!(is_taskmgr_launch(&a(&["deskmate.exe", r"C:\Windows\System32\Taskmgr.exe"])));
+        assert!(is_taskmgr_launch(&a(&["deskmate.exe", r#""C:/Windows/System32/taskmgr.exe""#])));
+        assert!(is_taskmgr_launch(&a(&["deskmate.exe", "taskmgr.exe"])));
+        assert!(!is_taskmgr_launch(&a(&["deskmate.exe"])));
+        assert!(!is_taskmgr_launch(&a(&["deskmate.exe", "--settings"])));
+        assert!(!is_taskmgr_launch(&a(&["deskmate.exe", "mytaskmgr.exe"])));
+        assert!(crate::taskmgr::ifeo::is_launcher_exe(std::path::Path::new(r"E:\Apps\Deskmate\deskmate-taskmgr.exe")));
+        assert!(!crate::taskmgr::ifeo::is_launcher_exe(std::path::Path::new(r"E:\Apps\Deskmate\deskmate.exe")));
+    }
 
     #[test]
     fn restart_does_not_quit_if_the_replacement_cannot_start() {

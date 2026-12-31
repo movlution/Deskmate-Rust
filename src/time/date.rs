@@ -1,17 +1,11 @@
-//! Date sums for the calendar (Gregorian, pure), and the names and first
-//! weekday of the user's own Windows region.
+//! Gregorian day arithmetic, month grids and relative calendar labels.
 
 use crate::i18n::{tr, trf};
-use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
-use windows::Win32::Globalization::{ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, LOCALE_IFIRSTDAYOFWEEK};
-use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
-use windows::core::{HSTRING, PCWSTR};
 
 /// Cells in the month grid: six weeks always hold a month.
 pub const CELLS: usize = 42;
 /// Windows' date functions know the years 1601..=30827; far fewer will do.
-const YEARS: std::ops::RangeInclusive<i32> = 1700..=2500;
+pub(crate) const YEARS: std::ops::RangeInclusive<i32> = 1700..=2500;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
 pub struct Day {
@@ -22,22 +16,6 @@ pub struct Day {
 }
 
 impl Day {
-    pub fn today() -> Day {
-        let t = unsafe { GetLocalTime() };
-        Day { year: t.wYear.into(), month: t.wMonth as u8, day: t.wDay as u8 }
-    }
-
-    /// The local day of a file's time (100 ns since 1601, UTC).
-    pub fn of_file_time(t: u64) -> Option<Day> {
-        let ft = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
-        let (mut utc, mut local) = (SYSTEMTIME::default(), SYSTEMTIME::default());
-        unsafe {
-            FileTimeToSystemTime(&ft, &mut utc).ok()?;
-            SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
-        }
-        Some(Day { year: local.wYear.into(), month: local.wMonth as u8, day: local.wDay as u8 })
-    }
-
     /// Days since 1 January 1970.
     pub fn number(self) -> i64 {
         // Years counted from March put the leap day last.
@@ -72,13 +50,6 @@ impl Day {
         ((thursday - first.number()) / 7 + 1) as u8
     }
 
-    /// In the user's language, by a Windows date picture (`dddd`, `MMMM yyyy`).
-    pub fn text(self, picture: &str) -> String {
-        let t = SYSTEMTIME { wYear: self.year as u16, wMonth: self.month.into(), wDay: self.day.into(), ..Default::default() };
-        let mut buf = [0u16; 96];
-        let n = unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), Some(&t), &HSTRING::from(picture), Some(&mut buf), PCWSTR::null()) };
-        String::from_utf16_lossy(&buf[..usize::try_from(n).unwrap_or(0).saturating_sub(1).min(buf.len())])
-    }
 }
 
 /// A month on show.
@@ -123,14 +94,6 @@ pub fn distance(d: Day, today: Day) -> String {
         n if n > 0 => trf("In {} days", &[&n]),
         n => trf("{} days ago", &[&-n]),
     }
-}
-
-/// The user's first day of the week: 0 = Monday .. 6 = Sunday.
-pub fn week_start() -> u8 {
-    let mut buf = [0u16; 4];
-    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_IFIRSTDAYOFWEEK, Some(&mut buf)) };
-    let digit = if n > 1 { char::from_u32(buf[0].into()).and_then(|c| c.to_digit(10)) } else { None };
-    digit.filter(|d| *d < 7).unwrap_or(0) as u8
 }
 
 #[cfg(test)]
